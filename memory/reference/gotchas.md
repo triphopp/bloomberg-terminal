@@ -1861,6 +1861,17 @@ z ของ **ระดับ** จึงตอบว่า "sector นี้ใ
 ถ้าอยากได้ต้องต่อ provider อื่น (Polygon/Databento/broker API) = แหล่งข้อมูลใหม่ ไม่ใช่การแก้ view
 
 **ที่มีอยู่แล้ว (pre/post ครบทุกจุด):** WATCHLIST rows (`views/pinned-assets.tsx` → `SessionRow`),
+**ตรวจซ้ำ 2026-10-21 01:56 ET (กลาง overnight):** Yahoo **WebSocket** ก็ไม่มี — ฟัง 90 วิ ได้ tick แค่ BTC-USD,
+AAPL/NVDA/TSLA/SPY/QQQ ไม่มีสักตัว (ไม่ใช่แค่โดน filter `market_hours == 1` ใน `quote_stream.py`).
+**Webull มี** (`stocks/snapshots/list` + `overnight_required=true`, depth ก็เช่นกัน) แต่ต้องซื้อ
+"NIGHT TRADING STOCK QUOTES" ของ OpenAPI — ไม่มีก็ได้ 403 `MARKET_DATA_NOT_SUBSCRIBED`.
+จึงมี **switch** `backend/overnight_quotes.py`: ในช่วง overnight ถาม Webull, ถ้าปฏิเสธก็ปิดตัวเองชั่วคราวแล้ว
+ทุกจอแสดง pre/post ของ Yahoo เหมือนเดิม — ไม่มี error. สมัครเมื่อไร ราคา OVN ขึ้นเองภายใน ≤30 นาที
+(WATCHLIST `SessionRow`, MKT/STOCK `ExtendedHoursPrice` + เส้นบนกราฟ, PORT คอลัมน์ PRE/POST → `OVN`).
+ชื่อ field overnight ของ Webull ไม่มีในเอกสาร → `_pick` รับราคาที่ timestamp อยู่ในรอบ overnight ปัจจุบันเท่านั้น
+และ log ชื่อ key ของคำตอบแรกที่ได้ (`overnight snapshot keys`) — ถ้าสมัครแล้วให้ดู log นั้นแล้วแก้ `_candidates` ให้ตรงชื่อจริง.
+Badge session ยังเป็น `CLOSED` ตาม `marketState` ของ Yahoo (ไม่ได้แก้).
+
 MKT header (`views/market-view.tsx` → `ExtendedHoursPrice`), STOCK view, PORT → POSITIONS
 (`/api/v2/portfolio/premarket` → `OpenPositionsTab.tsx`)
 

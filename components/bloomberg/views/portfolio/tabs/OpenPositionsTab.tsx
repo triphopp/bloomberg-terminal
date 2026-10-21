@@ -76,21 +76,37 @@ interface SessionQuote {
    *  price when its date isn't today's; these stay so the UI can explain why. */
   pre_date?: string | null;
   post_date?: string | null;
+  /** 20:00–04:00 ET print when a source has one (backend overnight_quotes.py), else null */
+  ovn_price?: number | null;
+  ovn_change?: number | null;
+  ovn_change_pct?: number | null;
 }
+
+const SESSION_COLOR = { PRE: "#f59e0b", POST: "#38bdf8", OVN: "#2dd4bf" } as const;
 
 /** The live extended-hours side of a session quote, or null when neither is on. */
 function activeSession(
   s: SessionQuote | undefined
-): { label: "PRE" | "POST"; change: number; pct: number | null } | null {
+): { label: "PRE" | "POST" | "OVN"; price: number; change: number; pct: number | null } | null {
   if (!s) return null;
+  // Overnight first: the backend sends it only inside 20:00–04:00 ET and only when a
+  // source has it; otherwise null and the Yahoo pre/post sides below take over.
+  if (s.ovn_price != null && s.ovn_change != null) {
+    return {
+      label: "OVN",
+      price: s.ovn_price,
+      change: s.ovn_change,
+      pct: s.ovn_change_pct ?? null,
+    };
+  }
   const st = (s.market_state || "").toUpperCase();
   // Prices are already freshness-filtered server-side; marketState just picks
   // which side is the one currently running.
   if (st.startsWith("PRE") && s.pre_price != null && s.pre_change != null) {
-    return { label: "PRE", change: s.pre_change, pct: s.pre_change_pct };
+    return { label: "PRE", price: s.pre_price, change: s.pre_change, pct: s.pre_change_pct };
   }
   if ((st.startsWith("POST") || st === "CLOSED") && s.post_price != null && s.post_change != null) {
-    return { label: "POST", change: s.post_change, pct: s.post_change_pct };
+    return { label: "POST", price: s.post_price, change: s.post_change, pct: s.post_change_pct };
   }
   return null;
 }
@@ -1763,13 +1779,10 @@ export function OpenPositionsTab({
                                     const ext = activeSession(s);
                                     if (!s || !ext)
                                       return <span style={{ color: colors.textSecondary }}>—</span>;
-                                    const isPre = ext.label === "PRE";
-                                    const px = isPre ? s.pre_price : s.post_price;
+                                    const px = ext.price;
                                     const pct = ext.pct;
-                                    if (px == null)
-                                      return <span style={{ color: colors.textSecondary }}>—</span>;
                                     const label = ext.label;
-                                    const labelColor = isPre ? "#f59e0b" : "#38bdf8";
+                                    const labelColor = SESSION_COLOR[label];
                                     const pxNative = toBase(px, acc);
                                     return (
                                       <span className="inline-flex items-center gap-1">
@@ -1867,8 +1880,7 @@ export function OpenPositionsTab({
                                         : null;
                                       if (ext) {
                                         const extPnl = toBase(ext.change * p.volume, acc);
-                                        const extColor =
-                                          ext.label === "PRE" ? "#f59e0b" : "#38bdf8";
+                                        const extColor = SESSION_COLOR[ext.label];
                                         return (
                                           <span
                                             className="inline-flex items-center gap-1"

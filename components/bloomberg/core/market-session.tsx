@@ -36,6 +36,18 @@ const SESSION_CONFIG: Record<string, SessionConfig> = {
   CLOSED: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
 };
 
+// Overnight (20:00–04:00 ET) is not a Yahoo state — Yahoo has no overnight data
+// and says PREPRE/POSTPOST/CLOSED. The backend adds overnight* fields only when a
+// source has a print inside the session (backend/overnight_quotes.py: Webull with
+// the NIGHT TRADING subscription); otherwise they are null and nothing changes.
+const OVERNIGHT: SessionConfig = {
+  label: "OVERNIGHT",
+  short: "OVN",
+  Icon: Moon,
+  color: "#2dd4bf",
+  bg: "#2dd4bf22",
+};
+
 /** Shape of the session fields on a quote, as returned by /api/stock?type=quote. */
 export interface SessionQuote {
   marketState?: string | null;
@@ -45,6 +57,11 @@ export interface SessionQuote {
   postMarketPrice?: number | null;
   postMarketChange?: number | null;
   postMarketChangePercent?: number | null;
+  /** Overnight print (20:00–04:00 ET), null when no source has one — see OVERNIGHT above */
+  overnightPrice?: number | null;
+  overnightChange?: number | null;
+  overnightChangePercent?: number | null;
+  overnightSource?: string | null;
   regularMarketPrice?: number | null;
   /** Exchange-local date the regular quote was last traded, "YYYY-MM-DD" */
   quoteDate?: string | null;
@@ -109,6 +126,16 @@ export function extendedSessionMove(quote: SessionQuote | null | undefined): {
   short: string;
   label: string;
 } | null {
+  if (quote?.overnightPrice != null) {
+    return {
+      price: quote.overnightPrice,
+      change: quote.overnightChange ?? null,
+      pct: quote.overnightChangePercent ?? null,
+      Icon: OVERNIGHT.Icon,
+      short: OVERNIGHT.short,
+      label: OVERNIGHT.label,
+    };
+  }
   const state = quote?.marketState;
   const cfg = sessionConfig(state);
   if (!quote || !cfg) return null;
@@ -142,9 +169,11 @@ export function extendedSessionMove(quote: SessionQuote | null | undefined): {
 /** A price reference for the active, timestamp-checked extended session only. */
 export function extendedHoursPriceLine(
   quote: SessionQuote | null | undefined
-): { price: number; color: string; title: "PRE" | "POST" } | null {
+): { price: number; color: string; title: "PRE" | "POST" | "OVN" } | null {
   const move = extendedSessionMove(quote);
   if (!move || !Number.isFinite(move.price) || move.price <= 0) return null;
+  if (quote?.overnightPrice != null)
+    return { price: move.price, color: OVERNIGHT.color, title: "OVN" };
   const state = quote?.marketState;
   if (state !== "PRE" && state !== "POST") return null;
   return { price: move.price, color: SESSION_CONFIG[state].color, title: state };
@@ -229,8 +258,15 @@ export function ExtendedHoursPrice({
   // PRE badge showed). Place it next to the price; whatever sits after it gives
   // up width first. whitespace-nowrap so it never wraps to a second line.
   const cls = "flex items-center gap-2 text-[10px] font-mono whitespace-nowrap shrink-0";
-  const move =
-    state === "PRE" && quote?.preMarketPrice
+  const move = quote?.overnightPrice
+    ? {
+        tag: "OVN",
+        tagColor: OVERNIGHT.color,
+        price: quote.overnightPrice,
+        chg: quote.overnightChange ?? 0,
+        pct: quote.overnightChangePercent ?? 0,
+      }
+    : state === "PRE" && quote?.preMarketPrice
       ? {
           tag: "PRE",
           tagColor: "#f59e0b",
@@ -252,7 +288,11 @@ export function ExtendedHoursPrice({
   return (
     <div
       className={cls}
-      title={`${move.tag === "PRE" ? "Pre-market" : "After-hours"} price and its move from the last close`}
+      title={
+        move.tag === "OVN"
+          ? `Overnight session · ${quote?.overnightSource ?? "source"}`
+          : `${move.tag === "PRE" ? "Pre-market" : "After-hours"} price and its move from the last close`
+      }
     >
       {!hideLabel && <span style={{ color: move.tagColor }}>{move.tag}</span>}
       <span className="font-bold">${fmtPriceStd(move.price)}</span>

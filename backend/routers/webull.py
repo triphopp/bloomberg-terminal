@@ -17,6 +17,10 @@
        the last trades (≤1000 — about a minute and a half of a busy stock; Webull
        takes no start time, so there is no going further back), newest first.
        What the tape shows before the stream has printed anything.
+  GET  /api/webull/overnight?symbols=AAPL,NVDA
+       overnight prints (20:00–04:00 ET) — needs the NIGHT TRADING STOCK QUOTES
+       subscription; without it `quotes: {}` and `status` says why, never an error.
+       The same fields ride on every US quote (market_snapshots.py → overnight*).
 
 Depth is what the account is entitled to: with "Nasdaq Basic - Non Display"
 (free) that is one level, and asking for more is refused ("depth not more than
@@ -57,6 +61,7 @@ _CATEGORIES = ("US_STOCK", "US_ETF")
 # feed. Mirrors `isDepthSymbol` in components/bloomberg/lib/depth-book.ts.
 _SYMBOL = re.compile(r"^[A-Z]{1,5}(?:[.\-][ABC])?$")
 
+import overnight_quotes
 _cache = TTLCache(ttl=1, maxsize=64)
 _fail = TTLCache(ttl=20, maxsize=256)          # negative cache
 _category = TTLCache(ttl=24 * 3600, maxsize=2048)   # symbol → the category that answered
@@ -222,7 +227,18 @@ def webull_status():
     return {"configured": wb.configured(), "host": wb.host(), "environment": wb.environment(),
             "token": token, "verify_lock": wb.verify_lock() if wb.configured() else None,
             "shared": wb.shared_status(), "subscription": _subscription(),
-            "stream": webull_stream.hub.status()}
+            "stream": webull_stream.hub.status(), "overnight": overnight_quotes.status()}
+
+
+@router.get("/api/webull/overnight")
+def webull_overnight(symbols: str = Query(..., max_length=2000)):
+    """Overnight prints (20:00–04:00 ET) for these symbols, when Webull gives them.
+
+    Never an error: outside the window, without the NIGHT TRADING subscription or
+    without a token the answer is `quotes: {}` and `status` says why — callers show
+    the standard pre/post price instead (overnight_quotes.py)."""
+    return {"quotes": overnight_quotes.quotes(symbols.split(",")[:200]),
+            "status": overnight_quotes.status()}
 
 
 @router.post("/api/webull/token")

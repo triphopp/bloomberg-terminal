@@ -2,6 +2,7 @@
 Portfolio v2 — Multi-account, multi-currency trade tracking.
 Supports TH equity, US equity, and crypto accounts.
 """
+import overnight_quotes
 import io
 import json
 import logging
@@ -3230,6 +3231,17 @@ def get_premarket(account_id: Optional[str] = Query(None)):
             if quote:
                 _premarket_cache.set(yf_sym, quote)
                 result[bare] = quote
+
+    # 20:00–04:00 ET: the overnight print when a source has one (overnight_quotes.py) —
+    # outside the window or without one the fields are null and the PRE/POST
+    # column shows what it always did. Not put in _premarket_cache: it has its own.
+    night = overnight_quotes.quotes(sym_map.values())
+    for bare, yf_sym in sym_map.items():
+        if bare in result:
+            n = night.get(yf_sym) or {}
+            result[bare] = {**result[bare], "ovn_price": n.get("overnightPrice"),
+                            "ovn_change": n.get("overnightChange"),
+                            "ovn_change_pct": n.get("overnightChangePercent")}
 
     return {"quotes": result}
 

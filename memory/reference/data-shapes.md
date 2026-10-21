@@ -1099,7 +1099,7 @@ SSE `event: coverage` on `/api/stream/quotes`: `{"live": 214, "denied": ["SLND-U
 
 SSE `event: ready` (first frame): `{"session": "<id>" | null, "resumed": bool}`. `POST /api/stream/interest` → `{"ok": true, "symbols": N}` · 404 `{"detail": "Unknown stream session"}`.
 
-`GET /api/watchlist/quotes?fields=price` → same `{quotes, statuses, …}` envelope, each quote holds exactly `LITE_QUOTE_KEYS` (backend/market_snapshots.py; session keys present as null) — merged by the client over its last full quote.
+`GET /api/watchlist/quotes?fields=price` → same `{quotes, statuses, …}` envelope, each quote holds exactly `LITE_QUOTE_KEYS` (backend/market_snapshots.py; session keys present as null) — merged by the client over its last full quote. Since 2026-10-21 every quote (full and lite) also carries `overnightPrice` · `overnightChange` · `overnightChangePercent` · `overnightTime` (ms) · `overnightSource` — non-null only 20:00–04:00 ET when a source has a print in the session (`backend/overnight_quotes.py`, Webull NIGHT TRADING subscription); PORT `/premarket` rows carry the same as `ovn_price` · `ovn_change` · `ovn_change_pct`.
 
 `GET /api/changes` → `{"tables": {"chart_drawings": 12}}`.
 

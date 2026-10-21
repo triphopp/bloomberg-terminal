@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from market_session import is_today_at, local_date_of
 from market_requests import market_requests, as_http_error, collect
 from sources import market_data
+import overnight_quotes
 import symbol_names
 
 
@@ -347,6 +348,12 @@ def _load_quote(symbol: str, lite: bool = False):
         data = {k: None if isinstance(v, Real) and not math.isfinite(v) else v for k, v in data.items()}
         data["source"] = "yfinance"
         data["fetchedAt"] = datetime.now(timezone.utc).isoformat()
+        # 20:00–04:00 ET: the overnight print when a source has one (overnight_quotes.py),
+        # else null and the client shows the pre/post fields as before. Always present,
+        # so a lite merge clears an overnight price once the session is over.
+        night = overnight_quotes.quote(symbol) if tz_name == "America/New_York" else None
+        for key in OVERNIGHT_KEYS:
+            data[key] = (night or {}).get(key)
         if lite:
             # Every LITE key present (None included): the client merges this
             # over its cached full quote, so a pre/post price that went stale
@@ -372,8 +379,10 @@ LITE_QUOTE_KEYS = (
     "fiftyTwoWeekHigh", "fiftyTwoWeekLow", "averageDailyVolume3Month",
     "preMarketPrice", "preMarketChange", "preMarketChangePercent",
     "postMarketPrice", "postMarketChange", "postMarketChangePercent",
+    "overnightPrice", "overnightChange", "overnightChangePercent", "overnightTime", "overnightSource",
     "source", "fetchedAt",
 )
+OVERNIGHT_KEYS = ("overnightPrice", "overnightChange", "overnightChangePercent", "overnightTime", "overnightSource")
 
 
 def lite_quote_future(symbol: str):
