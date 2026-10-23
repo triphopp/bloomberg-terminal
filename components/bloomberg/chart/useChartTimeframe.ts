@@ -64,6 +64,21 @@ export function stepIn<T>(list: readonly T[], current: T, dir: 1 | -1): T {
 }
 
 /**
+ * The ranges ←/→ may step through: on a candle chart only those the bar
+ * interval can cover — the same buttons the range row leaves enabled. Stepping
+ * the whole list let ← from 1M on 1D bars land on 1D, a pair no interval rule
+ * allows, and the chart came back empty (null bars).
+ */
+export function arrowPeriods(
+  barInterval: BarInterval,
+  chartType: "area" | "candle" = "candle"
+): TimePeriod[] {
+  if (chartType !== "candle") return TIME_PERIODS;
+  const valid = INTERVAL_VALID_RANGES[barInterval];
+  return TIME_PERIODS.filter((p) => valid.includes(p));
+}
+
+/**
  * May a bare arrow key move the MKT chart's timeframe? Not while typing, not
  * when something focused already used the key (a splitter, a list — they call
  * preventDefault), not inside a control that owns arrows by its role, not in a
@@ -143,7 +158,15 @@ export function applyPeriod(
   if (validIntervals.includes(barInterval)) return { timePeriod: p, barInterval };
 
   const fallback: BarInterval =
-    p === "max" ? "1wk" : p === "5y" || p === "1y" || p === "ytd" ? "1d" : p === "5d" ? "1h" : "1d";
+    p === "max"
+      ? "1wk"
+      : p === "5y" || p === "1y" || p === "ytd"
+        ? "1d"
+        : p === "5d"
+          ? "1h"
+          : p === "1d"
+            ? "5m"
+            : "1d";
   return { timePeriod: p, barInterval: fallback };
 }
 

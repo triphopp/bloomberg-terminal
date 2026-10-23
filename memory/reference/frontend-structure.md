@@ -552,7 +552,7 @@ components/bloomberg/
 | `Shift+O` | OPT — options analysis, on the MKT chart symbol (or the stock page's); else the last OPT symbol (2026-12-02) |
 | `i` | Focus the MKT symbol search |
 | `↑` / `↓` | MKT chart: next coarser / finer bar interval (1M … 1W, stops at the ends) — 2026-10-23 |
-| `←` / `→` | MKT chart: shorter / longer range (1D … MAX) — same legality rules as clicking (`applyInterval` / `applyPeriod`) |
+| `←` / `→` | MKT chart: shorter / longer range — on a candle chart only the ranges the bar interval covers (`arrowPeriods`, = the enabled range buttons); stops there instead of landing on an illegal pair (empty chart) |
 
 Arrow keys are skipped while typing, with a modifier, when a focused control already used them (`preventDefault`), inside a slider / separator / listbox / menu / grid / dialog, or inside a floating chart window (`data-chart-window`) — `arrowShortcutAllowed` in `chart/useChartTimeframe.ts`.
 
