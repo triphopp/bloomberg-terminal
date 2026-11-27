@@ -14,7 +14,12 @@
 
 import { type BarsDelta, barColumns } from "./columns.ts";
 import { isCausal } from "./series-columns.ts";
-import { type SeriesLike, setSeriesColumns, setSeriesData } from "./series-data.ts";
+import {
+  type SeriesGroup,
+  type SeriesLike,
+  setSeriesColumns,
+  setSeriesData,
+} from "./series-data.ts";
 import type {
   ChartIndicator,
   IndicatorSeriesOutput,
@@ -60,10 +65,15 @@ export function outputsDrawAnything(outputs: SeriesOutput[]): boolean {
 }
 
 /** First fill of a series just created for `output`. */
-// biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
-export function fillSeries(series: SeriesLike<any>, output: SeriesOutput, bars: OhlcvBar[]): void {
-  if (isColumns(output)) setSeriesColumns(series, output, barColumns(bars));
-  else setSeriesData(series, output.data);
+export function fillSeries(
+  // biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
+  series: SeriesLike<any>,
+  output: SeriesOutput,
+  bars: OhlcvBar[],
+  group?: SeriesGroup
+): void {
+  if (isColumns(output)) setSeriesColumns(series, output, barColumns(bars), null, false, group);
+  else setSeriesData(series, output.data, null, group);
 }
 
 export interface LabelSink {
@@ -79,7 +89,8 @@ export interface LabelSink {
  *
  * `delta` is the step from the bars of the previous refill to `bars`
  * (columns.ts `barsDelta`), worked out once by the caller for all indicators.
- * Without it every columnar series is a full `setData`.
+ * Without it every columnar series is a full `setData`. `group` is the chart's
+ * (series-data.ts `SeriesGroup`).
  */
 export function refillSeries(
   indicator: ChartIndicator,
@@ -88,7 +99,8 @@ export function refillSeries(
   bars: OhlcvBar[],
   kinds: ReadonlyArray<IndicatorSeriesOutput["type"]>,
   labelers?: (LabelSink | null)[],
-  delta?: BarsDelta | null
+  delta?: BarsDelta | null,
+  group?: SeriesGroup
 ): boolean {
   if (bars.length < indicator.minBars) return built.length === 0;
   const all = indicatorOutputs(indicator, bars);
@@ -104,9 +116,9 @@ export function refillSeries(
   for (let i = 0; i < outputs.length; i++) {
     const output = outputs[i];
     if (isColumns(output)) {
-      setSeriesColumns(built[i], output, barColumns(bars), delta, causal);
+      setSeriesColumns(built[i], output, barColumns(bars), delta, causal, group);
     } else {
-      setSeriesData(built[i], output.data);
+      setSeriesData(built[i], output.data, null, group);
       if (output.labels) labelers?.[i]?.setLabels(output.labels);
     }
   }

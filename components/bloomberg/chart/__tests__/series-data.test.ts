@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { setSeriesData, tailStart } from "../series-data.ts";
+import { createSeriesGroup, setSeriesData as push, tailStart } from "../series-data.ts";
+
+/**
+ * Most tests are about one series of an ordinary chart — one where some other
+ * series holds data too. The last test is about the chart where none does.
+ */
+const BUSY_CHART = createSeriesGroup().set({}, 1);
+const setSeriesData = <P>(series: Parameters<typeof push<P>>[0], next: P[], group = BUSY_CHART) =>
+  push(series, next, null, group);
 
 /**
  * A fake series that applies setData/update the way lightweight-charts does —
@@ -153,4 +161,42 @@ test("tailStart edge cases", () => {
     tailStart([{ time: { year: 2026 } }], [{ time: { year: 2026 } }, { time: { year: 2027 } }]),
     -1
   );
+});
+
+test("the only series holding data is emptied before a full refill", () => {
+  // lightweight-charts 5.2.0 keeps a dead list of time points when the one
+  // series with data is given the same times again; the series filled next is
+  // indexed against it and the chart throws "Value is null" under the pointer.
+  const group = createSeriesGroup();
+  const calls: number[] = [];
+  const spy = () => {
+    const s = fakeSeries();
+    const set = s.setData;
+    s.setData = (d) => {
+      calls.push(d.length);
+      set(d);
+    };
+    return s;
+  };
+  const candle = spy();
+  const indicator = fakeSeries();
+
+  setSeriesData(candle, bars(10), group);
+  setSeriesData(indicator, [], group); // built, nothing to draw yet
+  assert.deepEqual(calls, [10], "a first fill has nothing to clear");
+
+  setSeriesData(candle, bars(10, 1), group); // an earlier bar revised
+  assert.deepEqual(calls, [10, 0, 10]);
+  assert.deepEqual(candle.data, bars(10, 1));
+
+  setSeriesData(candle, [...bars(10, 1).slice(0, 9), { ...bars(10, 1)[9], close: 99 }], group);
+  assert.deepEqual(calls, [10, 0, 10], "a tick is still one update");
+
+  setSeriesData(indicator, [{ time: 9, value: 1 }] as never[], group);
+  setSeriesData(candle, bars(10, 2), group);
+  assert.deepEqual(calls, [10, 0, 10, 10], "with another series holding data: plain setData");
+
+  setSeriesData(indicator, [], group);
+  setSeriesData(candle, bars(10, 3), group);
+  assert.deepEqual(calls, [10, 0, 10, 10, 0, 10], "alone again");
 });
