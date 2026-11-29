@@ -2,6 +2,7 @@
 Market Data API — Python/FastAPI backend
 Run: uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
 """ # reload trigger
+import blas_threads  # noqa: F401 — caps OpenBLAS/OMP pools; must run before numpy loads
 import logging
 from datetime import datetime
 

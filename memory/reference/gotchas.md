@@ -2744,3 +2744,14 @@ returns `tooShort`, the strip shows `· N too new` only when it is up for anothe
 **Rule:** "there is nothing to compute yet" is an answer, not an error — never return it as a failed status, or the UI
 reports a delay and React Query retries something that cannot succeed. Test:
 `test_new_listing_is_ready_without_scan_not_an_error`.
+
+## Backend commits ~1.4 GB though it holds ~400 MB — OpenBLAS thread buffers (2026-11-26)
+
+**Symptom:** the backend worker shows ~390 MB in Task Manager but ~1.4 GB private/commit (`Get-Process` `PrivateMemorySize64`); `import main` alone commits ~1.15 GB.
+**Cause:** OpenBLAS (numpy's BLAS) reserves a work buffer per thread when numpy loads, one thread per CPU. Measured on a 16-thread machine: `import numpy, scipy.linalg, pandas` = 1,029 MB committed at the default, 259 MB at 4 threads, 67 MB at 1 — resident ~100 MB every time.
+**Fix:** `backend/blas_threads.py` sets `OPENBLAS_NUM_THREADS` / `OMP_NUM_THREADS` / `MKL_NUM_THREADS` = 4 (`setdefault` — the environment wins) and is the FIRST import of `main.py`. Measured after: worker 410 MB committed at start, 637 MB after every view was opened (was 1,392).
+**Rule:** a new entry point that imports numpy imports `blas_threads` first; once numpy is loaded the variables do nothing.
+
+**Also measured the same day (`GET /api/dev/memory`, after visiting all 8 views):** all TTLCaches together = 6 MB (largest `routers/cycle.py` 2.5 MB); live DataFrames 6 MB; resident ~400 MB is imported libraries (~2,500 modules). A byte limit on caches is not worth it until `/api/dev/memory` says otherwise.
+
+**And:** `next dev` holds 1.2–1.5 GB on this app; `next start` ~110 MB. The launcher that held it had been started at log-on (parent `explorer.exe`) with `--no-browser` only, although the Run key and the scheduled task both pass `--prod` — where that command line came from was not found. **Fixed in the launcher the same day:** `next start` is the default whenever `.next\BUILD_ID` exists (`--dev` to opt out; no build → `next dev` + tray notice), so a start with no flags no longer costs a gigabyte. Check the command line (`Get-CimInstance Win32_Process`) and the tray menu's "Frontend:" line before blaming the code. To debug the UI, switch the running frontend with `BloombergTerminal.exe --mode dev` (back: `npm run build` + `--mode prod`) — one server for the user and the agent, not a second `next dev` beside a stale build.

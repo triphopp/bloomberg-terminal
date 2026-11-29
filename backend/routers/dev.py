@@ -1,6 +1,7 @@
 """
 GET  /api/dev/status  — is the running backend the code on disk? (dev_status.py)
 POST /api/dev/restart — restart it the way it can be restarted.
+GET  /api/dev/memory  — process memory + every TTLCache sized, biggest first (memory_report.py).
 
 Restart requires the `X-BT-Dev: 1` header: a custom header forces a CORS
 preflight, so another site open in the browser cannot restart the server with
@@ -16,6 +17,13 @@ router = APIRouter(prefix="/api/dev", tags=["dev"])
 @router.get("/status")
 def get_status():
     return dev_status.status()
+
+
+@router.get("/memory")
+def get_memory(top: int = 25):
+    import memory_report
+
+    return memory_report.report(top=max(1, min(top, 300)))
 
 
 @router.post("/restart")

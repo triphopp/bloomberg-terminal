@@ -16,8 +16,10 @@ Usage:
 
 import pickle
 import re
+import sys
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
@@ -29,6 +31,10 @@ PERSIST_DIR = Path(__file__).resolve().parent / "cache"
 #: A refresh that failed is not tried again by the next request for this long,
 #: or every poll during an outage would start another background pull.
 REFRESH_RETRY_S = 30
+
+#: Every live TTLCache, for `memory_report` (GET /api/dev/memory). Weak, so a
+#: cache made inside a function or a test is not kept alive by being listed.
+_REGISTRY: "weakref.WeakSet[TTLCache]" = weakref.WeakSet()
 
 
 class TTLCache:
@@ -50,6 +56,10 @@ class TTLCache:
         self._lock = threading.Lock()
         self._inflight: dict[str, threading.Event] = {}  # per-key coalescing
         self._retry_at: dict[str, float] = {}  # get_or_refresh: failed refresh backoff
+        # Where it was made ("foo.py:23") — the name memory_report lists it under.
+        f = sys._getframe(1)
+        self.origin = f"{'/'.join(Path(f.f_code.co_filename).parts[-2:])}:{f.f_lineno}"
+        _REGISTRY.add(self)
 
     def get(self, key: str, ttl: int | None = None) -> Any:
         """Return cached data if fresh, None otherwise.
@@ -293,3 +303,22 @@ class TTLCache:
     def __len__(self) -> int:
         with self._lock:
             return len(self._store)
+
+    def snapshot(self) -> list[tuple[str, Any, float]]:
+        """(key, data, stored-at) for every entry, copied under the lock —
+        for measuring, so the caller can size them without holding it."""
+        with self._lock:
+            return [(k, e["data"], e["ts"]) for k, e in self._store.items()]
+
+    @property
+    def ttl(self) -> int:
+        return self._ttl
+
+    @property
+    def maxsize(self) -> int:
+        return self._maxsize
+
+
+def all_caches() -> list[TTLCache]:
+    """Every TTLCache alive in this process."""
+    return list(_REGISTRY)
