@@ -390,3 +390,118 @@ def test_another_417_is_not_taken_for_the_lock(wb):
     r = wb.client.post("/api/webull/token")
     assert r.status_code == 417 and r.json()["detail"]["code"] == "upstream"
     assert wb.client.get("/api/webull/status").json()["verify_lock"] is None
+
+
+# ── Gateway blip: Webull's 404 INTERNAL_SERVER_ERROR (2026-10-12) ────────────
+
+def _blip():
+    return Reply(404, {"error_code": "INTERNAL_SERVER_ERROR", "message": "Internal server error"})
+
+
+def test_a_gateway_blip_is_asked_again_with_a_new_signature(wb, monkeypatch):
+    monkeypatch.setattr(wb.wb, "_BLIP_WAIT_S", 0)
+    _ready(wb)
+    wb.replies.extend([_blip(), _blip(), Reply(200, _book())])
+    r = wb.client.get("/api/webull/depth?symbol=AAPL")
+    assert r.status_code == 200 and r.json()["levels"] == 3
+    assert len(wb.sent) == 3
+    assert len({c["headers"]["x-signature-nonce"] for c in wb.sent}) == 3      # a nonce is good once
+    assert len({c["headers"]["x-signature"] for c in wb.sent}) == 3
+
+
+def test_a_blip_that_outlasts_the_retries_is_not_held(wb, monkeypatch):
+    monkeypatch.setattr(wb.wb, "_BLIP_WAIT_S", 0)
+    _ready(wb)
+    wb.replies.extend([_blip()] * wb.wb._BLIP_TRIES)            # every try; the other category is not asked
+    r = wb.client.get("/api/webull/depth?symbol=AAPL")
+    assert r.status_code == 424 and r.json()["detail"]["code"] == "blip"
+    assert not wb.replies
+    wb.replies.append(Reply(200, _book()))                      # the very next request reaches Webull
+    assert wb.client.get("/api/webull/depth?symbol=AAPL").status_code == 200
+
+
+def test_a_plain_404_is_not_a_blip_and_auth_is_never_retried(wb, monkeypatch):
+    monkeypatch.setattr(wb.wb, "_BLIP_WAIT_S", 0)
+    assert not wb.wb.is_blip(Reply(404, {"error_code": "NOT_FOUND", "message": "no such symbol"}))
+    wb.replies.extend([_blip(), Reply(200, {"token": TOKEN, "expires_at": FAR, "status": "NORMAL"})])
+    r = wb.wb.call("POST", "/auth/tokens/create", body={})      # a token request texts a code: once
+    assert r.status_code == 404 and len(wb.sent) == 1
+
+
+# ── BRDTH and FLOW (2026-10-12) ──────────────────────────────────────────────
+
+def _sectors():
+    return {"data": [
+        {"id": "1", "name": "Banks", "advanced": "83", "declined": "21", "flat": "447",
+         "change_ratio": "0.0055", "volume": "100", "market_value": "1000"},
+        {"id": "2", "name": "Semis", "advanced": "1", "declined": "72", "flat": "47",
+         "change_ratio": "-0.0216", "volume": "200", "market_value": "3000"},
+        {"id": "3", "name": "Shells", "advanced": "0", "declined": "0", "flat": "9",
+         "change_ratio": "0", "volume": "0", "market_value": "0"}]}
+
+
+def test_breadth_counts_only_the_names_that_moved(wb):
+    _ready(wb)
+    wb.replies.append(Reply(200, _sectors()))
+    d = wb.client.get("/api/webull/breadth").json()
+    assert [s["name"] for s in d["sectors"]] == ["Semis", "Banks", "Shells"]        # by value
+    semis, banks, shells = d["sectors"]
+    assert semis["net"] == -71 and semis["breadth"] == 1 / 73
+    assert shells["breadth"] is None                                # nothing moved: no share, not 0%
+    t = d["total"]
+    assert (t["advanced"], t["declined"], t["flat"]) == (84, 93, 503)
+    assert t["breadth"] == 84 / 177                                 # the 503 unchanged are left out
+    assert (t["sectors_up"], t["sectors_down"]) == (1, 1)
+    assert t["change_ratio"] == pytest.approx((0.0055 * 1000 - 0.0216 * 3000) / 4000)
+    assert d["stale"] is False
+    assert wb.client.get("/api/webull/breadth").status_code == 200 and len(wb.sent) == 1   # held
+
+
+def test_breadth_serves_the_last_answer_when_webull_fails(wb, monkeypatch):
+    monkeypatch.setattr(wb.wb, "_BLIP_WAIT_S", 0)
+    _ready(wb)
+    wb.replies.append(Reply(200, _sectors()))
+    assert wb.client.get("/api/webull/breadth").status_code == 200
+    monkeypatch.setattr(wb.router, "_BREADTH_S", 0)                 # due again
+    wb.replies.extend([_blip()] * wb.wb._BLIP_TRIES)
+    r = wb.client.get("/api/webull/breadth")
+    assert r.status_code == 200 and r.json()["stale"] is True and "gateway" in r.json()["stale_reason"]
+    assert r.json()["total"]["advanced"] == 84
+
+
+def test_breadth_with_nothing_kept_says_why(wb):
+    r = wb.client.get("/api/webull/breadth")                        # no token yet
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "token_missing"
+    assert not wb.sent
+
+
+def _flow_rows():
+    return [{"date": "20261009", "large_in": "10", "large_out": "4", "medium_in": "5", "medium_out": "8",
+             "small_in": "1", "small_out": "1"},
+            {"date": "20261008", "large_in": "2", "large_out": "9.5", "medium_in": "3", "medium_out": "3",
+             "small_in": "4", "small_out": "1"},
+            {"date": "bad", "large_in": "1"}]
+
+
+def test_flow_nets_each_size_and_sums_the_days(wb):
+    _ready(wb)
+    wb.replies.append(Reply(200, _flow_rows()))
+    d = wb.client.get("/api/webull/flow?symbol=intc").json()
+    assert d["symbol"] == "INTC" and [x["date"] for x in d["days"]] == ["2026-10-08", "2026-10-09"]
+    last = d["days"][-1]
+    assert last["large"] == {"in": 10, "out": 4, "net": 6} and last["medium"]["net"] == -3
+    assert (last["in"], last["out"], last["net"]) == (16, 13, 3)
+    assert d["sum"] == {"large": -1.5, "medium": -3, "small": 3, "net": -1.5}
+    assert "not published" in d["note"]
+    assert wb.sent[0]["params"] == {"symbol": "INTC", "category": "US_STOCK"}
+    wb.client.get("/api/webull/flow?symbol=INTC")
+    assert len(wb.sent) == 1                                        # held
+
+
+def test_flow_tries_the_etf_category_and_refuses_what_is_not_us(wb):
+    _ready(wb)
+    wb.replies.extend([Reply(200, []), Reply(200, _flow_rows())])
+    d = wb.client.get("/api/webull/flow?symbol=SPY").json()
+    assert d["category"] == "US_ETF" and [c["params"]["category"] for c in wb.sent] == ["US_STOCK", "US_ETF"]
+    r = wb.client.get("/api/webull/flow?symbol=PTT.BK")
+    assert r.status_code == 422 and len(wb.sent) == 2

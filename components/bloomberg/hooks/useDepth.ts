@@ -22,6 +22,7 @@ export type DepthErrorCode =
   | "unsupported"
   | "empty"
   | "rate_limit"
+  | "blip"
   | "upstream";
 
 export class DepthError extends Error {
@@ -54,6 +55,9 @@ export interface WebullStatus {
 /** A book the request can no longer refresh is said to be old after this long. */
 const STALE_MS = 20_000;
 
+/** Failed without saying anything about the token, the entitlement or the symbol. */
+const passing = (error: DepthError | null) => error?.code === "upstream" || error?.code === "blip";
+
 async function read<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
   if (res.ok) return body as T;
@@ -76,6 +80,7 @@ function cadence(error: DepthError | null, live: boolean): number | false {
   if (error.code === "token_pending") return 5_000; // the owner is typing the SMS code
   if (error.code === "keys" || error.code === "token_missing" || error.code === "unsupported")
     return false; // nothing changes until someone acts
+  if (error.code === "blip") return 2_000; // Webull's gateway, not a refusal: the next call may answer
   return 20_000; // the backend holds a refusal that long anyway
 }
 
@@ -153,7 +158,8 @@ export function useDepth(symbol: string | null, enabled: boolean) {
   // call is where "no keys", "no token" and "not subscribed" are explained — and
   // closed with the panel, a refusal, or a hidden tab; the backend hangs up on
   // Webull 20 s after the last listener is gone.
-  const streamOn = enabled && supported && !!book.data && !book.error;
+  // A passing failure of the request does not hang up a stream that is delivering.
+  const streamOn = enabled && supported && !!book.data && (!book.error || passing(book.error));
   useEffect(() => {
     if (!streamOn || !symbol) return;
     const key = ["webull", "depth", symbol, depth, overnight];
@@ -291,8 +297,7 @@ export function useDepth(symbol: string | null, enabled: boolean) {
     // A refusal replaces the ladder; a blip between two good polls does not —
     // but a book that has not been refreshed for a while is not shown as current.
     error:
-      book.error &&
-      (!data || book.error.code !== "upstream" || Date.now() - book.dataUpdatedAt > STALE_MS)
+      book.error && (!data || !passing(book.error) || Date.now() - book.dataUpdatedAt > STALE_MS)
         ? book.error
         : null,
     /** Why the live stream is not delivering (the request is carrying the panel). */

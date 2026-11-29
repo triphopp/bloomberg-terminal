@@ -13,6 +13,7 @@ import { CheckPanel } from "./check-panel";
 import { DepthPanel } from "./depth-panel";
 import { IvSmilePanel } from "./iv-smile-panel";
 import { RotationTable } from "./rotation-table";
+import { BreadthPanel, FlowPanel } from "./webull-market-panels";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,16 @@ const MODES = [
     label: "DEPTH",
     desc: "Order book (bid/offer levels) for the symbol on the MKT chart — Webull, US stocks + ETFs",
   },
+  {
+    key: "brdth",
+    label: "BRDTH",
+    desc: "Breadth: names up vs down in every US sector and over the whole market — Webull",
+  },
+  {
+    key: "flow",
+    label: "FLOW",
+    desc: "Capital flow of the symbol on the MKT chart, per day, by order size — Webull",
+  },
   { key: "corr", label: "CORR", desc: "Pearson Correlation Matrix" },
   { key: "geom", label: "GEOM", desc: "Geometric: Wedge Product / Gram Determinant" },
   { key: "rot", label: "ROT", desc: "Theme/Sector rotation table vs SPY (RRG quadrants)" },
@@ -38,7 +49,7 @@ const MODES = [
 ] as const;
 
 type Period = (typeof PERIODS)[number];
-type Mode = "depth" | "corr" | "geom" | "rot" | "iv" | "check";
+type Mode = "depth" | "brdth" | "flow" | "corr" | "geom" | "rot" | "iv" | "check";
 type GeomView = "matrix" | "space";
 
 // One distinct vivid colour per sector (dark-background safe)
@@ -779,6 +790,8 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
   const isMatrix = mode === "corr" || mode === "geom";
   const isDepth = mode === "depth";
   const isCheck = mode === "check";
+  const isBreadth = mode === "brdth";
+  const isFlow = mode === "flow";
   const smile = useIvSmile(symbol, isSmile);
   // IV's full view is the OPT page (Shift+O), not the overlay: it has the room.
   const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
@@ -862,7 +875,7 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
                 style={{
                   background: mode === key ? "#FF980020" : "transparent",
                   color: mode === key ? "#FF9800" : colors.textSecondary,
-                  borderRight: key === "depth" ? `1px solid ${colors.border}` : undefined,
+                  borderRight: key === "flow" ? `1px solid ${colors.border}` : undefined,
                 }}
                 onClick={() => setMode(key as Mode)}
               >
@@ -1025,6 +1038,14 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
           <div className="flex-1 min-h-0 overflow-hidden">
             <DepthPanel model={depth} colors={colors} compact />
           </div>
+        ) : isBreadth ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <BreadthPanel enabled colors={colors} compact />
+          </div>
+        ) : isFlow ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <FlowPanel symbol={symbol} enabled colors={colors} compact />
+          </div>
         ) : isSmile ? (
           <div className="flex-1 min-h-0 overflow-hidden">
             <IvSmilePanel model={smile} colors={colors} compact />
@@ -1147,7 +1168,7 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
                     style={{
                       background: mode === key ? "#FF980020" : "transparent",
                       color: mode === key ? "#FF9800" : colors.textSecondary,
-                      borderRight: key === "depth" ? `1px solid ${colors.border}` : undefined,
+                      borderRight: key === "flow" ? `1px solid ${colors.border}` : undefined,
                     }}
                     onClick={() => setMode(key as Mode)}
                   >
@@ -1279,6 +1300,10 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
                 />
               ) : isDepth ? (
                 <DepthPanel model={depth} colors={colors} />
+              ) : isBreadth ? (
+                <BreadthPanel enabled colors={colors} />
+              ) : isFlow ? (
+                <FlowPanel symbol={symbol} enabled colors={colors} />
               ) : isSmile ? (
                 <IvSmilePanel model={smile} colors={colors} />
               ) : isRot ? (
