@@ -1424,7 +1424,7 @@ interface PolySignal { type: string; label: string; color: string; question: str
 Row:
 ```jsonc
 {
-  "id": "US 10Y",         // country + tenor; also the TICK DATA highlight key
+  "id": "US 10Y",         // country + tenor; also the MARKET MONITOR highlight key
   "country": "US",        // "US" | "JP"
   "tenor": "10Y",
   "value": 4.68,          // PERCENT, not a price
@@ -1946,7 +1946,7 @@ Rows keyed by SYMBOL (allocation-detail folds accounts); `trades` is symbol-leve
 ```
 `snapshot` keys by writer: REBALANCE HOLD → `weight_pct target_pct growth_pct sell_shares sell_value est_realized price`; guard HOLD → `codes floor_price first_entry`; stop edit → `stop_from stop_to price_entry trade_id`. Table `risk_decisions (id PK, kind, decision, account_id, symbol, yf_symbol, reason NOT NULL, snapshot JSON, review_on, ref_id, source, cleared_at, created_at)` — append-only except `cleared_at`; machine-local, NOT synced.
 
-## TICK DATA custom rows (`GET /api/tick-custom`, 2026-10-07)
+## MARKET MONITOR custom rows (`GET /api/tick-custom`, 2026-10-07)
 `{ "items": [<market-data row, "id" = symbol>], "missing": ["BADSYM"], "lastUpdated": "…Z", "dataSource": "yfinance" }`. Board layout is browser-side: `localStorage["bloomberg_tickdata_custom"]` = `{ "sections": [{"id": "c:mylist", "label": "MY LIST", "rows": [{"symbol": "IXG", "label"?: "…"}]}], "hiddenRows": ["volatility|VIX 1D"], "hiddenSections": ["ratesJP"] }` (`TickBoardPrefs`, `components/bloomberg/lib/tick-board.ts`).
 
 ## Factor exposure (`GET /api/v2/portfolio/risk/factors`, 2026-10-07)

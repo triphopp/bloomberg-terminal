@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
 
 /**
- * Quotes for the rows a user added to the TICK DATA board (custom sections).
+ * Quotes for the rows a user added to the MARKET MONITOR board (custom sections).
  * Same row shape as /api/market-data. No static fallback and no cache here:
  * the symbol set is the user's and changes as they edit; the backend caches
  * each set for its quote TTL.

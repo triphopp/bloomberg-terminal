@@ -15,7 +15,7 @@
 | `CRDT` | credit-view | 4 tabs: overview, spreads, stress, consumer |
 | `PORT` | portfolio-view | 8 tabs: positions, options, trades, analytics, cash, import, theses, risk |
 
-> `CRYP` และ `FX` ถูกลบ 2026-08-01 — FX ย้ายไปอยู่ใน TICK DATA board ของ `MKT`, crypto ใช้ global search (`BTC-USD`) เข้า stock-view แทน
+> `CRYP` และ `FX` ถูกลบ 2026-08-01 — FX ย้ายไปอยู่ใน MARKET MONITOR board ของ `MKT`, crypto ใช้ global search (`BTC-USD`) เข้า stock-view แทน
 
 **ตัวอย่าง:**
 ```

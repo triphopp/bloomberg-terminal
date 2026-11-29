@@ -19,7 +19,7 @@
 
 | Command | View |
 |---------|------|
-| `MKT` | Market view — watchlist, chart, regime panel, TICK DATA |
+| `MKT` | Market view — watchlist, chart, regime panel, MARKET MONITOR |
 | `NEWS` | News — watchlist news, feed, social, data board + Polymarket column |
 | `BOND` | Bond Monitor — MARKET (price vs supply) · CONDITIONS (ex-CRDT) |
 | `PORT` | Portfolio — PORTFOLIO · ANALYTICS · RISK · TOOLS · PAPER |

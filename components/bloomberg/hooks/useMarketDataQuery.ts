@@ -38,7 +38,7 @@ export function useMarketDataQuery() {
     queryFn: fetchMarketData,
     staleTime: 55_000,
     // Was `false`: the index rows only refreshed when something happened to
-    // remount them, which read as a random 20s–3min lag on the TICK DATA board.
+    // remount them, which read as a random 20s–3min lag on the MARKET MONITOR board.
     // Same cadence as every other live panel now; the stream below fills in
     // between polls.
     refetchInterval: pollMs,

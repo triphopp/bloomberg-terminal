@@ -64,7 +64,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                   "WHAT FOLLOWS lines (know / do / don't)"),
     },
     "market": {
-        "indices": ("/api/market-data", {}, "TICK DATA board: equity indices by region, last and change"),
+        "indices": ("/api/market-data", {}, "MARKET MONITOR board: equity indices by region, last and change"),
         "volatility": ("/api/volatility", {}, "VIX-family indices: S&P term structure, vol of vol, equity, global, commodity and rates vol (incl. MOVE, Treasury implied vol)"),
         "fx": ("/api/fx", {"type": "overview"}, "20 currency pairs, last and change"),
         "positioning": ("/api/cot/snapshot", {"window": 156},

@@ -35,7 +35,7 @@ INDICES = [
 ]
 
 # ── Volatility / "fear" indices ───────────────────────────────────────────────
-# The TICK DATA board's VOLATILITY section. Grouped by what the index is priced
+# The MARKET MONITOR board's VOLATILITY section. Grouped by what the index is priced
 # off, because that is how they are read: the S&P term structure first (its
 # shape IS the signal — 9D over 3M means front-loaded fear), then the vol-of-vol
 # and skew gauges, then one index per market whose own vol is worth watching.

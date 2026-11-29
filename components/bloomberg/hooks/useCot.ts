@@ -2,7 +2,7 @@
 
 /**
  * CFTC Commitments of Traders — one hook for every view that shows positioning
- * (TAIL POSITIONING, BOND basis trade, MKT TICK DATA chips, stock-view COT tab,
+ * (TAIL POSITIONING, BOND basis trade, MKT MARKET MONITOR chips, stock-view COT tab,
  * PORT RISK). Data is weekly: positions as of TUESDAY, released FRIDAY 15:30 ET,
  * so every consumer must show `as_of` — a 3-day-old weekly number rendered like
  * a live quote is the misreading this data invites.

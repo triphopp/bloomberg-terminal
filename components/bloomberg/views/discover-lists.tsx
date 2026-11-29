@@ -3,7 +3,7 @@
 /**
  * FREQ / ACTIVE — the two feeds that share the MKT left panel with WATCHLIST.
  *
- * Both use the TICK DATA grammar (one mono line, sizes from lib/tick-grammar, SYM · LAST · CHG ·
+ * Both use the MARKET MONITOR grammar (one mono line, sizes from lib/tick-grammar, SYM · LAST · CHG ·
  * one extra column) so switching tabs never changes how a row is read.
  *
  * - FREQ   the 30 symbols opened most often from a search box
@@ -111,7 +111,7 @@ const FeedRow = memo(function FeedRow({
     : title;
   return (
     <>
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: click shortcut, like TICK DATA rows */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: click shortcut, like MARKET MONITOR rows */}
       <tr
         className="group cursor-pointer hover:bg-[#111]"
         style={{ borderBottom: "1px solid #111" }}

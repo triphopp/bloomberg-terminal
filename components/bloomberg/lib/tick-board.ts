@@ -1,5 +1,5 @@
 /**
- * TICK DATA board — the part the user arranges themselves.
+ * MARKET MONITOR board — the part the user arranges themselves.
  *
  * The board has seven built-in sections (rates, three index regions,
  * volatility, FX) whose rows come from the backend. On top of that the user
