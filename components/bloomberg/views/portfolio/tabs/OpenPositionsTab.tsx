@@ -33,6 +33,7 @@ import {
   fmtPct,
   fmtPx,
   fmtQty,
+  fundScopeOf,
   groupKey,
   pnlColor,
   subPortLabel,
@@ -45,7 +46,7 @@ import { TradeEditModal } from "../modals/TradeEditModal";
 import { type OpenPositionsPayload, portfolioQueries } from "../queries";
 import { subPortOf, subPortSections, subPortsIn } from "../sub-ports";
 import { TRANSFER_PX, transferCostHint } from "../takeover-hint";
-import type { Trade } from "../types";
+import type { Summary, Trade } from "../types";
 import { AccBadge } from "../ui/AccBadge";
 import { LEVEL_COLOR, LEVEL_TEXT, pct1, useMarginAssetLevels } from "../ui/margin";
 import { usePortfolioNav } from "../ui/usePortfolioNav";
@@ -654,6 +655,17 @@ export function OpenPositionsTab({
   const positions = data?.positions ?? NO_POSITIONS; // stable while loading — `?? []` re-ran the memos below every render
   const thb_per_usd = data?.thb_per_usd ?? 33.5;
   const { breakdown: navParts, pct: navPct } = usePortfolioNav(accountId, currency);
+  // Cash per account, for the account header lines. Same query the NAV hook
+  // reads (one request), and a fund's own summary — never the personal one.
+  const { data: summaryRaw } = useQuery(portfolioQueries.summary(currency, fundScopeOf(accountId)));
+  const cashByAccount = useMemo(() => {
+    const map = new Map<string, { cash: number; reconciledAt: string | null }>();
+    for (const a of (summaryRaw as Summary | undefined)?.accounts ?? []) {
+      if (a.cash_base == null) continue;
+      map.set(a.account.id, { cash: a.cash_base, reconciledAt: a.cash_reconciled_at ?? null });
+    }
+    return map;
+  }, [summaryRaw]);
   const csym = currency === "THB" ? "฿" : "$";
 
   // Portfolio taken over for management: returns start at the transfer-date
@@ -1374,6 +1386,8 @@ export function OpenPositionsTab({
                 const groupDebt = activeSub
                   ? subDebt && { ...subDebt, subs: [activeSub] }
                   : takeoverDebt.get(acctId);
+                // Cash belongs to the account, not to one of its sub-ports.
+                const groupCash = activeSub ? undefined : cashByAccount.get(acctId);
                 const sections = subPortSections(groupPositions);
                 const groupShut = anyLive && !groupPositions.some((p) => rowLive(p) !== false);
                 // One sub-port in view → its own sigma, not the account's.
@@ -1450,6 +1464,25 @@ export function OpenPositionsTab({
                             cost {csym}
                             {fmtAmt(groupCost)}
                           </span>
+                          {groupCash && (
+                            <span
+                              style={{ color: colors.textSecondary }}
+                              title={`Idle cash of this account ÷ NAV of the selected scope. Derived from the trade log (deposits + realized + dividends − cost of what is still open), so fees, tax and margin interest that were never recorded are missing from it. ${groupCash.reconciledAt ? `Reconciled against the broker on ${groupCash.reconciledAt}.` : "Never reconciled against the broker — an estimate (≈). PORTFOLIO → CASH → RECONCILE."}`}
+                            >
+                              cash{" "}
+                              <span style={{ color: groupCash.cash < 0 ? "#ef4444" : colors.text }}>
+                                {!groupCash.reconciledAt && "≈"}
+                                {groupCash.cash < 0 && "-"}
+                                {csym}
+                                {fmtAmt(Math.abs(groupCash.cash))}
+                              </span>
+                              {navPct(groupCash.cash) != null && (
+                                <span className="ml-1" style={{ color: colors.text }}>
+                                  {fmtWeight(navPct(groupCash.cash))}
+                                </span>
+                              )}
+                            </span>
+                          )}
                           {!filter.trim() && riskLine(groupPositions, groupSigma, true)}
                           {groupDebt && (
                             <span

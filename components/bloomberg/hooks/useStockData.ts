@@ -4,7 +4,7 @@ import { QUERY_RETRY_ONCE } from "@/lib/constants";
 import { type StockQuote, marketJson, quoteQueryOptions } from "@/lib/market-data-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
 import { patchQuote } from "../lib/live-quotes";
@@ -94,6 +94,27 @@ export function useStockHistory(
   enabled = true
 ) {
   const queryKey = ["stock", "history", symbol, period, interval] as const;
+  const isRealTimeEnabled = useAtomValue(isRealTimeEnabledAtom);
+  const qc = useQueryClient();
+  // Without a poll the bars were fetch-once: the stream was their only motion.
+  // With the Yahoo stream down (2026-10-12: 123 connect failures in an hour) the
+  // header kept moving on its 60s REST poll while the last candle — and the axis
+  // label — sat on the price of the first fetch. Same cadence as the header, so
+  // the two cannot drift apart for longer than one poll; the backend's history
+  // cache bounds what a poll costs. Market state comes from the header's quote.
+  const cachedQuote = symbol
+    ? qc.getQueryData<StockQuote>(quoteQueryOptions(symbol).queryKey)
+    : undefined;
+  const pollSymbol = symbol && enabled ? String(cachedQuote?.symbol ?? symbol).toUpperCase() : "";
+  const pollMs = useStreamPollInterval(
+    pollSymbol &&
+      (!cachedQuote ||
+        cachedQuote.marketState == null ||
+        isOpenMarketState(cachedQuote.marketState))
+      ? [pollSymbol]
+      : [],
+    isRealTimeEnabled ? 60_000 : 300_000
+  );
   const query = useQuery<StockHistory>({
     queryKey,
     queryFn: ({ signal }) =>
@@ -108,6 +129,7 @@ export function useStockHistory(
       ),
     enabled: !!symbol && enabled,
     staleTime: interval && !["1d", "1wk", ""].includes(interval) ? 120_000 : 300_000,
+    refetchInterval: pollMs,
     // Widening the window is a new query key, and without this the hook would
     // report "no data" for a beat — long enough for the chart's caller to swap
     // in a loading spinner, unmounting a perfectly good chart and remounting it
@@ -126,7 +148,6 @@ export function useStockHistory(
   // is wired once for all of them (MKT, chart windows, stock view). Ticks move
   // the cached bars; the REST refetch replaces them with Yahoo's own bar.
   // `setQueryData` with no data yet (placeholder / first load) is a no-op.
-  const qc = useQueryClient();
   const streamSymbol =
     symbol && enabled && !query.isPlaceholderData
       ? (query.data?.yf_symbol ?? symbol.toUpperCase())
@@ -142,6 +163,30 @@ export function useStockHistory(
     [qc, streamSymbol, symbol, period, interval]
   );
   useQuoteStream(streamSymbol ? [streamSymbol] : [], onTicks);
+
+  // The header's price IS the last candle's close. Ticks alone did not make it
+  // so: the header also moves on its REST poll (60s quote cache) while a history
+  // refetch can bring back a bar up to 300s old (backend history cache), so the
+  // axis label and the header disagreed by a few minutes of movement whenever the
+  // stream was down — and flipped back after every refetch even when it was up.
+  // Reading the quote cache (no fetch of its own — the header's `useStockQuote`
+  // owns that) and folding its price in after every change on either side keeps
+  // them equal. REGULAR only: outside the session `regularMarketPrice` is the
+  // last close, stamped at the close, which on an intraday series would open an
+  // empty bar after the session.
+  const { data: quote } = useQuery({
+    ...quoteQueryOptions(symbol ?? ""),
+    enabled: false,
+  });
+  const quotePrice =
+    quote?.marketState === "REGULAR" ? Number(quote.regularMarketPrice) : Number.NaN;
+  const quoteTs = Number(quote?.regularMarketTime) * 1000;
+  const bars = query.isPlaceholderData ? undefined : query.data;
+  useEffect(() => {
+    if (!bars || !Number.isFinite(quotePrice) || !(quoteTs > 0)) return;
+    const next = applyTickToBars(bars, { price: quotePrice, ts: quoteTs });
+    if (next !== bars) qc.setQueryData(["stock", "history", symbol, period, interval], next);
+  }, [bars, quotePrice, quoteTs, qc, symbol, period, interval]);
 
   return query;
 }
