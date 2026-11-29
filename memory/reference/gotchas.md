@@ -428,6 +428,7 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` / `GROQ_API_KEY` / `ANTHROPIC_API_KEY` / `NEWS_AI_CUSTOM_URL` | that provider shows ○ in ASK → MODEL ▸ and cannot be asked; save the key in the panel (2026-10-06). A provider with a key but no model chosen is also "not ready" — only DeepSeek and Anthropic have a default model |
 | `DEV_ORIGINS` (`.env.local`) | every write answers 403 "the terminal does not take changes under the name …" when the terminal is opened by a public DNS name (tunnel, VPN) that is not listed; local names and IP addresses work without it |
 | `ASK_SESSIONS_STORE` / `ASK_SESSIONS_DIR` | unset = `auto`: conversations go to `<cloud folder>/ask-sessions` when the machine has the Google Drive folder, else to its app-data folder. `off` = HISTORY stays empty (the tab still survives a reload). A folder inside the repo → nothing is saved and HISTORY says why |
+| `FIGURES_DIR` | unset = `<cloud folder>/research-figures` if the Drive folder exists, else app-data. A folder inside the repo → POST /api/v2/figures is 503 with the reason. On a second machine the `.json` can arrive via Drive before the image: `/raw` is 404 "not on this machine yet" until Drive catches up |
 | `NEWS_AI_READ_ANY_URL` | default 0: after a private read ASK refuses a page whose link no tool returned ("this conversation has read the user's private data…"). 1 = open anything |
 | `TAVILY_API_KEY` / `BRAVE_API_KEY` | ASK has no general `web_search` tool — it still searches news and opens pages |
 | `DB_POOL_SIZE` (optional, default 16) | `get_db()` connection pool; `0` = open-per-call (old behaviour, ~35 ms reads under concurrency) |
@@ -1860,7 +1861,6 @@ z ของ **ระดับ** จึงตอบว่า "sector นี้ใ
 การซื้อขาย overnight จริง (Blue Ocean ATS, 24X) เดินผ่าน venue ที่ Yahoo ไม่ได้ feed
 ถ้าอยากได้ต้องต่อ provider อื่น (Polygon/Databento/broker API) = แหล่งข้อมูลใหม่ ไม่ใช่การแก้ view
 
-**ที่มีอยู่แล้ว (pre/post ครบทุกจุด):** WATCHLIST rows (`views/pinned-assets.tsx` → `SessionRow`),
 **ตรวจซ้ำ 2026-10-21 01:56 ET (กลาง overnight):** Yahoo **WebSocket** ก็ไม่มี — ฟัง 90 วิ ได้ tick แค่ BTC-USD,
 AAPL/NVDA/TSLA/SPY/QQQ ไม่มีสักตัว (ไม่ใช่แค่โดน filter `market_hours == 1` ใน `quote_stream.py`).
 **Webull มี** (`stocks/snapshots/list` + `overnight_required=true`, depth ก็เช่นกัน) แต่ต้องซื้อ
@@ -1872,6 +1872,7 @@ AAPL/NVDA/TSLA/SPY/QQQ ไม่มีสักตัว (ไม่ใช่แ�
 และ log ชื่อ key ของคำตอบแรกที่ได้ (`overnight snapshot keys`) — ถ้าสมัครแล้วให้ดู log นั้นแล้วแก้ `_candidates` ให้ตรงชื่อจริง.
 Badge session ยังเป็น `CLOSED` ตาม `marketState` ของ Yahoo (ไม่ได้แก้).
 
+**ที่มีอยู่แล้ว (pre/post ครบทุกจุด):** WATCHLIST rows (`views/pinned-assets.tsx` → `SessionRow`),
 MKT header (`views/market-view.tsx` → `ExtendedHoursPrice`), STOCK view, PORT → POSITIONS
 (`/api/v2/portfolio/premarket` → `OpenPositionsTab.tsx`)
 
@@ -2830,3 +2831,66 @@ reports a delay and React Query retries something that cannot succeed. Test:
 - **Cause:** two lightweight-charts timing facts. (1) `chart.resize()` and `pane.setStretchFactor()` are laid out on the library's NEXT animation frame, so `pane.getHeight()` right after them is the old height. `ModularChart` took its "what the user dragged" baseline right after a resize, and on teardown stored every pane that no longer matched it as a drag — any relayout (a toolbar wrapping, the window or a split resizing) became a stored height, and the next mount built from it. (2) `pane.setHeight(px)` converts pixels to stretch factors from the last layout's heights; on a pane added a moment ago (height 0) the result is arbitrary — volume asked for 80 and drew 28.
 - **Fix:** panes are sized with stretch factors computed from the requested pixels (`pane-layout.ts` `paneStretchFactors`: each sub-pane its px, the price pane the rest) — the next layout draws exactly the request whenever it runs. A height is stored only from a real divider drag: heights read on `pointerdown` on the row-resize separator vs. two frames after `pointerup` (`draggedPaneHeights`). Storage moved to `chart:pane-heights-v2` (the old key's values cannot be told apart from real drags). Volume declares `preferredPaneHeight: SUB_PANE_MIN` to keep the thin strip it showed by accident.
 - **Rule:** never call `pane.setHeight()` and never infer a drag by diffing heights against a baseline — lightweight-charts' heights lag a frame behind every programmatic change. Reproduce in a headless Chromium (Playwright), not the Browser pane: a hidden pane runs no `requestAnimationFrame`, so the library never lays out.
+## Chart axis label ≠ header price (2026-10-12)
+
+- **Symptom** — MKT header `BTC-USD $84,099.01`, chart's last-value label `84239.00`, and the gap keeps growing.
+- **Cause** — `useStockHistory` was fetched once; its only motion was Yahoo stream ticks (`applyTickToBars`). The header
+  (`useStockQuote`) also polls REST every 60 s. With the Yahoo stream down (`upstream_report.py`: 123 `Yahoo stream
+  connect` failures in an hour) the header kept moving while the last candle stayed at the first fetch.
+- **Fix** — `useStockHistory` polls on the header's cadence (`useStreamPollInterval`, market state from the cached
+  quote): 60 s live / 300 s off, backs off to 300 s while the stream carries the symbol, 120 s when closed.
+- **Exact** — the bars also fold in the header's quote (`useQuery(quoteQueryOptions, enabled:false)` = read the cache,
+  no fetch) after every change on either side, so a history refetch (backend cache 300 s, older than the 60 s quote)
+  no longer pulls the label back. `marketState === "REGULAR"` only — off-session `regularMarketPrice` is stamped at the
+  close and would open an empty intraday bar after it.
+
+## Yahoo stream never connects on macOS — CERTIFICATE_VERIFY_FAILED (2026-10-12)
+
+- **Symptom** — `upstream_report.py`: `Yahoo stream connection/connect` failures every few seconds for days, every other
+  source fine; `/api/stream/status` → `connected: false`. Prices still move (REST polls), just at 60 s.
+- **Cause** — the python.org macOS build (`/Library/Frameworks/Python.framework/…/3.14`) ships an empty
+  `etc/openssl/` unless "Install Certificates.command" was run. `requests` uses certifi, so HTTP works; `websockets`
+  and raw `ssl.create_default_context()` use the system default and fail every handshake.
+- **Fix** — `quote_stream.py` and `webull_wire.py` (Webull MQTT, same bug) pass `http_tls.shared_context()` (certifi).
+  Any new TLS client that is not `requests` must do the same.
+- **Testing it** — the stream only opens for a *visible* page (`useQuoteStream` checks `document.hidden`): a hidden
+  browser pane shows `sessions: 0` and proves nothing.
+
+## Webull: `404 INTERNAL_SERVER_ERROR` on and off — the gateway, not the token (2026-10-12)
+
+- **Symptom** — DEPTH shows `WEBULL ERROR · Webull 404: INTERNAL_SERVER_ERROR: Internal server error`, comes back by
+  itself, and the book / tape has a hole of ~20 s each time. `upstream_report.py` showed nothing.
+- **Cause** — Webull's side. Measured against `api.webull.co.th` with one token and a fresh signature each call:
+  ~half of all market-data calls answered 404 in ~50 ms, the rest 200 in ~270 ms; every symbol, depth and ticks alike.
+  Not the sealed shared token (`token-<tag>.enc`): a token that cannot be opened shows as `shared.error` and a token
+  Webull rejects is a 401 → REQUEST TOKEN, never this. The hole was ours: the router held the failure 20 s (`_fail`),
+  the hook asked again only after 20 s and closed the live stream on any error; and `upstream_health` files a 404 as
+  "no such series", so the log stayed clean.
+- **Fix** — `webull_client.is_blip()`; `call()` asks again (3 tries, 0.4 s / 0.8 s, signed anew, `/market-data/` only —
+  never `/auth`, a token request texts a code) and records each blip as `http_5xx`; the router answers what is left as
+  424 `code: "blip"` and does not hold it; the stream hub does not mark the symbol refused; `useDepth` re-asks in 2 s
+  and keeps the stream and the book on screen through `upstream` / `blip`.
+- **Do not retry faster** — 4 tries 0.15 s apart drew a real 429 within 20 polls; the limit over one second is tighter
+  than the documented 300 / 60 s.
+
+## Bug: an indicator line disappears after switching symbol / window and only a manual toggle brings it back (fixed 2026-10-13)
+
+**Symptom:** EMA (or any indicator) is on the chip row but not on the chart after changing symbol or period; removing and re-adding it draws it again.
+
+**Root cause:** `ModularChart` keeps the chart alive across data changes and pushes new bars through per-indicator `refills`. An indicator with `data.length < minBars` at build time was skipped with a bare `continue` — no refill registered — so nothing ever asked for a rebuild when a later symbol or a wider window had enough bars. One pass through a short dataset (1M with EMA 50, a recently listed stock) left it off for everything that followed.
+
+**Fix:** a skipped indicator registers a refill that returns false (→ rebuild) once the bars suffice — overlay and pane loops both.
+
+**Rule:** every indicator in `indicators` owns a refill, drawn or not. A `continue` before `refills.push` is this bug.
+
+## Bug: chart throws "Value is null" at `series-data.ts` `series.setData` — intraday chart, first minutes of a session (fixed 2026-10-13)
+
+**Symptom:** Next overlay "Value is null" pointing at `setSeriesData` → `series.setData(next.map(copy))`, stack `refillSeries` ← pane refill ← refill effect. Seen on SKHU 5m at 10:17 ET with 10 bars, twice in 13 s (again right after a reload), then gone. Only while the pointer rests on the chart.
+
+**Root cause:** lightweight-charts 5.2.0, `DataLayer.setSeriesData`. When the series being set is the only one in the chart holding points it clears every time point and refills from scratch; if the new points have the same times, `_replaceTimeScalePoints` returns "nothing changed" **without** storing the new list, so `_sortedTimePoints` keeps the dead point objects. The next `setData` of any series deletes its rows from those dead objects, `_cleanupPointsData` then finds them empty and removes the live points, and the series end up with row indices that are not in the time scale. The crosshair hit test (`hitTestPane` → `_fillRawPoints` → bar colorer → `ensureNotNull(findBar)`) is the first thing to read them. Needs: every indicator series still empty (few bars), a full `setData` of the candles with unchanged times (a refetch revising an earlier bar), then an indicator's first value.
+
+**Fix:** `chart/series-data.ts` — every series of a chart is pushed through one `SeriesGroup`; a full refill of the only series holding data goes `setData([])` first, which makes the library rebuild the list. Nothing else is re-indexed (no other series has data) and the viewport is kept.
+
+**Rule:** every series added to a `ModularChart` gets its data through `setSeriesData(series, data, seriesGroup)` — a bare `series.setData` puts the bug back and blinds the group. Re-test when lightweight-charts is upgraded: 3,600 random setData sequences threw 84 times without the workaround, 0 with it.
+
+**Finding the stack next time:** the browser's errors, with the full call stack, are in `.next/dev/logs/next-development.log`.

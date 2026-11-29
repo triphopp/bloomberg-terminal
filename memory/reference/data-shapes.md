@@ -64,6 +64,10 @@ Webull status (`/api/webull/status`) adds `verify_lock: {since, until, reason}|n
 
 Webull trades (`/api/webull/ticks`, SSE `event: trades`): `{t: ms, price, size, side: "B"|"S"|"N", session}`. TS: `Trade`, `TapeTotals` in `components/bloomberg/lib/trade-tape.ts`.
 
+Webull breadth (`/api/webull/breadth`): `{sectors:[{id, name, advanced, declined, flat, net, breadth: 0–1|null, change_ratio, volume, market_value}] (by market_value), total:{advanced, declined, flat, net, breadth, sectors, sectors_up, sectors_down, change_ratio (value-weighted), market_value}, stale, stale_reason, source}`. `breadth` = up / (up + down): unchanged names are left out (Webull counts untraded listings as unchanged). `change_ratio` is a ratio (0.0055 = +0.55%). TS: `BreadthData` in `views/webull-market-panels.tsx`.
+
+Webull capital flow (`/api/webull/flow`): `{symbol, category, days:[{date: YYYY-MM-DD, large|medium|small:{in, out, net}, in, out, net}] (old→new, last = today, still filling), sum:{large, medium, small, net}, note, source}` — dollars. TS: `FlowData`.
+
 Factor (`/api/cot/factor`): `{series:[{date,value}], loadings:{KEY:number}, explained, weeks, window, group, as_of, status}`
 Portfolio (`/api/cot/portfolio`): `{as_of, released, base_currency, rows:[{key,label,side,exposure,weight_pct,symbols[],proxy,focus,focus_z,focus_pct,flags:[flag + relation "WITH_CROWD"|"AGAINST_CROWD"]}], with_crowd_weight_pct, mapped_weight_pct, unmapped_weight_pct, unpriced[], status}`
 TAIL `/api/tail-risk/signals` → each signal gains `counted: boolean` (false = shown, not counted; only `cot_crowding` today).
@@ -2293,6 +2297,31 @@ A CALENDAR reminder in `GET /api/alerts/events`: `ruleId "cal:<KIND>"`, `ruleNam
 `{event_id, date, category, kind, title, symbol?, detail?, estimated, source?, thesis_id?, thesis_symbol?,
 thesis_count, note_id?, question_id?}`. Anything rendering `snapshot` generically must branch on
 `isCalendarEvent` (`alerts/calendar-alert.ts`) first.
+
+### Agenda (`GET /api/calendar/agenda`) — 2026-10-13
+
+The calendar for agents (MCP `get_calendar`); no TypeScript consumer.
+
+```jsonc
+{
+  "as_of": "2026-10-13",
+  "query": {"start": "2026-10-13", "end": "2026-11-12", "category": ["THESIS"], "kind": ["EARNINGS"],
+            "symbol": null, "thesis_id": "…", "thesis": {"symbol": "INTC", "title": "…"},   // the filters as applied
+            "linked_only": false, "macro_impact": null, "offset": 0, "limit": 200, "full": false},
+  "total_in_window": 82,            // every event in the window, before the filters
+  "total_matching": 13, "returned": 13, "complete": true, "next_offset": null,
+  "kinds_in_window": {"MACRO": {"CPI": 2, "FOMC": 1}, "COMPANY": {"EARNINGS": 10}, "THESIS": {"NOTE": 25, "QDATE": 20}},
+  "events": [{                      // CalEvent without its empty fields (None, "", false, []) — full=true gives CalEvent
+    "id": "qdate:…", "date": "2026-10-29", "days_until": 16, "category": "THESIS", "kind": "QDATE", "tag": "EARNINGS",
+    "title": "Intel ประกาศงบ Q3/26", "symbol": "INTC", "source": "…", "source_url": "…",
+    "theses": [{"id": "…", "symbol": "INTC", "via": "question"}],
+    "ref": {"type": "question_date", "ref": "D-0001", "questions": [{"ref": "Q-0004", "reads": "…"}]}
+  }],
+  "sources": { /* as /api/calendar */ },
+  "notes": ["Company dates are still loading for NVDA: … ask again in a few seconds."],  // failed / loading sources, "no match", "more pages"
+  "fields": { /* what each field means */ }, "rules": [ /* how to read the answer */ ]    // offset 0 only
+}
+```
 
 ## Position sigma (`GET /api/v2/portfolio/risk/sigma`) — 2026-10-09
 

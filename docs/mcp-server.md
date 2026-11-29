@@ -90,7 +90,7 @@ attribution still works. `memory/reference/api-endpoints.md` lists every route.
 
 ## Tools
 
-75 tools (counted 2026-10-10: `grep -c "@mcp.tool" backend/mcp_server.py`).
+77 tools (counted 2026-10-13: `grep -c "@mcp.tool" backend/mcp_server.py`).
 
 | Group | Tools |
 |---|---|
@@ -98,8 +98,10 @@ attribution still works. `memory/reference/api-endpoints.md` lists every route.
 | Theses (write) | `create_thesis` (always `draft`) · `update_thesis` (`reason` required) · `log_event` (NOTE/REVIEW/EVIDENCE/CHECKPOINT) · `add_note` · `update_note` · `link_trade` |
 | Portfolio | `get_positions` |
 | Trade history (read-only; start with coverage, totals come from stats) | `get_trade_coverage` · `get_trades` · `get_trade` · `get_trade_stats` · `get_option_trades` |
+| Calendar (the CAL view, key `7`) | read: `get_calendar` (every dated thing — macro, company, thesis, book — filtered, paged and counted; `GET /api/calendar/agenda`) — write: `calendar_add` (a dated note on a thesis, or a question-calendar date when the event belongs to no thesis; there is no calendar table) |
 | Research | `get_stock_data(kind=quote\|financials\|ratios\|estimates\|analyst\|earnings-calendar\|ownership\|management\|dividends\|pe-history\|quality\|sector\|sec-filings)` · `get_price_history` · `get_news` · `get_filings` · `get_fiscal_data` (Fiscal.ai, needs `FISCAL_AI_API_KEY`, daily budget) · `get_google_trends` · `get_trending_searches` (context only) |
 | Analysis graphs | `graph_list` · `graph_get` · `graph_create` · `graph_update` |
+| Research figures | `figure_add` (local image path + caption → kept, linked to zettel/thesis) · `figure_list` · `figure_get` (returns the image itself) · `figure_update` |
 | Knowledge base | `zettel_search` · `zettel_list` · `zettel_get` · `zettel_create` · `zettel_update` · `zettel_link` · `zettel_add_source` · `zettel_attach` · `open_conflicts` · `resolve_conflict` · `zettel_by_source` |
 | Open questions (PORT → TOOLS → QUESTIONS) | read: `question_queue` · `question_list` · `question_tree` · `question_get` · `question_calendar` — write: `question_add` · `question_add_parent` · `question_set_effect` · `question_import` (a whole tree) · `question_claim` · `question_release` · `question_answer` (refused without evidence) · `assumption_check` · `question_date_add` · `question_date_update` · `question_date_link` |
 | Tracked numbers (PORT → TOOLS → TRACK) | read: `track_due` · `track_list` · `track_get` — write: `track_add` · `track_update` · `track_expect` (forecast, before the result) · `track_record` (the reading, with evidence) |

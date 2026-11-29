@@ -1,6 +1,6 @@
 # Data Sources — หาข้อมูลที่นี่ก่อนออกไปข้างนอก
 
-**อัปเดตล่าสุด:** 2026-10-10 (เพิ่ม §2 งบดุล / หนี้ / กระแสเงินสดของผู้ซื้อศูนย์ข้อมูล และวิธีอ่าน 10-K / 10-Q ทั้งฉบับ; §3.2 ส่วนผสมลูกค้าจากไฟลิ่ง; §6 กับดัก ir-stress และ XBRL รายไตรมาส) · 2026-10-09 (เพิ่ม §3.6 อุปสงค์ AI: รายได้ compute และผู้ใช้ของ AI lab; §6 cnbc transcript / amd blog) · 2026-10-07 (§3.4 ผู้ผลิตหน่วยความจำเกาหลี–ญี่ปุ่น; §3.5 หุ้นไทย; §6 Kabutan / invezz / barchart)
+**อัปเดตล่าสุด:** 2026-10-13 (§1 เพิ่ม `get_calendar` / `calendar_add`; §3.2 หน้าประกาศวันงบของ Intel; §6 เว็บข่าวที่ต้องอ่านผ่าน Jina Reader) · 2026-10-10 (เพิ่ม §2 งบดุล / หนี้ / กระแสเงินสดของผู้ซื้อศูนย์ข้อมูล และวิธีอ่าน 10-K / 10-Q ทั้งฉบับ; §3.2 ส่วนผสมลูกค้าจากไฟลิ่ง; §6 กับดัก ir-stress และ XBRL รายไตรมาส) · 2026-10-09 (เพิ่ม §3.6 อุปสงค์ AI: รายได้ compute และผู้ใช้ของ AI lab; §6 cnbc transcript / amd blog) · 2026-10-07 (§3.4 ผู้ผลิตหน่วยความจำเกาหลี–ญี่ปุ่น; §3.5 หุ้นไทย; §6 Kabutan / invezz / barchart)
 **ใช้เมื่อ:** ต้องหาข้อมูลอะไรก็ตาม — ตัวเลขมหภาค ประเทศ ดอกเบี้ย บริษัท ข่าว — ก่อนค้นเว็บ
 **ใช้กับ:** ทุก agent (Claude, Codex, DeepSeek, …) ทั้งใน repo และผ่าน MCP
 **ส่งผ่าน MCP:** ไฟล์นี้คือแหล่งเดียว — MCP `bloomberg-terminal` อ่านไฟล์นี้ตอนเรียก ให้บริการเป็น tool `get_data_sources` และ resource `spec://data-sources` (แก้ไฟล์แล้วมีผลทันที)
@@ -36,6 +36,7 @@
 | ความสนใจการค้นหา / trending | `get_google_trends` · `get_trending_searches` |
 | พอร์ตที่ถืออยู่ + ราคาสด | `get_positions` |
 | ประวัติเทรดจาก DB — เริ่มที่ coverage; ยอดรวม / win rate เอาจาก stats เท่านั้น ห้ามบวกแถวเอง | `get_trade_coverage` · `get_trades` · `get_trade` · `get_trade_stats` · `get_option_trades` |
+| ปฏิทินรวม: วันงบ / ปันผลของหุ้นใน thesis และพอร์ต, มหภาค (FOMC, CPI, NFP …), วันที่ thesis รออยู่, option หมดอายุ | `get_calendar` (อ่าน — กรองด้วย `category` / `kind` / `symbol` / `thesis_id`) · `calendar_add` (เพิ่มวัน) · วันงบของหุ้นนอก thesis: `get_stock_data(kind=earnings-calendar)` |
 | สิ่งที่เคยค้นและจดไว้แล้ว | `zettel_search` · `zettel_by_source` · `graph_list` |
 | สเปควิเคราะห์พื้นฐาน | `get_fundamental_spec` |
 
@@ -91,6 +92,8 @@
 | `/api/ir-stress/{symbol}/exposure` | หนี้ เงินสด ดอกเบี้ยจ่าย EBIT อัตราส่วนความสามารถจ่ายดอกเบี้ย (ICR) และตารางครบกำหนดหนี้จาก XBRL — ⚠️ ใช้งบดุล **รายปี** ล่าสุด ดู §6 |
 | เนื้อ 10-K / 10-Q ทั้งฉบับเป็นข้อความ | จากโฟลเดอร์ `backend`: `from routers.company_filings import _fetch_doc` แล้วส่ง URL ที่ได้จาก `get_filings` — ใช้ session และ User-Agent ของระบบ (WebFetch ตรงไป sec.gov มักถูกปฏิเสธ) · บันทึกลงโฟลเดอร์ชั่วคราวแล้วค้นด้วย Grep (ตรวจ 2026-10-10 กับ MU, NVDA, MSFT, META, AMZN, CRWV, ORCL, SNDK) |
 | `/api/fiscal/{kind}/{symbol}` · `/api/fiscal/transcript/...` | Fiscal.ai (มีโควตารายวัน `FISCAL_AI_DAILY_LIMIT`) |
+| `/api/webull/breadth` | Webull — advance/decline ของทั้ง 20 sector สหรัฐ + รวมทั้งตลาด (วันนี้, cache 60s) — ฟรีบน L1 |
+| `/api/webull/flow?symbol=` | Webull — เงินเข้า/ออกรายวันของหุ้น/ETF สหรัฐ แยกตามขนาดออเดอร์ 5 วันล่าสุด (นิยามขนาดไม่เปิดเผย → ใช้เป็นบริบท) |
 | `/api/webull/depth?symbol=&depth=` | Webull OpenAPI — order book (bid/offer levels) หุ้น/ETF สหรัฐเท่านั้น; ต้องมี key + access token; เกิน 1 ระดับต้องซื้อ OpenAPI TotalView (ยิงจริงแล้ว 2026-10-08: L1 ใช้ได้ด้วย "Nasdaq Basic - Non Display" ฟรี) |
 
 ---
@@ -147,6 +150,7 @@ board/forum ทุกแหล่ง **ต้องตรวจ ToS ก่อน
 | **Tom's Hardware ผ่าน Jina Reader** | `https://r.jina.ai/https://www.tomshardware.com/...` | เนื้อบทความ (สเปก HBF สามเกรด, Hot Chips) | ✅ ตรวจ 2026-10-07 · WebFetch ตรงได้แค่เมนู เนื้อถูกตัด |
 | **Yahoo estimates = S&P Global MI** | `help.yahoo.com/kb/finance-for-web/SLN2310.html` | ยืนยันว่าคอนเซนซัสใน `get_stock_data(estimates/analyst)` มาจาก S&P Global Market Intelligence | ใช้ตอบว่า "คอนเซนซัสมาจากใคร" |
 | **ส่วนผสมลูกค้าและผู้จ่ายจากไฟลิ่ง** (ทดสอบ 2026-10-10) | Micron 10-K: Item 1A + Note 20 (หน่วยธุรกิจ) + Note 21 (ลูกค้า ≥10%) + หมายเหตุ revenue (RPO, เงินมัดจำ SCA) · NVIDIA 10-Q: Note "Revenue by Market Platform" (Hyperscale เทียบ AI Clouds, Industrial & Enterprise) + Note Guarantees · Microsoft 10-K: หมายเหตุ related party (รายได้และลูกหนี้จาก OpenAI) · Amazon 10-Q: Note 1 (backlog ของ AWS, ภาระของ OpenAI / Anthropic) · Meta / Oracle / CoreWeave 10-Q: "not yet commenced" (สัญญาเช่านอกงบ) | ใครซื้อเครื่อง ใครเช่ากำลัง และภาระนอกงบดุล — ตัวเลขปฐมภูมิของแผนที่ผู้จ่าย | ค้นคำ `10% or more`, `not yet commenced`, `remaining performance obligations`, `OpenAI`, `Anthropic` · ไม่มีบริษัทใดแยกสัดส่วน neocloud / AI lab ตรง ๆ — ใช้กับ Q-0051, K-0044, หน้า `memory-payer-map-2026-10-10` |
+| **หน้าประกาศวันงบของ Intel (IR)** | `intc.com/news-events/press-releases/detail/<id>/<slug>` — ค้น "Intel to Report Third-Quarter 2026 Financial Results" | วันและเวลาประกาศงบที่บริษัทยืนยัน (ออกราวสามสัปดาห์ก่อนวันงบ) | ✅ WebFetch (ตรวจ 2026-10-13) · ปฏิทิน Yahoo ให้วันประมาณที่คลาดได้หนึ่งสัปดาห์ (22 → 29 ต.ค. 2026) — เปิดหน้านี้ก่อนตั้งวันเป็น CONFIRMED |
 | **Platformonomics "Follow the CAPEX" scoreboard** | `platformonomics.com/2026/07/follow-the-capex-q2-2026-scoreboard/` (URL เปลี่ยนตามไตรมาส — ค้น "Follow the CAPEX Q3 2026 scoreboard") | capex รายไตรมาสของ Amazon · Microsoft · Alphabet · Meta ในหน้าเดียว + แนวทางทั้งปี + คำพูดเรื่องปีถัดไป | ✅ WebFetch (ตรวจ 2026-10-08) · ออกราวสิ้นเดือนหลังรายสุดท้ายประกาศ · แหล่งรอง: นิยามต่างกันรายบริษัท (รวม / ไม่รวม finance lease) และไตรมาสก่อนหน้าให้เป็น %QoQ — ตัวเลขที่ใช้ตัดสินให้เทียบ 8-K · ใช้กับ TRACK K-0040 |
 | **Tom's Hardware / Investing.com (ข่าว foundry — Terafab, TSMC, Intel 14A, AMD Venice)** | `r.jina.ai/https://www.tomshardware.com/tech-industry/semiconductors/<slug>` · `investing.com/news/stock-market-news/<slug>` | ลำดับเหตุการณ์ + คำพูดจากโพสต์ X + การขยับของราคาหุ้นรายวัน | ✅ ตรวจ 2026-10-08 · Investing.com เปิดตรงได้ · ไม่มีเอกสารปฐมภูมิของ Terafab (ไม่มี 8-K ของ Intel เรื่องเงื่อนไขสัญญา) — ใช้กับ Q-0045 ถึง Q-0047 |
 
@@ -282,6 +286,7 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 - **cnbc.com transcript → 403**, **amd.com/en/blogs/… → timeout 60s**, **news.futunn.com คืนหน้าว่าง** กับ WebFetch (ตรวจ 2026-10-09) — คำพูดของ CFO OpenAI ใน Mad Money และบล็อก CPU:GPU ของ AMD จึงยังเป็นแหล่งรองผ่านสรุปของสื่ออื่น
 - **Option chain นอกเวลาตลาดสหรัฐ: Yahoo ให้ OI = 0, bid/ask = 0, IV เป็นค่าหลอก** (ตรวจ 2026-12-02 04:40 ET: SPY 288/288, INTC 182/182 สัญญา) — OI ใช้ได้เฉพาะ 09:30–16:00 ET; ของที่ต้องใช้ OI ทั้งวันอ่านจาก snapshot ของรอบตลาดล่าสุด (`backend/option_oi.py`, `/api/options/{symbol}/gex`)
 - **CBOE delayed quotes** `cdn.cboe.com/api/global/delayed_quotes/options/<SYM>.json` → 307 ไป `cdn-api.cboe.com` → **403 (Cloudflare bot)** จาก curl (ตรวจ 2026-12-02) — ห้ามพยายามเลี่ยง; ยังไม่มีแหล่ง OI/gamma ฟรีที่อ่านได้นอกเวลาตลาด
+- **cnbc.com (บทความข่าว), techspot.com, news.futunn.com** — WebFetch ตรงได้ 403 หรือหน้าว่าง แต่ผ่าน `r.jina.ai/<url>` อ่านได้ (ตรวจ 2026-10-13) · **thestreet.com, stocktwits.com/news-articles, benzinga.com, computerweekly.com, technetbooks.com → 403** ทั้งตรงและไม่ได้ลองทางอื่น — ใช้ฉบับที่ลงซ้ำบน `finance.yahoo.com` (Benzinga, Motley Fool) หรือ `tradingview.com/news` (Stocktwits) แทน
 - **OpenAI ไม่เปิดเผยจำนวนผู้ใช้รายประเทศ และ Anthropic ไม่เปิดเผยจำนวนผู้ใช้หรือผู้จ่ายเงิน** (ตรวจ 2026-10-09) — ตัวเลขผู้ใช้สหรัฐและผู้ใช้ Claude Code ที่เห็นในเว็บรวมสถิติเป็นค่าประมาณจาก traffic ไม่มีต้นทาง ใช้ได้แค่ลำดับขนาด
 
 ---

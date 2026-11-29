@@ -424,7 +424,7 @@ weights, `_PRIVATE_SECTIONS` in `routers/news_ai.py`). Plan `plans/pre-buy-check
 
 ## Calendar (`routers/calendar_feed.py`) — 2026-10-08
 
-The one calendar (the CAL view, key `6`). Read-only; logic in `backend/calendar_feed.py`. Next.js proxy:
+The one calendar (the CAL view, key `7`). Read-only; logic in `backend/calendar_feed.py`. Next.js proxy:
 `app/api/calendar/route.ts`. Writes from the calendar go through `POST /api/v2/theses/{id}/notes` (a dated note) or
 `POST /api/v2/questions/calendar` (a date with no thesis) — there is no calendar table.
 - `POST /api/calendar/questions` `{event_id, question, reads}` (2026-10-23, MCP `calendar_link_question`, no Next.js
@@ -435,6 +435,14 @@ The one calendar (the CAL view, key `6`). Read-only; logic in `backend/calendar_
 - `GET /api/calendar?start=YYYY-MM-DD&end=YYYY-MM-DD&refresh=false` — default a week back → 45 days ahead; 422 on a bad
   date, `end < start`, or a window over 400 days. → `{as_of, start, end, events:[CalEvent], sources, theses}` (shape in
   `data-shapes.md`), soonest first. `refresh=true` queues a new Yahoo pull for every company symbol.
+- `GET /api/calendar/agenda?start&end&category&kind&symbol&thesis_id&linked_only&macro_impact&offset&limit&full&refresh`
+  (2026-10-13) — the same events for agents (MCP `get_calendar`); read-only, no UI, no Next.js proxy. Default today →
+  30 days ahead. `category` = comma list of MACRO / COMPANY / THESIS / PORT; `macro_impact` = high / medium / low and
+  narrows MACRO events only; `kind` matches an event's `kind` or `tag`, case-insensitive; `symbol` is exact. An unknown
+  category or impact, an unknown `thesis_id`, `limit` outside 1–500, `offset` < 0 or a bad window is 422 — never an
+  empty list. → `{as_of, query, total_in_window, total_matching, returned, complete, next_offset, kinds_in_window,
+  events, sources, notes}` plus `fields` / `rules` on the first page (shape in `data-shapes.md`). Rows leave out empty
+  fields unless `full=true`. Logic: `calendar_feed.agenda` (pure, over `build()`'s answer).
 - Sources: MACRO = `event_calendar` (FOMC hardcoded, rule dates) + `fred_release_dates` (2026-11-25): the release
   dates of **every FRED release the backend reads a series from** — 27 releases (`RELEASES`: TAIL's 8 + Z.1, H.8,
   UMich, CBO, STLFSI, PMMS mortgage, SLOOS, OECD MEI, CFNAI, NFCI, delinquency, recession probabilities, Empire /
@@ -505,6 +513,16 @@ Read marks for PORT → TOOLS. Types: `thesis` · `note` · `zettel` · `answer`
 - `POST /api/v2/reads` `{items: [{type, id}]}` and/or `{thesis_id, types?}` (everything unread under that thesis) → `{marked}`. Agent actor → 403; unknown type → 422.
 - `POST /api/v2/reads/unmark` `{items}` — back to unread (row kept with `seen_at = ''`, so it syncs as an update).
 - Unread = no mark and `actor != 'user'`, or the item's stamp (`updated_at`; `created_at` for answers / readings) is later than `seen_at`. Thesis and note writes by the user mark themselves (`mark_if_user`); accepting or rejecting an answer marks that answer.
+
+## Research figures (`backend/research_figures.py`) — prefix `/api/v2/figures` (2026-10-14)
+
+Images a zettel rests on (report exhibits, charts). Files outside the repo: `FIGURES_DIR`, else `<SYNC_DIR>/research-figures`, else app-data. Content-addressed `<sha256>.<ext>` + `<sha256>.json`; no DB table; no delete.
+- `GET /api/v2/figures/where` — store in use + why
+- `GET /api/v2/figures?zettel&thesis_id&symbol&q&limit` — metadata list (`raw_url` per row)
+- `POST /api/v2/figures` — `{data (base64 | data URL), title|caption (one required), source_*, zettel, thesis_ids, symbols, tags}`; same image again = same figure, links merged (`created: false`); thesis attach writes `FIGURE_ADDED`
+- `GET /api/v2/figures/{F-id}` · `GET /api/v2/figures/{F-id}/raw` (bytes) · `PATCH /api/v2/figures/{F-id}` (title/caption/tags, add_zettel/add_thesis_ids/add_symbols — links only added)
+- `GET /api/v2/zettel/{id}` now carries `figures: []`
+- Proxy: `app/api/v2/figures/[[...path]]/route.ts` (passes `/raw` through as bytes)
 
 ## Graphs (`routers/graphs.py`) — prefix `/api/v2/graphs` (UI label: RESEARCH since 2026-10-02)
 Rendered analysis pages. The HTML is a file (`GRAPHS_DIR/<slug>/index.html`, older versions `v<N>.html`, `meta.json` beside it); SQLite only indexes it. Schema in `db.init_graphs_schema()`. Cloud-synced since 2026-09-19: the row via `SYNC_TABLES` (key `slug`), the FILE via `sync/files.py` (`<sync>/research/<slug>/index.html` + `manifest.json` — the cloud folder was `graphs/` until 2026-10-02; `adopt_legacy` renames it, or copies newer pages across when an old-code peer recreates it, sha256 compare, a locally-changed page is never clobbered). `v<N>.html` stays local.
@@ -652,7 +670,10 @@ Proxy: `app/api/v2/portfolio/margin/[[...path]]` (GET + PUT, 60 s timeout). No c
   - `webull_wire.py` — the MQTT packets and the proto3 `Quote` decoder, hand-written: no `paho-mqtt`, no `protobuf` dependency.
   - `GET /api/webull/status` now carries `stream: {state: idle|connecting|live|waiting|error, error, symbols, subscribed, messages, connected_for_s}`.
 - **Time and sales (2026-10-08)** — free with Nasdaq Basic - Non Display. `GET /api/webull/ticks?symbol=&count=100` → `{symbol, trades:[{t (ms), price, size, side: B|S|N, session}] newest first, source}`; upstream `GET /market-data/stocks/ticks/list`, **count ≤ 1000 and no start time** — 1000 prints of INTC is ~90 s, so there is no fetching a day. Cache 2 s. The stream carries the same prints as `event: trades` (oldest first within a frame): the hub subscribes `["QUOTE","TICK"]`, keeps 400 per symbol, and falls back to `["QUOTE"]` for good only when the book alone is accepted after a refusal. `side`: B = buyer lifted the offer, S = seller hit the bid, N = neither (most prints from the HTTP call come back N; the stream marks B/S). Tick payload field 6 (not in the published proto) = the trade's own time in ms. Nasdaq prints only, not the consolidated tape. Not checked: whether the stream drops prints on a busy stock (server cap is quoted as 3 messages a second per connection).
+- **Breadth (2026-10-12)** — `GET /api/webull/breadth` → upstream `GET /market-data/screeners/market-sectors/list?category=US_STOCK` (one call, all 20 sectors). Held 60 s; when Webull fails the last answer is served `stale: true` for up to 15 min. No token → 409 `token_missing` (never asks for one). Free on the Level 1 entitlement.
+- **Capital flow (2026-10-12)** — `GET /api/webull/flow?symbol=AAPL` → upstream `GET /market-data/fundamentals/capital-flows/get` (`US_STOCK` then `US_ETF`). Last 5 sessions, held 5 min, refusals 20 s. Webull does not publish the large / medium / small size lines — the answer carries that as `note`; nothing is derived from it.
 - **Overnight switch (2026-10-21)** — `GET /api/webull/overnight?symbols=AAPL,NVDA` → `{quotes: {SYM: {overnightPrice, overnightChange, overnightChangePercent, overnightTime (ms), overnightSource}}, status}`; `/api/webull/status` gains `overnight` = `{source, status: idle|on|off, reason, in_window, off_for_s, checked_at}`. Upstream `GET /market-data/stocks/snapshots/list?overnight_required=true` — **needs the paid NIGHT TRADING STOCK QUOTES subscription** (else 403 MARKET_DATA_NOT_SUBSCRIBED). `backend/overnight_quotes.py`: asks only 20:00–04:00 ET Sun–Thu night, batches 20, holds 15 s; a refusal switches the source off (subscription/keys 30 min, token 5 min, other 60 s) with no error and no call while off. The same fields ride on every US quote (`market_snapshots._load_quote`, in `LITE_QUOTE_KEYS`) and on PORT `/premarket` as `ovn_price/ovn_change/ovn_change_pct`; null = show the Yahoo pre/post as before.
+- Other Webull paths that answer 200 on this entitlement but have no route yet (probed 2026-10-12): `stocks/snapshots/list?symbols=A,B` (many symbols, bid/ask + size), `screeners/gainers-losers/list` (with `relative_volume_10d`), `POST stocks/bars/list` (M1, `delay_minutes: 0`). `stocks/footprints/list` → 400, parameters undocumented (needs the Order Flow subscription); options need OPRA.
 - **The two trade feeds are not the same list (measured 2026-10-08, INTC + MU, market open).** Over one window the stream printed 28% of the prints the HTTP call returned (86% of the volume — it leaves out most odd lots), and ~30% of the stream's prints had no exact (time, price, size) match in the HTTP list. ~62–82% of the volume carries side `N` on either feed. Consequences kept in the code: the tape is the stream's (the HTTP pull only seeds it, or feeds it while the stream is down); volume by price is built from HTTP pulls only (`count=1000` every 15 s, deduplicated pull against pull) — never mix the feeds in one sum; and a footprint (volume by price AND side) from these prints would rest on a third of the volume, so none is built. A day has ~450–650 k prints per busy stock and no start-time parameter: there is no back-filling a session that was not recorded.
   - Measured live 2026-10-08 (Level 1): TLS + CONNACK ~0.1 s, first quote ~0.5 s after subscribe, ~2.6 msg/s for INTC (server cap 3/s), QoS 0, subscribe answers 200 with an empty body; depth above the entitlement → 417 `depth not more than 1` exactly like the HTTP call. Limits (docs): 5 connections per app key, a closed session is held ~1 min (CONNACK 105).
 - **Verified live 2026-10-08** (production, Nasdaq Basic - Non Display): real bid/ask for INTC and SPY. Learned: asking for more levels than the entitlement is refused with 417 `ILLEGAL_PARAMETER: depth not more than 1` — the router reads the number, remembers it 10 min per session (`_entitled`) and asks for that; an ETF answers under `US_STOCK`; L1 levels carry no `order[]` (`count` null); no entitlement at all = 403 `MARKET_DATA_NOT_SUBSCRIBED … STOCK QUOTES` (overnight: `NIGHT TRADING STOCK QUOTES`); `BRK.B` → 417 `INVALID_SYMBOL` (share-class form still unknown); `/auth/tokens/create` handed an EXPIRED token returns that same dead token with 200 and sends no SMS — only a NORMAL token is handed back. Subscriptions that count are the ones named "… - Non Display" on the Webull website; a new one took ~3 min to apply and needed no new token. Not yet seen: an L2 answer (TotalView - Non Display).
