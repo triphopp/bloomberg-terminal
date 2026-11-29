@@ -8,7 +8,8 @@ Windows start-up item without two `cmd` windows popping up on every login.
 
 - Starts **backend** (`python dev_server.py --port 9317`, cwd `backend\` — the reloading server; `--no-reload` runs `python -m uvicorn main:app --port 9317 --timeout-graceful-shutdown 3`)
   — auto-reload is the default, so a saved `.py` is live a few seconds later
-  and **frontend** (`node node_modules/next/dist/bin/next dev --port 9318`,
+  and **frontend** (`node node_modules/next/dist/bin/next start --port 9318` when a
+  build exists — `.next\BUILD_ID` — else `next dev`; `--dev` forces dev, 2026-11-26;
   cwd repo root) as **hidden** processes — no console windows.
 - Puts both in a **Job Object** with `KILL_ON_JOB_CLOSE`, so quitting (or
   killing) the launcher tears down uvicorn, next, and everything they spawned.
@@ -69,7 +70,28 @@ rewritten to `https://` before it ever reaches the dev server and fails. Use
 | `--no-reload` | run the backend **without** auto-reload (default is ON) |
 | `--reload` | force auto-reload even with `--prod` |
 | `--local-only` | the frontend answers on this machine only (`next … -H 127.0.0.1`). Default: every interface, so a phone on the same network can open the terminal — and so can anything else on it |
-| `--prod` | run `next start` instead of `next dev` (needs `npm run build` first); implies `--no-reload` |
+| `--prod` | insist on `next start` (it is already the default when a build exists); implies `--no-reload`. Without a build it still falls back to `next dev` |
+| `--dev` | run `next dev` — hot reload of UI edits, ~1.2 GB instead of ~110 MB |
+| `--mode dev\|prod` | switch the **running** launcher's frontend to `next dev` / `next start` on the same port (= tray "Switch frontend to …"); backend untouched. Returns when the frontend answers again: exit 0, 1 = no launcher running, 2 = not back within 90 s. `prod` serves the build that exists — run `npm run build` first |
+
+**Frontend mode (2026-11-26).** With neither flag the launcher serves the
+production build (`next start`) when `.next\BUILD_ID` exists, and otherwise
+runs `next dev` with a tray balloon saying to run `npm run build` and then
+**Restart servers** (the mode is decided again at every start). The tray menu
+shows which one is running. Production by default keeps backend auto-reload ON;
+only an explicit `--prod` turns it off. After a UI change or a `git pull`, run
+`npm run build` and Restart servers — `next start` serves the last build, and
+the RUNNING OLD CODE strip exists only in `next dev`.
+
+**One frontend, two modes (2026-11-26).** To fix a UI bug, switch the running
+frontend to dev instead of starting a second one: `BloombergTerminal.exe --mode dev`
+(or the tray). The user and an agent then look at the same server on the same
+port, with hot reload. When done: `npm run build`, then
+`BloombergTerminal.exe --mode prod`. Measured: dev → 4 s, prod → 3 s, the
+backend keeps its process. The frontend runs in a job object of its own, so a
+switch kills its whole tree (`start-server.js` holds the port and the memory, and
+dies with the job, not with its parent). A switch is not written into the
+start-up entry — the next log-on starts as the command line says.
 | `--backend-port N` | backend port (default 9317) |
 | `--frontend-port N` | frontend port (default 9318) |
 | `--host NAME` | host name to open (default `bloomberg.localhost`) |
@@ -88,9 +110,10 @@ once the worker died. Now it waits for the processes and the job, then for the p
 The start-up registration runs the exe with `--no-browser`, so logging into
 Windows brings the terminal up quietly in the tray rather than throwing a
 browser window at you. It also keeps the mode the launcher is running in —
-`--prod`, an explicit `--reload` / `--no-reload`, `--local-only` and
-non-default ports — so ticking the tray item on a `--prod` launcher does not
-put the next log-on back on `next dev`. The scheduled-task script takes the
+an explicit `--prod` / `--dev`, an explicit `--reload` / `--no-reload`,
+`--local-only` and non-default ports — so ticking the tray item on a `--prod`
+launcher does not put the next log-on back on `next dev`. A dev fallback for
+want of a build is not written: the next log-on decides again. The scheduled-task script takes the
 same choice as `-Prod` / `-Reload`.
 
 ## Backend edits: auto-reload + the stale-backend banner (2026-09-25)

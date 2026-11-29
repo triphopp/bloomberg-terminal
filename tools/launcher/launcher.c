@@ -17,7 +17,11 @@
  *   --no-browser        do not open the browser once the backend is healthy
  *   --no-reload         run the backend WITHOUT auto-reload (it is the default)
  *   --reload            force auto-reload even with --prod
- *   --prod              run `next start` instead of `next dev` (implies --no-reload)
+ *   --prod              insist on `next start` (implies --no-reload); this is
+ *                       already the default whenever a build exists
+ *   --dev               run `next dev` (hot reload of UI edits, ~1.2 GB)
+ *                       Neither given: `next start` when .next\BUILD_ID exists,
+ *                       else `next dev` with a tray notice to run npm run build.
  *   --local-only        the frontend answers on this machine only (default: the
  *                       whole network can open it, e.g. a phone on the Wi-Fi)
  *   --backend-port N    backend port (default 9317)
@@ -29,6 +33,12 @@
  *   --stop              signal a running launcher instance to quit and exit
  *   --restart           ask a running launcher to restart both servers (= tray
  *                       "Restart servers"), exit 1 when none is running
+ *   --mode dev|prod     switch a running launcher's frontend to `next dev` /
+ *                       `next start` on the SAME port (= tray "Switch frontend
+ *                       to ..."); the backend is not touched. Waits until the
+ *                       frontend answers again: exit 0, 1 = no launcher running,
+ *                       2 = it did not come back within 90 s. `prod` serves the
+ *                       build that exists — run `npm run build` first.
  */
 
 #include <winsock2.h>   /* must precede windows.h */
@@ -70,7 +80,19 @@ static BOOL    g_openBrowser  = TRUE;
  * TRUE/FALSE once parsed; -1 = not given, resolved against --prod. */
 static int     g_reloadArg    = -1;
 static BOOL    g_reload       = TRUE;
-static BOOL    g_prod         = FALSE;
+/* Frontend mode. `next dev` holds 1.2-1.5 GB on this app, `next start` ~110 MB
+ * (measured 2026-11-26), so production is the default: a start with no flags —
+ * a shortcut, a log-on entry written before the flag existed — must not cost a
+ * gigabyte. --dev is for editing the UI. TRUE (--prod) / FALSE (--dev) / -1 =
+ * not given; resolveMode() turns it into g_prod at every server start.
+ * g_prodCli is what the command line said and never changes: it decides backend
+ * reload and what the start-up entry records. g_prodArg starts equal to it and
+ * is what a runtime switch (--mode / tray) changes. */
+static int     g_prodCli      = -1;
+static int     g_prodArg      = -1;
+static BOOL    g_prod         = TRUE;
+/* Production was wanted but there is no build to serve: running `next dev`. */
+static BOOL    g_prodFallback = FALSE;
 /* next listens on every interface, which is what lets a phone on the same
  * network open the terminal (next.config.mjs allows the LAN address for that).
  * It also means whoever can reach the port can read and write everything in
@@ -80,7 +102,11 @@ static BOOL    g_prod         = FALSE;
 static BOOL    g_localOnly    = FALSE;
 
 /* ── runtime state ──────────────────────────────────────────────────────── */
-static HANDLE  g_job          = NULL;
+static HANDLE  g_job          = NULL;   /* backend and everything it spawns  */
+/* The frontend has a job of its own so it can be stopped alone (a mode switch)
+ * with its whole tree: `next` starts start-server.js, which holds the port and
+ * the memory, and that one is not killed with its parent's handle. */
+static HANDLE  g_feJob        = NULL;
 static HANDLE  g_backendProc  = NULL;
 static HANDLE  g_frontendProc = NULL;
 static BOOL    g_backendExternal  = FALSE;  /* port was already being served */
@@ -201,7 +227,39 @@ static HANDLE openLog(const wchar_t *file)
 
 /* Spawn a hidden child process inside the job object, output redirected to a
  * log file. cmdline is modified in place by CreateProcessW, so pass a buffer. */
-static HANDLE spawn(wchar_t *cmdline, const wchar_t *cwd, const wchar_t *logFile)
+/* A job whose processes all die when its last handle closes — so the servers
+ * go down with the launcher however it ends. */
+static HANDLE newKillJob(void)
+{
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        ZeroMemory(&li, sizeof(li));
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+    }
+    return job;
+}
+
+/* Kill everything in *job, wait until it is really empty (TerminateJobObject
+ * only queues the kills, and a socket still held makes the next start think the
+ * port belongs to someone else), then replace it with a fresh job. */
+static void emptyJob(HANDLE *job)
+{
+    if (!*job) return;
+    TerminateJobObject(*job, 0);
+    for (int i = 0; i < 50; i++) {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc;
+        if (!QueryInformationJobObject(*job, JobObjectBasicAccountingInformation,
+                                       &acc, sizeof(acc), NULL)
+            || acc.ActiveProcesses == 0) break;
+        Sleep(100);
+    }
+    CloseHandle(*job);
+    *job = newKillJob();
+}
+
+static HANDLE spawn(wchar_t *cmdline, const wchar_t *cwd, const wchar_t *logFile, HANDLE job)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     HANDLE log = openLog(logFile);
@@ -241,7 +299,7 @@ static HANDLE spawn(wchar_t *cmdline, const wchar_t *cwd, const wchar_t *logFile
     if (nul) CloseHandle(nul);
     if (!ok) return NULL;
 
-    if (g_job) AssignProcessToJobObject(g_job, pi.hProcess);
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     return pi.hProcess;
@@ -330,7 +388,10 @@ static BOOL startupInstall(void)
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     _snwprintf(value, ARRAYSIZE(value), L"\"%s\" --no-browser%s%s%s",
                exe,
-               g_prod ? L" --prod" : L"",
+               /* As asked on the command line, not as resolved or switched:
+                * a dev fallback for want of a build, or a switch to dev to
+                * fix a UI bug, must not pin the next log-on to dev. */
+               g_prodCli == TRUE ? L" --prod" : g_prodCli == FALSE ? L" --dev" : L"",
                g_reloadArg == TRUE ? L" --reload"
                    : g_reloadArg == FALSE ? L" --no-reload" : L"",
                g_localOnly ? L" --local-only" : L"");
@@ -398,7 +459,7 @@ static void startBackend(void)
      * (reload) or simply exit and let our watchdog start it again. */
     SetEnvironmentVariableW(L"BT_SUPERVISOR", L"launcher");
     SetEnvironmentVariableW(L"BT_BACKEND_RELOAD", g_reload ? L"1" : L"0");
-    g_backendProc = spawn(cmd, cwd, L"backend.log");
+    g_backendProc = spawn(cmd, cwd, L"backend.log", g_job);
     g_backendDiedAt = 0;
 }
 
@@ -424,7 +485,7 @@ static void startFrontend(void)
     _snwprintf(cmd, ARRAYSIZE(cmd), L"\"%s\" \"%s\" %s --port %d%s",
                node, nextBin, g_prod ? L"start" : L"dev", g_frontendPort,
                g_localOnly ? L" -H 127.0.0.1" : L"");
-    g_frontendProc = spawn(cmd, g_root, L"frontend.log");
+    g_frontendProc = spawn(cmd, g_root, L"frontend.log", g_feJob);
     g_frontendDiedAt = 0;
 }
 
@@ -439,8 +500,44 @@ static BOOL waitPortFree(int port, DWORD timeoutMs)
     return TRUE;
 }
 
+/* `npm run build` leaves .next\BUILD_ID; `next dev` writes under .next\dev and
+ * never creates it, and a failed build removes it. */
+static BOOL hasBuild(void)
+{
+    wchar_t probe[MAX_PATH];
+    _snwprintf(probe, MAX_PATH, L"%s\\.next\\BUILD_ID", g_root);
+    return GetFileAttributesW(probe) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* Decide dev/prod and backend reload. Runs at every start (tray "Restart
+ * servers" included), so running npm run build and restarting is enough to
+ * leave the fallback — no relaunch of the launcher. */
+static void resolveFrontendMode(void)
+{
+    g_prod = (g_prodArg == -1) ? TRUE : g_prodArg;
+    /* `next start` without a build exits at once ("Could not find a production
+     * build") and the watchdog would restart it into the same wall three
+     * times. Serving dev is slow on memory, not broken — and it says why. */
+    g_prodFallback = g_prod && !hasBuild();
+    if (g_prodFallback) g_prod = FALSE;
+}
+
+static void resolveMode(void)
+{
+    resolveFrontendMode();
+    /* Backend reload: an explicit --prod keeps its old meaning (nothing is
+     * being edited, so no reload). Production by default does not — Python
+     * edits are still picked up unless --no-reload says otherwise. Read from
+     * the command line, so switching the frontend never changes it. */
+    g_reload = (g_reloadArg != -1) ? g_reloadArg : (g_prodCli != TRUE);
+}
+
 static void startServers(void)
 {
+    resolveMode();
+    if (g_prodFallback)
+        notify(APP_NAME, L"No production build (.next\\BUILD_ID) - running next dev "
+                         L"(~1.2 GB). Run npm run build, then Restart servers.");
     g_backendRestarts = g_frontendRestarts = 0;
     g_backendDiedAt = g_frontendDiedAt = 0;
     g_gaveUp = FALSE;
@@ -480,24 +577,50 @@ static void stopServers(void)
      * worker - the process that actually holds the port - and next's workers).
      * Kill them explicitly and wait until the job is empty, for the same reason.
      * Recreate it for a later restart. */
-    if (g_job) {
-        TerminateJobObject(g_job, 0);
-        for (int i = 0; i < 50; i++) {
-            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc;
-            if (!QueryInformationJobObject(g_job, JobObjectBasicAccountingInformation,
-                                           &acc, sizeof(acc), NULL)
-                || acc.ActiveProcesses == 0) break;
-            Sleep(100);
-        }
-        CloseHandle(g_job);
-        g_job = CreateJobObjectW(NULL, NULL);
-        if (g_job) {
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
-            ZeroMemory(&li, sizeof(li));
-            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &li, sizeof(li));
-        }
+    emptyJob(&g_job);
+    emptyJob(&g_feJob);
+}
+
+/* Stop the frontend alone, whole tree, and wait for its port. */
+static void stopFrontend(void)
+{
+    g_frontendDiedAt = 0;   /* not a crash: the timer must not restart it */
+    if (g_frontendProc) {
+        TerminateProcess(g_frontendProc, 0);
+        WaitForSingleObject(g_frontendProc, 5000);
+        CloseHandle(g_frontendProc);
+        g_frontendProc = NULL;
     }
+    emptyJob(&g_feJob);
+    waitPortFree(g_frontendPort, 8000);
+}
+
+/* One frontend, on one port, in whichever mode is asked — so the user and an
+ * agent debugging a UI bug look at the same server. dev = hot reload, ~1.2 GB;
+ * prod = the existing build, ~110 MB. The backend keeps running. */
+static void switchFrontend(BOOL prod)
+{
+    if (g_frontendExternal) {
+        notify(APP_NAME, L"The frontend on this port was not started by the launcher "
+                         L"- stop it first, then switch.");
+        return;
+    }
+    g_prodArg = prod;
+    setTip(prod ? APP_NAME L" - switching frontend to production..."
+                : APP_NAME L" - switching frontend to dev...");
+    stopFrontend();
+    resolveFrontendMode();
+    g_frontendRestarts = 0;
+    g_gaveUp = FALSE;
+    startFrontend();
+    if (g_prodFallback)
+        notify(APP_NAME, L"No production build (.next\\BUILD_ID) - still next dev. "
+                         L"Run npm run build, then switch again.");
+    else
+        notify(APP_NAME, g_prod ? L"Frontend: next start (production build)."
+                                : L"Frontend: next dev (hot reload, ~1.2 GB).");
+    setTip(g_prod ? APP_NAME L" - running (frontend production)"
+                  : APP_NAME L" - running (frontend dev)");
 }
 
 /* ── tray menu ──────────────────────────────────────────────────────────── */
@@ -511,6 +634,16 @@ static void showMenu(void)
 
     AppendMenuW(m, MF_STRING | (g_healthy ? 0 : MF_GRAYED), IDM_OPEN, open);
     AppendMenuW(m, MF_STRING, IDM_APIDOCS, api);
+    /* Which frontend is running is a memory question (~110 MB vs ~1.2 GB):
+     * shown, not clickable. */
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0,
+                g_prod ? L"Frontend: next start (production)"
+                : g_prodFallback ? L"Frontend: next dev - no build, run npm run build"
+                : L"Frontend: next dev (hot reload)");
+    AppendMenuW(m, MF_STRING | (g_frontendExternal ? MF_GRAYED : 0),
+                g_prod ? IDM_MODE_DEV : IDM_MODE_PROD,
+                g_prod ? L"Switch frontend to dev (to fix UI, ~1.2 GB)"
+                       : L"Switch frontend to production (build it first)");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_RESTART, L"Restart servers");
     AppendMenuW(m, MF_STRING, IDM_LOGS,    L"Open logs folder");
@@ -649,6 +782,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (!g_frontendExternal) waitPortFree(g_frontendPort, 8000);
             startServers();
             break;
+        case IDM_MODE_DEV:  switchFrontend(FALSE); break;
+        case IDM_MODE_PROD: switchFrontend(TRUE);  break;
         case IDM_LOGS:
             ShellExecuteW(NULL, L"open", g_logDir, NULL, NULL, SW_SHOWNORMAL);
             break;
@@ -682,6 +817,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* ── entry point ────────────────────────────────────────────────────────── */
 
+/* --mode dev|prod: TRUE = prod, FALSE = dev, -1 = not asked. */
+static int g_modeCmd = -1;
+
 static void parseArgs(BOOL *installStartup, BOOL *uninstallStartup, BOOL *stop, BOOL *restart)
 {
     int argc = 0;
@@ -691,7 +829,13 @@ static void parseArgs(BOOL *installStartup, BOOL *uninstallStartup, BOOL *stop, 
         if      (!wcscmp(argv[i], L"--no-browser"))        g_openBrowser = FALSE;
         else if (!wcscmp(argv[i], L"--reload"))            g_reloadArg = TRUE;
         else if (!wcscmp(argv[i], L"--no-reload"))         g_reloadArg = FALSE;
-        else if (!wcscmp(argv[i], L"--prod"))              g_prod = TRUE;
+        else if (!wcscmp(argv[i], L"--prod"))              g_prodCli = g_prodArg = TRUE;
+        else if (!wcscmp(argv[i], L"--dev"))               g_prodCli = g_prodArg = FALSE;
+        else if (!wcscmp(argv[i], L"--mode") && i + 1 < argc) {
+            ++i;
+            if      (!wcscmp(argv[i], L"prod")) g_modeCmd = TRUE;
+            else if (!wcscmp(argv[i], L"dev"))  g_modeCmd = FALSE;
+        }
         else if (!wcscmp(argv[i], L"--local-only"))        g_localOnly = TRUE;
         else if (!wcscmp(argv[i], L"--install-startup"))   *installStartup = TRUE;
         else if (!wcscmp(argv[i], L"--uninstall-startup")) *uninstallStartup = TRUE;
@@ -712,8 +856,7 @@ static void parseArgs(BOOL *installStartup, BOOL *uninstallStartup, BOOL *stop, 
         }
     }
     LocalFree(argv);
-    /* Production serves a build; nothing is being edited under it. */
-    g_reload = (g_reloadArg == -1) ? !g_prod : g_reloadArg;
+    /* g_prod / g_reload are settled by resolveMode() once the root is known. */
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
@@ -744,6 +887,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
         if (other) PostMessageW(other, WM_COMMAND, doStop ? IDM_QUIT : IDM_RESTART, 0);
         return other ? 0 : 1;
     }
+    if (g_modeCmd != -1) {
+        HWND other = FindWindowExW(HWND_MESSAGE, NULL, WNDCLASS_NAME, NULL);
+        if (!other) other = FindWindowW(WNDCLASS_NAME, NULL);
+        if (!other) return 1;
+        /* Sent, not posted: it returns once the old frontend is gone and the
+         * new one spawned, so the port check below cannot see the old one. */
+        DWORD_PTR res;
+        SendMessageTimeoutW(other, WM_COMMAND, g_modeCmd ? IDM_MODE_PROD : IDM_MODE_DEV, 0,
+                            SMTO_NORMAL, 30000, &res);
+        for (int i = 0; i < 180; i++) {          /* 90 s */
+            if (portOpen(g_frontendPort)) return 0;
+            Sleep(500);
+        }
+        return 2;
+    }
 
     /* Single instance: a second launch just opens the browser. */
     HANDLE mutex = CreateMutexW(NULL, TRUE, MUTEX_NAME);
@@ -772,13 +930,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
     CreateDirectoryW(g_logDir, NULL);
 
     /* Job object — children die with us, no orphaned servers. */
-    g_job = CreateJobObjectW(NULL, NULL);
-    if (g_job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
-        ZeroMemory(&li, sizeof(li));
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &li, sizeof(li));
-    }
+    g_job   = newKillJob();
+    g_feJob = newKillJob();
 
     WNDCLASSEXW wc;
     ZeroMemory(&wc, sizeof(wc));
@@ -816,6 +969,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
     }
 
     if (g_job) CloseHandle(g_job);
+    if (g_feJob) CloseHandle(g_feJob);
     if (mutex) CloseHandle(mutex);
     return 0;
 }
