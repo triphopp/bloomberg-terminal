@@ -3141,6 +3141,9 @@ def upsert_sector_classification(symbol: str, country: str, data: dict) -> None:
 def seed_symbol_lists() -> None:
     """Populate symbol_lists from config.py defaults on first run."""
     with get_db() as conn:
+        # Yahoo dropped DX=F (404 on every call). The table is seeded once and
+        # not synced, so each machine's stored row is re-pointed here.
+        conn.execute("UPDATE symbol_lists SET symbol = 'DX-Y.NYB' WHERE symbol = 'DX=F'")
         count = conn.execute("SELECT COUNT(*) FROM symbol_lists").fetchone()[0]
         if count > 0:
             return

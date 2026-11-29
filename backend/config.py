@@ -107,7 +107,7 @@ HEATMAP_GROUPS: dict[str, list[dict]] = {
     ],
     "indicators": [
         {"id": "VIX",             "symbol": "^VIX"},
-        {"id": "Dollar Index",    "symbol": "DX=F"},
+        {"id": "Dollar Index",    "symbol": "DX-Y.NYB"},  # DX=F: Yahoo dropped it (404)
         {"id": "US 10Y",          "symbol": "^TNX"},
         {"id": "Gold",            "symbol": "GC=F"},
         {"id": "WTI Oil",         "symbol": "CL=F"},

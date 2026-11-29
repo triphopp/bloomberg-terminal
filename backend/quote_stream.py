@@ -64,6 +64,7 @@ from google.protobuf.internal.type_checkers import ToShortestFloat
 from google.protobuf.message import DecodeError
 from yfinance.pricing_pb2 import PricingData
 
+import http_tls
 import upstream_health
 from config import QUOTE_STREAM_MAX_SYMBOLS
 
@@ -200,8 +201,13 @@ async def _run_shard(sh: _Shard) -> None:
     backoff = 2
     while not sh.closed:
         try:
+            # certifi's bundle, as every `requests` call uses: the python.org
+            # macOS build ships no CA file of its own, and with the system default
+            # every handshake failed CERTIFICATE_VERIFY_FAILED (2026-10-12) while
+            # HTTP worked — the stream was down for days with REST covering it.
             async with connect(URL, ping_interval=_PING_S, ping_timeout=_PING_S,
-                               open_timeout=15, max_size=2**20) as ws:
+                               open_timeout=15, max_size=2**20,
+                               ssl=http_tls.shared_context()) as ws:
                 sh.ws = ws
                 if sh.symbols:
                     await ws.send(json.dumps({"subscribe": sorted(sh.symbols)}))
