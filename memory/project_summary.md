@@ -19,7 +19,7 @@
 
 | Way | Command | Notes |
 |-----|---------|-------|
-| Windows tray launcher | `BloombergTerminal.exe` (repo root) | starts both servers hidden, logs to `logs\`, restarts a dead server (3 tries), backend auto-reload through `backend/dev_server.py` by default (`--no-reload`, `--prod`, `--local-only`). Build: `tools\launcher\build.bat`; details `tools/launcher/README.md`. Log-on start: `scripts\win\install-startup-task.ps1` |
+| Windows tray launcher | `BloombergTerminal.exe` (repo root) | starts both servers hidden, logs to `logs\`, restarts a dead server (3 tries), backend auto-reload through `backend/dev_server.py` by default (`--no-reload`, `--prod`, `--dev`, `--local-only`; `--mode dev|prod` switches the running frontend on the same port); frontend `next start` by default when `.next\BUILD_ID` exists, else `next dev` + tray notice (2026-11-26). Build: `tools\launcher\build.bat`; details `tools/launcher/README.md`. Log-on start: `scripts\win\install-startup-task.ps1` |
 | One command | `npm run dev:all` / `npm run dev:no-ollama` | `BACKEND_PORT` / `FRONTEND_PORT` override |
 | Two terminals | `cd backend && python dev_server.py --port 9317` (Windows; elsewhere `python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3`) + `npm run dev` | |
 

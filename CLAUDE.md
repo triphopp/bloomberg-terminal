@@ -26,7 +26,12 @@ Details + flags: `tools/launcher/README.md`. Auto-start at log-on:
 `scripts\win\install-startup-task.ps1` (scheduled task, 30s delay, restarts the
 launcher if it dies) or the tray's "Run at Windows start-up" (`HKCU\...\Run`) —
 never a copy of the exe in `shell:startup`. The launcher also restarts a dead
-backend/frontend by itself (3 tries, budget resets when healthy). **Backend auto-reloads
+backend/frontend by itself (3 tries, budget resets when healthy). **Frontend = `next start` by default** (2026-11-26):
+when `.next\BUILD_ID` exists, else `next dev` with a tray notice; `--dev` forces dev (~1.2 GB vs ~110 MB) — after a UI
+edit or a pull, `npm run build` + tray Restart servers. **Fixing a UI bug (agents too): `BloombergTerminal.exe --mode dev`**
+— the same frontend on the same port switches to hot reload, so the user and the agent see one server (do not start a
+second `next dev`); finish with `npm run build` then `BloombergTerminal.exe --mode prod` (exit 0 = answering again).
+**Backend auto-reloads
 by default** (`--no-reload` to opt out) through `backend/dev_server.py`, not `uvicorn --reload`: on Windows uvicorn swaps
 its worker with a console Ctrl-C that reaches a windowless process 10–20 s late (and, before `--timeout-graceful-shutdown`,
 then hung on the quote stream for good). A save is live in ~6 s — the app's own start-up. `--local-only` binds the
