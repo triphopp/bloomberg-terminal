@@ -234,8 +234,8 @@ components/bloomberg/
 │   ├── useWatchlistSignals.ts   ← batch daily technical scan for the watchlist
 │   ├── useWatchlistSnapshot.ts  ← seed/save WATCHLIST quotes + signals from localStorage (first paint)
 │   ├── useVisibleSymbols.ts     ← WATCHLIST rows on screen (+12 either side) → which get live data
-│   ├── useRatesCurve.ts         ← /api/rates → UST + JGB curves for the TICK DATA board (`RateRowData`)
-│   ├── useFxTicks.ts            ← /api/fx overview for the TICK DATA FX section (`FxPair`)
+│   ├── useRatesCurve.ts         ← /api/rates → UST + JGB curves for the MARKET MONITOR board (`RateRowData`)
+│   ├── useFxTicks.ts            ← /api/fx overview for the MARKET MONITOR FX section (`FxPair`)
 │   ├── useAiMarketAnalysis.ts
 │   └── index.ts
 │
@@ -318,9 +318,9 @@ components/bloomberg/
 | `lib/stream-cadence.ts` | pure: `streamCadence` → `"streamed"`/`"quiet"`/null, `pollInterval(base, cadence)`, `openSymbolsOf(rows)`, `isOpenMarketState`, `symbolKey`; constants `STREAM_TICK_FRESH_MS` 120s, `STREAM_BACKOFF_MS` 300s, `QUIET_BACKOFF_MS` 120s. Tests `lib/__tests__/stream-cadence.test.ts` |
 | `hooks/useQuoteStream.ts` | `useStreamPollInterval(openSymbols \| null, base)` (2026-09-28) — REST cadence that backs off to 5 min while every open symbol ticks on a connected stream, 2 min when nothing is open, else `base`; `null` = no data yet → `base`. Used by market-data, volatility, FX, watchlist quotes, stock header. |
 | `hooks/useQuoteStream.ts` | `useQuoteStream(symbols, onTicks, active?)` — ONE shared EventSource per page for the union of all listeners' symbols (browser caps 6 conns/origin), reopen coalesced 250ms; batches ≤1/s; only while real-time ON + tab visible; type `QuoteTick`. Used by PORT positions, `useStockHistory`, `useStockQuote` |
-| `lib/tick-grammar.ts` | `TICK_TABLE` / `TICK_HEAD` / `TICK_REGION` / `TICK_SUBGROUP` / `TICK_NOTE` — type sizes shared by TICK DATA board, watchlist compact rows, FREQ/ACTIVE (rows 10.5px/15px since 2026-09-26); change sizes here only |
+| `lib/tick-grammar.ts` | `TICK_TABLE` / `TICK_HEAD` / `TICK_REGION` / `TICK_SUBGROUP` / `TICK_NOTE` — type sizes shared by MARKET MONITOR board, watchlist compact rows, FREQ/ACTIVE (rows 10.5px/15px since 2026-09-26); change sizes here only |
 | `lib/number-format.ts` | `fmtPriceStd` — house price format: min 2dp, never whole-number rounding; <1 → up to 4dp (CLAUDE.md "Number format") |
-| `lib/live-quotes.ts` | `patchQuote` (stock quote cache), `patchRow`/`patchRowGroups` (TICK DATA rows: indices, volatility; YTD rebased), `patchFxPairs` — LAST+CHG from one tick, same object when unchanged |
+| `lib/live-quotes.ts` | `patchQuote` (stock quote cache), `patchRow`/`patchRowGroups` (MARKET MONITOR rows: indices, volatility; YTD rebased), `patchFxPairs` — LAST+CHG from one tick, same object when unchanged |
 | `chart/rolling.ts` | Window statistics every indicator must use (rules: `chart/indicators/index.ts` header, test `indicator-rules.test.ts`): `rollingMean`, `rollingVariance(values, k, ddof)` (sliding Welford, resync every k), `rollingMax`/`rollingMin` (monotone deque), `SortedWindow` (`median`, `countBelow`, `at`, `madAbout` — O(log k), bit-identical to sort), `RollingSample` (last N slots with empty ones: sorted view + running sums + chrono `forEach`). Tests: `__tests__/rolling.test.ts` |
 | `chart/columns.ts` | `barColumns(bars)` → `BarColumns { bars, length, times, open, high, low, close, volume }` (`volume` = `bar.volume ?? 0`; cached per array — a new array is a new view); `barsDelta(prev, next)` → `BarsDelta { prev, next, tail, sameUntil }`; `sameNumber` (`Object.is` for doubles). Re-exported from `chart/index.ts`: `barColumns`, types `BarColumns`, `BarsDelta` |
 | `chart/kernels.ts` | `ema(values, period, start?)`, `difference(a, b, from)`, `constant(n, value, from)`, `boxed(values, from)` |
@@ -372,7 +372,7 @@ components/bloomberg/
 | `views/rotation-members.tsx` | `RotationMembers` (2026-10-23) — every member of one ROT group (`/api/rotation/constituents`): SYMBOL · NAME · SECTOR (industry groups) · WT% · CAP ฿M (TH) · LAST (`fmtPriceStd`) · 1D/1W/1M/3M/1MvB · Q; sort buttons carry `aria-pressed`; definition + source + as-of line, • = in the TH index basket; click = stock view, shift-click = chart window (the heatmap's convention); compact = SYMBOL · WT · 1M · 1MvB · Q. Types `MembersData`, `MemberRow` |
 | `views/rotation-map.tsx` | `RotationMap` (SVG RRG: quadrants, faded weekly tails, hover focus, legend-by-quadrant click-to-hide), `RotationMapPanel`, `useRotationMap(market, tail, enabled)`, `RotationMapData`, `QUAD_COLOR` (2026-09-24) |
 | `hooks/useCot.ts` | `useCotSnapshot(enabled, window)`, `useCotHistory(key, weeks)`, `cotExtreme()`, `cotKeyFor(symbol)`, `COT_KEY_BY_SYMBOL` (keep in step with backend `cot.SYMBOL_MAP`), `COT_GROUP_LABEL`, `fmtContracts`; types `CotSnapshot` `CotContract` `CotGroupStats` `CotFlag` `CotHistory` `CotGroup` (2026-09-25) |
-| `core/cot-chip.tsx` | `CotChip` (▼p/▲p mark on MKT TICK DATA rows with an active flag), `COT_KEY_BY_RATE_ID` (2026-09-25) |
+| `core/cot-chip.tsx` | `CotChip` (▼p/▲p mark on MKT MARKET MONITOR rows with an active flag), `COT_KEY_BY_RATE_ID` (2026-09-25) |
 | `views/tail/positioning.tsx` | `PositioningPanel` — TAIL → POSITIONING (context, not counted) (2026-09-25) |
 | `views/tail/cycle.tsx` | `CyclePanel` (headline strip · one card per group · a row opens to the rule as worded at the source, track record vs NBER, S&P 500 after past signals · WHAT FOLLOWS: ควรรู้ / ควรทำ / ไม่ควรทำ), `useCycle()`; type `CycleData`. Reads `/api/cycle`; rows are `aria-pressed` buttons (2026-10-07) |
 | `views/bonds/positioning.tsx` | `BasisTradePanel` (MARKET), `DealerBalanceSheetPanel` (CONDITIONS), `useCotBasis()` (2026-09-25) |
@@ -392,7 +392,7 @@ components/bloomberg/
 | `views/portfolio/ui/BearPathPanel.tsx` | `BearPathStrip` (สรุป page: 5 horizon tiles), `BearPathPanel` (MONTE CARLO · ขาลง page: table per horizon + 42-day fan + วิธีคิด), `useBearPaths` (React Query `["risk-bear-paths", accountId, currency, tilt]`), `useBearTilt` (`localStorage["bloomberg_port_bear"]`, 0.55 / 0.6 / 0.7 / 0.8), type `BearData` — down-tilted paths 3/5/7/21/42 days (2026-10-07) |
 | `views/portfolio/ui/DecisionJournalPanel.tsx` | `DecisionJournalPanel`, `useRiskDecisions` (React Query `["risk-decisions", accountId]`), `postRiskDecision`, `endRiskDecision`, `KIND_LABEL`, `DECISION_LABEL`, types `RiskDecision` `DecisionKind` `DecisionType` — PORT → RISK → สรุป: journal of stop / rebalance decisions (filter by kind, + เพิ่มบันทึก for FOLLOW / CHANGE / NOTE, จบ HOLD), 2026-10-07 |
 | `alerts/useOpenRisk.ts` | `useOpenRisk()` → `(sub?: RiskSubTabRequest) => void` — jump to PORT → RISK on a given page (sets `riskSubTabRequestAtom` + `portfolioTabRequestAtom` + view). `alerts/guard-alert.ts` `riskTargetOf(event)` (`guard:REBALANCE` → `"rebalance"`, other guard / margin → `"summary"`) + `riskLinkLabel`. Used by the alert toast (action button), the ticker alert chip (a button when its first alert is a guard one) and the WATCHLIST bell list (2026-10-07) |
-| `lib/tick-board.ts` | TICK DATA customisation, pure: `TickBoardPrefs`, `TickSectionId`, `DEFAULT_TICK_BOARD` (one section MY LIST = IXG), `loadTickBoard` / `saveTickBoard` (`localStorage["bloomberg_tickdata_custom"]`), `addSection` `renameSection` `removeSection` `addRow` `removeRow` `moveRow` `toggleHiddenRow` `toggleHiddenSection` `visibleRows` `customSymbols` `normalizeSectionOrder` `normalizeTickBoard` `cleanSymbol`. Tests `lib/__tests__/tick-board.test.ts` (in `npm run test:session`), 2026-10-07 |
+| `lib/tick-board.ts` | MARKET MONITOR customisation, pure: `TickBoardPrefs`, `TickSectionId`, `DEFAULT_TICK_BOARD` (one section MY LIST = IXG), `loadTickBoard` / `saveTickBoard` (`localStorage["bloomberg_tickdata_custom"]`), `addSection` `renameSection` `removeSection` `addRow` `removeRow` `moveRow` `toggleHiddenRow` `toggleHiddenSection` `visibleRows` `customSymbols` `normalizeSectionOrder` `normalizeTickBoard` `cleanSymbol`. Tests `lib/__tests__/tick-board.test.ts` (in `npm run test:session`), 2026-10-07 |
 | `views/portfolio/ui/RiskSummaryCard.tsx` | `RiskSummaryCard` — PORT → RISK → สรุป (2026-10-02): risk score /100 + ต่ำ/ปานกลาง/สูง, four plain-Thai lines from `/risk/metrics` (bad day = ensemble_conservative, vol regime, drawdown, effective N + top risk contributor), "ควรทำอะไร" list (rebalance TRIM/WAIT, VaR breach, fat tail, correlation, score ≥ 60) linking to sub-tabs; `budgetOver` prop adds "N กองใช้ความเสี่ยงเกินงบ" → BUDGET (2026-10-07) |
 | `views/portfolio/ui/RiskBudgetPanel.tsx` | `RiskBudgetPanel`, `useRiskBudget` (React Query `["risk-budget", accountId, currency, scope]`), `useBudgetScope` (`localStorage["bloomberg_risk_budget_scope"]`, owned by RiskTab so the tab badge counts the same scope), types `BudgetData` `BudgetRow` `BudgetScope` `BudgetStatus` — PORT → RISK → BUDGET (2026-10-07): scope toggle รายหุ้น / SECTOR / THESIS, KPI strip (book volatility vs cap, over / under counts, budget set / free), table เงิน · ความเสี่ยงที่ใช้ · งบ · bar with budget tick · ส่วนต่าง · สถานะ · ต้องทำ (`ลด ฿…` / `ที่ว่าง ≈ ฿…`), sector/thesis rows expand to their holdings, editor (NumInput per bucket, fill เท่ากัน / ตามน้ำหนักเงิน / ตาม conviction rounded DOWN to 0.1, volatility cap, band, two-click ลบงบทั้งหมด → PUT/DELETE `/risk/budget`) |
 | `views/portfolio/ui/FactorExposurePanel.tsx` | `FactorExposurePanel`, types `FactorData` `FactorRow` — PORT → RISK → FACTOR (2026-10-07): lookback 6M / 1Y / 2Y, KPI strip (explained by factors, stock-specific, biggest factor, observations), one row per factor (beta, t, risk share + bar, effect of a one-SD month in % and money, top holdings), rows with abs(t) < 2 dimmed, `ซ้อน` mark when VIF ≥ 5, stock-specific row, collapsible holdings × factors beta heat table. React Query `["risk-factors", accountId, currency, lookback, fresh]`; REFRESH sends `fresh=true` |
@@ -480,7 +480,7 @@ components/bloomberg/
 | `views/portfolio/queries.ts` | `portfolioQueries` (summary · accounts · openPositions · premarket · costOverrides · thesesSummary — React Query defs, `staleTime` mirrors each backend TTL) + `prewarmPortfolio(queryClient)` |
 | `hooks/usePortfolioPrewarm.ts` | `usePortfolioPrewarm()` — 4s after terminal mount, on idle, fills the PORT caches so opening PORT paints from cache instead of a ~10s cold fetch chain |
 | `core/boot-screen.tsx` | `BootScreen` — loading fallback for the `dynamic(ssr:false)` terminal import; reloads once after 12s if the chunk never arrives (`sessionStorage["bloomberg_boot_retry_at"]` guards the loop), RETRY button after that |
-| `core/us-market-clock.tsx` | `UsMarketClock` — ET clock + session phase strip at the top of the TICK DATA board (presentation only) |
+| `core/us-market-clock.tsx` | `UsMarketClock` — ET clock + session phase strip at the top of the MARKET MONITOR board (presentation only) |
 | `views/stock/market-state/index.tsx` | `MarketStateTab` (props `symbol` `colors`) — the REGIME panel, mounted by BOTH `news/watchlist-tab.tsx` (panel toggle beside RATE STRESS) and `stock-view.tsx` (REGIME tab), exactly like `RateStressTab`, so the two entry points cannot drift. Six sub-tabs in reading order: SUMMARY (A) · REGIME (B, price + regime shading) · EVOLUTION (C, scores + d/dt) · PROBABILITY (D, stacked posterior) · STRATEGY (E, decision layer + walk-forward button) · DIAGNOSTICS (feature redundancy + model card). **Interpretation tabs come before the decision tab on purpose** — a reader must be able to reject the recommendation without rejecting the description |
 | `views/stock/dcf/index.tsx` | `DcfTab` (props `symbol` `colors`) — one shared component mounted in NEWS beside RATE STRESS and in stock-view. Sub-tabs: OVERVIEW · FORECAST · ASSUMPTIONS · SENSITIVITY · AUDIT; supports AUTO/manual model, Bear/Base/Bull, editable numeric assumptions and source lineage. |
 | `views/stock/dcf/types.ts` | `DcfModel`, `DcfScenario`, `DcfForecastRow`, `DcfLineageRow`, `DcfResponse` |
@@ -575,7 +575,7 @@ The WATCHLIST header is a REGIME-style switcher **WATCH · FREQ · ACTIVE**
 mounted but hidden when another feed is shown — remounting re-runs its DB bootstrap.
 `FrequentSearchList` (top 30 most-searched, `SYM · LAST · CHG · HITS`, × on hover forgets a symbol,
 refetches on the `SEARCH_HIT_EVENT` window event) and `MostActiveList` (top 30, `SYM · LAST · CHG · VOL`, VOL
-orange when RVOL ≥ 2, dimmed + "session of <date>" before the open) use the TICK DATA row grammar.
+orange when RVOL ≥ 2, dimmed + "session of <date>" before the open) use the MARKET MONITOR row grammar.
 Clicking a row loads it in the MKT chart (`handleWatchlistPick`).
 **Extended hours — same line:** while any row in a list has a trading PRE/AH quote
 (`extLabelOf(quotes)`), two columns appear after CHG with header `PRE`/`AH` (`ExtHead`, colSpan 2):
@@ -589,7 +589,7 @@ LIST, FREQ and ACTIVE. Never a second line per row — the user reads this panel
 
 Header text chip cycles **LIST → TABLE → CARDS**; choice persists in
 `localStorage["bloomberg_watchlist_view"]` (restored after mount). **LIST is the default** and
-uses the TICK DATA grammar: `CompactWatchRow` (memo) — one 13px line, `SYM · LAST · CHG · VOL · SIG`
+uses the MARKET MONITOR grammar: `CompactWatchRow` (memo) — one 13px line, `SYM · LAST · CHG · VOL · SIG`
 (VOL = today's `regularMarketVolume`, K/M/B), headers sort (`handleSort`; default + first click on
 VOL/SIG/CHG/LAST = desc; key + dir persisted in `bloomberg_pin_sort_key` / `bloomberg_pin_sort_dir`).
 Default sort = VOL desc, applied inside each group section. Name / pin return / targets / comment / stale-session note live in the
@@ -605,7 +605,7 @@ also group-only (no switch to manual); under manual sort it reorders + moves. Ro
 Header actions (ADD · GRP · group filter) sit left of the signal summary so a squeezed panel never
 clips them; the header wraps instead.
 
-## MKT — TICK DATA board (`views/market-view.tsx`)
+## MKT — MARKET MONITOR board (`views/market-view.tsx`)
 
 The right-hand `tickdata` panel is a cross-asset board with seven sections. Each is
 collapsible; collapse state persists in `localStorage["bloomberg_tickdata_sections"]`
@@ -626,7 +626,7 @@ The US market clock and column headings stay fixed above the reordered sections.
 | FX (20 pairs) | `useFxTicks` → `/api/fx` | `FxRow` |
 | Custom sections (`c:…`, user-made; default MY LIST = IXG) | `/api/tick-custom?symbols=` (React Query `["tick-custom", symbols]`, stream-patched) | `TickRow`, `FxRow` for `…=X`, a notice row for a symbol with no quote |
 
-**Customising the board (2026-10-07)** — the ✎ button in the TICK DATA header (`aria-pressed`) switches to EDIT: prices give way to one row per symbol with its controls. Built-in rows and sections: HIDE / SHOW (struck through while hidden; SHOW ALL HIDDEN at the foot). Own sections: `+ NEW SECTION`, rename in place, ✕ → DELETE? (two clicks), `+ SYMBOL` (typed symbols go through `resolveSymbol`, so CPALL becomes CPALL.BK with label CPALL), ▲ ▼ ✕ per row. Sections move with ▲ ▼ in EDIT and by dragging the header outside it. Logic is `lib/tick-board.ts`; saved per browser (not synced). Hidden rows and custom rows are out of the ▲/▼ tally. MOVE sits in VOLATILITY (COMMOD/RATES) — a built-in row.
+**Customising the board (2026-10-07)** — the ✎ button in the MARKET MONITOR header (`aria-pressed`) switches to EDIT: prices give way to one row per symbol with its controls. Built-in rows and sections: HIDE / SHOW (struck through while hidden; SHOW ALL HIDDEN at the foot). Own sections: `+ NEW SECTION`, rename in place, ✕ → DELETE? (two clicks), `+ SYMBOL` (typed symbols go through `resolveSymbol`, so CPALL becomes CPALL.BK with label CPALL), ▲ ▼ ✕ per row. Sections move with ▲ ▼ in EDIT and by dragging the header outside it. Logic is `lib/tick-board.ts`; saved per browser (not synced). Hidden rows and custom rows are out of the ▲/▼ tally. MOVE sits in VOLATILITY (COMMOD/RATES) — a built-in row.
 
 **Layout (2026-09-25 minimal redesign):** 4 columns only — `NAME · LAST · CHG · YTD` at 9px /
 13px row, no vertical padding. No sparkline column and no absolute-change column: the board is

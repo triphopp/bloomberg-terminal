@@ -198,7 +198,7 @@ function loadLayout(): LayoutSettings {
   }
 }
 
-// ── TICK DATA sections ────────────────────────────────────────────────────────
+// ── MARKET MONITOR sections ────────────────────────────────────────────────────────
 // The board went from ~20 rows (indices only) to ~66 once the US/JP curves and
 // FX moved in, so each section collapses independently.
 
@@ -341,7 +341,7 @@ function fmtFxPrice(id: string, n: number | null | undefined): string {
 const RATE_CHART_SYMBOLS = new Set(["^IRX", "^FVX", "^TNX", "^TYX"]);
 
 /** Chart-panel quote formatting. Rates and FX now reach this panel from the
- *  TICK DATA board, and neither is denominated in dollars: a 10Y yield is
+ *  MARKET MONITOR board, and neither is denominated in dollars: a 10Y yield is
  *  `4.745%`, EUR/USD is `1.15274`, and only equities/indices get a "$". */
 function fmtQuote(symbol: string, n: number | null | undefined): string {
   if (n == null) return "—";
@@ -376,7 +376,7 @@ const LEFT_FEEDS: { key: LeftFeed; label: string; desc: string }[] = [
 const PANEL_LABELS: Record<PanelId, string> = {
   watchlist: "WATCHLIST",
   chart: "CHART",
-  tickdata: "TICK DATA",
+  tickdata: "MARKET MONITOR",
 };
 
 // ── MACD Calculation ─────────────────────────────────────────────────────────
@@ -444,7 +444,7 @@ interface VolatilityItem extends MarketItem {
   group?: string;
 }
 
-// ── Tick Data Row ─────────────────────────────────────────────────────────────
+// ── Market Monitor Row ─────────────────────────────────────────────────────────────
 //
 // The board is read squeezed to its minimum width, so it carries four columns
 // only — NAME · LAST · CHG · YTD — at 9px with no vertical padding. The
@@ -1253,7 +1253,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const { marketData, refreshData, isLoading: marketLoading } = useMarketDataQuery();
   const queryClient = useQueryClient();
 
-  // TICK DATA cross-asset sections — indices come from useMarketDataQuery above,
+  // MARKET MONITOR cross-asset sections — indices come from useMarketDataQuery above,
   // rates and FX from their own endpoints (merged client-side so /api/market-data
   // keeps the shape GMOV / ticker / heatmap also depend on).
   const { data: ratesData, isLoading: ratesLoading } = useRatesCurve();
@@ -1924,7 +1924,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   // mirror the `id` labels in lib/marketData.ts / the `indices` symbol_lists
   // rows exactly, or a click on that row silently resolves to the label text
   // itself — an invalid ticker with no data. (That mismatch is what made
-  // several rows in TICK DATA look "broken": labels here had drifted from the
+  // several rows in MARKET MONITOR look "broken": labels here had drifted from the
   // DB's actual labels after a rename.)
   const indexToSymbol = useCallback((id: string): string => {
     const map: Record<string, string> = {
@@ -2263,7 +2263,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         >
           <BarChart2 className="h-2.5 w-2.5" style={{ color: colors.accent }} />
           <span className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
-            TICK DATA
+            MARKET MONITOR
           </span>
           <span className="text-[9px] font-mono" style={{ color: colors.textSecondary }}>
             ({tickRowCount})
@@ -2283,7 +2283,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   ? "Done — back to prices"
                   : "Edit the board: add your own sections and symbols, hide or reorder the rest"
               }
-              aria-label="Edit TICK DATA board"
+              aria-label="Edit MARKET MONITOR board"
               aria-pressed={tickEdit}
               className="p-0.5 hover:opacity-70 flex items-center gap-0.5"
               onClick={() => {
@@ -3943,7 +3943,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
 
           The side panels hold their configured width; the chart absorbs
           whatever folding a panel frees. Before, every open panel had
-          `flexGrow: 1`, so collapsing TICK DATA handed the watchlist half the
+          `flexGrow: 1`, so collapsing MARKET MONITOR handed the watchlist half the
           freed space — it jumped from its 30% to ~45% and the divider could not
           pull it back, since its stored width was already at the 15% floor
           while the bonus stayed. A watchlist is a list: it needs the width the

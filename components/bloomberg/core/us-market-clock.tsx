@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * US equities session clock for the TICK DATA board.
+ * US equities session clock for the MARKET MONITOR board.
  *
  * Presentation only — the session maths lives in `lib/us-market-session.ts` so
  * holidays and half-days can be tested against fixed instants instead of being

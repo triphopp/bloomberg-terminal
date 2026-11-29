@@ -270,7 +270,7 @@ def build_market_data() -> dict:
 
 
 def build_volatility_data() -> dict:
-    """The VOLATILITY section of the TICK DATA board.
+    """The VOLATILITY section of the MARKET MONITOR board.
 
     Same row shape as the regional index sections so the UI can reuse TickRow,
     with the config's `group` carried through for the sub-headers (S&P term
@@ -527,7 +527,7 @@ def get_market_data():
 
 @router.get("/api/volatility")
 def get_volatility():
-    """VIX-family "fear" indices for the TICK DATA board."""
+    """VIX-family "fear" indices for the MARKET MONITOR board."""
     return _vol_cache.get_or_refresh(
         "volatility", build_volatility_data, max_stale=15 * 60, persist="volatility",
         valid=_has_rows,
@@ -541,7 +541,7 @@ _SYMBOL_OK = re.compile(r"^[A-Z0-9.^=\-&]{1,20}$")
 
 @router.get("/api/tick-custom")
 def get_tick_custom(symbols: str = Query(..., description="Comma-separated Yahoo symbols")):
-    """Rows the user added to the TICK DATA board themselves (custom sections).
+    """Rows the user added to the MARKET MONITOR board themselves (custom sections).
 
     Same row shape as /api/market-data so the board reuses TickRow — `id` is the
     symbol; the label a user gave a row lives in the browser with the layout.

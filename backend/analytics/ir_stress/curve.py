@@ -24,7 +24,7 @@ _cache = TTLCache(ttl=3600, maxsize=16)
 _UA = "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"
 _FRED = "https://api.stlouisfed.org/fred/series/observations"
 
-# Constant-maturity Treasury, the same 11 tenors the TICK DATA board shows.
+# Constant-maturity Treasury, the same 11 tenors the MARKET MONITOR board shows.
 TENORS: list[tuple[str, str, float]] = [
     ("1M", "DGS1MO", 1 / 12),
     ("3M", "DGS3MO", 0.25),

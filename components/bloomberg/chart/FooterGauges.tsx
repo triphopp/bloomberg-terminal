@@ -9,7 +9,7 @@
  * MOVE is stress (red), a rising Fear & Greed is appetite (green). The arrow
  * always gives the direction.
  *
- * VIX / MOVE read the ["volatility"] query the TICK DATA board already owns
+ * VIX / MOVE read the ["volatility"] query the MARKET MONITOR board already owns
  * (same key, so no extra request and the live stream's patches land here too).
  */
 

@@ -1,6 +1,6 @@
 /**
  * Folds live quote ticks (backend quote stream) into the three quote shapes the
- * terminal caches: a stock quote (watchlist, chart header), a TICK DATA row
+ * terminal caches: a stock quote (watchlist, chart header), a MARKET MONITOR row
  * (indices, volatility) and an FX pair.
  *
  * LAST and CHG always move TOGETHER from one tick. Yahoo's stream message
@@ -63,7 +63,7 @@ export function patchQuote<Q extends QuoteLike>(
   };
 }
 
-// ── TICK DATA row (indices /api/market-data, /api/volatility) ────────────────
+// ── MARKET MONITOR row (indices /api/market-data, /api/volatility) ────────────────
 
 export interface RowLike {
   symbol: string;

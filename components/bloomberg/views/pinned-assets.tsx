@@ -74,7 +74,7 @@ const DESC_FIRST_SORTS = new Set(["volume", "score", "pctChange", "price"]);
 const LS_VIEW_MODE = "bloomberg_watchlist_view";
 const LS_FOLDED_GROUPS = "bloomberg_watchlist_folded_groups";
 
-/** compact = TICK DATA-style one-line rows (default) · table = full signal grid · cards */
+/** compact = MARKET MONITOR-style one-line rows (default) · table = full signal grid · cards */
 type WatchlistViewMode = "compact" | "table" | "cards";
 const VIEW_MODES: WatchlistViewMode[] = ["compact", "table", "cards"];
 const VIEW_MODE_LABEL: Record<WatchlistViewMode, string> = {
@@ -1199,9 +1199,9 @@ function EditCardForm({
   );
 }
 
-// ── Compact (TICK DATA-style) row ─────────────────────────────────────────────
+// ── Compact (MARKET MONITOR-style) row ─────────────────────────────────────────────
 //
-// Same grammar as the MKT TICK DATA board: one mono line (lib/tick-grammar), five columns —
+// Same grammar as the MKT MARKET MONITOR board: one mono line (lib/tick-grammar), five columns —
 // SYM · LAST · CHG · VOL (today's session volume) · SIG. Company name, pin return, targets and comment move
 // into the tooltip, so a squeezed panel shows ~3x the rows the table view does.
 
@@ -2808,7 +2808,7 @@ export const PinnedAssets = memo(function PinnedAssets({
             </div>
           )}
 
-          {/* ── COMPACT VIEW (default) — TICK DATA grammar ─────────────────── */}
+          {/* ── COMPACT VIEW (default) — MARKET MONITOR grammar ─────────────────── */}
           {pins.length > 0 &&
             viewMode === "compact" &&
             (() => {
@@ -2824,7 +2824,7 @@ export const PinnedAssets = memo(function PinnedAssets({
                 </th>
               );
               // More than one group and no filter → groups become foldable
-              // sections like TICK DATA's regions; sort order holds inside each.
+              // sections like MARKET MONITOR's regions; sort order holds inside each.
               // While a row is being dragged every group shows its header —
               // empty ones too — because the header is where a group move lands.
               const draggedPin = dragIdx != null ? sortedPins[dragIdx] : undefined;
@@ -2898,7 +2898,7 @@ export const PinnedAssets = memo(function PinnedAssets({
                             groupDrop(group.id);
                           }}
                         >
-                          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the fold header mirrors TICK DATA's RegionHeader; the SYM/LAST sort and the table view stay keyboard-reachable */}
+                          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the fold header mirrors MARKET MONITOR's RegionHeader; the SYM/LAST sort and the table view stay keyboard-reachable */}
                           <td
                             colSpan={cols}
                             className={`px-1 py-0 cursor-pointer hover:bg-[#141414] ${TICK_REGION}`}

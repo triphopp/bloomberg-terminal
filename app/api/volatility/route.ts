@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
 
 /**
- * VIX-family volatility indices for the TICK DATA board.
+ * VIX-family volatility indices for the MARKET MONITOR board.
  *
  * Cached just under the Python side's 60s TTL, same as /api/market-data — these
  * are calculated indices that print continuously but are never worth a request

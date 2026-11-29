@@ -1,6 +1,6 @@
 /**
- * Type sizes of the TICK DATA grammar — one mono line per symbol, SYM · LAST ·
- * CHG · extra — shared by the MKT TICK DATA board, the watchlist compact view
+ * Type sizes of the MARKET MONITOR grammar — one mono line per symbol, SYM · LAST ·
+ * CHG · extra — shared by the MKT MARKET MONITOR board, the watchlist compact view
  * (pinned-assets) and the FREQ / ACTIVE lists (discover-lists).
  *
  * One place so the three never drift apart: they sit side by side on MKT and

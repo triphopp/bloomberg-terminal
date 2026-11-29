@@ -1,5 +1,5 @@
 """
-Government bond curves for the MKT [1] TICK DATA board.
+Government bond curves for the MKT [1] MARKET MONITOR board.
 
 Deliberately separate from `global_yields.py`:
   - `global_yields` serves MACRO [6] → YIELD tab and owns the `table/curves/series`
@@ -262,7 +262,7 @@ def _fetch_jp() -> tuple[list[dict], str, bool]:
 
 @router.get("/api/rates/curve")
 def rates_curve():
-    """Full US Treasury + JGB curves as flat tick rows for the TICK DATA board."""
+    """Full US Treasury + JGB curves as flat tick rows for the MARKET MONITOR board."""
     def build() -> dict:
         us, us_error = _fetch_us()
         jp, jp_source, jp_stale = _fetch_jp()

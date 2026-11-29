@@ -20,7 +20,7 @@ memory/
 ├── reference/            ← tracked in git
 │   ├── architecture.md        data flow, routers, key files, accounting layer, CPU/RAM rules
 │   ├── api-endpoints.md       every endpoint + caching + Next.js proxies
-│   ├── frontend-structure.md  component tree, exports, shortcuts, TICK DATA board
+│   ├── frontend-structure.md  component tree, exports, shortcuts, MARKET MONITOR board
 │   ├── data-shapes.md         response shapes + TS interfaces (frontend hardcodes field names)
 │   ├── gotchas.md             error dictionary, anti-patterns, "Where is X?", env var map
 │   ├── terminal-commands.md   command mode (heatmap(US), ALERT, VIEW …)
@@ -259,7 +259,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **VP Indicator Upgrade** (session timezone fix B1 🔴, visible-range VP, delta profile, naked POC, HVN/LVN, config UI) | 🔄 code-complete, browser verify pending — `plans/vp-indicator-upgrade.md`; audit: `reports/vp-indicator-risk-report.md` |
 | **P/E History Pane + EPS Surprise Labels** (`/api/stock/pe-history`, PEPane recharts sub-pane + valuation bands, earnings beat/miss color) | 🔄 code-complete, backend HTTP verified, frontend visual pending — `plans/pe-earnings-visualization.md` |
 | **US/JP bond curves** (`/api/rates/curve`, UST 11 tenor FRED + JGB 15 tenor MOF, ทำไม yfinance ใช้ไม่ได้) | `reference/api-endpoints.md` → Rates; shape ใน `reference/data-shapes.md` |
-| **TICK DATA board** (7 sections built-in + section ของผู้ใช้เอง, ✎ EDIT เพิ่ม/ซ่อน/จัดลำดับ, จำลำดับ, bp vs %chg) | `reference/frontend-structure.md` → "MKT — TICK DATA board" |
+| **MARKET MONITOR board** (7 sections built-in + section ของผู้ใช้เอง, ✎ EDIT เพิ่ม/ซ่อน/จัดลำดับ, จำลำดับ, bp vs %chg) | `reference/frontend-structure.md` → "MKT — MARKET MONITOR board" |
 | **Ctrl+C แล้ว dev:all ขึ้น traceback** | `reference/gotchas.md` → "npm run dev:all dumps a scary traceback" |
 | Data catalog — ข้อมูลทั้งหมดที่ดึงได้ 17 หมวด | `reference/data-catalog.md` |
 | **MKT → ROT groups** — แต่ละกลุ่มคืออะไร (GICS / กองทุน / หมวดของ SET), หุ้นมาจากไหน, ผลตรวจ 2026-10-23, วิธี refresh ไฟล์ SET | `reference/rotation-groups.md` |
@@ -281,7 +281,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | Load optimization steps ที่ค้าง | `plans/infra/load-optimization.md` |
 | View consolidation (ลบ GVOL/EQTY, reassign keys) (ทำเสร็จแล้ว) | `plans/completed/view-consolidation.md` |
 | UI Design System shared primitives | `plans/ui-design-system.md` + `components/bloomberg/core/ui-primitives.tsx` |
-| 7 views — MKT · NEWS · BOND · PORT · TAIL · CAL · HMAP + stock view + TICK DATA board + ASK drawer (`c`) | `project_summary.md` → "Frontend Views" (also `CLAUDE.md` → Views) |
+| 7 views — MKT · NEWS · BOND · PORT · TAIL · CAL · HMAP + stock view + MARKET MONITOR board + ASK drawer (`c`) | `project_summary.md` → "Frontend Views" (also `CLAUDE.md` → Views) |
 | session X ทำอะไร / ไฟล์ไหนเปลี่ยน | `sessions/INDEX.md` |
 | **OPTIONS Greeks math derivation + bug log** | `reports/options-greeks-math-report.md` |
 | **Strategy Builder** (19 templates, multi-expiry Calendar/Diagonal, payoff w/ BS pricing, PoP/E[P&L]/Kelly ranking) | ✅ done 2026-06-08 — `plans/completed/strategy-builder.md` |

@@ -1,4 +1,4 @@
-"""GET /api/tick-custom — the rows a user adds to the TICK DATA board (no network)."""
+"""GET /api/tick-custom — the rows a user adds to the MARKET MONITOR board (no network)."""
 import pytest
 
 import market_snapshots as ms
