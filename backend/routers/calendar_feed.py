@@ -13,6 +13,7 @@ print, an earnings date). It writes nothing of its own — the event becomes a
 row of the question calendar (`question_dates`, reused when it is already
 there) and the question waits on it. From then on the question turns `due` when
 the day comes and `question_queue` hands it to whoever answers it.
+`/api/calendar/agenda` is the same list for agents: filtered, paged, counted.
 """
 from __future__ import annotations
 
@@ -123,3 +124,47 @@ def link_question_to_event(body: EventLinkIn):
                 ))
         qs._link_date(conn, d, qs.DateLinkIn(question=body.question, reads=body.reads))
         return {"date": qs._calendar(conn, " AND id = ?", (d["id"],))[0]}
+def _listed(name: str, value: Optional[str], allowed: tuple[str, ...], *, upper: bool) -> list[str]:
+    """`a,b` → ["A", "B"]; a value outside `allowed` is refused, never dropped."""
+    items = [v.strip() for v in (value or "").split(",") if v.strip()]
+    items = [v.upper() if upper else v.lower() for v in items]
+    bad = [v for v in items if v not in allowed]
+    if bad:
+        raise HTTPException(422, f"{name}: unknown {', '.join(bad)} — one or more of {', '.join(allowed)}")
+    return items
+
+
+@router.get("/api/calendar/agenda")
+def get_agenda(
+    start: Optional[str] = Query(None, description="first day, YYYY-MM-DD (default: today)"),
+    end: Optional[str] = Query(None, description=f"last day, YYYY-MM-DD (default: {feed.AGENDA_AHEAD_DAYS} days ahead)"),
+    category: Optional[str] = Query(None, description="comma-separated: MACRO, COMPANY, THESIS, PORT"),
+    kind: Optional[str] = Query(None, description="comma-separated kinds or sub-kinds: EARNINGS, CPI, FOMC, NOTE, QDATE, CATALYST, …"),
+    symbol: Optional[str] = Query(None, description="events of exactly this symbol"),
+    thesis_id: Optional[str] = Query(None, description="events that belong to this thesis"),
+    linked_only: bool = Query(False, description="only events tied to at least one thesis"),
+    macro_impact: Optional[str] = Query(None, description="comma-separated high, medium, low — narrows MACRO events only"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(feed.AGENDA_LIMIT, ge=1, le=feed.AGENDA_MAX_LIMIT),
+    full: bool = Query(False, description="every field of every event, as the CAL view gets them"),
+    refresh: bool = Query(False, description="ask Yahoo again for every company date now"),
+):
+    """The calendar for agents (MCP `get_calendar`): the same events as
+    `/api/calendar`, filtered and paged, with the count of what matched. No UI
+    reads this. Read-only."""
+    today = date.today()
+    lo = _day("start", start, today)
+    hi = _day("end", end, max(lo, today) + timedelta(days=feed.AGENDA_AHEAD_DAYS))
+    if hi < lo:
+        raise HTTPException(422, "end is before start")
+    if (hi - lo).days > feed.MAX_SPAN_DAYS:
+        raise HTTPException(422, f"window too long: at most {feed.MAX_SPAN_DAYS} days")
+    cats = _listed("category", category, feed.CATEGORIES, upper=True)
+    impacts = _listed("macro_impact", macro_impact, feed.IMPACTS, upper=False)
+    kinds = [k.strip() for k in (kind or "").split(",") if k.strip()]
+    payload = feed.build(lo, hi, today, force=refresh)
+    thesis_id = (thesis_id or "").strip() or None
+    if thesis_id and not any(t["id"] == thesis_id for t in payload["theses"]):
+        raise HTTPException(422, "thesis_id: no such thesis — list_theses gives the ids")
+    return feed.agenda(payload, categories=cats, kinds=kinds, symbol=symbol, thesis_id=thesis_id,
+                       linked_only=linked_only, macro_impact=impacts, offset=offset, limit=limit, full=full)
