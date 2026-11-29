@@ -510,6 +510,42 @@ export function ZettelPanel({
                   </div>
                 )}
 
+                {!!selected.figures?.length && (
+                  <>
+                    <div
+                      className="mt-3 text-[8px] tracking-widest"
+                      style={{ color: colors.textSecondary }}
+                    >
+                      FIGURES
+                    </div>
+                    {selected.figures.map((f) => (
+                      <figure key={f.id} className="mt-1">
+                        <a href={f.raw_url} target="_blank" rel="noreferrer">
+                          {/* eslint-disable-next-line @next/next/no-img-element -- local API image, not a static asset */}
+                          <img
+                            src={f.raw_url}
+                            alt={f.caption || f.title}
+                            loading="lazy"
+                            className="max-w-full border"
+                            style={{ borderColor: "#333", background: "#fff" }}
+                          />
+                        </a>
+                        <figcaption
+                          className="text-[8px] mt-0.5"
+                          style={{ color: colors.textSecondary }}
+                        >
+                          <span style={{ color: colors.text }}>{f.title || f.id}</span>
+                          {f.source_publisher && <> · {f.source_publisher}</>}
+                          {f.source_published_at && (
+                            <> · {String(f.source_published_at).slice(0, 10)}</>
+                          )}
+                          {f.caption && <div>{f.caption}</div>}
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </>
+                )}
+
                 <div
                   className="mt-3 text-[8px] tracking-widest"
                   style={{ color: colors.textSecondary }}

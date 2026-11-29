@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from actor import capture_actor, current_actor
 from config import OBSIDIAN_WIKI_DIR
 from db import get_db, zettel_fts_available
+import research_figures
 from routers.theses import _log_event
 from sync.config import device_id
 
@@ -437,6 +438,7 @@ def get_zettel(zettel_id: str):
             "sources": _sources_for(conn, z["id"]),
             "edges": _edges_for(conn, z["id"]),
             "refs": _refs_for(conn, z["id"]),
+            "figures": research_figures.for_zettel(z["id"]),
         }
 
 
