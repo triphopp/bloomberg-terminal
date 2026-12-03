@@ -3,7 +3,9 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
+  type AmericanIvResponse,
   type IvSmileChain,
+  type IvSource,
   type SmileFitMode,
   type SmileSide,
   type SmileTenor,
@@ -11,6 +13,7 @@ import {
   buildIvSmile,
   chooseSmileExpiry,
   expiryDays,
+  parityForward,
   selectSmileTenors,
   smileSamples,
 } from "../lib/iv-smile";
@@ -43,11 +46,34 @@ async function fetchChain(symbol: string, expiry: string | undefined, signal: Ab
   return body as IvSmileChain;
 }
 
-/** Shared compact/expanded state; chain and fit requests start only on the IV tab. */
-export function useIvSmile(symbol: string | null, enabled: boolean) {
+async function fetchAmericanIv(symbol: string, expiry: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ symbol, expiry });
+  const res = await fetch(`/api/options/american-iv?${params}`, { signal });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error ?? `American IV failed (${res.status})`);
+  if (body.expiry !== expiry || !Array.isArray(body.contracts))
+    throw new Error("Invalid American IV response");
+  return body as AmericanIvResponse;
+}
+
+/** Index options (Yahoo `^` symbols) are European: Black-76 on the parity forward, no tree. */
+export const isEuropeanOptionSymbol = (symbol: string | null) => !!symbol?.startsWith("^");
+
+/**
+ * Shared compact/expanded state; chain and fit requests start only on the IV tab.
+ * `refetchMs` re-reads the chains and the CRR IV on that interval (OPT passes it
+ * only while the US session is open — `lib/options-live.ts`); the SVI fits follow,
+ * being keyed on the chain's `dataUpdatedAt`. Default: no polling.
+ */
+export function useIvSmile(
+  symbol: string | null,
+  enabled: boolean,
+  refetchMs: number | false = false
+) {
   const [selection, setSelection] = useState<{ symbol: string; expiry: string } | null>(null);
   const [rangePercent, setRangePercent] = useState(25);
   const [quotedOnly, setQuotedOnly] = useState(true);
+  const [ivSource, setIvSource] = useState<IvSource>("mid");
   const [fitMode, setFitMode] = useState<SmileFitMode>("observed");
   const [showPoints, setShowPoints] = useState(true);
   const [showOi, setShowOi] = useState(false);
@@ -62,6 +88,7 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
     queryFn: ({ signal }) => fetchChain(symbol ?? "", undefined, signal),
     enabled: enabled && !!symbol,
     staleTime: 5 * 60_000,
+    refetchInterval: refetchMs,
     retry,
   });
   const available = discovery.data?.symbol === symbol ? discovery.data : undefined;
@@ -83,24 +110,78 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
         fetchChain(symbol ?? "", tenor.expiry ?? undefined, signal),
       enabled: enabled && !!symbol && !!tenor.expiry && tenor.expiry !== available?.expiry,
       staleTime: 5 * 60_000,
+      refetchInterval: refetchMs,
       retry,
+    })),
+  });
+  const european = isEuropeanOptionSymbol(symbol);
+  const wantTree = ivSource === "mid" && !european;
+  const american = useQueries({
+    queries: tenors.map((tenor) => ({
+      queryKey: [
+        "options",
+        "american-iv",
+        symbol,
+        tenor.expiry ?? `missing-${tenor.months.join("-")}`,
+      ],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        fetchAmericanIv(symbol ?? "", tenor.expiry ?? "", signal),
+      enabled: enabled && wantTree && !!symbol && !!tenor.expiry && (tenor.days ?? 0) > 0,
+      staleTime: 5 * 60_000,
+      refetchInterval: refetchMs,
+      retry: false,
     })),
   });
   const slices = tenors.map((tenor, index) => {
     const query = tenor.expiry === available?.expiry ? discovery : chains[index];
     const chain =
       query.data?.symbol === symbol && query.data?.expiry === tenor.expiry ? query.data : undefined;
-    const prepared = chain ? buildIvSmile(chain, rangePercent, quotedOnly) : null;
-    const samples = prepared && chain ? smileSamples(prepared.points, side, chain.spot) : [];
-    const timeYears = tenor.days != null ? tenor.days / 365 : 0;
+    const tree = american[index];
+    const treeData =
+      wantTree && tree?.data?.symbol === symbol && tree.data.expiry === tenor.expiry
+        ? tree.data
+        : undefined;
+    // Stocks/ETFs: CRR American from the backend. Index (or a failed tree): Black-76 on the
+    // parity forward here. 0DTE: Yahoo's own figure.
+    const treePending = wantTree && !!tenor.expiry && (tenor.days ?? 0) > 0 && !!tree?.isPending;
+    const timeYears = treeData?.timeYears ?? (tenor.days != null ? tenor.days / 365 : 0);
+    const parity =
+      chain && ivSource === "mid" && !treeData && timeYears > 0 && (european || tree?.isError)
+        ? parityForward(chain, timeYears)
+        : null;
+    // Never draw Yahoo's IV while the tree is on its way: the curve would jump under the user.
+    const prepared =
+      chain && !treePending
+        ? buildIvSmile(
+            chain,
+            rangePercent,
+            quotedOnly,
+            treeData
+              ? { source: "crr", contracts: treeData.contracts }
+              : parity
+                ? {
+                    source: "mid",
+                    forward: parity.forward,
+                    discount: parity.discount,
+                    timeYears,
+                  }
+                : undefined
+          )
+        : null;
+    const reference = treeData?.forward ?? parity?.forward ?? chain?.spot ?? 0;
+    const samples = prepared && chain ? smileSamples(prepared.points, side, reference) : [];
     return {
       ...tenor,
       data: chain,
       prepared,
       samples,
       timeYears,
+      parity,
+      american: treeData,
+      americanError: wantTree ? (tree?.error ?? null) : null,
+      reference,
       dataVersion: query.dataUpdatedAt,
-      loading: !!tenor.expiry && query.isPending,
+      loading: !!tenor.expiry && (query.isPending || treePending),
       fetching: query.isFetching,
       error: tenor.expiry ? query.error : null,
     };
@@ -110,7 +191,9 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
       queryKey: [
         "options",
         "smile-fit",
-        "raw-svi-v1",
+        "raw-svi-v3",
+        ivSource,
+        slice.american ? "crr" : slice.parity ? "b76" : "yf",
         symbol,
         slice.expiry ?? `missing-${slice.months.join("-")}`,
         slice.dataVersion,
@@ -125,7 +208,8 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
           headers: { "Content-Type": "application/json" },
           signal,
           body: JSON.stringify({
-            referencePrice: slice.data?.spot,
+            referencePrice: slice.american || slice.parity ? slice.reference : slice.data?.spot,
+            reference: slice.american || slice.parity ? "forward" : "spot",
             timeYears: slice.timeYears,
             series: slice.samples,
           }),
@@ -138,6 +222,7 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
         enabled &&
         fitMode === "raw_svi" &&
         !!slice.data &&
+        !!slice.prepared &&
         slice.data.spot > 0 &&
         slice.timeYears > 0,
       staleTime: 5 * 60_000,
@@ -152,6 +237,8 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
     setRangePercent,
     quotedOnly,
     setQuotedOnly,
+    ivSource,
+    setIvSource,
     fitMode,
     setFitMode,
     showPoints,
@@ -192,7 +279,10 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
     expirations: available?.expirations ?? [],
     loading: enabled && !!symbol && discovery.isPending,
     fetching:
-      discovery.isFetching || slices.some((s) => s.fetching) || fits.some((f) => f.isFetching),
+      discovery.isFetching ||
+      slices.some((s) => s.fetching) ||
+      fits.some((f) => f.isFetching) ||
+      american.some((a) => a.isFetching),
     error,
     noOptions: error instanceof ChainError && error.status === 404,
     selectExpiry: (value: string) => {
@@ -200,6 +290,7 @@ export function useIvSmile(symbol: string | null, enabled: boolean) {
     },
     refresh: () => {
       void discovery.refetch();
+      for (const query of american) void query.refetch();
       chains.forEach((query, index) => {
         if (tenors[index].expiry && tenors[index].expiry !== available?.expiry)
           void query.refetch();

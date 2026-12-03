@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   type RawSviFit,
+  blackIv,
+  blackPrice,
   buildIvSmile,
   buildIvSmileOi,
   chooseSmileExpiry,
   expiryDays,
+  normCdf,
+  parityForward,
   selectSmileTenors,
   smilePlotRows,
   smileSamples,
@@ -395,4 +399,109 @@ test("OI overlay uses exact observed strikes on fitted grid, no fitted OI or IV 
     smilePlotRows(series, true).some((r) => r.callOI != null),
     false
   );
+});
+
+test("Black-76 IV inverts its own price and refuses prices outside the bounds", () => {
+  for (const isCall of [true, false])
+    for (const k of [70, 95, 100, 110, 140]) {
+      const price = blackPrice(100, k, 0.08, 0.95, isCall);
+      const iv = blackIv(price, 100, k, 0.08, isCall);
+      assert.ok(iv != null && Math.abs(iv - 0.95) < 1e-7, `${isCall ? "C" : "P"}${k} ${iv}`);
+    }
+  assert.equal(blackIv(10, 100, 90, 0.1, true), null); // at intrinsic: no time value
+  assert.equal(blackIv(101, 100, 90, 0.1, true), null); // above the forward
+  assert.equal(blackIv(0, 100, 90, 0.1, true), null);
+  assert.ok(
+    Math.abs(normCdf(0) - 0.5) < 1e-15 && Math.abs(normCdf(1.96) - 0.9750021048517795) < 1e-12
+  );
+});
+
+/** A chain priced off a known forward/discount, quoted ±half-spread around the true mid. */
+function syntheticChain(
+  forward: number,
+  discount: number,
+  t: number,
+  vol = (k: number) => 0.9 + 0.4 * Math.log(k / forward) ** 2
+) {
+  const strikes = Array.from({ length: 31 }, (_, i) => 70 + i * 2);
+  const quote = (k: number, isCall: boolean) => {
+    const mid = discount * blackPrice(forward, k, t, vol(k), isCall);
+    const half = Math.max(0.05, mid * 0.04);
+    return { strike: k, impliedVolatility: 0.5, bid: Math.max(0.01, mid - half), ask: mid + half };
+  };
+  return {
+    spot: 99,
+    calls: strikes.map((k) => quote(k, true)),
+    puts: strikes.map((k) => quote(k, false)),
+  };
+}
+
+test("parity reads forward and discount out of the chain, no rate assumed", () => {
+  const t = 29 / 365;
+  const chain = syntheticChain(100.4, Math.exp(-0.045 * t), t);
+  const f = parityForward(chain, t);
+  assert.equal(f.source, "parity");
+  assert.ok(Math.abs(f.forward - 100.4) < 1e-6, `F ${f.forward}`);
+  assert.ok(Math.abs(f.discount - Math.exp(-0.045 * t)) < 1e-9, `DF ${f.discount}`);
+  assert.equal(f.pairs, 10);
+  // Thin chain: spot, and the note says why.
+  const thin = parityForward({ spot: 99, calls: chain.calls.slice(0, 2), puts: chain.puts }, t);
+  assert.equal(thin.source, "spot");
+  assert.equal(thin.forward, 99);
+  assert.ok(thin.note);
+  // A slope that implies an absurd rate is clamped, F re-read at the clamped DF.
+  const odd = parityForward(syntheticChain(100.4, 0.5, t), t);
+  assert.equal(odd.source, "parity");
+  assert.ok(odd.discount >= Math.exp(-0.15 * t) - 1e-12 && odd.note);
+});
+
+test("mid IV on the parity forward puts calls and puts on one curve; Yahoo IV ignored", () => {
+  const t = 29 / 365;
+  const chain = syntheticChain(100.4, Math.exp(-0.045 * t), t);
+  const f = parityForward(chain, t);
+  const smile = buildIvSmile(chain, 0, true, {
+    source: "mid",
+    forward: f.forward,
+    discount: f.discount,
+    timeYears: t,
+  });
+  assert.equal(smile.model, "b76");
+  for (const p of smile.points) {
+    const truth = 100 * (0.9 + 0.4 * Math.log(p.strike / 100.4) ** 2);
+    if (p.callIV != null) assert.ok(Math.abs(p.callIV - truth) < 1e-4, `C${p.strike}`);
+    if (p.putIV != null) assert.ok(Math.abs(p.putIV - truth) < 1e-4, `P${p.strike}`);
+    if (p.callIV != null) assert.ok(p.callSpread != null && p.callSpread > 0);
+  }
+  // Spot instead of the forward splits the two sides apart.
+  const naive = buildIvSmile(chain, 0, true, {
+    source: "mid",
+    forward: 99,
+    discount: 1,
+    timeYears: t,
+  });
+  const atm = naive.points.find((p) => p.strike === 100);
+  assert.ok(atm?.callIV != null && atm.putIV != null && Math.abs(atm.callIV - atm.putIV) > 1);
+  // Unquoted contracts have no price to solve.
+  const unquoted = buildIvSmile(
+    { spot: 99, calls: [{ strike: 100, impliedVolatility: 0.5, bid: 0, ask: 1 }], puts: [] },
+    0,
+    false,
+    { source: "mid", forward: 100, discount: 1, timeYears: t }
+  );
+  assert.equal(unquoted.points[0].callIV, null);
+  assert.equal(unquoted.excluded, 1);
+});
+
+test("OTM split and spread pass through to SVI samples at the reference", () => {
+  const points = [
+    { strike: 99, callIV: 50, putIV: 51, callSpread: 2, putSpread: 3 },
+    { strike: 101, callIV: 49, putIV: 52, callSpread: 4, putSpread: 5 },
+  ];
+  const [otm] = smileSamples(points, "otm", 100.5);
+  assert.deepEqual(otm.points, [
+    { strike: 99, ivPercent: 51, spreadPct: 3 },
+    { strike: 101, ivPercent: 49, spreadPct: 4 },
+  ]);
+  const [yahoo] = smileSamples([{ strike: 99, callIV: 50, putIV: 51 }], "call", 100);
+  assert.deepEqual(yahoo.points, [{ strike: 99, ivPercent: 50 }]);
 });

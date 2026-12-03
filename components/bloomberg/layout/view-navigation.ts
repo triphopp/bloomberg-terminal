@@ -9,7 +9,8 @@ export type TerminalView =
   | "tail"
   | "bonds"
   | "calendar"
-  | "fund";
+  | "fund"
+  | "options";
 
 const views = new Set<TerminalView>([
   "market",
@@ -21,6 +22,7 @@ const views = new Set<TerminalView>([
   "bonds",
   "calendar",
   "fund",
+  "options",
 ]);
 
 export function viewFromSearch(search: string): TerminalView | null {

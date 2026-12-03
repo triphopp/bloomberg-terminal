@@ -79,8 +79,24 @@ export const toolsThesisIdAtom = atomWithStorage<string>("bloomberg_tools_thesis
 
 // View state atoms
 export const currentViewAtom = atom<
-  "market" | "news" | "heatmap" | "stock" | "portfolio" | "tail" | "bonds" | "calendar" | "fund"
+  | "market"
+  | "news"
+  | "heatmap"
+  | "stock"
+  | "portfolio"
+  | "tail"
+  | "bonds"
+  | "calendar"
+  | "fund"
+  | "options"
 >("market");
+
+// The OPT view's underlying (Shift+O). Kept across reloads; Shift+O from MKT or
+// a stock page hands it the symbol on screen first (mktChartSymbolAtom /
+// stockSearchSymbolAtom), so the view opens on what the user was looking at.
+export const optionsSymbolAtom = atomWithStorage<string>("bloomberg_opt_symbol", "SPY");
+/** The symbol on the main MKT chart — written by MarketView, read by Shift+O. */
+export const mktChartSymbolAtom = atom<string | null>(null);
 
 // PORT top tab another component asks to open (the TRADE GUARD status chip →
 // "risk"). PortfolioView consumes it and resets it to null.

@@ -9,6 +9,8 @@ import {
   chartTypeAtom,
   focusHeatmapSearchAtom,
   isGlobalSearchOpenAtom,
+  mktChartSymbolAtom,
+  optionsSymbolAtom,
   showHeatmapSettingsAtom,
   showYTDAtom,
   stockSearchSymbolAtom,
@@ -73,6 +75,11 @@ const FundView = dynamic(() => import("../views/fund").then((m) => m.FundView), 
   loading: () => <ViewSkeleton />,
 });
 
+// OPT — options analysis for one underlying (Shift+O)
+const OptionsView = dynamic(() => import("../views/options").then((m) => m.OptionsView), {
+  loading: () => <ViewSkeleton />,
+});
+
 // Quick ASK drawer — pulls in the answer renderer, so only once it is opened.
 const AskDock = dynamic(() => import("../ask").then((m) => m.AskDock), { ssr: false });
 
@@ -84,6 +91,7 @@ const MemoTailRisk = memo(TailRiskView);
 const MemoBond = memo(BondView);
 const MemoCalendar = memo(CalendarView);
 const MemoFund = memo(FundView);
+const MemoOptions = memo(OptionsView);
 
 function BloombergTerminal() {
   const {
@@ -100,6 +108,7 @@ function BloombergTerminal() {
     handleBondView,
     handleCalendarView,
     handleFundView,
+    handleOptionsView,
     handleHelpClick,
   } = useTerminalUI();
   const [urlReady, setUrlReady] = useState(false);
@@ -163,6 +172,17 @@ function BloombergTerminal() {
   // Market data
   const { marketData: data, refreshData, isLoading } = useMarketDataQuery();
   const [stockSymbol] = useAtom(stockSearchSymbolAtom);
+  const mktChartSymbol = useAtomValue(mktChartSymbolAtom);
+  const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
+
+  // Shift+O: open OPT on what is on screen — the MKT chart, or the stock page —
+  // else on the symbol OPT had last.
+  const openOptionsView = useCallback(() => {
+    const onScreen =
+      currentView === "market" ? mktChartSymbol : currentView === "stock" ? stockSymbol : null;
+    if (onScreen) setOptionsSymbol(onScreen.toUpperCase());
+    handleOptionsView();
+  }, [currentView, mktChartSymbol, stockSymbol, setOptionsSymbol, handleOptionsView]);
 
   // Watchlist indices
   const allMarketIndices = useCallback(() => {
@@ -242,6 +262,13 @@ function BloombergTerminal() {
         href: viewHref("calendar"),
         onClick: handleCalendarView,
       },
+      {
+        id: "options",
+        label: "OPT",
+        description: "Options analysis (IV smile · term · chain · strategies)",
+        href: viewHref("options"),
+        onClick: openOptionsView,
+      },
     ] satisfies Omit<NavItem, "shortcut">[]
   ).map((item, i) => ({ ...item, shortcut: String(i + 1) }));
   const viewKeyShortcuts = navItems.map(({ shortcut, onClick, description }) => ({
@@ -288,6 +315,12 @@ function BloombergTerminal() {
     { key: "t", action: handleTailView, description: "Tail Risk Monitor" },
     { key: "b", action: handleBondView, description: "Bond Monitor (price vs supply)" },
     { key: "c", action: handleAsk, description: "Ask (chat)" },
+    {
+      key: "O",
+      shiftKey: true,
+      action: openOptionsView,
+      description: "Options analysis (OPT) — on the chart / stock symbol",
+    },
     // Help
     { key: "?", shiftKey: true, action: handleHelpClick, description: "Show keyboard shortcuts" },
     // Toggle chart type
@@ -326,6 +359,7 @@ function BloombergTerminal() {
     bonds: "BOND MONITOR · PRICE · SUPPLY · CREDIT CONDITIONS",
     calendar: "CALENDAR · MACRO · COMPANY · THESIS",
     fund: "FUND · POOLED BOOK · APART FROM PORT",
+    options: "OPTIONS · IV SMILE · TERM · CHAIN · STRATEGIES",
   };
 
   // ── Shared header (filter bar + key indicators merged in) ─────────────────
@@ -413,6 +447,8 @@ function BloombergTerminal() {
         return <MemoCalendar />;
       case "fund":
         return <MemoFund />;
+      case "options":
+        return <MemoOptions />;
       default:
         return <MarketView isDarkMode={isDarkMode} />;
     }
