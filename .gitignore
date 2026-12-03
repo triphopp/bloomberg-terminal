@@ -121,3 +121,6 @@ backend/.oplog_device_*
 # _template.html is tracked so a fresh clone can still render new graphs.
 research/graphs/*
 !research/graphs/_template.html
+
+# Python env made by scripts/setup.sh (macOS / Linux)
+.venv/

@@ -37,6 +37,8 @@ OS=$(detect_os)
 
 # ── Python / npm detection ────────────────────────────────────────────────────
 find_python() {
+    # scripts/setup.sh puts the backend's packages in .venv/ on macOS / Linux.
+    if [[ -x "$PROJECT_ROOT/.venv/bin/python" ]]; then echo "$PROJECT_ROOT/.venv/bin/python"; return; fi
     for cmd in python3 python; do
         if command -v "$cmd" &>/dev/null; then echo "$cmd"; return; fi
     done
