@@ -3,12 +3,15 @@ import { test } from "node:test";
 
 import {
   MAIN_PANE_MIN,
+  PANE_SEPARATOR,
   SUB_PANE_MAX,
   SUB_PANE_MIN,
   SUB_PANE_USER_MAX,
   clampPaneHeight,
   computePaneLayout,
+  draggedPaneHeights,
   paneKey,
+  paneStretchFactors,
   subPaneKeyAtOffset,
 } from "../pane-layout.ts";
 
@@ -207,4 +210,80 @@ test("omitting preferences entirely behaves exactly as before", () => {
   const without = computePaneLayout(600, ["rsi", "macd"], {});
   assert.equal(withArg.chartHeight, without.chartHeight);
   assert.equal(withArg.heightFor("rsi"), without.heightFor("rsi"));
+});
+
+// ── paneStretchFactors ─────────────────────────────────────────────────────
+//
+// lightweight-charts lays panes out as stretch / Σstretch × pane area. Feeding
+// it pixel heights (and the price pane the remainder) draws exactly the request,
+// independent of whether the chart has been laid out yet. pane.setHeight() did
+// not: it worked from the last layout's heights, so volume asked for 80 and
+// drew 28, and a resize applied a frame late read as a drag (2026-12-02).
+
+/** What lightweight-charts draws for these factors (its own layout formula). */
+function laidOut(chartHeight: number, axis: number, factors: number[]): number[] {
+  const area = chartHeight - axis - (factors.length - 1) * PANE_SEPARATOR;
+  const total = factors.reduce((a, b) => a + b, 0);
+  return factors.map((f) => (f * area) / total);
+}
+
+test("stretch factors draw every sub-pane at exactly its requested height", () => {
+  const factors = paneStretchFactors(776, 26, [44, 80]);
+  const drawn = laidOut(776, 26, factors);
+  assert.deepEqual(drawn.slice(1), [44, 80]);
+  assert.equal(drawn[0], 776 - 26 - 2 - 44 - 80);
+});
+
+test("the same request draws the same layout every time — nothing to drift", () => {
+  const a = laidOut(600, 26, paneStretchFactors(600, 26, [80, 130]));
+  const b = laidOut(600, 26, paneStretchFactors(600, 26, [80, 130]));
+  assert.deepEqual(a, b);
+});
+
+test("a wrong time-axis guess scales panes a little, never compounds", () => {
+  // Before the first layout the axis height is a fallback; off by 4px here.
+  const drawn = laidOut(776, 30, paneStretchFactors(776, 26, [80]));
+  assert.ok(Math.abs(drawn[1] - 80) < 1, `got ${drawn[1]}`);
+});
+
+test("no sub-panes: the price pane takes it all", () => {
+  assert.deepEqual(paneStretchFactors(500, 26, []), [474]);
+});
+
+test("sub-panes taller than the chart never give the price pane a zero factor", () => {
+  const factors = paneStretchFactors(200, 26, [150, 150]);
+  assert.ok(factors[0] >= 1);
+});
+
+// ── draggedPaneHeights ─────────────────────────────────────────────────────
+
+test("only the panes a drag changed are stored", () => {
+  assert.deepEqual(draggedPaneHeights(["volume", "adx"], [44, 80], [44, 140]), { adx: 140 });
+});
+
+test("a drag across the divider between two sub-panes stores both", () => {
+  assert.deepEqual(draggedPaneHeights(["volume", "adx"], [44, 80], [74, 50]), {
+    volume: 74,
+    adx: 50,
+  });
+});
+
+test("sub-pixel layout noise is not a drag", () => {
+  assert.deepEqual(draggedPaneHeights(["adx"], [80], [80.6]), {});
+  assert.deepEqual(draggedPaneHeights(["adx"], [80], [81]), {});
+});
+
+test("a dragged height is clamped like a stored one", () => {
+  assert.deepEqual(draggedPaneHeights(["volume"], [44], [30]), { volume: SUB_PANE_MIN });
+  assert.deepEqual(draggedPaneHeights(["adx"], [80], [900]), { adx: SUB_PANE_USER_MAX });
+});
+
+test("readings that do not line up with the panes store nothing", () => {
+  // A rebuild between the two reads changes the pane list; guessing an
+  // alignment would store one indicator's height under another's key.
+  assert.deepEqual(draggedPaneHeights(["volume", "adx"], [44, 80], [44]), {});
+});
+
+test("a pane that reports 0 (torn down) is not stored", () => {
+  assert.deepEqual(draggedPaneHeights(["adx"], [80], [0]), {});
 });

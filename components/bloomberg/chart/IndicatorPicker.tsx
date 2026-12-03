@@ -1,13 +1,15 @@
 "use client";
 
-import { Check, ChevronDown, ChevronRight, Plus, Search, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Eye, EyeOff, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BollingerFitSummary } from "./BollingerFitSummary";
+import { MaLinesEditor } from "./MaLinesEditor";
 import { type ColorKeyItem, bbVolumeColorKey, readBbVolumeSettings } from "./bb-volume-overlay";
 import { resolveBollingerParameters } from "./bollinger-fit";
 import { INDICATOR_REGISTRY } from "./indicators";
 import { ATR_REGIME_COLORS, latestAtrRegime, validAtrInputs } from "./indicators/atr";
+import { type ChipItem, groupChipItems, isMaEntry, maInstancesOf } from "./ma-lines";
 import type { ChartColors, ChartIndicator, IndicatorRegistryEntry, OhlcvBar } from "./types";
 
 interface IndicatorPickerProps {
@@ -41,7 +43,18 @@ interface IndicatorPickerProps {
    * moves them — `null` while the target isn't mounted hides them.
    */
   chipsTarget?: HTMLElement | null;
+  /**
+   * Indicators that stay set up but are not drawn. With `onToggleHidden` each
+   * chip gets an eye (open = drawn, crossed = hidden); omit both and there is
+   * no eye.
+   */
+  hiddenIds?: ReadonlySet<string>;
+  onToggleHidden?: (indicatorId: string) => void;
+  /** Hide all / show all — the eye beside INDICATOR, shown with 2+ indicators. */
+  onSetAllHidden?: (hide: boolean) => void;
 }
+
+const NO_HIDDEN: ReadonlySet<string> = new Set();
 
 const EMPTY_BARS: OhlcvBar[] = [];
 const isBollingerEntry = (id: string) => id === "bollinger" || id === "bollinger-b";
@@ -101,6 +114,28 @@ function ColorKey({ items, muted }: { items: ColorKeyItem[]; muted: string }) {
   );
 }
 
+/** Hide all / show all. */
+function AllEye({
+  allHidden,
+  onSet,
+  on,
+  off,
+}: { allHidden: boolean; onSet: (hide: boolean) => void; on: string; off: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSet(!allHidden)}
+      className="shrink-0 flex items-center px-0.5 py-0.5 hover:opacity-70"
+      style={{ color: allHidden ? off : on }}
+      aria-pressed={allHidden}
+      aria-label={allHidden ? "Show all indicators" : "Hide all indicators"}
+      title={allHidden ? "Show all indicators" : "Hide all indicators — settings kept"}
+    >
+      {allHidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+    </button>
+  );
+}
+
 const CATEGORY_LABELS: Record<string, string> = {
   trend: "Trend",
   momentum: "Momentum",
@@ -122,6 +157,9 @@ export function IndicatorPicker({
   data = EMPTY_BARS,
   compact = false,
   chipsTarget,
+  hiddenIds = NO_HIDDEN,
+  onToggleHidden,
+  onSetAllHidden,
 }: IndicatorPickerProps) {
   const chipsElsewhere = chipsTarget !== undefined;
   const [isOpen, setIsOpen] = useState(false);
@@ -222,6 +260,12 @@ export function IndicatorPicker({
       onAdd(entry);
       return;
     }
+    // EMA / SMA: the lines editor has its own APPLY — the name only opens/closes it.
+    if (isMaEntry(entry.id)) {
+      setExpandedId(expandedId === entry.id ? null : entry.id);
+      setEditing(null);
+      return;
+    }
     if (expandedId === entry.id) {
       if (isBollingerEntry(entry.id) && !validBollingerParams(getParams(entry))) return;
       if (entry.id === "atr-regime" && !validAtrInputs(getParams(entry))) return;
@@ -271,7 +315,7 @@ export function IndicatorPicker({
     }));
   }
 
-  const chips = activeIndicators.map((ind) => {
+  const renderChip = (ind: ChartIndicator) => {
     const isBB = bollingerEntryId(ind) != null;
     const isATR = ind.id === "atr-regime";
     const atr = isATR ? latestAtrRegime(data, ind.config) : null;
@@ -286,9 +330,25 @@ export function IndicatorPicker({
         : ind.name;
     const colorKey = colorKeyFor(ind);
     const keyText = colorKey.map((k) => `■ ${k.label}`).join("\n");
+    const hidden = hiddenIds.has(ind.id);
     return (
       <div key={ind.id} className={chipsElsewhere ? "flex flex-col items-end gap-0.5" : "contents"}>
-        <div className="flex items-center">
+        <div className="flex items-center" style={hidden ? { opacity: 0.45 } : undefined}>
+          {onToggleHidden && (
+            <button
+              type="button"
+              onClick={() => onToggleHidden(ind.id)}
+              className="flex items-center px-0.5 py-0.5 hover:opacity-70"
+              style={{ color: hidden ? colors.textSecondary : accent }}
+              aria-pressed={hidden}
+              aria-label={hidden ? `Show ${ind.name}` : `Hide ${ind.name}`}
+              title={
+                hidden ? `Show ${ind.name} (still set up)` : `Hide ${ind.name} — keeps its settings`
+              }
+            >
+              {hidden ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+            </button>
+          )}
           <button
             key={ind.id}
             type="button"
@@ -327,12 +387,114 @@ export function IndicatorPicker({
             </button>
           )}
         </div>
-        {chipsElsewhere && colorKey.length > 0 && (
+        {chipsElsewhere && colorKey.length > 0 && !hidden && (
           <ColorKey items={colorKey} muted={colors.textSecondary} />
         )}
       </div>
     );
-  });
+  };
+
+  /**
+   * Every line of one MA as one chip: eye = hide/show them all, each period
+   * (in its line's colour) hides/shows that line alone, ⚙ = the lines editor,
+   * × = take them all off. × is its own button here — one stray click on a
+   * chip holding five lines should not remove five lines.
+   */
+  const renderMaGroup = (item: Extract<ChipItem, { kind: "ma" }>) => {
+    const name = item.entryId.toUpperCase();
+    const ids = item.members.map((m) => m.id);
+    const allHidden = ids.every((id) => hiddenIds.has(id));
+    const accent = colors.accent ?? colors.positive;
+    const periodOf = (m: ChartIndicator) =>
+      String(
+        (m.config.inputParams as Record<string, unknown> | undefined)?.period ?? m.config.period
+      );
+    return (
+      <div
+        key={`ma-group-${item.entryId}`}
+        className={chipsElsewhere ? "flex flex-col items-end gap-0.5" : "contents"}
+      >
+        <div className="flex items-center" style={allHidden ? { opacity: 0.45 } : undefined}>
+          {onToggleHidden && (
+            <button
+              type="button"
+              onClick={() => {
+                // Any line on screen → hide the ones on screen; all hidden → show all.
+                for (const id of ids) if (allHidden || !hiddenIds.has(id)) onToggleHidden(id);
+              }}
+              className="flex items-center px-0.5 py-0.5 hover:opacity-70"
+              style={{ color: allHidden ? colors.textSecondary : accent }}
+              aria-pressed={allHidden}
+              aria-label={allHidden ? `Show all ${name}` : `Hide all ${name}`}
+              title={
+                allHidden
+                  ? `Show every ${name} line`
+                  : `Hide every ${name} line — keeps them set up`
+              }
+            >
+              {allHidden ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+            </button>
+          )}
+          <div
+            className="flex items-center gap-1 px-1.5 py-0.5 text-[8px] font-mono border"
+            style={{ borderColor: `${accent}44`, backgroundColor: `${accent}11`, color: accent }}
+          >
+            <span>{name}</span>
+            {item.members.map((m) => {
+              const hidden = hiddenIds.has(m.id);
+              const lineColor = String(m.config.color ?? accent);
+              return onToggleHidden ? (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onToggleHidden(m.id)}
+                  className="hover:opacity-70"
+                  style={{
+                    color: hidden ? colors.textSecondary : lineColor,
+                    textDecoration: hidden ? "line-through" : undefined,
+                  }}
+                  aria-pressed={!hidden}
+                  aria-label={hidden ? `Show ${m.name}` : `Hide ${m.name}`}
+                  title={hidden ? `Show ${m.name}` : `Hide ${m.name}`}
+                >
+                  {periodOf(m)}
+                </button>
+              ) : (
+                <span key={m.id} style={{ color: lineColor }}>
+                  {periodOf(m)}
+                </span>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                for (const id of ids) onRemove(id);
+              }}
+              className="hover:opacity-70"
+              aria-label={`Remove all ${name}`}
+              title={`Remove every ${name} line`}
+            >
+              <X className="h-2.5 w-2.5" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => openIndicatorSettings(item.members[0])}
+            className="text-[8px] font-mono px-1 py-0.5 border hover:opacity-70"
+            style={{ borderColor: colors.border, color: colors.textSecondary }}
+            aria-label={`Settings for ${name} lines`}
+            title={`${name} lines — add, remove, period, colour`}
+          >
+            ⚙
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const chips = groupChipItems(activeIndicators).map((item) =>
+    item.kind === "single" ? renderChip(item.ind) : renderMaGroup(item)
+  );
 
   return (
     <div
@@ -353,6 +515,15 @@ export function IndicatorPicker({
         >
           {chips}
         </div>
+      )}
+
+      {onSetAllHidden && activeIndicators.length >= 2 && (
+        <AllEye
+          allHidden={activeIndicators.every((i) => hiddenIds.has(i.id))}
+          onSet={onSetAllHidden}
+          on={colors.accent ?? colors.positive}
+          off={colors.textSecondary}
+        />
       )}
 
       <div className="relative shrink-0">
@@ -558,85 +729,104 @@ export function IndicatorPicker({
                               backgroundColor: `${colors.surface}cc`,
                             }}
                           >
-                            {entry.defaultParams.map((p) => {
-                              // Only duration params follow the unit switch; std devs,
-                              // thresholds and ratios stay unitless.
-                              const scaled =
-                                windowUnit === "days" &&
-                                (entry.timeScalableParams?.includes(p.key) ?? false);
-                              const controlId = `ind-param-${entry.id}-${p.key}`;
-                              return (
-                                <label
-                                  key={p.key}
-                                  htmlFor={controlId}
-                                  className="flex items-center justify-between gap-2"
-                                >
-                                  <span className="text-[9px] font-mono opacity-60 min-w-[60px]">
-                                    {p.label}
-                                    {isBollingerEntry(entry.id) &&
-                                      ["period", "stdDev"].includes(p.key) &&
-                                      params.fitMode === "sharpe" &&
-                                      " (manual)"}
-                                    {scaled && <span style={{ color: colors.positive }}> (d)</span>}
-                                  </span>
-                                  {p.type === "select" ? (
-                                    <select
-                                      id={controlId}
-                                      value={params[p.key] as string}
-                                      onChange={(e) => setParam(entry.id, p.key, e.target.value)}
-                                      className="text-right text-[9px] font-mono px-1 py-0.5 border outline-none"
-                                      style={{
-                                        borderColor: colors.border,
-                                        color: colors.text,
-                                        backgroundColor: colors.surface,
-                                      }}
-                                    >
-                                      {(p.options ?? []).map((o) => (
-                                        <option key={o.value} value={o.value}>
-                                          {o.label}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  ) : p.type === "color" ? (
-                                    <span className="flex items-center gap-1">
-                                      <span
-                                        className="text-[9px] font-mono opacity-60"
-                                        aria-hidden="true"
+                            {isMaEntry(entry.id) && (
+                              <MaLinesEditor
+                                entryId={entry.id}
+                                current={maInstancesOf(activeIndicators, entry.id)}
+                                colors={colors}
+                                daysUnit={windowUnit === "days"}
+                                onAdd={(params) => onAdd(entry, params)}
+                                onRemove={onRemove}
+                                onDone={() => {
+                                  setExpandedId(null);
+                                  setEditing(null);
+                                }}
+                              />
+                            )}
+                            {!isMaEntry(entry.id) &&
+                              entry.defaultParams.map((p) => {
+                                // Only duration params follow the unit switch; std devs,
+                                // thresholds and ratios stay unitless.
+                                const scaled =
+                                  windowUnit === "days" &&
+                                  (entry.timeScalableParams?.includes(p.key) ?? false);
+                                const controlId = `ind-param-${entry.id}-${p.key}`;
+                                return (
+                                  <label
+                                    key={p.key}
+                                    htmlFor={controlId}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <span className="text-[9px] font-mono opacity-60 min-w-[60px]">
+                                      {p.label}
+                                      {isBollingerEntry(entry.id) &&
+                                        ["period", "stdDev"].includes(p.key) &&
+                                        params.fitMode === "sharpe" &&
+                                        " (manual)"}
+                                      {scaled && (
+                                        <span style={{ color: colors.positive }}> (d)</span>
+                                      )}
+                                    </span>
+                                    {p.type === "select" ? (
+                                      <select
+                                        id={controlId}
+                                        value={params[p.key] as string}
+                                        onChange={(e) => setParam(entry.id, p.key, e.target.value)}
+                                        className="text-right text-[9px] font-mono px-1 py-0.5 border outline-none"
+                                        style={{
+                                          borderColor: colors.border,
+                                          color: colors.text,
+                                          backgroundColor: colors.surface,
+                                        }}
                                       >
-                                        {String(params[p.key] ?? p.default)}
+                                        {(p.options ?? []).map((o) => (
+                                          <option key={o.value} value={o.value}>
+                                            {o.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : p.type === "color" ? (
+                                      <span className="flex items-center gap-1">
+                                        <span
+                                          className="text-[9px] font-mono opacity-60"
+                                          aria-hidden="true"
+                                        >
+                                          {String(params[p.key] ?? p.default)}
+                                        </span>
+                                        <input
+                                          id={controlId}
+                                          type="color"
+                                          value={String(params[p.key] ?? p.default)}
+                                          onChange={(e) =>
+                                            setParam(entry.id, p.key, e.target.value)
+                                          }
+                                          className="h-4 w-6 cursor-pointer border-0 bg-transparent p-0"
+                                        />
                                       </span>
+                                    ) : (
                                       <input
                                         id={controlId}
-                                        type="color"
-                                        value={String(params[p.key] ?? p.default)}
-                                        onChange={(e) => setParam(entry.id, p.key, e.target.value)}
-                                        className="h-4 w-6 cursor-pointer border-0 bg-transparent p-0"
+                                        type="number"
+                                        value={params[p.key] as number}
+                                        min={p.min}
+                                        max={p.max}
+                                        step={p.step ?? 1}
+                                        onChange={(e) =>
+                                          setParam(
+                                            entry.id,
+                                            p.key,
+                                            hasSettings(entry.id) && e.target.value === ""
+                                              ? ""
+                                              : Number.parseFloat(e.target.value)
+                                          )
+                                        }
+                                        className="w-16 text-right text-[9px] font-mono px-1 py-0.5 border bg-transparent outline-none"
+                                        style={{ borderColor: colors.border, color: colors.text }}
                                       />
-                                    </span>
-                                  ) : (
-                                    <input
-                                      id={controlId}
-                                      type="number"
-                                      value={params[p.key] as number}
-                                      min={p.min}
-                                      max={p.max}
-                                      step={p.step ?? 1}
-                                      onChange={(e) =>
-                                        setParam(
-                                          entry.id,
-                                          p.key,
-                                          hasSettings(entry.id) && e.target.value === ""
-                                            ? ""
-                                            : Number.parseFloat(e.target.value)
-                                        )
-                                      }
-                                      className="w-16 text-right text-[9px] font-mono px-1 py-0.5 border bg-transparent outline-none"
-                                      style={{ borderColor: colors.border, color: colors.text }}
-                                    />
-                                  )}
-                                </label>
-                              );
-                            })}
+                                    )}
+                                  </label>
+                                );
+                              })}
                             {isBollingerEntry(entry.id) && !validBollingerParams(params) && (
                               <p
                                 role="alert"
@@ -732,7 +922,7 @@ export function IndicatorPicker({
                                 </button>
                               </div>
                             )}
-                            {!hasSettings(entry.id) && (
+                            {!hasSettings(entry.id) && !isMaEntry(entry.id) && (
                               <button
                                 type="button"
                                 onClick={() => handleAdd(entry)}
@@ -746,9 +936,11 @@ export function IndicatorPicker({
                               </button>
                             )}
                             <p className="text-[8px] opacity-40 font-mono mt-0.5">
-                              {isEditing
-                                ? "applies to the indicator on the chart"
-                                : "click name again to confirm"}
+                              {isMaEntry(entry.id)
+                                ? "one line per row · same period = same line"
+                                : isEditing
+                                  ? "applies to the indicator on the chart"
+                                  : "click name again to confirm"}
                             </p>
                           </div>
                         )}

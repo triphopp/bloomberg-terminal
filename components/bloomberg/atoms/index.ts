@@ -67,10 +67,36 @@ export const isDarkModeAtom = atom(true);
 export const errorAtom = atom<string | null>(null);
 export const isShortcutsHelpOpenAtom = atom(false);
 export const isGlobalSearchOpenAtom = atom(false);
+// MKT chart comparison and price unit — kept across restarts. What is read back
+// is checked: a hand-edited or stale value falls back to the default instead of
+// reaching the chart as something it cannot draw.
+const compareStorageAtom = atomWithStorage<unknown>("chart:compare-symbols", [], undefined, {
+  getOnInit: true,
+});
+const scalingStorageAtom = atomWithStorage<unknown>("chart:scaling-unit", "NATIVE", undefined, {
+  getOnInit: true,
+});
+const readCompare = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : [];
+const readScaling = (v: unknown): string => (typeof v === "string" && v ? v : "NATIVE");
 /** MKT chart comparison, in the order supplied by compare(...). */
-export const chartCompareSymbolsAtom = atom<string[]>([]);
+export const chartCompareSymbolsAtom = atom(
+  (get): string[] => readCompare(get(compareStorageAtom)),
+  (get, set, next: string[] | ((prev: string[]) => string[])): void =>
+    set(
+      compareStorageAtom,
+      typeof next === "function" ? next(readCompare(get(compareStorageAtom))) : next
+    )
+);
 /** MKT chart price unit; NATIVE leaves the provider's quoted currency intact. */
-export const chartScalingUnitAtom = atom<string>("NATIVE");
+export const chartScalingUnitAtom = atom(
+  (get): string => readScaling(get(scalingStorageAtom)),
+  (get, set, next: string | ((prev: string) => string)): void =>
+    set(
+      scalingStorageAtom,
+      typeof next === "function" ? next(readScaling(get(scalingStorageAtom))) : next
+    )
+);
 export const tickerEnabledAtom = atom(true); // Bloomberg crawl strip
 
 // The thesis picked in PORT → TOOLS, shared by THESES, QUESTIONS and TRACK so
@@ -219,6 +245,17 @@ export const chartIndicatorSpecsAtom = atomWithStorage<IndicatorSpec[]>(
   { getOnInit: true }
 );
 /**
+ * Instance ids of indicators that stay set up but are not drawn (the 👁 on a
+ * chip). Kept apart from the specs so hiding never touches an indicator's
+ * settings; an id that no longer matches an active indicator is simply inert.
+ */
+export const chartHiddenIndicatorsAtom = atomWithStorage<string[]>(
+  "chart:hidden-indicators",
+  [],
+  undefined,
+  { getOnInit: true }
+);
+/**
  * Unit for indicator lookback windows. "bars" is the classic behaviour (a
  * period of 14 means 14 candles, so it means a different span on every
  * timeframe); "days" reinterprets it as session time and converts to a bar
@@ -265,6 +302,13 @@ export const chartShowFootprintAtom = atomWithStorage<boolean>(
 export const chartShowPEAtom = atomWithStorage<boolean>("chart:show-pe", false, undefined, {
   getOnInit: true,
 });
+/** What the valuation pane (P/E button) plots — see lib/valuation.ts `ValuationMode`. */
+export const chartValuationModeAtom = atomWithStorage<"pe" | "peg" | "erp" | "fcf">(
+  "chart:valuation-mode",
+  "pe",
+  undefined,
+  { getOnInit: true }
+);
 
 /**
  * Volume-event chips on the price pane + the event list under the chart
@@ -307,9 +351,14 @@ export const chartVPConfigAtom = atomWithStorage<VPConfig>(
  * navigation silently reverted it. Keying by indicator id (not pane index) means
  * the height follows the indicator even when panes above it are added or
  * removed. Absent entries fall back to the computed default.
+ *
+ * "-v2" (2026-12-02): the old key also stored heights nobody dragged — the
+ * chart's own relayouts, read back on every view switch — so an indicator pane
+ * crept taller each time. Those values cannot be told apart from real drags, so
+ * they are left behind under the old key; only a divider drag writes here now.
  */
 export const chartPaneHeightsAtom = atomWithStorage<Record<string, number>>(
-  "chart:pane-heights",
+  "chart:pane-heights-v2",
   {},
   undefined,
   { getOnInit: true }

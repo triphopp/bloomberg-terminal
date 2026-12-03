@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_INDICATOR_SPECS,
   type IndicatorSpec,
+  chartHiddenIndicatorsAtom,
   chartIndicatorSpecsAtom,
   chartRegressionOptsAtom,
   chartShowFootprintAtom,
@@ -24,11 +25,12 @@ import {
   chartShowVolumeEventsAtom,
   chartShowVolumeProfileAtom,
   chartVPConfigAtom,
+  chartValuationModeAtom,
   chartWindowUnitAtom,
 } from "../atoms";
 import { useFootprintData } from "../hooks/useFootprintData";
+import type { ValuationData } from "../lib/valuation";
 import type { ChartClickContext, ChartHoverPoint } from "./ModularChart";
-import type { PeStats } from "./PEPane";
 import { createBbVolumeOverlay } from "./bb-volume-overlay";
 import {
   INDICATOR_REGISTRY,
@@ -39,6 +41,7 @@ import {
   createSessionVPOverlay,
 } from "./indicators";
 import { createFootprintOverlay } from "./indicators/order-footprint";
+import { createPriceRangeOverlay } from "./indicators/price-range";
 import {
   DEFAULT_REGRESSION_OPTIONS,
   REGRESSION_COLORS,
@@ -55,7 +58,7 @@ import {
   hitTestTrendLines,
   sameTrendBar,
 } from "./indicators/trend-line";
-import { createPriceRangeOverlay } from "./indicators/price-range";
+import { createValuation } from "./indicators/valuation";
 import type {
   BarInterval,
   CanvasOverlay,
@@ -68,10 +71,7 @@ import { useChartDrawings } from "./useChartDrawings";
 import { createVolumeEventOverlay } from "./volume-event-overlay";
 import { type WindowUnit, scaleParamsToBars, specParamsKey } from "./windowUnits";
 
-export interface PeHistoryResponse {
-  history: Array<{ time: string; pe: number | null; eps?: number; close?: number }>;
-  stats: PeStats | null;
-}
+export type PeHistoryResponse = ValuationData;
 import { useStockEvents } from "../hooks/useStockEvents";
 
 // ── Spec → instance ──────────────────────────────────────────────────────────
@@ -190,9 +190,11 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const { symbol = null, barInterval = "1d", chartType = "candle" } = options;
 
   const [specs, setSpecs] = useAtom(chartIndicatorSpecsAtom);
+  const [hiddenIds, setHiddenIds] = useAtom(chartHiddenIndicatorsAtom);
   const [showVolumeProfile, setShowVolumeProfile] = useAtom(chartShowVolumeProfileAtom);
   const [showFootprint, setShowFootprint] = useAtom(chartShowFootprintAtom);
   const [showPE, setShowPE] = useAtom(chartShowPEAtom);
+  const [valuationMode, setValuationMode] = useAtom(chartValuationModeAtom);
   const [showVolumeEvents, setShowVolumeEvents] = useAtom(chartShowVolumeEventsAtom);
   const [vpConfig, setVPConfig] = useAtom(chartVPConfigAtom);
   const [intradayData, setIntradayData] = useState<OhlcvBar[] | undefined>(undefined);
@@ -337,6 +339,27 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     return built;
   }, [specs, runtimeConfig, windowCtx]);
 
+  // ── Hide / show (👁 on each chip) — the setup stays, only the drawing goes ──
+  const hiddenIndicatorIds = useMemo(() => new Set(hiddenIds), [hiddenIds]);
+  /** What the chart draws: `indicators` minus the hidden ones. Stable identity. */
+  const visibleIndicators = useMemo(
+    () =>
+      hiddenIndicatorIds.size === 0
+        ? indicators
+        : indicators.filter((i) => !hiddenIndicatorIds.has(i.id)),
+    [indicators, hiddenIndicatorIds]
+  );
+  const toggleIndicatorHidden = useCallback(
+    (id: string) =>
+      setHiddenIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])),
+    [setHiddenIds]
+  );
+  /** Hide every active indicator, or show them all again. */
+  const setAllIndicatorsHidden = useCallback(
+    (hide: boolean) => setHiddenIds(hide ? indicators.map((i) => i.id) : []),
+    [setHiddenIds, indicators]
+  );
+
   // Events are meaningful only for equities (not crypto/FX)
   const supportsEvents = !!symbol && !isCryptoSymbol && !isFxSymbol;
 
@@ -372,6 +395,18 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     staleTime: 60 * 60 * 1000,
   });
   const togglePE = useCallback(() => setShowPE((v) => !v), [setShowPE]);
+  // The valuation pane lives INSIDE the chart (same time axis as the candles).
+  // Kept out of `indicators` so the picker's chips never list it — consumers
+  // append it to what they hand <ModularChart>. Stable identity per data+mode:
+  // the chart reads a new instance as new structure.
+  const peHistory = peQuery.data;
+  const valuationIndicator = useMemo(
+    () =>
+      peEnabled && peHistory?.history && peHistory.history.length > 0
+        ? createValuation(peHistory, valuationMode)
+        : null,
+    [peEnabled, peHistory, valuationMode]
+  );
 
   // ── Indicator CRUD ───────────────────────────────────────────────────────
 
@@ -471,6 +506,9 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const removeIndicator = useCallback(
     (indicatorId: string) => {
       setSpecs((prev) => prev.filter((s) => specInstanceId(s, windowCtx) !== indicatorId));
+      setHiddenIds((prev) =>
+        prev.includes(indicatorId) ? prev.filter((x) => x !== indicatorId) : prev
+      );
       setRuntimeConfig((prev) => {
         if (!(indicatorId in prev)) return prev;
         const next = { ...prev };
@@ -478,7 +516,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
         return next;
       });
     },
-    [setSpecs, windowCtx]
+    [setSpecs, setHiddenIds, windowCtx]
   );
 
   const toggleIndicator = useCallback(
@@ -520,30 +558,33 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   );
 
   // ── Canvas overlays: VP + Footprint ─────────────────────────────────────
+  // Indicator-owned overlays (BB volume, S/D zone boxes, Ichimoku cloud) read
+  // `visibleIndicators`: the 👁 must take the canvas half away with the lines.
 
   // Volume inside the band: one BB carries it — the first with the overlay on.
   // Two stacked would paint over each other in the same space.
   const bbVolumeConfig = useMemo(
     () =>
-      indicators.find(
+      visibleIndicators.find(
         (ind) =>
           ind.id.startsWith("bb-") &&
           ind.config.volOverlay != null &&
           ind.config.volOverlay !== "off"
       )?.config ?? null,
-    [indicators]
+    [visibleIndicators]
   );
 
   // S/D zones: the picker entry carries the settings, the boxes are an overlay.
   const sdZonesConfig = useMemo(
-    () => indicators.find((ind) => ind.id === "sdz")?.config ?? null,
-    [indicators]
+    () => visibleIndicators.find((ind) => ind.id === "sdz")?.config ?? null,
+    [visibleIndicators]
   );
 
   // Ichimoku: the lines are series, the cloud + its future stretch an overlay.
   const ichimokuConfigs = useMemo(
-    () => indicators.filter((ind) => ind.id.startsWith("ichimoku-")).map((ind) => ind.config),
-    [indicators]
+    () =>
+      visibleIndicators.filter((ind) => ind.id.startsWith("ichimoku-")).map((ind) => ind.config),
+    [visibleIndicators]
   );
   // Bars of whitespace the cloud is projected into (displacement − 1).
   const ichimokuFutureRoom = ichimokuConfigs.reduce(
@@ -906,7 +947,11 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     const rPreview = rangePreviewRef.current;
     if (rStart && rangeArmedRef.current) {
       const next: TrendPoint | null = p
-        ? { time: p.time, price: p.price, ...(p.futureBars > 0 ? { futureBars: p.futureBars } : {}) }
+        ? {
+            time: p.time,
+            price: p.price,
+            ...(p.futureBars > 0 ? { futureBars: p.futureBars } : {}),
+          }
         : null;
       const prev = rPreview.current;
       if (next && prev && sameTrendBar(next, prev) && next.price === prev.price) return false;
@@ -937,7 +982,13 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   }, []);
 
   return {
+    /** Every active indicator — for the picker's chips (hidden ones included). */
     indicators,
+    /** What <ModularChart> should draw: `indicators` minus the hidden ones. */
+    visibleIndicators,
+    hiddenIndicatorIds,
+    toggleIndicatorHidden,
+    setAllIndicatorsHidden,
     overlays,
     /** Pass to <ModularChart drawingOverlay> — repaints without a rebuild. */
     drawingOverlay,
@@ -992,6 +1043,10 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     togglePE,
     peData: peQuery.data ?? null,
     peLoading: peQuery.isLoading,
+    /** Append to the indicators given to <ModularChart>; null when the pane is off. */
+    valuationIndicator,
+    valuationMode,
+    setValuationMode,
     // Volume events — chips on the price pane + <VolumeEventPanel data={bars}>
     showVolumeEvents,
     toggleVolumeEvents,

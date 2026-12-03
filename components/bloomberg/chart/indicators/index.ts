@@ -60,6 +60,7 @@
 
 import { BB_VOLUME_PARAMS } from "../bb-volume-overlay.ts";
 import { BOLLINGER_FIT_PARAMS } from "../bollinger-fit.ts";
+import { SUB_PANE_MIN } from "../pane-layout.ts";
 
 export { createEMA, calcEMA } from "./ema.ts";
 export { createSMA, calcSMA } from "./sma.ts";
@@ -100,6 +101,7 @@ export type { RvEstimator } from "./rv-core";
 export { createFlowToxicity } from "./flow-toxicity.ts";
 export { createAbsorption } from "./absorption.ts";
 export { createStochastic } from "./stochastic.ts";
+export { createADX, adxColumns, ADX_COLORS } from "./adx.ts";
 export { createFearGreed, fearGreedZoneColor, fearGreedZoneName } from "./fear-greed.ts";
 export {
   createVolumeProfileOverlay,
@@ -127,6 +129,7 @@ export type { FootprintData, FootprintCandle, FootprintLevel } from "./order-foo
 
 import type { IndicatorRegistryEntry } from "../types";
 import { createAbsorption } from "./absorption.ts";
+import { createADX } from "./adx.ts";
 import {
   BB_WIDTH_LABELS,
   BOLLINGER_B_LABELS,
@@ -307,6 +310,31 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
       { key: "d", label: "%D", range: [0, 100] },
     ],
     alertLabels: STOCHASTIC_LABELS,
+  },
+
+  {
+    id: "adx",
+    name: "ADX / DMI",
+    category: "trend",
+    type: "pane",
+    description:
+      "Average Directional Index with +DI / −DI — trend strength (ADX > level = trending)",
+    defaultParams: [
+      { key: "period", label: "DI Length", type: "number", default: 14, min: 2, max: 100, step: 1 },
+      {
+        key: "smoothing",
+        label: "ADX Smoothing",
+        type: "number",
+        default: 14,
+        min: 1,
+        max: 100,
+        step: 1,
+      },
+      { key: "level", label: "Trend level", type: "number", default: 25, min: 5, max: 60, step: 1 },
+    ],
+    timeScalableParams: ["period", "smoothing"],
+    factory: createADX,
+    // No alert outputs yet: backend/alerts/operands.py has no ADX branch.
   },
 
   // ─── Volatility ───
@@ -544,6 +572,11 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
     description: "Volume histogram by candle direction",
     defaultParams: [],
     factory: createVolume,
+    // A histogram read by its shape, not its axis — the floor height is enough.
+    // It drew ~28px for a long time only because pane heights were applied
+    // through setHeight() before the first layout; now that the requested
+    // height is drawn exactly, this keeps the same thin strip (2026-12-02).
+    preferredPaneHeight: SUB_PANE_MIN,
   },
   {
     id: "vwap",

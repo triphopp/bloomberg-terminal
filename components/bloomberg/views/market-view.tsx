@@ -56,12 +56,14 @@ import {
   focusHeatmapSearchAtom,
   isDarkModeAtom,
   marketSearchSymbolAtom,
+  mktChartSymbolAtom,
   pinGroupsAtom,
   pinnedAssetsAtom,
   showHeatmapSettingsAtom,
   stockSearchSymbolAtom,
   structureModeRequestAtom,
 } from "../atoms";
+import { chartSplitAtom, focusedSplitPaneAtom, splitChartRequestAtom } from "../atoms/chart-split";
 import { MAX_CHART_WINDOWS, chartWindowsAtom, openChartWindowAtom } from "../atoms/chart-windows";
 import {
   BAR_INTERVALS,
@@ -83,16 +85,18 @@ import {
   useChartTimeframe,
 } from "../chart";
 import type { BarInterval, IndicatorRegistryEntry, OhlcvBar, TimePeriod } from "../chart";
+import { ChartSplitArea } from "../chart/ChartSplitArea";
 import { CompareChart } from "../chart/CompareChart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { FooterGauges } from "../chart/FooterGauges";
-import { PEPane } from "../chart/PEPane";
-import { RegressionControls } from "../chart/RegressionControls";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
+import { RegressionControls } from "../chart/RegressionControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
+import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { scaleBars, usdPriceSymbol } from "../chart/price-scaling";
-import { useAutoExtendRange } from "../chart/useAutoExtendRange";
+import { MAIN_PANE_ID, findLeaf, isSplitGesture } from "../chart/split-layout";
+import { periodStartIndex, useAutoExtendRange } from "../chart/useAutoExtendRange";
 import { arrowShortcutAllowed, stepIn } from "../chart/useChartTimeframe";
 import { useSdBands } from "../chart/useSdBands";
 import { COT_KEY_BY_RATE_ID, CotChip } from "../core/cot-chip";
@@ -363,6 +367,30 @@ function fmtVolShort(n: number): string {
 }
 
 const LS_MOBILE_PANEL_KEY = "bloomberg_mkt_mobile_tab";
+/** The main chart's symbol (+ its label and lit board row), so a restart reopens it. */
+const LS_MAIN_SYMBOL = "bloomberg_mkt_chart_symbol";
+
+interface StoredMainSymbol {
+  symbol: string;
+  label?: string;
+  tickId?: string | null;
+}
+
+function readStoredMainSymbol(): StoredMainSymbol | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_MAIN_SYMBOL) ?? "null") as unknown;
+    if (!raw || typeof raw !== "object") return null;
+    const o = raw as Record<string, unknown>;
+    if (typeof o.symbol !== "string" || !o.symbol.trim()) return null;
+    return {
+      symbol: o.symbol,
+      label: typeof o.label === "string" ? o.label : undefined,
+      tickId: typeof o.tickId === "string" ? o.tickId : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** Feeds that share the MKT left panel's top slot (see views/discover-lists.tsx). */
 type LeftFeed = "watch" | "freq" | "active";
@@ -512,7 +540,7 @@ const TickRow = memo(function TickRow({
   item: MarketItem;
   colors: typeof bloombergColors.dark;
   isSelected: boolean;
-  onSelect: (item: MarketItem) => void;
+  onSelect: (item: MarketItem, e?: React.MouseEvent) => void;
   cot?: CotFlag[];
 }) {
   const pctColor = item.pctChange >= 0 ? UP : DOWN;
@@ -524,7 +552,7 @@ const TickRow = memo(function TickRow({
     <tr
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
-      onClick={() => onSelect(item)}
+      onClick={(e) => onSelect(item, e)}
     >
       <NameCell label={item.id} color={colors.accent} isSelected={isSelected} cot={cot} />
       <td className={CELL} style={{ color: colors.text }}>
@@ -848,7 +876,7 @@ const RateRow = memo(function RateRow({
   row: RateRowData;
   colors: typeof bloombergColors.dark;
   isSelected: boolean;
-  onSelect: (row: RateRowData) => void;
+  onSelect: (row: RateRowData, e?: React.MouseEvent) => void;
   cot?: CotFlag[];
 }) {
   const chg = row.changeBp;
@@ -858,7 +886,7 @@ const RateRow = memo(function RateRow({
     <tr
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
-      onClick={() => onSelect(row)}
+      onClick={(e) => onSelect(row, e)}
       title={
         chartable
           ? `${row.id} — as of ${row.asOf}`
@@ -895,7 +923,7 @@ const FxRow = memo(function FxRow({
   pair: FxPair;
   colors: typeof bloombergColors.dark;
   isSelected: boolean;
-  onSelect: (pair: FxPair) => void;
+  onSelect: (pair: FxPair, e?: React.MouseEvent) => void;
   cot?: CotFlag[];
 }) {
   const pct = pair.pctChange ?? 0;
@@ -903,7 +931,7 @@ const FxRow = memo(function FxRow({
     <tr
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
-      onClick={() => onSelect(pair)}
+      onClick={(e) => onSelect(pair, e)}
     >
       <NameCell label={pair.id} color={colors.accent} isSelected={isSelected} cot={cot} />
       <td className={CELL} style={{ color: colors.text }}>
@@ -1693,6 +1721,13 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     togglePE: toggleHeatmapPE,
     peData: heatmapPeData,
     peLoading: heatmapPeLoading,
+    valuationIndicator: heatmapValuationIndicator,
+    visibleIndicators: heatmapVisibleIndicators,
+    hiddenIndicatorIds: heatmapHiddenIds,
+    toggleIndicatorHidden: toggleHeatmapIndicatorHidden,
+    setAllIndicatorsHidden: setAllHeatmapIndicatorsHidden,
+    valuationMode: heatmapValuationMode,
+    setValuationMode: setHeatmapValuationMode,
     showFootprint,
     toggleFootprint,
     isCryptoSymbol,
@@ -1701,7 +1736,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   } = useChartIndicators({ symbol: selectedSymbol, barInterval, chartType: heatmapChartType });
 
   // ── Fear & Greed data injection for market-view chart ────────────────────────
-  const fearGreedActiveInMkt = heatmapIndicators.some((i) => i.id === "fear-greed");
+  const fearGreedActiveInMkt = heatmapVisibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedMktQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: [
       "fear-greed-history",
@@ -1757,6 +1792,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     onLogicalRange: onChartLogicalRange,
     viewportKey: chartViewportKey,
     extended: chartExtended,
+    warmup: chartWarmup,
   } = useAutoExtendRange({
     symbol: selectedSymbol,
     period: timePeriod,
@@ -1795,16 +1831,30 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     () => (historyQuery.data?.quotes ?? []).filter((q: any) => q.close != null),
     [historyQuery.data?.quotes]
   );
+  // The candle query may carry indicator warm-up bars before the picked window
+  // (see `warmupPeriod`). The candles keep them; the period stats, line chart
+  // and Hurst read only the window itself.
+  const periodFrom = useMemo(
+    () =>
+      chartWarmup
+        ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          periodStartIndex(
+            rawChartData.map((q: any) => String(q.date)),
+            timePeriod
+          )
+        : 0,
+    [chartWarmup, rawChartData, timePeriod]
+  );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const chartData = useMemo(
     () =>
-      rawChartData.map((q: any) => ({
+      (periodFrom > 0 ? rawChartData.slice(periodFrom) : rawChartData).map((q: any) => ({
         date: q.date,
         price: q.close,
         volume: q.volume ?? 0,
         label: fmtDateLabel(q.date, timePeriod),
       })),
-    [rawChartData, timePeriod]
+    [rawChartData, periodFrom, timePeriod]
   );
 
   const chartTrend =
@@ -1884,6 +1934,17 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           ),
     [heatmapOhlcv, scalingUnit, sourceCurrency, sourceFxQuery.data, targetFxQuery.data]
   );
+  // First bar of the picked window — earlier bars are indicator warm-up.
+  const scaledFitFrom = useMemo(
+    () =>
+      chartWarmup
+        ? periodStartIndex(
+            scaledOhlcv.map((b) => b.time),
+            timePeriod
+          )
+        : 0,
+    [chartWarmup, scaledOhlcv, timePeriod]
+  );
   const scalingLoading =
     scalingUnit !== "NATIVE" &&
     ((sourceFxQuery.isPending && !!sourceFxSymbol) ||
@@ -1902,10 +1963,10 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
    * rebuild it on every single state change in this view — a keystroke in the
    * symbol box was enough.
    */
-  const chartIndicators = useMemo(
-    () => heatmapIndicators.filter((i) => i.id !== "fear-greed"),
-    [heatmapIndicators]
-  );
+  const chartIndicators = useMemo(() => {
+    const list = heatmapVisibleIndicators.filter((i) => i.id !== "fear-greed");
+    return heatmapValuationIndicator ? [...list, heatmapValuationIndicator] : list;
+  }, [heatmapVisibleIndicators, heatmapValuationIndicator]);
 
   // Fed back to the auto-extend hook, which runs before the query it drives and
   // so cannot read the result directly.
@@ -1952,18 +2013,58 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     return map[id] ?? id;
   }, []);
 
+  // Alt/⌘-click (or Alt/⌘+Enter in SYMBOL) opens the symbol beside the focused
+  // chart instead of replacing it — see chart/ChartSplitArea.tsx. The new pane
+  // starts on the main chart's timeframe; a ref keeps the row handlers stable.
+  const requestSplit = useSetAtom(splitChartRequestAtom);
+  // STRUCTURE follows the chart the user last clicked: the main chart's symbol,
+  // or the symbol of the focused split pane.
+  const splitTree = useAtomValue(chartSplitAtom);
+  const chartIsSplit = splitTree.kind === "split";
+  const focusedPane = useAtomValue(focusedSplitPaneAtom);
+  const structureSymbol =
+    focusedPane === MAIN_PANE_ID
+      ? selectedSymbol
+      : (findLeaf(splitTree, focusedPane)?.symbol ?? selectedSymbol);
+  // Shift+O opens OPT on this symbol (bloomberg-terminal.tsx reads it).
+  const setMktChartSymbol = useSetAtom(mktChartSymbolAtom);
+  useEffect(() => {
+    setMktChartSymbol(structureSymbol);
+  }, [structureSymbol, setMktChartSymbol]);
+  const splitTfRef = useRef({ timePeriod, barInterval });
+  splitTfRef.current = { timePeriod, barInterval };
+  const openBeside = useCallback(
+    (symbol: string, label?: string) =>
+      requestSplit({
+        symbol,
+        label,
+        timePeriod: splitTfRef.current.timePeriod as TimePeriod,
+        barInterval: splitTfRef.current.barInterval as BarInterval,
+        nonce: Date.now(),
+      }),
+    [requestSplit]
+  );
+
   const handleTickSelect = useCallback(
-    (item: MarketItem) => {
+    (item: MarketItem, e?: React.MouseEvent) => {
+      if (isSplitGesture(e)) {
+        openBeside(item.symbol ?? indexToSymbol(item.id), item.id);
+        return;
+      }
       setSelectedSymbol(item.symbol ?? indexToSymbol(item.id));
       setCompareSymbols([]);
       setSelectedLabel(item.id);
       setSelectedTickId(item.id);
     },
-    [indexToSymbol, setCompareSymbols]
+    [indexToSymbol, setCompareSymbols, openBeside]
   );
 
   const handleRateSelect = useCallback(
-    (row: RateRowData) => {
+    (row: RateRowData, e?: React.MouseEvent) => {
+      if (isSplitGesture(e)) {
+        if (row.chartSymbol) openBeside(row.chartSymbol, row.id);
+        return;
+      }
       // Only 4 UST tenors have a yfinance series (^IRX/^FVX/^TNX/^TYX). For the
       // rest, highlight the row but leave BOTH the chart and its label alone —
       // relabelling the header to "US 7Y" while it still draws the previously
@@ -1975,17 +2076,21 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         setSelectedLabel(row.id);
       }
     },
-    [setCompareSymbols]
+    [setCompareSymbols, openBeside]
   );
 
   const handleFxSelect = useCallback(
-    (pair: FxPair) => {
+    (pair: FxPair, e?: React.MouseEvent) => {
+      if (isSplitGesture(e)) {
+        openBeside(pair.symbol, pair.id);
+        return;
+      }
       setSelectedSymbol(pair.symbol); // e.g. "EURUSD=X"
       setCompareSymbols([]);
       setSelectedLabel(pair.id);
       setSelectedTickId(pair.id);
     },
-    [setCompareSymbols]
+    [setCompareSymbols, openBeside]
   );
 
   // Which feed fills the left panel's top slot. Restored after mount — the
@@ -2012,42 +2117,59 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   // Stable identity: PinnedAssets is memoised, and an inline arrow here made
   // it re-render (~30ms) on every MKT state change — a keystroke in SYMBOL.
   const handleWatchlistPick = useCallback(
-    (sym: string) => {
+    (sym: string, e?: { altKey?: boolean; metaKey?: boolean }) => {
+      if (isSplitGesture(e)) {
+        openBeside(sym, sym);
+        return;
+      }
       setSelectedSymbol(sym);
       setCompareSymbols([]);
       setSelectedLabel(sym);
     },
-    [setCompareSymbols]
+    [setCompareSymbols, openBeside]
   );
 
-  const handleSearchSubmit = useCallback(async () => {
-    const typed = searchInput.trim().toUpperCase();
-    if (!typed) return;
-    setSearchInput("");
-    setShowDropdown(false);
-    setDropdownIdx(-1);
-    searchRef.current?.blur();
-    // Typed, not picked — CPALL has to become CPALL.BK before any data fetch
-    const sym = await resolveSymbol(typed);
-    const label = displaySymbol({ symbol: sym });
-    setSelectedSymbol(sym);
-    setCompareSymbols([]);
-    setSelectedLabel(label);
-    setSelectedTickId(null);
-    addToRecent(sym, label);
-    recordSearchHit(sym);
-  }, [searchInput, addToRecent, setCompareSymbols]);
+  const handleSearchSubmit = useCallback(
+    async (split = false) => {
+      const typed = searchInput.trim().toUpperCase();
+      if (!typed) return;
+      setSearchInput("");
+      setShowDropdown(false);
+      setDropdownIdx(-1);
+      searchRef.current?.blur();
+      // Typed, not picked — CPALL has to become CPALL.BK before any data fetch
+      const sym = await resolveSymbol(typed);
+      const label = displaySymbol({ symbol: sym });
+      addToRecent(sym, label);
+      recordSearchHit(sym);
+      if (split) {
+        openBeside(sym, label);
+        return;
+      }
+      setSelectedSymbol(sym);
+      setCompareSymbols([]);
+      setSelectedLabel(label);
+      setSelectedTickId(null);
+    },
+    [searchInput, addToRecent, setCompareSymbols, openBeside]
+  );
 
   const handleSelectSuggestion = useCallback(
-    (symbol: string, name?: string) => {
-      setSelectedSymbol(symbol);
-      setCompareSymbols([]);
+    (symbol: string, name?: string, split = false) => {
+      if (!split) {
+        setSelectedSymbol(symbol);
+        setCompareSymbols([]);
+      }
       // Display normalisation is centralised in lib/symbol-display —
       // the real provider symbol stays in selectedSymbol for data fetches
       const dispSym = displaySymbol({ symbol });
       const dispName = name ? displayName({ symbol, shortname: name }) : "";
-      setSelectedLabel(dispName ? `${dispSym} – ${dispName}` : dispSym);
-      setSelectedTickId(null);
+      const label = dispName ? `${dispSym} – ${dispName}` : dispSym;
+      if (split) openBeside(symbol, label);
+      else {
+        setSelectedLabel(label);
+        setSelectedTickId(null);
+      }
       addToRecent(symbol, dispName || dispSym);
       recordSearchHit(symbol);
       setSearchInput("");
@@ -2056,7 +2178,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       setDropdownIdx(-1);
       searchRef.current?.blur();
     },
-    [addToRecent]
+    [addToRecent, openBeside, setCompareSymbols]
   );
 
   const handleGoToEquity = useCallback(() => {
@@ -2098,7 +2220,36 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [barInterval, timePeriod, heatmapChartType, handleHeatmapInterval, handleHeatmapPeriod]);
 
+  // Reopen the symbol the main chart showed last time (a restart, a reload).
+  // The default below waits for this, or it would put pins[0] up first and
+  // the restored symbol would arrive one commit late — a second chart load.
+  const [mainSymbolRestored, setMainSymbolRestored] = useState(false);
+  // Mount only: a later pending symbol is handled by its own effect above.
   useEffect(() => {
+    const stored = readStoredMainSymbol();
+    if (stored && !pendingMarketSymbol.trim()) {
+      setSelectedSymbol(stored.symbol);
+      setSelectedLabel(stored.label || stored.symbol);
+      setSelectedTickId(stored.tickId ?? null);
+    }
+    setMainSymbolRestored(true);
+  }, []);
+  useEffect(() => {
+    if (!mainSymbolRestored || !selectedSymbol) return;
+    try {
+      const value: StoredMainSymbol = {
+        symbol: selectedSymbol,
+        label: selectedLabel,
+        tickId: selectedTickId,
+      };
+      localStorage.setItem(LS_MAIN_SYMBOL, JSON.stringify(value));
+    } catch {
+      /* private mode — nothing to keep */
+    }
+  }, [mainSymbolRestored, selectedSymbol, selectedLabel, selectedTickId]);
+
+  useEffect(() => {
+    if (!mainSymbolRestored) return;
     if (!selectedSymbol && !pendingMarketSymbol.trim()) {
       if (pins.length > 0) {
         setSelectedSymbol(pins[0].symbol);
@@ -2110,7 +2261,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         setSelectedTickId(first.id); // light the default row in the board too
       }
     }
-  }, [pins, marketData, selectedSymbol, pendingMarketSymbol, indexToSymbol]);
+  }, [mainSymbolRestored, pins, marketData, selectedSymbol, pendingMarketSymbol, indexToSymbol]);
 
   // What the board shows of each built-in section: nothing when the section
   // is hidden, otherwise its rows minus the ones the user hid.
@@ -2247,7 +2398,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
 
         {/* ── Regime Heatmap section — fills remaining space ── */}
         <div className="flex-1 min-h-0 overflow-hidden">
-          <SectorRegimeHeatmap colors={colors} isDark={isDark} symbol={selectedSymbol} />
+          <SectorRegimeHeatmap colors={colors} isDark={isDark} symbol={structureSymbol} />
         </div>
       </div>
     );
@@ -2885,9 +3036,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 } else if (e.key === "Enter") {
                   if (dropdownIdx >= 0 && items[dropdownIdx]) {
                     const it = items[dropdownIdx];
-                    handleSelectSuggestion(it.symbol, it.shortname);
+                    handleSelectSuggestion(it.symbol, it.shortname, isSplitGesture(e));
                   } else {
-                    handleSearchSubmit();
+                    handleSearchSubmit(isSplitGesture(e));
                   }
                 } else if (e.key === "Escape") {
                   setShowDropdown(false);
@@ -2898,7 +3049,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             <button
               className="text-[9px] px-1.5 py-0.5 font-bold"
               style={{ background: colors.accent, color: "#000" }}
-              onClick={handleSearchSubmit}
+              onClick={(e) => handleSearchSubmit(isSplitGesture(e))}
+              title="Alt/⌘-click (or Alt/⌘+Enter) opens it beside the chart"
             >
               GO
             </button>
@@ -2938,6 +3090,18 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                     {(quote.regularMarketChangePercent ?? 0) >= 0 ? "▲" : "▼"}
                     {fmtPct(quote.regularMarketChangePercent ?? 0)}
                   </span>
+                  {/* Session, then the pre/after-hours price — right beside the
+                      close it moves from. It sat after CHECK and was squeezed to
+                      0px on a full row, leaving only the PRE badge on screen.
+                      Folded into the header rather than a row of its own, which
+                      sat empty most of the trading day. */}
+                  <MarketSessionBadge state={quote.marketState as string | undefined} compact />
+                  <ExtendedHoursPrice
+                    quote={quote}
+                    positiveColor="#00FF00"
+                    negativeColor="#FF0000"
+                    hideLabel
+                  />
                   {/* The live quote fields (CHG, VOL) — the only ones that move
                       intraday, so the only ones worth permanent space. Clips
                       rather than pushing the row wider. */}
@@ -2956,17 +3120,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       if (layout.collapsedPanels.includes("watchlist"))
                         toggleCollapsed("watchlist");
                     }}
-                  />
-                  <MarketSessionBadge state={quote.marketState as string | undefined} compact />
-                  {/* Pre/after-hours price folded into the header instead of its own
-                      full-width row below — it's only relevant outside regular hours,
-                      so a dedicated row sat empty (or absent, shifting layout) most
-                      of the trading day. */}
-                  <ExtendedHoursPrice
-                    quote={quote}
-                    positiveColor="#00FF00"
-                    negativeColor="#FF0000"
-                    hideLabel
                   />
                   {/* Gives up width first (flexShrink far above the default 1) and
                       truncates — the one field cheap enough to lose characters.
@@ -2987,7 +3140,10 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               Select an index or search a symbol
             </span>
           )}
-          {collapsedRight.length > 0 && (
+          {/* Split: the main pane is only the top-left share of the chart area,
+              so its header ends mid-screen — the right-hand restore chips go to
+              a strip on the chart area's right edge instead (panelRenderers). */}
+          {collapsedRight.length > 0 && !chartIsSplit && (
             <div className="ml-auto shrink-0 flex items-center gap-1">
               {collapsedRight.map((id) => renderRestoreChip(id, "right"))}
             </div>
@@ -3051,7 +3207,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                           background: dropdownIdx === idx ? "#0a1628" : "transparent",
                         }}
                         onMouseEnter={() => setDropdownIdx(idx)}
-                        onMouseDown={() => handleSelectSuggestion(r.symbol, r.name)}
+                        onMouseDown={(e) =>
+                          handleSelectSuggestion(r.symbol, r.name, isSplitGesture(e))
+                        }
                       >
                         <span
                           className="font-bold font-mono w-16 shrink-0"
@@ -3121,7 +3279,13 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                             background: dropdownIdx === idx ? "#0a1628" : "transparent",
                           }}
                           onMouseEnter={() => setDropdownIdx(idx)}
-                          onMouseDown={() => handleSelectSuggestion(item.symbol, displayName(item))}
+                          onMouseDown={(e) =>
+                            handleSelectSuggestion(
+                              item.symbol,
+                              displayName(item),
+                              isSplitGesture(e)
+                            )
+                          }
                         >
                           <span
                             className="font-bold font-mono w-16 shrink-0"
@@ -3165,6 +3329,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               onRemove={removeHeatmapIndicator}
               windowUnit={heatmapWindowUnit}
               onToggleWindowUnit={toggleHeatmapWindowUnit}
+              hiddenIds={heatmapHiddenIds}
+              onToggleHidden={toggleHeatmapIndicatorHidden}
+              onSetAllHidden={setAllHeatmapIndicatorsHidden}
               compact
               chipsTarget={indicatorLegendEl}
             />
@@ -3578,6 +3745,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 crosshairCursor={mktDrawingArmed}
                 onLogicalRange={onChartLogicalRange}
                 viewportKey={chartViewportKey}
+                fitFromIndex={scaledFitFrom}
               />
               {mktSelectedEvent && (
                 <EventDetailPopover
@@ -3606,11 +3774,12 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               heatmapPeData?.history &&
               heatmapPeData.history.length > 0 && (
                 <div className="shrink-0">
-                  <PEPane
-                    data={heatmapPeData.history}
-                    stats={heatmapPeData.stats}
+                  <ValuationStrip
+                    data={heatmapPeData}
+                    bars={heatmapOhlcv}
+                    mode={heatmapValuationMode}
+                    onMode={setHeatmapValuationMode}
                     colors={colors}
-                    height={100}
                   />
                 </div>
               )}
@@ -3674,7 +3843,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                     )}
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: "#111",
+                        backgroundColor: colors.surface,
                         borderColor: colors.border,
                         color: colors.text,
                         fontSize: 10,
@@ -3693,6 +3862,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       <Bar
                         yAxisId="volume"
                         dataKey="volume"
+                        // Tooltip colour only: every bar is painted by its <Cell>. Without a
+                        // series fill recharts draws the "Vol" line black on the dark tooltip.
+                        fill={colors.text}
                         isAnimationActive={false}
                         barSize={chartData.length > 200 ? 1 : chartData.length > 100 ? 2 : 3}
                       >
@@ -3790,7 +3962,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         <ReferenceLine y={0} stroke="#333" strokeWidth={1} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "#111",
+                            backgroundColor: colors.surface,
                             borderColor: colors.border,
                             color: colors.text,
                             fontSize: 10,
@@ -3812,6 +3984,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         {/* Histogram bars */}
                         <Bar
                           dataKey="histogram"
+                          // Tooltip colour only: every bar is painted by its <Cell>. Without a
+                          // series fill recharts draws the "Hist" line black on the dark tooltip.
+                          fill={colors.text}
                           isAnimationActive={false}
                           barSize={chartData.length > 200 ? 1 : chartData.length > 100 ? 2 : 3}
                         >
@@ -3882,9 +4057,48 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     </div>
   );
 
+  const promoteSplitPane = useCallback(
+    (sym: string, label?: string) => {
+      setSelectedSymbol(sym);
+      setCompareSymbols([]);
+      setSelectedLabel(label || sym);
+      setSelectedTickId(null);
+    },
+    [setCompareSymbols]
+  );
+
   const panelRenderers: Record<PanelId, (collapsed: boolean) => React.ReactNode> = {
     watchlist: renderWatchlistPanel,
-    chart: renderChartPanel,
+    chart: (collapsed) =>
+      chartIsSplit && collapsedRight.length > 0 ? (
+        <div className="h-full flex">
+          <div className="flex-1 min-w-0 h-full">
+            <ChartSplitArea main={renderChartPanel(collapsed)} onPromote={promoteSplitPane} />
+          </div>
+          {/* Folded right-hand panels, on the right edge where they unfold —
+              a narrow vertical strip, so the charts keep their width. */}
+          <div
+            className="shrink-0 flex flex-col items-center gap-1 py-1"
+            style={{ width: 16, borderLeft: `1px solid ${colors.border}`, background: "#000" }}
+          >
+            {collapsedRight.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className="flex items-center gap-0.5 py-1 text-[8px] font-bold tracking-widest hover:opacity-70"
+                style={{ color: colors.accent, writingMode: "vertical-rl" }}
+                title={`Show ${PANEL_LABELS[id]}`}
+                aria-label={`Show ${PANEL_LABELS[id]}`}
+                onClick={() => toggleCollapsed(id)}
+              >
+                {PANEL_LABELS[id]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <ChartSplitArea main={renderChartPanel(collapsed)} onPromote={promoteSplitPane} />
+      ),
     tickdata: renderTickDataPanel,
   };
 

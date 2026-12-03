@@ -2,6 +2,7 @@
 
 import { Moon, Sun, Sunrise, Sunset } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { fmtPriceStd } from "../lib/number-format";
 
 interface SessionConfig {
   label: string;
@@ -222,39 +223,44 @@ export function ExtendedHoursPrice({
   hideLabel?: boolean;
 }) {
   const state = quote?.marketState;
-  // min-w-0/overflow-hidden so a long value clips instead of forcing the parent
-  // toolbar row wider; whitespace-nowrap so it never wraps to a second line.
-  const cls =
-    "flex items-center gap-2 text-[10px] font-mono whitespace-nowrap min-w-0 overflow-hidden";
-  if (state === "PRE" && quote?.preMarketPrice) {
-    const pct = quote.preMarketChangePercent ?? 0;
-    const chg = quote.preMarketChange ?? 0;
-    return (
-      <div className={cls}>
-        {!hideLabel && <span style={{ color: "#f59e0b" }}>PRE</span>}
-        <span className="font-bold">${quote.preMarketPrice.toFixed(2)}</span>
-        <span style={{ color: chg >= 0 ? positiveColor : negativeColor }}>
-          {chg >= 0 ? "+" : ""}
-          {chg.toFixed(2)} ({pct >= 0 ? "+" : ""}
-          {pct.toFixed(2)}%)
-        </span>
-      </div>
-    );
-  }
-  if (state === "POST" && quote?.postMarketPrice) {
-    const pct = quote.postMarketChangePercent ?? 0;
-    const chg = quote.postMarketChange ?? 0;
-    return (
-      <div className={cls}>
-        {!hideLabel && <span style={{ color: "#818cf8" }}>AH</span>}
-        <span className="font-bold">${quote.postMarketPrice.toFixed(2)}</span>
-        <span style={{ color: chg >= 0 ? positiveColor : negativeColor }}>
-          {chg >= 0 ? "+" : ""}
-          {chg.toFixed(2)} ({pct >= 0 ? "+" : ""}
-          {pct.toFixed(2)}%)
-        </span>
-      </div>
-    );
-  }
-  return null;
+  // shrink-0: outside regular hours this is the only number on the header that
+  // is still moving, so it must never be the one a full row squeezes away (it
+  // used to be min-w-0, and a busy MKT header left it 0px wide — only the
+  // PRE badge showed). Place it next to the price; whatever sits after it gives
+  // up width first. whitespace-nowrap so it never wraps to a second line.
+  const cls = "flex items-center gap-2 text-[10px] font-mono whitespace-nowrap shrink-0";
+  const move =
+    state === "PRE" && quote?.preMarketPrice
+      ? {
+          tag: "PRE",
+          tagColor: "#f59e0b",
+          price: quote.preMarketPrice,
+          chg: quote.preMarketChange ?? 0,
+          pct: quote.preMarketChangePercent ?? 0,
+        }
+      : state === "POST" && quote?.postMarketPrice
+        ? {
+            tag: "AH",
+            tagColor: "#818cf8",
+            price: quote.postMarketPrice,
+            chg: quote.postMarketChange ?? 0,
+            pct: quote.postMarketChangePercent ?? 0,
+          }
+        : null;
+  if (!move) return null;
+  const { chg, pct } = move;
+  return (
+    <div
+      className={cls}
+      title={`${move.tag === "PRE" ? "Pre-market" : "After-hours"} price and its move from the last close`}
+    >
+      {!hideLabel && <span style={{ color: move.tagColor }}>{move.tag}</span>}
+      <span className="font-bold">${fmtPriceStd(move.price)}</span>
+      <span style={{ color: chg >= 0 ? positiveColor : negativeColor }}>
+        {chg >= 0 ? "+" : ""}
+        {fmtPriceStd(chg)} ({pct >= 0 ? "+" : ""}
+        {pct.toFixed(2)}%)
+      </span>
+    </div>
+  );
 }

@@ -16,7 +16,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { extendedHoursPriceLine } from "../core/market-session";
+import { ExtendedHoursPrice, extendedHoursPriceLine } from "../core/market-session";
 import { usePrefetchStockHistory, useStockHistory, useStockQuote } from "../hooks/useStockData";
 import { fmtPriceStd } from "../lib/number-format";
 import { bloombergColors } from "../lib/theme-config";
@@ -24,14 +24,14 @@ import { EventDetailPopover } from "./EventDetailPopover";
 import { FearGreedPane } from "./FearGreedPane";
 import { IndicatorPicker } from "./IndicatorPicker";
 import { ModularChart } from "./ModularChart";
-import { PEPane } from "./PEPane";
-import { RegressionControls } from "./RegressionControls";
-import { TimeframeRow } from "./TimeframeRow";
 import { PriceRangeControls } from "./PriceRangeControls";
+import { RegressionControls } from "./RegressionControls";
+import { TimeframeControls } from "./TimeframeRow";
 import { TrendLineControls } from "./TrendLineControls";
+import { ValuationStrip } from "./ValuationStrip";
 import { VolumeEventPanel } from "./VolumeEventPanel";
 import type { BarInterval, OhlcvBar, TimePeriod } from "./types";
-import { useAutoExtendRange } from "./useAutoExtendRange";
+import { periodStartIndex, useAutoExtendRange } from "./useAutoExtendRange";
 import { useChartIndicators } from "./useChartIndicators";
 import { applyInterval, applyPeriod } from "./useChartTimeframe";
 import { useSdBands } from "./useSdBands";
@@ -62,7 +62,11 @@ interface QuoteRow {
   marketCap?: number | null;
   marketState?: string | null;
   preMarketPrice?: number | null;
+  preMarketChange?: number | null;
+  preMarketChangePercent?: number | null;
   postMarketPrice?: number | null;
+  postMarketChange?: number | null;
+  postMarketChangePercent?: number | null;
 }
 
 export interface ChartPanelProps {
@@ -117,7 +121,7 @@ export function ChartPanel({
   // before the hook that decides which window it fetches.
   const [dataState, setDataState] = useState({ barCount: 0, isLoading: false });
   const prefetchHistory = usePrefetchStockHistory();
-  const { effectivePeriod, onLogicalRange, viewportKey, extended } = useAutoExtendRange({
+  const { effectivePeriod, onLogicalRange, viewportKey, extended, warmup } = useAutoExtendRange({
     symbol: activeSymbol,
     period: timePeriod,
     interval: barInterval,
@@ -170,6 +174,13 @@ export function ChartPanel({
     togglePE,
     peData,
     peLoading,
+    valuationIndicator,
+    valuationMode,
+    setValuationMode,
+    visibleIndicators,
+    hiddenIndicatorIds,
+    toggleIndicatorHidden,
+    setAllIndicatorsHidden,
     showFootprint,
     toggleFootprint,
     isCryptoSymbol,
@@ -179,7 +190,7 @@ export function ChartPanel({
 
   // Fear & Greed is a whole-market series, so it is fetched here rather than
   // computed from the symbol's bars, and injected the same way market-view does.
-  const fearGreedActive = indicators.some((i) => i.id === "fear-greed");
+  const fearGreedActive = visibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: ["fear-greed-history", "1y"],
     queryFn: () => fetch("/api/fear-greed/history?period=1y").then((r) => r.json()),
@@ -216,10 +227,10 @@ export function ChartPanel({
 
   // Memoised: ModularChart reads this array's identity as chart structure, so a
   // fresh `.filter()` each render would rebuild the whole chart every render.
-  const chartIndicators = useMemo(
-    () => indicators.filter((i) => i.id !== "fear-greed"),
-    [indicators]
-  );
+  const chartIndicators = useMemo(() => {
+    const list = visibleIndicators.filter((i) => i.id !== "fear-greed");
+    return valuationIndicator ? [...list, valuationIndicator] : list;
+  }, [visibleIndicators, valuationIndicator]);
 
   useEffect(() => {
     setDataState((prev) =>
@@ -236,22 +247,37 @@ export function ChartPanel({
   const tone =
     changePct == null ? colors.textSecondary : changePct >= 0 ? colors.positive : colors.negative;
 
-  const first = ohlcv[0];
-  const last = ohlcv[ohlcv.length - 1];
+  // Bars left of this are indicator warm-up: on the chart (scroll left to see
+  // them) but not part of the window the user picked, so not in its stats.
+  const displayFrom = useMemo(
+    () =>
+      warmup
+        ? periodStartIndex(
+            ohlcv.map((d) => d.time),
+            timePeriod
+          )
+        : 0,
+    [warmup, ohlcv, timePeriod]
+  );
+  const periodBars = displayFrom > 0 ? ohlcv.slice(displayFrom) : ohlcv;
+  const first = periodBars[0];
+  const last = periodBars[periodBars.length - 1];
   const periodTrend = first && last ? last.close >= first.close : true;
   const periodPct =
     first && last && first.close !== 0 ? ((last.close - first.close) / first.close) * 100 : null;
-  const periodHigh = ohlcv.length ? Math.max(...ohlcv.map((d) => d.high)) : null;
-  const periodLow = ohlcv.length ? Math.min(...ohlcv.map((d) => d.low)) : null;
-  const hasVolume = ohlcv.some((d) => (d.volume ?? 0) > 0);
+  const periodHigh = periodBars.length ? Math.max(...periodBars.map((d) => d.high)) : null;
+  const periodLow = periodBars.length ? Math.min(...periodBars.map((d) => d.low)) : null;
+  const hasVolume = periodBars.some((d) => (d.volume ?? 0) > 0);
   const avgVolume = hasVolume
-    ? ohlcv.reduce((sum, d) => sum + (d.volume ?? 0), 0) / ohlcv.length
+    ? periodBars.reduce((sum, d) => sum + (d.volume ?? 0), 0) / periodBars.length
     : null;
 
   const changeTf = onTimeframeChange;
   // Last period picked by hand, restored when an interval stops forcing another
   // (see applyInterval). Starts as whatever the window was opened with.
   const handPeriodRef = useRef<TimePeriod>(timePeriod);
+  // Where IndicatorPicker portals its chips (the hover legend over the chart).
+  const [legendEl, setLegendEl] = useState<HTMLDivElement | null>(null);
 
   return (
     <div className="flex flex-col h-full" style={{ background: "#050505" }}>
@@ -286,6 +312,13 @@ export function ChartPanel({
             {changePct.toFixed(2)}%
           </span>
         )}
+        {/* Outside regular hours the price above is the last close; this is
+            the number still moving (PRE / AH), same as the watchlist shows. */}
+        <ExtendedHoursPrice
+          quote={quote}
+          positiveColor={colors.positive}
+          negativeColor={colors.negative}
+        />
         {!paused && (historyQuery.isFetching || quoteQuery.isFetching) && (
           <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.accent }} />
         )}
@@ -306,12 +339,17 @@ export function ChartPanel({
 
       {paused ? null : (
         <>
-          {/* ── Indicator bar ── */}
+          {/* ── Tool bar — one row: + INDICATOR and the chart tools. The
+              indicator chips live in a hover legend over the chart's top-right
+              corner (as on the MKT chart), not here: wrapped chips took two or
+              three rows of a pane that is already small. ── */}
           <div
             className="flex items-center gap-1 px-1 py-0.5 shrink-0 flex-wrap"
             style={{ borderBottom: `1px solid ${colors.border}` }}
           >
             <IndicatorPicker
+              compact
+              chipsTarget={legendEl}
               data={ohlcv}
               colors={colors}
               activeIndicators={indicators}
@@ -320,6 +358,9 @@ export function ChartPanel({
               onRemove={removeIndicator}
               windowUnit={windowUnit}
               onToggleWindowUnit={toggleWindowUnit}
+              hiddenIds={hiddenIndicatorIds}
+              onToggleHidden={toggleIndicatorHidden}
+              onSetAllHidden={setAllIndicatorsHidden}
             />
             <button
               type="button"
@@ -427,24 +468,28 @@ export function ChartPanel({
             )}
           </div>
 
-          {/* ── Timeframe — the MKT control: period buttons + TF dropdown ── */}
-          <TimeframeRow
-            colors={colors}
-            timePeriod={timePeriod}
-            barInterval={barInterval}
-            onPeriodChange={(p) => {
-              handPeriodRef.current = p;
-              changeTf(applyPeriod(p, barInterval));
-            }}
-            onIntervalChange={(iv) =>
-              changeTf(applyInterval(iv, timePeriod, handPeriodRef.current))
-            }
-          />
-
           {/* ── Chart ── */}
           <div className="flex-1 min-h-0 overflow-hidden">
             <div className="h-full flex flex-col" style={{ height: frozenBodyHeight ?? "100%" }}>
               <div className="flex-1 min-h-0 relative">
+                {/* Indicator legend: invisible until the pointer enters the
+                    chart's top-right corner (left of VRVP and the price scale). */}
+                {indicators.length > 0 && ohlcv.length > 0 && (
+                  <div
+                    className="group absolute top-1 z-20 flex justify-end"
+                    style={{
+                      right: showVolumeProfile && hasVolume ? 132 : 72,
+                      minWidth: 180,
+                      minHeight: 18 * Math.min(indicators.length, 4) + 8,
+                    }}
+                  >
+                    <div
+                      ref={setLegendEl}
+                      className="flex flex-col items-end gap-0.5 p-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                      style={{ background: "rgba(5,5,5,0.85)" }}
+                    />
+                  </div>
+                )}
                 {historyQuery.isLoading ? (
                   <div className="flex items-center justify-center h-full">
                     <Loader2 className="h-4 w-4 animate-spin" style={{ color: colors.accent }} />
@@ -473,6 +518,7 @@ export function ChartPanel({
                       crosshairCursor={drawingArmed}
                       onLogicalRange={onLogicalRange}
                       viewportKey={viewportKey}
+                      fitFromIndex={displayFrom}
                     />
                     {selectedEvent && (
                       <EventDetailPopover
@@ -494,7 +540,13 @@ export function ChartPanel({
               )}
               {showPE && peData?.history && peData.history.length > 0 && (
                 <div className="shrink-0">
-                  <PEPane data={peData.history} stats={peData.stats} colors={colors} height={90} />
+                  <ValuationStrip
+                    data={peData}
+                    bars={ohlcv}
+                    mode={valuationMode}
+                    onMode={setValuationMode}
+                    colors={colors}
+                  />
                 </div>
               )}
               {showVolumeEvents && hasVolume && ohlcv.length > 0 && (
@@ -505,34 +557,50 @@ export function ChartPanel({
             </div>
           </div>
 
-          {/* ── OHLC footer ── */}
+          {/* ── Footer — timeframe (period buttons + TF dropdown, the MKT
+              control) under the date axis as on the MKT chart, then the
+              window's OHLC, which gives up width first. ── */}
           <div
-            className="shrink-0 flex justify-between text-[9px] font-mono px-1 py-0.5"
-            style={{ borderTop: "1px solid #1a1a1a", color: colors.textSecondary }}
+            className="shrink-0 flex items-center gap-2 text-[9px] font-mono px-1 py-0.5"
+            style={{ borderTop: `1px solid ${colors.border}`, color: colors.textSecondary }}
           >
-            <span>
-              O:<span style={{ color: colors.text }}>{fmtPrice(first?.open)}</span>
-            </span>
-            <span>
-              H:<span style={{ color: colors.text }}>{fmtPrice(periodHigh)}</span>
-            </span>
-            <span>
-              L:<span style={{ color: colors.text }}>{fmtPrice(periodLow)}</span>
-            </span>
-            <span>
-              C:<span style={{ color: colors.text }}>{fmtPrice(last?.close)}</span>
-            </span>
-            {avgVolume != null && (
+            <TimeframeControls
+              colors={colors}
+              timePeriod={timePeriod}
+              barInterval={barInterval}
+              onPeriodChange={(p) => {
+                handPeriodRef.current = p;
+                changeTf(applyPeriod(p, barInterval));
+              }}
+              onIntervalChange={(iv) =>
+                changeTf(applyInterval(iv, timePeriod, handPeriodRef.current))
+              }
+            />
+            <div className="ml-auto min-w-0 flex items-center gap-2 overflow-hidden whitespace-nowrap">
               <span>
-                AVG VOL:<span style={{ color: colors.text }}>{fmtVol(avgVolume)}</span>
+                O:<span style={{ color: colors.text }}>{fmtPrice(first?.open)}</span>
               </span>
-            )}
-            {periodPct != null && (
-              <span style={{ color: periodTrend ? colors.positive : colors.negative }}>
-                {periodTrend ? "▲" : "▼"}
-                {Math.abs(periodPct).toFixed(2)}%
+              <span>
+                H:<span style={{ color: colors.text }}>{fmtPrice(periodHigh)}</span>
               </span>
-            )}
+              <span>
+                L:<span style={{ color: colors.text }}>{fmtPrice(periodLow)}</span>
+              </span>
+              <span>
+                C:<span style={{ color: colors.text }}>{fmtPrice(last?.close)}</span>
+              </span>
+              {avgVolume != null && (
+                <span>
+                  AVG VOL:<span style={{ color: colors.text }}>{fmtVol(avgVolume)}</span>
+                </span>
+              )}
+              {periodPct != null && (
+                <span style={{ color: periodTrend ? colors.positive : colors.negative }}>
+                  {periodTrend ? "▲" : "▼"}
+                  {Math.abs(periodPct).toFixed(2)}%
+                </span>
+              )}
+            </div>
           </div>
         </>
       )}

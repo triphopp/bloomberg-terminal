@@ -647,6 +647,7 @@ test("a causal indicator sends a tick as updates only — no setData, no scan", 
   assert.deepEqual(
     flagged.map((i) => i.id).sort(),
     [
+      "adx-14-14",
       "bb-20-2",
       "bb-b-20-2",
       "bb-width-20-2",
