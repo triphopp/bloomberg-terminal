@@ -607,6 +607,7 @@ export function PortfolioView() {
                 currency={currency}
                 colors={colors}
                 onOpenThesis={openThesis}
+                onOpenOptions={() => setPortfolioSub("options")}
               />
             )}
             {topTab === "portfolio" && portfolioSub === "options" && (

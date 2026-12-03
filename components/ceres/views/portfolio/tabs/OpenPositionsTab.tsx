@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom } from "jotai";
 import { AlertTriangle, ChevronDown, ChevronRight, Clock, Loader2, RefreshCw } from "lucide-react";
 import React, { useState, useCallback, useEffect, useMemo } from "react";
-import { currentViewAtom, marketSearchSymbolAtom } from "../../../atoms";
+import { currentViewAtom, marketSearchSymbolAtom, optionsSymbolAtom } from "../../../atoms";
 import { SessionGlyph } from "../../../core/market-session";
 import { useLiveQuery } from "../../../hooks/useLiveQuery";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
@@ -116,13 +116,23 @@ function DerivativesSection({
   lots,
   colors,
   pct,
+  onOpenOptions,
 }: {
   lots: OptionLot[];
   colors: Colors;
   /** value (display currency) → % of NAV for the selected scope. */
   pct: (v: number | null | undefined) => number | null;
+  /** A click on a row (not its symbol) → PORT → OPTIONS. Absent = rows do nothing. */
+  onOpenOptions?: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  // A click on the underlying → the OPT view on that symbol.
+  const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
+  const setCurrentView = useSetAtom(currentViewAtom);
+  const openOptView = (symbol: string) => {
+    setOptionsSymbol(symbol.toUpperCase());
+    setCurrentView("options");
+  };
 
   if (lots.length === 0) return null;
 
@@ -220,9 +230,33 @@ function DerivativesSection({
                 const typeColor = l.option_type === "call" ? "#00FF00" : "#FF4444";
                 const nativeSym = l.currency === "USD" ? "$" : "";
                 return (
-                  <tr key={l.id} className="border-b" style={{ borderColor: "#1a1a1a" }}>
-                    <td className="px-2 py-1 font-bold" style={{ color: colors.text }}>
-                      {l.underlying}
+                  <tr
+                    key={l.id}
+                    className={`border-b${onOpenOptions ? " cursor-pointer hover:bg-white/5" : ""}`}
+                    style={{ borderColor: "#1a1a1a" }}
+                    title={onOpenOptions ? "Open PORT → OPTIONS" : undefined}
+                    onClick={onOpenOptions}
+                    onKeyDown={
+                      onOpenOptions
+                        ? (e) => {
+                            if (e.key === "Enter") onOpenOptions();
+                          }
+                        : undefined
+                    }
+                  >
+                    <td className="px-2 py-1 font-bold">
+                      <button
+                        type="button"
+                        className="font-bold hover:underline"
+                        style={{ color: colors.text }}
+                        title={`Open OPT on ${l.underlying}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openOptView(l.underlying);
+                        }}
+                      >
+                        {l.underlying}
+                      </button>
                     </td>
                     <td className="px-2 py-1">
                       <span
@@ -489,12 +523,15 @@ export function OpenPositionsTab({
   currency,
   colors,
   onOpenThesis,
+  onOpenOptions,
 }: {
   accountId: string;
   currency: "THB" | "USD";
   colors: Colors;
   /** Jump to TOOLS → THESES for this symbol (existing thesis, or a new one). */
   onOpenThesis?: (symbol: string) => void;
+  /** Jump to PORT → OPTIONS (a click on a derivatives row). */
+  onOpenOptions?: () => void;
 }) {
   const setCurrentView = useSetAtom(currentViewAtom);
   const setMarketSearchSymbol = useSetAtom(marketSearchSymbolAtom);
@@ -1341,7 +1378,12 @@ export function OpenPositionsTab({
 
       {/* Derivatives first, outside the scroll box: the riskiest lines of the
           book stay in sight however far the stock table is scrolled. */}
-      <DerivativesSection lots={data?.options ?? []} colors={colors} pct={navPct} />
+      <DerivativesSection
+        lots={data?.options ?? []}
+        colors={colors}
+        pct={navPct}
+        onOpenOptions={onOpenOptions}
+      />
 
       {/* Scrollable positions zone */}
       {positions.length === 0 && !loading ? (
