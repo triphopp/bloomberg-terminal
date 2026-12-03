@@ -211,6 +211,38 @@ def test_the_context_note_lists_the_sections_of_the_open_view():
     assert "options — " in stock and "get_company_data" in stock and "key = the ticker" in stock
 
 
+def test_the_options_view_reads_its_term_structure_as_rows():
+    import ask_pages
+    from datetime import date, timedelta
+
+    exp = (date.today() + timedelta(days=30)).isoformat()
+    pt = lambda kind, m, iv: {"expiry": exp, "type": kind, "moneyness": m, "iv": iv, "strike": 100 + m}
+    data = {"symbol": "X", "spot": 100, "expirations": [exp], "surface": [
+        pt("call", -2, 31), pt("call", 2, 29), pt("call", 10, 25),
+        pt("put", -10, 38), pt("put", -2, 33), pt("put", 2, 31),
+    ]}
+    [row] = ask_pages._surface(data, 20)["term"]
+    # Same numbers as lib/options-term.test.ts gives for this surface.
+    assert row["atm_iv_pct"] == 31 and row["put90_iv_pct"] == 38 and row["call110_iv_pct"] == 25
+    assert row["skew_vol_pts"] == 13 and row["days"] == 30
+    assert row["move_1sd"] == round(100 * 0.31 * (30 / 365) ** 0.5, 4)
+    # Market shut: Yahoo zeroes bid/ask — no ATM is read off placeholder IVs.
+    shut = {**data, "surface": [{**r, "bid": 0, "ask": 0} for r in data["surface"]]}
+    out = ask_pages._surface(shut, 20)
+    assert out["term"][0]["atm_iv_pct"] is None and out["unquoted_contracts_dropped"] == 6
+    path, _, shape = ask_pages.lookup("options", "term", focus=["INTC"])
+    assert path == "/api/options/INTC/surface" and shape is ask_pages._surface
+    gex = {"available": True, "net": 1.0, "strikes": [{"strike": k, "netGex": n} for k, n in
+                                                      [(90, -5.0), (100, 1.0), (110, 3.0)]],
+           "profile": [{"spot": i, "netGex": 0.0} for i in range(61)]}
+    shaped = ask_pages._gex(gex, 2)
+    assert [s["strike"] for s in shaped["strikes_largest"]] == [90, 110]
+    assert len(shaped["profile_every_5th"]) == 13 and "profile" not in shaped
+    assert ask_pages._gex({"available": False, "reason": "x"}, 2) == {"available": False, "reason": "x"}
+    note = news_ai._context_note([], "options", ["INTC"])
+    assert "OPT" in note and "term — " in note
+
+
 def test_read_screen_needs_the_page_text():
     with pytest.raises(RuntimeError):
         news_ai._run_tool("http://x", "read_screen", {}, {}, {"screen": ""})

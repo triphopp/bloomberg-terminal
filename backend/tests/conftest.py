@@ -22,6 +22,9 @@ os.environ["SYNC_DIR"] = ""  # empty, not unset: backend/.env sets it and would 
 # whose backend/.env sets OPLOG_ENABLED=true failed every sync test with
 # status "disabled". Tests that want op-log mode set it themselves.
 os.environ["OPLOG_ENABLED"] = "false"
+# The tape recorder (tape_store.py) starts with `import main` and would pull
+# Webull into the real backend/cache/tape a minute later. Tests drive it by hand.
+os.environ["TAPE_INTERVAL"] = "0"
 
 
 import pytest

@@ -142,6 +142,25 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
         "dcf": ("/api/dcf/{symbol}", {},
                 "DCF tab: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
     },
+    "options": {
+        "chain": ("/api/options/{symbol}", {},
+                  "OPT workbench: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call "
+                  "ratio, ATM IV, every expiry — the expiry picked on screen is in the screen text"),
+        "term": ("/api/options/{symbol}/surface", {},
+                 "OPT term structure: per expiry (first 10) the ATM IV, 90% put and 110% call IV, skew (put − call, "
+                 "vol points) and the ±1 sigma expected move — Yahoo's IV per contract, not the smile panel's CRR/B-76 IV"),
+        "sd-bands": ("/api/options/{symbol}/sd-bands", {},
+                     "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
+        "gex": ("/api/options/{symbol}/gex", {},
+                "OPT GEX: gamma exposure of expiries within 60 days, USD of underlying per 1% move — net (under the "
+                "stated convention dealers long calls / short puts, which OI cannot confirm) and gross, zero-gamma "
+                "spot, call / put walls, the largest strikes by net gamma, by expiry; OI as of the last US session"),
+        "tape": ("/api/tape/{symbol}/hedge-test", {},
+                 "OPT TAPE · HEDGE CHECK: does the stock's recorded Webull tape show the hedging the GEX sign "
+                 "assumes — next-bar order flow on the last move (b) on long- vs short-gamma days, short − long "
+                 "with its t, whether there are enough days (20 a group), per-day rows (newest first). A check on "
+                 "an assumption, never a direction"),
+    },
     "heatmap": {
         "market": ("/api/market-heatmap", {"market": "{market}"},
                    "one equity market by sector: breadth, cap-weighted move of each sector, biggest gainers and losers, largest names"),
@@ -324,6 +343,94 @@ def _options(data: Any, points: int) -> Any:
     return out
 
 
+def _iv_at(rows: list[dict], m: float, reach: float = 0.0) -> float | None:
+    """IV at moneyness `m` between the bracketing strikes — lib/options-term.ts ivAtMoneyness."""
+    below = above = None
+    for r in rows:
+        iv, mo = r.get("iv"), r.get("moneyness")
+        if not isinstance(iv, (int, float)) or not isinstance(mo, (int, float)) or iv <= 0:
+            continue
+        if mo <= m and (below is None or mo > below["moneyness"]):
+            below = r
+        if mo >= m and (above is None or mo < above["moneyness"]):
+            above = r
+    if below and above:
+        if above["moneyness"] == below["moneyness"]:
+            return (below["iv"] + above["iv"]) / 2
+        w = (m - below["moneyness"]) / (above["moneyness"] - below["moneyness"])
+        return below["iv"] + w * (above["iv"] - below["iv"])
+    lone = below or above
+    if lone and reach > 0 and abs(lone["moneyness"] - m) <= reach:
+        return lone["iv"]
+    return None
+
+
+def _surface(data: Any, points: int) -> Any:
+    """~1,000 contracts of the surface → one row per expiry, as the OPT term panel reads it."""
+    if not isinstance(data, dict):
+        return data
+    from datetime import date
+
+    spot = data.get("spot") or 0
+    # Two-sided quotes only: outside US hours Yahoo zeroes bid/ask and leaves placeholder IVs.
+    every = [r for r in (data.get("surface") or []) if isinstance(r, dict)]
+    rows = [r for r in every if "bid" not in r or ((r.get("bid") or 0) > 0 and (r.get("ask") or 0) > 0)]
+    term = []
+    for exp in data.get("expirations") or []:
+        try:
+            days = (date.fromisoformat(exp) - date.today()).days
+        except (TypeError, ValueError):
+            continue
+        mine = [r for r in rows if r.get("expiry") == exp]
+        calls = [r for r in mine if r.get("type") == "call"]
+        puts = [r for r in mine if r.get("type") == "put"]
+        sides = [v for v in (_iv_at(calls, 0, 2.5), _iv_at(puts, 0, 2.5)) if v is not None]
+        atm = sum(sides) / len(sides) if sides else None
+        p90, c110 = _iv_at(puts, -10), _iv_at(calls, 10)
+        move = spot * atm / 100 * (days / 365) ** 0.5 if atm is not None and spot and days > 0 else None
+        term.append({
+            "expiry": exp, "days": days, "contracts": len(mine),
+            "atm_iv_pct": None if atm is None else round(atm, 2),
+            "put90_iv_pct": None if p90 is None else round(p90, 2),
+            "call110_iv_pct": None if c110 is None else round(c110, 2),
+            "skew_vol_pts": None if p90 is None or c110 is None else round(p90 - c110, 2),
+            "move_1sd": None if move is None else round(move, 4),
+            "move_1sd_pct": None if move is None or not spot else round(move / spot * 100, 2),
+        })
+    return {
+        "symbol": data.get("symbol"), "spot": spot, "term": term,
+        "unquoted_contracts_dropped": len(every) - len(rows),
+        "_note": "ATM = IV at moneyness 0 between the bracketing strikes, mean of call and put; "
+                 "90/110 = put IV at -10%, call IV at +10%; move = spot * ATM * sqrt(days/365)",
+    }
+
+
+def _gex(data: Any, points: int) -> Any:
+    """GEX payload → key levels, the `points` strikes with the largest |net|, expiries, a thin profile."""
+    if not isinstance(data, dict) or not data.get("available"):
+        return data
+    out = {k: v for k, v in data.items() if k not in ("strikes", "profile")}
+    strikes = sorted(data.get("strikes") or [], key=lambda s: abs(s.get("netGex") or 0), reverse=True)
+    out["strikes_largest"] = sorted(strikes[:points], key=lambda s: s["strike"])
+    profile = data.get("profile") or []
+    out["profile_every_5th"] = profile[::5]
+    out["_note"] = (f"the {min(points, len(strikes))} strikes with the largest net gamma of {len(strikes)} "
+                    "within ±20% — more points for more; money in USD of underlying per 1% move")
+    return out
+
+
+def _tape(data: Any, points: int) -> Any:
+    """Hedge test → the fit, the verdict inputs, the `points` newest days."""
+    if not isinstance(data, dict) or "groups" not in data:
+        return data
+    out = {k: v for k, v in data.items() if k != "days"}
+    days = list(reversed(data.get("days") or []))
+    out["days_newest"] = days[:points]
+    out["_note"] = (f"the {min(points, len(days))} newest of {len(days)} days — more points for more; "
+                    "b = change in next-bar flow imbalance per 1 bp of the last bar's move")
+    return out
+
+
 _ARTICLE = ("symbol", "primary_symbol", "title", "url", "source", "published_at", "summary", "topic")
 
 
@@ -407,6 +514,10 @@ _SHAPES: dict[tuple[str, str], Shape] = {
     ("calendar", "events"): _calendar,
     ("heatmap", "market"): _heatmap,
     ("stock", "options"): _options,
+    ("options", "chain"): _options,
+    ("options", "term"): _surface,
+    ("options", "gex"): _gex,
+    ("options", "tape"): _tape,
     ("news", "watchlist"): _articles,
     ("news", "feed"): _articles,
 }
