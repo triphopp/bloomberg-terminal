@@ -11,6 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { currentViewAtom } from "../atoms";
+import { SHAPE_LABEL, vixTermShape } from "../lib/vix-term-shape";
 import { type EventSeverity, SEVERITY_COLOR } from "../views/tail/market-events";
 
 type DimensionStatus = "ALERT" | "WATCH" | "NORMAL" | "UNKNOWN";
@@ -32,7 +33,9 @@ interface RibbonData {
   alert_dimensions: string[];
   watch_dimensions: string[];
   vix_term?: {
+    vix9d: number | null;
     vix: number | null;
+    vix3m: number | null;
     backwardation_front: boolean | null;
     backwardation_back: boolean | null;
   };
@@ -89,8 +92,8 @@ export function TailRiskRibbon() {
   );
 
   const vix = data?.vix_term?.vix;
-  const inverted =
-    data?.vix_term?.backwardation_front === true || data?.vix_term?.backwardation_back === true;
+  // Same word as the TAIL view's curve (lib/vix-term-shape.ts).
+  const shape = data?.vix_term ? vixTermShape(data.vix_term) : "NO_DATA";
   const byName = new Map((data?.vol_table ?? []).map((r) => [r.name, r]));
 
   /** Detailed readings remain available on hover and in the TAIL view. */
@@ -103,7 +106,9 @@ export function TailRiskRibbon() {
     ...dims.map((d) => `${d.label}: ${d.status} (${d.on_count}/${d.total})`),
     ...events.map((e) => `${e.name}: ${e.severity} — ${e.summary}`),
     ...extras.map((r) => `${r.name} ${r.value} (z63 ${r.z63 ?? "--"})`),
-    vix != null ? `VIX ${vix.toFixed(1)}${inverted ? " inverted" : ""}` : "",
+    vix != null
+      ? `VIX ${vix.toFixed(1)}${shape === "BACKWARDATION" || shape === "FRONT_KINK" ? ` ${SHAPE_LABEL[shape].toLowerCase()}` : ""}`
+      : "",
     degraded ? `${degraded} signals without data` : "",
   ]
     .filter(Boolean)
