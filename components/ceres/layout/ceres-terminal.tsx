@@ -255,6 +255,14 @@ function CeresTerminal() {
         href: viewHref("bonds"),
         onClick: handleBondView,
       },
+      // After BOND (2026-12-03): the markets first, then the books.
+      {
+        id: "options",
+        label: "OPT",
+        description: "Options analysis (IV smile · term · chain · strategies)",
+        href: viewHref("options"),
+        onClick: openOptionsView,
+      },
       {
         id: "portfolio",
         label: "PORT",
@@ -283,13 +291,6 @@ function CeresTerminal() {
         description: "Calendar (macro · company · thesis)",
         href: viewHref("calendar"),
         onClick: handleCalendarView,
-      },
-      {
-        id: "options",
-        label: "OPT",
-        description: "Options analysis (IV smile · term · chain · strategies)",
-        href: viewHref("options"),
-        onClick: openOptionsView,
       },
     ] satisfies Omit<NavItem, "shortcut">[]
   )
