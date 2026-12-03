@@ -81,7 +81,7 @@ from analytics.regime_v2 import ensure_v2_fresh
 from contextlib import asynccontextmanager
 
 from analytics.bc_calibration import ensure_calibrated
-from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, stream, google_trends, fiscal_ai, trade_history, webull, fund, cycle as cycle_router
+from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, stream, google_trends, fiscal_ai, trade_history, webull, tape, fund, cycle as cycle_router
 from routers import health as upstream_health_router
 from routers import chart_drawings
 from routers import changes as changes_router
@@ -103,6 +103,8 @@ import margin_scheduler
 import calendar_scheduler
 import webull_scheduler
 import iv_scheduler
+import option_oi
+import tape_store
 import series_scheduler
 import tail_snapshots
 
@@ -203,6 +205,14 @@ webull_scheduler.start_background_scan()
 # happening to open the right screen. See iv_scheduler for the gating rules.
 iv_scheduler.start_background_recorder()
 
+# ── Option OI snapshots: Yahoo shows OI only in US hours; GEX needs it all day ──
+# See option_oi.py — re-takes the symbols opened on OPT → GEX, once per session.
+option_oi.start_background_capture()
+
+# ── Time and sales: Webull lists only the last ≤1000 prints — kept day by day for the
+# dealer-hedging test (tape_store.py, analytics/tape_flow.py). TAPE_INTERVAL=0 disables.
+tape_store.start_background_recorder()
+
 # Memory spot/contract prices and anything else added to series_sources. Same
 # reason as the IV recorder above: the publishers show only today's number and
 # sell the history, so the series exists only if something writes it down daily.
@@ -295,6 +305,7 @@ app.include_router(fiscal_ai.router, tags=["Fiscal.ai"])
 app.include_router(trade_history.router, tags=["Trade History"])
 app.include_router(fund.router, tags=["Fund"])
 app.include_router(webull.router, tags=["Webull"])
+app.include_router(tape.router, tags=["Tape"])
 from routers import prebuy_check as prebuy_check_router  # noqa: E402
 app.include_router(prebuy_check_router.router, tags=["Pre-buy CHECK"])
 

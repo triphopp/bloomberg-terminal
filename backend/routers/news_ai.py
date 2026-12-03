@@ -991,6 +991,7 @@ _PAGES = {
     "tail": "TAIL (tail-risk monitor)",
     "bonds": "BOND (bond monitor)",
     "calendar": "CAL (calendar: macro, company and thesis dates)",
+    "options": "OPT (options analysis: IV smile, term structure, expected move, chain, strategies)",
 }
 
 
