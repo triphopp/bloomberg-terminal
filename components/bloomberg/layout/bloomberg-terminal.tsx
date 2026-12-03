@@ -43,7 +43,13 @@ import { TailRiskRibbon } from "../layout/tail-risk-ribbon";
 import { TerminalHeader } from "../layout/terminal-header";
 import type { NavItem } from "../layout/terminal-header";
 import { TerminalLayout } from "../layout/terminal-layout";
-import { viewFromSearch, viewHref } from "../layout/view-navigation";
+import {
+  LAST_VIEW_KEY,
+  initialView,
+  restorableView,
+  viewFromSearch,
+  viewHref,
+} from "../layout/view-navigation";
 import { bloombergColors } from "../lib/theme-config";
 import type { MarketItem } from "../types";
 
@@ -114,9 +120,17 @@ function BloombergTerminal() {
   const [urlReady, setUrlReady] = useState(false);
 
   // A new tab and browser Back/Forward must restore the same view as the URL.
+  // A bare `/` (the launcher opening the app after a restart) reopens the view
+  // that was on screen last; Back/Forward to a bare `/` still means MKT.
   useEffect(() => {
     const readLocation = () => setCurrentView(viewFromSearch(window.location.search) ?? "market");
-    readLocation();
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(LAST_VIEW_KEY);
+    } catch {
+      /* private mode */
+    }
+    setCurrentView(initialView(window.location.search, stored));
     setUrlReady(true);
     window.addEventListener("popstate", readLocation);
     return () => window.removeEventListener("popstate", readLocation);
@@ -125,6 +139,13 @@ function BloombergTerminal() {
   // Shortcuts, search, and terminal commands also change views without clicking a link.
   useEffect(() => {
     if (!urlReady) return;
+    if (restorableView(currentView)) {
+      try {
+        localStorage.setItem(LAST_VIEW_KEY, currentView);
+      } catch {
+        /* private mode */
+      }
+    }
     const url = new URL(window.location.href);
     if (viewFromSearch(url.search) === currentView) return;
     url.searchParams.set("view", currentView);
