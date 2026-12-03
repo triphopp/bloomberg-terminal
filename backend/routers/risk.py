@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal, Optional
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 import yfinance as yf
 from fastapi import APIRouter, Query
@@ -385,16 +386,24 @@ def _monte_carlo_cvar(
 def _bootstrap_cvar_ci(
     port_returns: np.ndarray, confidence: float, n_boot: int = 300,
 ) -> tuple[float, float]:
-    """Bootstrap 90% CI for historical CVaR. Returns (lo_5pct, hi_95pct)."""
+    """Bootstrap 90% CI for historical CVaR. Returns (lo_5pct, hi_95pct).
+
+    All resamples are drawn in one call: Generator.choice(size=(n_boot, n)) gives
+    exactly the rows that n_boot calls of size n would (same seed, same stream),
+    so the CI is unchanged — tests/test_risk_vectorized.py holds it to the loop.
+    """
     rng = np.random.default_rng(0)
+    port_returns = np.asarray(port_returns, dtype=float)
     n = len(port_returns)
-    cvar_samples = []
-    for _ in range(n_boot):
-        sample = rng.choice(port_returns, size=n, replace=True)
-        thresh = np.percentile(sample, (1 - confidence) * 100)
-        tail = sample[sample <= thresh]
-        if len(tail) > 0:
-            cvar_samples.append(-float(tail.mean()))
+    if n == 0:
+        return 0.0, 0.0
+    samples = rng.choice(port_returns, size=(n_boot, n), replace=True)
+    thresh = np.percentile(samples, (1 - confidence) * 100, axis=1)
+    in_tail = samples <= thresh[:, None]
+    count = in_tail.sum(axis=1)
+    sums = np.where(in_tail, samples, 0.0).sum(axis=1)
+    ok = count > 0
+    cvar_samples = -(sums[ok] / count[ok])
     if len(cvar_samples) < 10:
         return 0.0, 0.0
     return float(np.percentile(cvar_samples, 5)), float(np.percentile(cvar_samples, 95))
@@ -404,8 +413,10 @@ def _vol_regime(port_returns: np.ndarray) -> str:
     """Classify current vol regime from rolling 21-day vol percentile."""
     if len(port_returns) < 42:
         return "UNKNOWN"
-    vols = [float(port_returns[i - 21:i].std(ddof=1)) for i in range(21, len(port_returns))]
-    current = vols[-1]
+    x = np.asarray(port_returns, dtype=float)
+    # Windows [i-21, i) for i = 21 .. len-1, one std each (the last day is not in any).
+    vols = sliding_window_view(x, 21)[: len(x) - 21].std(axis=1, ddof=1)
+    current = float(vols[-1])
     p75 = float(np.percentile(vols, 75))
     p90 = float(np.percentile(vols, 90))
     if current >= p90:
@@ -443,6 +454,14 @@ def _var_backtest(
     return exceptions, float(rate), signal
 
 
+def _rolling_var_line(vals: np.ndarray, w: int, confidence: float) -> np.ndarray:
+    """Historical VaR line for each day t >= w from the `w` days before it:
+    percentile of vals[t-w:t], one row per day, in one call (same numbers as a
+    per-day np.percentile — each row is the same 1-D computation)."""
+    windows = sliding_window_view(vals, w)[: len(vals) - w]
+    return np.percentile(windows, (1 - confidence) * 100, axis=1)
+
+
 def _var_backtest_oos(
     port_returns: np.ndarray, confidence: float, window: Optional[int] = None,
 ) -> tuple[int, int, float, str]:
@@ -459,11 +478,8 @@ def _var_backtest_oos(
     w = window or max(60, min(126, T // 2))
     if T - w < 30:
         return 0, max(T - w, 0), 0.0, "INSUFFICIENT_DATA"
-    q = (1 - confidence) * 100
-    exc = 0
-    for t in range(w, T):
-        if port_returns[t] < np.percentile(port_returns[t - w:t], q):  # perf-ok: ≤250 obs, once per request
-            exc += 1
+    vals = np.asarray(port_returns, dtype=float)
+    exc = int(np.sum(vals[w:] < _rolling_var_line(vals, w, confidence)))
     n = T - w
     rate = exc / n
     expected = 1.0 - confidence
@@ -487,17 +503,12 @@ def _var_backtest_series(
     w = window or max(60, min(126, T // 2))
     if T - w < 30:
         return []
-    q = (1 - confidence) * 100
-    out = []
-    for t in range(w, T):
-        line = float(np.percentile(vals[t - w:t], q))  # perf-ok: ≤250 obs, once per request
-        out.append({
-            "d": port_returns.index[t].strftime("%Y-%m-%d"),
-            "r": round(float(vals[t]) * 100, 3),
-            "v": round(line * 100, 3),
-            "x": bool(vals[t] < line),
-        })
-    return out
+    lines = _rolling_var_line(vals, w, confidence)
+    days = port_returns.index[w:].strftime("%Y-%m-%d")
+    return [
+        {"d": d, "r": round(float(r) * 100, 3), "v": round(float(line) * 100, 3), "x": bool(r < line)}
+        for d, r, line in zip(days, vals[w:], lines)
+    ]
 
 
 def _kupiec_pvalue(n_exceptions: int, n_obs: int, confidence: float) -> float:
@@ -995,12 +1006,10 @@ def _dcc_ewma_correlation(R: np.ndarray, lambda_: float = 0.94) -> dict:
         Q[t] = lambda_ * Q[t - 1] + (1.0 - lambda_) * np.outer(eps[t - 1], eps[t - 1])
 
     # Step 4: Normalize Q_t → correlation; extract avg off-diagonal
-    avg_corr_series: list[float] = []
-    for t in range(T):
-        q_diag = np.sqrt(np.maximum(np.diag(Q[t]), 1e-10))
-        corr_t = Q[t] / np.outer(q_diag, q_diag)
-        off = [abs(float(corr_t[i][j])) for i in range(n) for j in range(i + 1, n)]
-        avg_corr_series.append(float(np.mean(off)) if off else 0.0)
+    q_diag = np.sqrt(np.maximum(np.diagonal(Q, axis1=1, axis2=2), 1e-10))   # (T, n)
+    corr = Q / (q_diag[:, :, None] * q_diag[:, None, :])
+    iu, ju = np.triu_indices(n, 1)
+    avg_corr_series: list[float] = np.abs(corr[:, iu, ju]).mean(axis=1).tolist()
 
     current = avg_corr_series[-1]
     hist_arr = np.array(avg_corr_series)
