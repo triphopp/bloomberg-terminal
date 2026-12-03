@@ -152,9 +152,18 @@ def _on_frame(raw: str | bytes) -> None:
     if t is None:
         return
     sym, price, change, pct, ts = t
+    q: dict[str, Any] = {"price": price, "change": change, "change_pct": pct, "ts": ts}
+    # Option contracts (quote_type 13) carry the book's best bid/ask; equities
+    # send 0 for both. Only a two-sided book is passed on, so an equity tick
+    # keeps its old shape. Read from `_pb`, which `_decode` just filled.
+    bid, ask = _pb.bid, _pb.ask
+    if bid > 0 and ask > 0:
+        q["bid"] = ToShortestFloat(bid)
+        q["ask"] = ToShortestFloat(ask)
     with _lock:
         _version += 1
-        _latest[sym] = {"price": price, "change": change, "change_pct": pct, "ts": ts, "v": _version}
+        q["v"] = _version
+        _latest[sym] = q
 
 
 # ── Shards ───────────────────────────────────────────────────────────────────

@@ -32,6 +32,10 @@ export interface QuoteTick {
   change_pct?: number | null;
   /** Exchange time of the trade, epoch ms (UTC). */
   ts?: number;
+  /** Best bid / ask — option contracts only, and only when both sides are
+   *  quoted. Equities never carry them. */
+  bid?: number;
+  ask?: number;
 }
 
 type TickHandler = (ticks: Record<string, QuoteTick>) => void;

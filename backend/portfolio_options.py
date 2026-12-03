@@ -169,12 +169,19 @@ def _mark_for(row: Mapping[str, object], quote: Optional[dict], spot: Optional[f
     if _is_expired(str(row.get("expiry") or "")):
         return _intrinsic(opt_type, strike, spot), "intrinsic_expired"
     if quote:
-        last = quote.get("last")
-        if last is not None and _f(last) > 0:
-            return _f(last), "last"
+        last = _f(quote.get("last"))
         bid, ask = _f(quote.get("bid")), _f(quote.get("ask"))
-        if bid > 0 and ask > 0:
+        two_sided = bid > 0 and ask >= bid
+        # A thin contract's last trade can be days old: 2.35 against a 4.60 /
+        # 9.40 book. Outside the book it is not a price anyone would deal at
+        # now, so the mid stands in. Mirrors `optionMark` in
+        # components/bloomberg/views/portfolio/option-live.ts.
+        if last > 0 and (not two_sided or bid <= last <= ask):
+            return last, "last"
+        if two_sided:
             return (bid + ask) / 2.0, "mid"
+        if last > 0:
+            return last, "last"
         if ask > 0:
             return ask, "ask"
     return _f(row.get("entry_price")), "entry_cost"
