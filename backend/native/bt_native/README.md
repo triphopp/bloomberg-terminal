@@ -1,0 +1,60 @@
+# bt_native — the backend's Rust kernels
+
+One crate, one build, one wheel (abi3, Python ≥ 3.9). Each kernel is a
+submodule of `bt_native` with its own `KERNEL_VERSION` and a numpy twin in
+Python that gives the same numbers. Rust is only for work numpy cannot do in
+one array call — a loop whose step depends on the step before it (a tree, a
+recursion). Work that vectorises stays numpy (`routers/risk.py`, 2026-12-02).
+One exception, by the user's choice (2026-12-02): `gex` vectorises, but numpy
+builds its 61 × N profile as a matrix of temporaries; the kernel needs none
+(numbers in the table's test and `memory/reference/architecture.md`).
+
+| Kernel | Source | Used by | numpy twin | Equivalence test |
+|---|---|---|---|---|
+| `iv` | `src/iv.rs` | `analytics/american_iv.py` — CRR American tree (threads, GIL released) + Black-76 IV bisection | `_crr_numpy`, `_black76_iv_numpy` | `tests/test_american_iv_native.py` |
+| `gex` | `src/gex.rs` | `analytics/gex.py` — Black–Scholes gamma per contract + net-gamma profile over 61 spots (threads over the grid, GIL released) | `_gamma_numpy`, `_net_profile_numpy` | `tests/test_gex_native.py` |
+| `svi` | `src/svi.rs` | `analytics/svi.py` — raw SVI fit, soft-L1 on total variance in a box: projected Levenberg–Marquardt (IRLS weights, analytic Jacobian, Nielsen damping, a step that crosses a bound pins that variable and re-solves the rest), 18 starts, GIL released | scipy `least_squares` (`_minimise_scipy`, 6 starts) | `tests/test_svi_native.py` |
+| `tape` | `src/tape.rs` | `analytics/tape_flow.py` — sign each recorded print (Webull side, else the tick rule: a zero tick keeps the last sign — a recursion) and sum it into time bars (OHLC, volume, buy/sell by side and by tick rule, unsigned, count), one pass, GIL released | `_bars_numpy` (`np.maximum.accumulate` carries the tick) | `tests/test_tape_native.py` (bit-equal columns) |
+
+`svi` is an iterative optimiser, so its twin is not bit-equal: the test holds the
+kernel to a cost **no higher** than scipy's on the same problem and, where the
+two costs agree, to the same smile (≤ 0.05 vol pt). Each step folds the 5×5
+normal equations in one pass over the quotes — no n×5 Jacobian, no residual
+array: time O(starts · iterations · n), extra space O(1).
+
+Optional on every machine: without the build the twins run (IV CRR: ~17–22×
+slower on a whole chain; GEX profile 12–45× slower, same numbers; SVI 30–400×
+slower, same RMSE on real chains; tape bars: the twin, same bits).
+`GET /api/options/{symbol}/american-iv`, `/gex` and each `POST /api/options/smile-fit`
+series say which ran (`engine`).
+
+## Build / install (each machine, into the Python that runs the backend)
+
+```powershell
+bash scripts/setup.sh                       # step 4 does it (and installs rustup if asked)
+python backend/native/bt_native/build.py    # or just this
+```
+
+Needs a Rust toolchain (rustup, stable). The script installs maturin when
+missing and runs it as `python -m maturin` (on Windows maturin.exe is often
+not on PATH, which breaks a plain `pip install` of this folder). Restart the
+backend afterwards.
+
+## When Python refuses a build (`backend/native_ext.py`, numpy runs instead)
+
+- **not installed** — build it.
+- **kernel version N != M** — the call changed; rebuild.
+- **built from older source** — `build.rs` stamps `SOURCE_HASH` (FNV-1a over
+  every `src/*.rs`, CR dropped); it no longer matches the checkout, i.e. a pull
+  changed a kernel. Rebuild. `test_installed_build_is_current_and_in_use`
+  fails on such a machine on purpose.
+
+## Adding a kernel
+
+1. `src/<name>.rs` with `pub const KERNEL_VERSION` and `pub fn register(m)`.
+2. One block in `src/lib.rs` adding it as a submodule.
+3. Python: `_native, STATUS = native_ext.load_logged("<name>", VERSION)`, call
+   it when not None, keep the numpy twin for when it is.
+4. A test holding the kernel to its twin; a row in the table above.
+5. Change the kernel → change its twin the same way, bump `KERNEL_VERSION`
+   when the call changes.

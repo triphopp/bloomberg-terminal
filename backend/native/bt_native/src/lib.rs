@@ -1,0 +1,42 @@
+//! bt_native — the backend's Rust kernels, one crate, one build.
+//!
+//! Each kernel is a submodule with its own `KERNEL_VERSION` and a numpy twin
+//! in Python that it must match (an equivalence test per kernel). Python
+//! loads them through `backend/native_ext.py`, which falls back to numpy when
+//! the build is missing, of another version, or older than these sources
+//! (`SOURCE_HASH`, stamped by build.rs over every file in src/).
+//!
+//! Kernels:
+//!   iv  — CRR American tree + Black-76 IV bisection (analytics/american_iv.py)
+//!   gex — Black–Scholes gamma + net-gamma profile over spot (analytics/gex.py)
+//!   svi — raw SVI slice fit, projected LM on the soft-L1 cost (analytics/svi.py)
+//!   tape — sign recorded prints (quote side, else tick rule) + time bars (analytics/tape_flow.py)
+//!
+//! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
+//! numpy twin + equivalence test in backend/tests, and a row in README.md.
+
+use pyo3::prelude::*;
+
+mod gex;
+mod iv;
+mod svi;
+mod tape;
+
+#[pymodule]
+fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("SOURCE_HASH", env!("BT_NATIVE_SOURCE_HASH"))?;
+    let py = m.py();
+    let iv_mod = PyModule::new(py, "iv")?;
+    iv::register(&iv_mod)?;
+    m.add_submodule(&iv_mod)?;
+    let gex_mod = PyModule::new(py, "gex")?;
+    gex::register(&gex_mod)?;
+    m.add_submodule(&gex_mod)?;
+    let svi_mod = PyModule::new(py, "svi")?;
+    svi::register(&svi_mod)?;
+    m.add_submodule(&svi_mod)?;
+    let tape_mod = PyModule::new(py, "tape")?;
+    tape::register(&tape_mod)?;
+    m.add_submodule(&tape_mod)?;
+    Ok(())
+}

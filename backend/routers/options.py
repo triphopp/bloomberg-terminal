@@ -14,6 +14,9 @@ import account_scope
 from book_guard import book_guard
 
 from analytics.svi import fit_raw_svi
+from analytics import american_iv as american_iv_engine
+import numpy as np
+import option_market_inputs as option_inputs
 
 from analytics.sd_bands import (
     BUCKET_PROBS,
@@ -232,6 +235,8 @@ class SviSampleIn(BaseModel):
 
     strike: float = Field(le=1e12)
     ivPercent: float = Field(le=1e6)
+    # IV(ask) - IV(bid) in vol points. On every point of a series -> spread-weighted fit.
+    spreadPct: float | None = Field(default=None, le=1e6)
 
 
 class SviSeriesIn(BaseModel):
@@ -243,6 +248,8 @@ class SviFitIn(BaseModel):
     referencePrice: float = Field(gt=0, le=1e12, allow_inf_nan=False)
     timeYears: float = Field(gt=0, le=10, allow_inf_nan=False)
     series: list[SviSeriesIn] = Field(min_length=1, max_length=2)
+    # What referencePrice is: spot, or the forward the chain implies through put-call parity.
+    reference: Literal["spot", "forward"] = "spot"
 
 
 @router.post("/api/options/smile-fit")
@@ -253,7 +260,8 @@ def fit_options_smile(body: SviFitIn):
         raise HTTPException(status_code=422, detail="Duplicate series names")
     key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return _svi_fit_cache.get_or_set(key, lambda: {
-        "model": "raw_svi", "coordinate": "log(K/S)",
+        "model": "raw_svi",
+        "coordinate": "log(K/F)" if body.reference == "forward" else "log(K/S)",
         "objective": "soft_l1_total_variance",
         "series": {
             item["name"]: fit_raw_svi(item["points"], body.referencePrice, body.timeYears)
@@ -341,6 +349,140 @@ def get_options_chain(symbol: str, expiry: str | None = Query(None)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch options chain: {str(e)}")
+
+
+_american_iv_cache = TTLCache(ttl=300, maxsize=100)
+
+
+def _quoted(rows: list[dict]) -> list[dict]:
+    out = []
+    for r in rows:
+        bid, ask, k = r.get("bid"), r.get("ask"), r.get("strike")
+        if (isinstance(bid, (int, float)) and isinstance(ask, (int, float))
+                and isinstance(k, (int, float)) and bid > 0 and ask >= bid and k > 0):
+            out.append(r)
+    return out
+
+
+@router.get("/api/options/{symbol}/american-iv")
+def american_iv(symbol: str, expiry: str | None = Query(None),
+                steps: int = Query(american_iv_engine.DEFAULT_STEPS, ge=50, le=1000)):
+    """Implied volatility of every quoted contract the way Cboe / OptionMetrics
+    quote a US equity option: CRR American with discrete dividends and a short
+    rate, plus an ORATS-style residual yield that puts call and put IV together
+    at the money. Control-variate tree (see analytics/american_iv.py).
+
+    Index (`^`) options are European: 422, the client prices them with Black-76.
+    """
+    import time as _time
+
+    from routers import stock as stock_router
+    from routers.risk import _risk_free
+
+    symbol = symbol.upper()
+    if option_inputs.is_european(symbol):
+        raise HTTPException(status_code=422, detail=f"{symbol} options are European; use Black-76.")
+    chain = get_options_chain(symbol, expiry)
+    exp = chain["expiry"]
+    key = f"{symbol}:{exp}:{steps}:{chain.get('freshness', {}).get('fetched_at')}"
+    cached = _american_iv_cache.get(key)
+    if cached is not None:
+        return cached
+
+    started = _time.perf_counter()
+    notes: list[str] = []
+    spot = float(chain.get("spot") or 0)
+    if spot <= 0:
+        raise HTTPException(status_code=422, detail=f"No spot price for {symbol}.")
+    if option_inputs.time_to_expiry(exp) <= 1 / (365 * 24):
+        raise HTTPException(status_code=422, detail=f"{exp} expires within the hour; no tree IV.")
+
+    try:
+        rate_info = _risk_free("USD")
+    except Exception:
+        rate_info = {"rate": 0.0425, "source": "static fallback 4.25%", "as_of": None}
+        notes.append("Short rate unavailable; 4.25% assumed.")
+    rate = option_inputs.continuous_rate(rate_info)
+
+    try:
+        d = stock_router.stock_dividends(symbol)
+        dividends, div_note = option_inputs.project_dividends(
+            d.get("dividends", []), d.get("upcomingDividends", []), exp)
+    except Exception as exc:  # noqa: BLE001 — the residual yield takes up a missed dividend
+        dividends, div_note = [], f"Dividends unavailable ({type(exc).__name__}); none assumed."
+    if div_note:
+        notes.append(div_note)
+
+    market = option_inputs.build_market(spot, rate, exp, dividends)
+    calls, puts = _quoted(chain["calls"]), _quoted(chain["puts"])
+    mid = lambda r: (r["bid"] + r["ask"]) / 2  # noqa: E731
+
+    # Residual yield from up to 3 quoted call/put pairs nearest spot; European
+    # parity gives the starting guess.
+    put_by_k = {p["strike"]: p for p in puts}
+    pairs = sorted(
+        ((c["strike"], mid(c), mid(put_by_k[c["strike"]])) for c in calls if c["strike"] in put_by_k),
+        key=lambda p: abs(p[0] - spot),
+    )[:3]
+    df = market.discount()
+    s_star = market.s_star()
+    guess = 0.0
+    if pairs:
+        fwd_est = sum(k + (c - p) / df for k, c, p in pairs) / len(pairs)
+        if fwd_est > 0:
+            guess = rate - math.log(fwd_est / s_star) / market.time_years
+    q, q_note = american_iv_engine.solve_residual_yield(market, pairs, steps, guess=guess)
+    if q_note:
+        notes.append(q_note)
+
+    rows = [("call", r) for r in calls] + [("put", r) for r in puts]
+    strikes = np.array([r["strike"] for _, r in rows], dtype=float)
+    is_call = np.array([side == "call" for side, _ in rows], dtype=bool)
+    mids = np.array([mid(r) for _, r in rows], dtype=float)
+    bids = np.array([r["bid"] for _, r in rows], dtype=float)
+    asks = np.array([r["ask"] for _, r in rows], dtype=float)
+    iv_mid, eep = american_iv_engine.solve_iv(market, q, strikes, is_call, mids, steps)
+    fwd = market.forward(q)
+    t = market.time_years
+    iv_bid = american_iv_engine.black76_iv((bids - eep) / df, fwd, strikes, t, is_call)
+    iv_ask = american_iv_engine.black76_iv((asks - eep) / df, fwd, strikes, t, is_call)
+
+    def num(x: float) -> Optional[float]:
+        return round(float(x), 6) if np.isfinite(x) else None
+
+    contracts = [
+        {
+            "side": side, "strike": r["strike"], "contractSymbol": r.get("contractSymbol"),
+            "ivMid": num(iv_mid[i]),
+            "ivBid": num(iv_bid[i]) if np.isfinite(iv_mid[i]) else None,
+            "ivAsk": num(iv_ask[i]) if np.isfinite(iv_mid[i]) else None,
+            "eep": round(float(eep[i]), 6),
+        }
+        for i, (side, r) in enumerate(rows)
+    ]
+    result = {
+        "symbol": symbol,
+        "expiry": exp,
+        "model": "crr_american",
+        "engine": american_iv_engine.engine(),
+        "steps": steps,
+        "spot": spot,
+        "timeYears": round(t, 8),
+        "rate": {"continuous": round(rate, 6), "quoted": rate_info.get("rate"),
+                 "source": rate_info.get("source"), "asOf": rate_info.get("as_of")},
+        "dividends": dividends,
+        "residualYield": round(q, 6),
+        "residualPairs": len(pairs),
+        "forward": round(fwd, 6),
+        "discount": round(df, 8),
+        "notes": notes,
+        "contracts": contracts,
+        "priced": int(np.isfinite(iv_mid).sum()),
+        "elapsedMs": round((_time.perf_counter() - started) * 1000),
+        "freshness": chain.get("freshness"),
+    }
+    _american_iv_cache.set(key, result)
+    return result
 
 
 @router.get("/api/options/{symbol}/surface")
