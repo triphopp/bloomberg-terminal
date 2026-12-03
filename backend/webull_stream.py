@@ -288,6 +288,8 @@ class DepthHub:
                 with self._lock:
                     self._subscribed[symbol] = (depth, overnight)
                 continue
+            if wb.is_blip(r):                           # the gateway, not a refusal:
+                continue                                # asked again next turn
             reason = wb.explain(r)
             limit = _DEPTH_LIMIT.search(r.text or "")
             with self._lock:

@@ -17,6 +17,10 @@
        the last trades (≤1000 — about a minute and a half of a busy stock; Webull
        takes no start time, so there is no going further back), newest first.
        What the tape shows before the stream has printed anything.
+  GET  /api/webull/overnight?symbols=AAPL,NVDA
+       overnight prints (20:00–04:00 ET) — needs the NIGHT TRADING STOCK QUOTES
+       subscription; without it `quotes: {}` and `status` says why, never an error.
+       The same fields ride on every US quote (market_snapshots.py → overnight*).
 
 Depth is what the account is entitled to: with "Nasdaq Basic - Non Display"
 (free) that is one level, and asking for more is refused ("depth not more than
@@ -30,11 +34,23 @@ and starts a 5-minute clock, so only POST /api/webull/token does it.
 
 Successes are cached 1 s (the panel polls; Webull allows 300 calls / 60 s),
 refusals 20 s — "no subscription" does not change between two polls.
+
+  GET  /api/webull/breadth          MKT → STRUCTURE → BRDTH
+       every US sector as Webull groups them (20): how many names are up, down
+       and unchanged, the sector's move and value — and the same counted over the
+       whole market. One call out, held 60 s; when Webull fails the last answer
+       is served with `stale: true` for up to 15 minutes rather than a blank panel.
+  GET  /api/webull/flow?symbol=AAPL MKT → STRUCTURE → FLOW
+       money in and out of one stock per day, split by order size (large / medium
+       / small) — the last 5 sessions, today's row still filling. Held 5 minutes.
+       Webull does not publish where it draws the size lines, so this is context:
+       the answer says so (`note`) and no signal is derived from it here.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from datetime import date, datetime, timezone
 
 import asyncio
@@ -45,6 +61,7 @@ from fastapi.responses import StreamingResponse
 
 import webull_client as wb
 import webull_stream
+import overnight_quotes
 from cache import TTLCache
 
 router = APIRouter()
@@ -59,6 +76,9 @@ _SYMBOL = re.compile(r"^[A-Z]{1,5}(?:[.\-][ABC])?$")
 
 _cache = TTLCache(ttl=1, maxsize=64)
 _fail = TTLCache(ttl=20, maxsize=256)          # negative cache
+# Not held: a new token must work at once, not after the cache — and a gateway
+# blip is over by the next request, so holding it turns 50 ms into 20 s of no book.
+_NOT_HELD = ("token_missing", "blip")
 _category = TTLCache(ttl=24 * 3600, maxsize=2048)   # symbol → the category that answered
 # session → the most levels Webull will give this account. Short-lived: a new
 # subscription should show within minutes, at the cost of one refused call.
@@ -144,6 +164,8 @@ def _refusal(r, token: str | None = None) -> tuple[int, str, str]:
                      "Webull → avatar → Advanced Quotes → OpenAPI Advanced Quotes", "subscription")
     if r.status_code == 429:
         return 429, "Webull rate limit (300 calls / 60 s) — slowing down", "rate_limit"
+    if wb.is_blip(r):                             # still failing after the client's retries
+        return 424, "Webull's gateway is failing on and off (its 404 INTERNAL_SERVER_ERROR) — asking again", "blip"
     return r.status_code if r.status_code < 500 else 424, f"Webull {r.status_code}: {reason}", "upstream"
 
 
@@ -195,7 +217,7 @@ def webull_ticks(symbol: str = Query(..., max_length=12), count: int = Query(100
     if not r.ok:
         status, message, code = _refusal(r, token)
         detail = {"message": message, "code": code}
-        if code != "token_missing":
+        if code not in _NOT_HELD:
             _fail.set(key, {"status": status, "detail": detail})
         raise HTTPException(status, detail)
     try:
@@ -222,7 +244,18 @@ def webull_status():
     return {"configured": wb.configured(), "host": wb.host(), "environment": wb.environment(),
             "token": token, "verify_lock": wb.verify_lock() if wb.configured() else None,
             "shared": wb.shared_status(), "subscription": _subscription(),
-            "stream": webull_stream.hub.status()}
+            "stream": webull_stream.hub.status(), "overnight": overnight_quotes.status()}
+
+
+@router.get("/api/webull/overnight")
+def webull_overnight(symbols: str = Query(..., max_length=2000)):
+    """Overnight prints (20:00–04:00 ET) for these symbols, when Webull gives them.
+
+    Never an error: outside the window, without the NIGHT TRADING subscription or
+    without a token the answer is `quotes: {}` and `status` says why — callers show
+    the standard pre/post price instead (overnight_quotes.py)."""
+    return {"quotes": overnight_quotes.quotes(symbols.split(",")[:200]),
+            "status": overnight_quotes.status()}
 
 
 @router.post("/api/webull/token")
@@ -301,13 +334,182 @@ def webull_depth(symbol: str = Query(..., max_length=12),
             last = (404, f"{sym}: no bid/ask in the {category} book", "empty")
             continue                      # an ETF asked as a stock answers empty: try the other
         last = _refusal(r, token)
-        if last[2] != "upstream":
+        if last[2] != "upstream":         # a blip too: the other category would meet the same gateway
             break
         # 417 = business refusal: wrong category for this symbol is one of them.
 
     status, message, code = last or (424, "Webull gave no answer", "upstream")
     detail = {"message": message, "code": code}
-    if code != "token_missing":           # a new token must work at once, not after the cache
+    if code not in _NOT_HELD:
+        _fail.set(key, {"status": status, "detail": detail})
+    raise HTTPException(status, detail)
+
+
+# ── Breadth by sector ────────────────────────────────────────────────────────
+
+_SECTORS_PATH = "/market-data/screeners/market-sectors/list"
+_FLOW_PATH = "/market-data/fundamentals/capital-flows/get"
+_BREADTH_S, _BREADTH_KEEP_S = 60, 15 * 60
+_breadth_cache = TTLCache(ttl=_BREADTH_KEEP_S, maxsize=2)
+_flow_cache = TTLCache(ttl=300, maxsize=256)
+
+
+def _source(endpoint: str) -> dict:
+    return {"name": "Webull OpenAPI", "endpoint": endpoint, "environment": wb.environment(),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+def _share(up: int, down: int) -> float | None:
+    """Up names as a share of the names that moved. Unchanged names are left out:
+    Webull counts every listing that has not traded today as unchanged (477 of
+    582 in one sector, 2026-10-12), so they say nothing about direction."""
+    return up / (up + down) if up + down else None
+
+
+def _breadth(rows: list) -> dict:
+    sectors = []
+    for raw in rows:
+        if not isinstance(raw, dict) or not raw.get("name"):
+            continue
+        up, down, flat = (int(_num(raw.get(k)) or 0) for k in ("advanced", "declined", "flat"))
+        sectors.append({"id": str(raw.get("id") or ""), "name": raw["name"],
+                        "advanced": up, "declined": down, "flat": flat,
+                        "net": up - down, "breadth": _share(up, down),
+                        "change_ratio": _num(raw.get("change_ratio")),
+                        "volume": _num(raw.get("volume")),
+                        "market_value": _num(raw.get("market_value"))})
+    sectors.sort(key=lambda r: -(r["market_value"] or 0))
+    up, down, flat = (sum(r[k] for r in sectors) for k in ("advanced", "declined", "flat"))
+    moved = [r for r in sectors if r["change_ratio"] is not None]
+    weighed = [r for r in moved if r["market_value"]]
+    value = sum(r["market_value"] for r in weighed)
+    return {
+        "sectors": sectors,
+        "total": {
+            "advanced": up, "declined": down, "flat": flat, "net": up - down,
+            "breadth": _share(up, down),
+            "sectors": len(sectors),
+            "sectors_up": sum(1 for r in moved if r["change_ratio"] > 0),
+            "sectors_down": sum(1 for r in moved if r["change_ratio"] < 0),
+            # Each sector's move weighted by its value: the market's own move, as these sectors add up.
+            "change_ratio": (sum(r["change_ratio"] * r["market_value"] for r in weighed) / value
+                             if value else None),
+            "market_value": value or None,
+        },
+    }
+
+
+def _stale_breadth(reason: str) -> dict | None:
+    kept = _breadth_cache.get("us")
+    return {**kept["out"], "stale": True, "stale_reason": reason} if kept else None
+
+
+@router.get("/api/webull/breadth")
+def webull_breadth():
+    kept = _breadth_cache.get("us")
+    if kept and time.time() - kept["at"] < _BREADTH_S:
+        return kept["out"]
+    if (bad := _fail.get("breadth")) is not None:
+        if (old := _stale_breadth(bad["detail"]["message"])) is not None:
+            return old
+        raise HTTPException(bad["status"], bad["detail"])
+    try:
+        token = wb.active_token()
+        r = wb.call("GET", _SECTORS_PATH, token=token, query={"category": "US_STOCK"})
+    except wb.WebullError as err:
+        if (old := _stale_breadth(str(err))) is not None:
+            return old
+        _raise(err)
+    if r.ok:
+        try:
+            payload = r.json()
+            rows = payload.get("data") if isinstance(payload, dict) else payload
+        except ValueError:
+            rows = None
+        shaped = _breadth(rows) if isinstance(rows, list) else None
+        if shaped and shaped["sectors"]:
+            out = {**shaped, "stale": False, "stale_reason": None, "source": _source(_SECTORS_PATH)}
+            _breadth_cache.set("us", {"at": time.time(), "out": out})
+            return out
+        status, message, code = 424, "Webull returned no sectors", "upstream"
+    else:
+        status, message, code = _refusal(r, token)
+    detail = {"message": message, "code": code}
+    if code not in _NOT_HELD:
+        _fail.set("breadth", {"status": status, "detail": detail})
+    if (old := _stale_breadth(message)) is not None and code != "token_missing":
+        return old
+    raise HTTPException(status, detail)
+
+
+# ── Capital flow by order size ───────────────────────────────────────────────
+
+_FLOW_SIZES = ("large", "medium", "small")
+_FLOW_NOTE = ("Webull's own split of the day's traded value by order size; where it draws the lines "
+              "between large, medium and small is not published. The latest day fills as the session runs.")
+
+
+def _flow_day(raw: dict) -> dict | None:
+    stamp = str(raw.get("date") or "")
+    if len(stamp) != 8 or not stamp.isdigit():
+        return None
+    day: dict = {"date": f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:]}"}
+    total_in = total_out = 0.0
+    for size in _FLOW_SIZES:
+        came, went = _num(raw.get(f"{size}_in")), _num(raw.get(f"{size}_out"))
+        if came is None or went is None:
+            return None
+        day[size] = {"in": came, "out": went, "net": came - went}
+        total_in, total_out = total_in + came, total_out + went
+    day.update({"in": total_in, "out": total_out, "net": total_in - total_out})
+    return day
+
+
+@router.get("/api/webull/flow")
+def webull_flow(symbol: str = Query(..., max_length=12)):
+    sym = symbol.strip().upper()
+    if not _SYMBOL.match(sym):
+        raise HTTPException(422, {"message": f"{sym or symbol!r}: capital flow covers US stocks and ETFs only",
+                                  "code": "unsupported"})
+    key = f"flow|{sym}"
+    if (hit := _flow_cache.get(key)) is not None:
+        return hit
+    if (bad := _fail.get(key)) is not None:
+        raise HTTPException(bad["status"], bad["detail"])
+    try:
+        token = wb.active_token()
+    except wb.WebullError as err:
+        _raise(err)
+    known = _category.get(sym)
+    last = None
+    for category in ([known] if known else _CATEGORIES):
+        try:
+            r = wb.call("GET", _FLOW_PATH, token=token, query={"symbol": sym, "category": category})
+        except wb.WebullError as err:
+            _raise(err)
+        if r.ok:
+            try:
+                rows = r.json()
+            except ValueError:
+                rows = None
+            rows = rows.get("data") if isinstance(rows, dict) else rows
+            days = sorted((d for d in map(_flow_day, rows or []) if d), key=lambda d: d["date"])
+            if days:
+                _category.set(sym, category)
+                out = {"symbol": sym, "category": category, "days": days,
+                       "sum": {size: sum(d[size]["net"] for d in days) for size in _FLOW_SIZES}
+                              | {"net": sum(d["net"] for d in days)},
+                       "note": _FLOW_NOTE, "source": _source(_FLOW_PATH)}
+                _flow_cache.set(key, out)
+                return out
+            last = (404, f"{sym}: Webull has no capital flow for it", "empty")
+            continue
+        last = _refusal(r, token)
+        if last[2] != "upstream":
+            break
+    status, message, code = last or (424, "Webull gave no answer", "upstream")
+    detail = {"message": message, "code": code}
+    if code not in _NOT_HELD:
         _fail.set(key, {"status": status, "detail": detail})
     raise HTTPException(status, detail)
 

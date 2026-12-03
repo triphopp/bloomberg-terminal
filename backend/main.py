@@ -101,6 +101,7 @@ from alerts import scheduler as alert_scheduler
 import guard_scheduler
 import margin_scheduler
 import calendar_scheduler
+import research_figures
 import webull_scheduler
 import iv_scheduler
 import option_oi
@@ -267,6 +268,7 @@ app.include_router(questions.router, tags=["Questions"])
 app.include_router(tracking.router, tags=["Tracking"])
 app.include_router(antithesis.router, tags=["Antithesis"])
 app.include_router(graphs.router, tags=["Graphs"])
+app.include_router(research_figures.router, tags=["Figures"])
 app.include_router(reads.router, tags=["Reads"])
 app.include_router(series.router, tags=["Series"])
 app.include_router(chart_drawings.router)

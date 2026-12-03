@@ -233,6 +233,23 @@ export interface ZettelDetail {
   sources: ZettelSource[];
   edges: { out: ZettelEdge[]; in: ZettelEdge[] };
   refs: ZettelRef[];
+  /** Pictures the note rests on (backend/research_figures.py); absent on an older backend. */
+  figures?: ResearchFigure[];
+}
+
+/** A kept image — a report exhibit, a chart — linked to zettel notes. */
+export interface ResearchFigure {
+  id: string;
+  title: string;
+  caption: string;
+  media_type: string;
+  width?: number | null;
+  height?: number | null;
+  source_url: string;
+  source_publisher: string;
+  source_title: string;
+  source_published_at?: string | null;
+  raw_url: string;
 }
 
 /** Both sides of a contradiction, flattened for the conflict panel. */

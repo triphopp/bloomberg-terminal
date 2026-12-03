@@ -79,7 +79,7 @@ import {
   outputsDrawAnything,
   refillSeries,
 } from "./refill.ts";
-import { setSeriesData } from "./series-data.ts";
+import { createSeriesGroup, setSeriesData } from "./series-data.ts";
 import { tickMarkFormatter } from "./time-axis";
 import type {
   CanvasOverlay,
@@ -518,6 +518,8 @@ export function ModularChart({
      * place and returns true, or reports that the change is structural.
      */
     const refills: ((bars: OhlcvBar[], delta: BarsDelta | null) => boolean)[] = [];
+    // Every series of this chart is pushed through one group (see series-data).
+    const seriesGroup = createSeriesGroup();
 
     // ── Event markers (dividends, earnings, splits) ──
     // Resolved before the chart exists because the price scale needs to know up
@@ -594,7 +596,7 @@ export function ModularChart({
     });
     // Outlined on the way in: an overlay may mark bars (S/D traps).
     // biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
-    setSeriesData(candleSeries, outlineBars(data, overlays) as any[]);
+    setSeriesData(candleSeries, outlineBars(data, overlays) as any[], null, seriesGroup);
     mainSeriesRef.current = candleSeries;
     // Dates under the whitespace right of the last bar — the library labels
     // only the bars it holds. Reads the live bars, so refills need no call.
@@ -619,13 +621,20 @@ export function ModularChart({
     }
     refills.push((bars, delta) => {
       // biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
-      setSeriesData(candleSeries, outlineBars(bars, overlays) as any[], delta);
+      setSeriesData(candleSeries, outlineBars(bars, overlays) as any[], delta, seriesGroup);
       return true;
     });
 
     // ── Render overlay indicators on main pane ──
     for (const indicator of overlayIndicators) {
-      if (data.length < indicator.minBars) continue;
+      if (data.length < indicator.minBars) {
+        // Not drawn — but it must still be asked again when bars change. With
+        // no refill of its own it stayed off the chart for every symbol and
+        // window that followed (the chart survives those), until the user
+        // toggled it by hand.
+        refills.push((bars) => refillSeries(indicator, [], bars, ["line"]));
+        continue;
+      }
       const outputs = indicatorOutputs(indicator, data);
 
       // Series in output order, so a refill can recompute and re-point them
@@ -647,7 +656,7 @@ export function ModularChart({
             lastValueVisible: false,
             crosshairMarkerVisible: false,
           });
-          fillSeries(series, output, data);
+          fillSeries(series, output, data, seriesGroup);
           built.push(series);
           const labels = isColumns(output) ? undefined : output.labels;
           const labeler = labels
@@ -658,7 +667,7 @@ export function ModularChart({
         }
       }
       refills.push((bars, delta) =>
-        refillSeries(indicator, built, bars, ["line"], labelers, delta)
+        refillSeries(indicator, built, bars, ["line"], labelers, delta, seriesGroup)
       );
     }
 
@@ -669,7 +678,11 @@ export function ModularChart({
     // user drags is read back from them.
     const builtPanes: { key: string; pane: ReturnType<typeof chart.addPane> }[] = [];
     for (const indicator of paneIndicators) {
-      if (data.length < indicator.minBars) continue;
+      if (data.length < indicator.minBars) {
+        // Same as the overlays above: enough bars later means a rebuild.
+        refills.push((bars) => bars.length < indicator.minBars);
+        continue;
+      }
       const outputs = indicatorOutputs(indicator, data);
       // Nothing to draw (Volume on an index) → no pane, or it is an empty band.
       // The refill rebuilds the chart once new bars give it something to draw.
@@ -734,7 +747,7 @@ export function ModularChart({
                 value: 0.5,
               }));
           // biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
-          setSeriesData(anchor, anchorPoints as any[]);
+          setSeriesData(anchor, anchorPoints as any[], null, seriesGroup);
           const primitive = new OverlayPrimitive(
             createHeatmapOverlay(output.heatmap),
             data,
@@ -752,7 +765,7 @@ export function ModularChart({
             priceLineVisible: false,
             lastValueVisible: false,
           });
-          fillSeries(series, output, data);
+          fillSeries(series, output, data, seriesGroup);
           builtSeries.push(series);
         } else if (output.type === "line") {
           const series = subPane.addSeries(LineSeries, {
@@ -774,14 +787,22 @@ export function ModularChart({
                 : {}),
             ...(rsiPriceFormat ? { priceFormat: rsiPriceFormat } : {}),
           });
-          fillSeries(series, output, data);
+          fillSeries(series, output, data, seriesGroup);
           builtSeries.push(series);
         }
       }
 
       refills.push((bars, delta) =>
         paneRefillable
-          ? refillSeries(indicator, builtSeries, bars, ["line", "histogram"], undefined, delta)
+          ? refillSeries(
+              indicator,
+              builtSeries,
+              bars,
+              ["line", "histogram"],
+              undefined,
+              delta,
+              seriesGroup
+            )
           : false
       );
     }

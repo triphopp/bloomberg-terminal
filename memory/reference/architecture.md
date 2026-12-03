@@ -84,8 +84,9 @@ Added 2026-10-08: `webull_scheduler.py` — fourth ruleless alert source beside 
 | `2` | news | NEWS | `views/news-view.tsx` → `views/news/` |
 | `3` / `b` | bonds | BOND | `views/bonds/` (MARKET · CONDITIONS) |
 | `4` / `p` | portfolio | PORT | `views/portfolio-view.tsx` → `views/portfolio/` |
-| `5` / `t` | tail | TAIL | `views/tail-risk-view.tsx` + `views/tail/` |
-| `6` | calendar | CAL | `views/calendar/` (`/api/calendar`, no table of its own; GOOGLE → `/api/gcal/*`, `gcal_sync.py`) |
+| `5` | fund | FUND | `views/fund/` (`/api/v2/fund/*`) |
+| `6` / `t` | tail | TAIL | `views/tail-risk-view.tsx` + `views/tail/` |
+| `7` | calendar | CAL | `views/calendar/` (`/api/calendar`, no table of its own; GOOGLE → `/api/gcal/*`, `gcal_sync.py`) |
 | `h` | heatmap | — (command `heatmap(MARKET)`) | `views/heatmap-view.tsx` |
 
 **No nav button:** `stock-view.tsx` (atom value `stock`; opened from global search / heatmap / watchlist click), `volatility-view.tsx` (exported, unused).
@@ -270,7 +271,7 @@ never awaited by a request. `calendar_scheduler.py` turns today's and the next b
 `thesis_id` / `note_id` / `question_id`, which is all the frontend needs to link (`alerts/calendar-alert.ts` →
 `useOpenAlertTarget` → `toolsRequestAtom` → `PortfolioView`, or `calendarRequestAtom` → `CalendarView` when no
 thesis claims the date). `alerts/schema.py`'s start-up orphan sweep skips `cal:%`.
-UI: the CAL view (key `6`, `views/calendar/` — a view of its own, not a PORT tab: its dates come from every view);
+UI: the CAL view (key `7`, `views/calendar/` — a view of its own, not a PORT tab: its dates come from every view);
 TAIL's event strip links to it; ASK reads it as `calendar/events` (`ask_pages._calendar`: nearest first).
 
 ## Anti-thesis (2026-10-08)

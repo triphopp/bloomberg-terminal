@@ -78,7 +78,6 @@ import {
   NO_INDICATORS,
   NO_OVERLAYS,
   PERIOD_LABEL,
-  TIME_PERIODS,
   TimeframeControls,
   useAnchoredPanel,
   useChartIndicators,
@@ -97,7 +96,7 @@ import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { scaleBars, usdPriceSymbol } from "../chart/price-scaling";
 import { MAIN_PANE_ID, findLeaf, isSplitGesture } from "../chart/split-layout";
 import { periodStartIndex, useAutoExtendRange } from "../chart/useAutoExtendRange";
-import { arrowShortcutAllowed, stepIn } from "../chart/useChartTimeframe";
+import { arrowPeriods, arrowShortcutAllowed, stepIn } from "../chart/useChartTimeframe";
 import { useSdBands } from "../chart/useSdBands";
 import { COT_KEY_BY_RATE_ID, CotChip } from "../core/cot-chip";
 import {
@@ -2200,8 +2199,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [handleGoToEquity]);
 
-  // ↑ / ↓ = next coarser / finer bar interval, ← / → = shorter / longer range —
-  // the same rules as clicking (a step the pair cannot show moves the other one).
+  // ↑ / ↓ = next coarser / finer bar interval (a range it cannot show moves too,
+  // as picking it from the list does), ← / → = shorter / longer range among the
+  // ones the interval covers — stops where the range row's buttons are disabled.
   // Out of the way of typing, focused controls that use arrows, and floating
   // chart windows: arrowShortcutAllowed.
   useEffect(() => {
@@ -2212,7 +2212,11 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         const next = stepIn(BAR_INTERVALS, barInterval, ev.key === "ArrowUp" ? 1 : -1);
         if (next !== barInterval) handleHeatmapInterval(next);
       } else {
-        const next = stepIn(TIME_PERIODS, timePeriod, ev.key === "ArrowRight" ? 1 : -1);
+        const next = stepIn(
+          arrowPeriods(barInterval, heatmapChartType),
+          timePeriod,
+          ev.key === "ArrowRight" ? 1 : -1
+        );
         if (next !== timePeriod) handleHeatmapPeriod(next, heatmapChartType);
       }
     };

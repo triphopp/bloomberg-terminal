@@ -270,6 +270,12 @@ export interface StockQuote {
   postMarketPrice?: number | null;
   postMarketChange?: number | null;
   postMarketChangePercent?: number | null;
+  /** 20:00–04:00 ET print when a source has one (backend overnight_quotes.py), else null */
+  overnightPrice?: number | null;
+  overnightChange?: number | null;
+  overnightChangePercent?: number | null;
+  overnightTime?: number | null;
+  overnightSource?: string | null;
   quoteDate?: string | null;
   isCurrentSession?: boolean | null;
   fetchedAt?: string;

@@ -140,9 +140,43 @@ def sign(path: str, query: dict, body: str | None, app_key: str, app_secret: str
     return base64.b64encode(digest).decode("ascii")
 
 
+# Three tries, 0.4 s then 0.8 s apart. Four tries 0.15 s apart drew a 429 within
+# 20 polls (2026-10-12): the limit is tighter over a second than "300 / 60 s" says.
+_BLIP_TRIES = 3
+_BLIP_WAIT_S = 0.4
+
+
+def is_blip(r: requests.Response) -> bool:
+    """Webull's gateway answering for a service it did not reach: HTTP 404 with
+    INTERNAL_SERVER_ERROR in ~50 ms, where the same request a moment later is a
+    200. Measured 2026-10-12: about half of all market-data calls for an hour,
+    every symbol, depth and ticks alike. Not a refusal — nothing about the
+    token, the signature or the symbol is wrong."""
+    return r.status_code == 404 and "INTERNAL_SERVER_ERROR" in (r.text or "")[:400]
+
+
 def call(method: str, path: str, query: dict | None = None, body: dict | None = None,
          token: str | None = None, timeout: float = 10) -> requests.Response:
-    """One signed request. Raises WebullError only when the host cannot be reached."""
+    """A signed request. Raises WebullError only when the host cannot be reached.
+
+    A gateway blip (`is_blip`) on a market-data path is asked again, signed anew —
+    a nonce is good once. Never on /auth: a token request texts the owner a code."""
+    tries = _BLIP_TRIES if path.startswith("/market-data/") else 1
+    for attempt in range(tries):
+        r = _call_once(method, path, query, body, token, timeout)
+        if not is_blip(r):
+            break
+        # The observer files a 404 under "the vendor has no such thing", so without
+        # this line the log shows a clean hour while half the calls fail.
+        upstream_health.record(host(), "http_5xx", target=path)
+        if attempt + 1 == tries:
+            break
+        time.sleep(_BLIP_WAIT_S * (attempt + 1))
+    return r
+
+
+def _call_once(method: str, path: str, query: dict | None, body: dict | None,
+               token: str | None, timeout: float) -> requests.Response:
     _require_keys()
     query = {k: v for k, v in (query or {}).items() if v is not None}
     # The exact bytes that were hashed must be the bytes that are sent.

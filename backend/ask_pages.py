@@ -90,6 +90,9 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                   "TRADE GUARD caps) and the open questions (no thesis, no kill line, no holding rules), tier A/B/C "
                   "and the size it allows, the symbol's events this month. A list of conflicts, never a buy / sell "
                   "call — say which facts conflict, not what to do"),
+        "breadth": ("/api/webull/breadth", {},
+                    "STRUCTURE → BRDTH: every US sector — names up, down and unchanged, the sector's move and value — "
+                    "and the same counted over the whole market (Webull, today's session)"),
     },
     "portfolio": {
         "summary": ("/api/v2/portfolio/summary", {"base_currency": "THB"},
@@ -131,6 +134,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
     "stock": {
         "overview": ("/api/stock/{symbol}", {},
                      "the header: price, change, market cap, 52-week range, P/E — and the daily price series of the chart"),
+        "capital-flow": ("/api/webull/flow", {"symbol": "{symbol}"},
+                         "STRUCTURE → FLOW: traded value in and out of the ticker per day for the last 5 sessions, split by "
+                         "order size (large / medium / small) — Webull's own split, its size lines are not published; "
+                         "US stocks and ETFs only"),
         "options": ("/api/options/{symbol}", {},
                     "OPTIONS tab: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},

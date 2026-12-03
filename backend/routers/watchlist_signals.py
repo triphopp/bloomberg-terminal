@@ -28,6 +28,7 @@ from fastapi import APIRouter, Query
 
 from cache import TTLCache
 from market_requests import collect, error_item, parse_symbols
+import overnight_quotes
 from market_snapshots import daily_frames, history_future, lite_quote_future, quote_future, v7_quotes
 
 logger = logging.getLogger(__name__)
@@ -289,6 +290,7 @@ def get_watchlist_quotes(symbols: str = Query(...), fields: str = Query("full"))
     its last full quote and asks for a full one every 30 min."""
     syms = parse_symbols(symbols, limit=MAX_SYMBOLS)
     v7_quotes(syms)  # one batched request; each quote future below reads it
+    overnight_quotes.quotes(syms)  # same for the overnight print: no call outside 20:00–04:00 ET or while off
     loader = lite_quote_future if fields == "price" else quote_future
     quotes, statuses = collect({s: loader(s) for s in syms})
     return {"quotes": quotes, "statuses": statuses, "requestedCount": len(syms), "count": len(quotes)}

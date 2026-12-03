@@ -22,8 +22,9 @@ data. One dark UI backed by a Python data service.
 | `2` | **NEWS** | Per-ticker news from 7 sources grouped by sector, topic feed, social, indicator DATA board, Polymarket column; ASK as a column of the view |
 | `3` / `b` | **BOND** | MARKET: 10Y yield decomposition, Treasury and credit legs, corporate issuance (SEC 424B filings) with an event study, Treasury auctions, debt stock, CFTC Treasury-futures positioning · CONDITIONS: crisis level, financial-stress indices, breakevens, mortgage and delinquency data |
 | `4` / `p` | **PORT** | PORTFOLIO (positions, options, trades, cash, entry) · ANALYTICS (P&L, TWR growth, XIRR) · RISK (VaR/CVaR, trade guard, what-if, margin) · TOOLS (THESES · QUESTIONS · TRACK · IMPORT · AUDIT) |
-| `5` / `t` | **TAIL** | Named market events, 6 risk dimensions → composite, macro context (release calendar, Fed, curve, oil balance), sector rotation, CFTC positioning |
-| `6` | **CAL** | One calendar over every dated thing: macro releases, earnings / ex-dividend dates of thesis symbols and holdings, what the theses wait on (notes, question dates, tracked numbers), option expiries; month grid or agenda, reminders in the alert strip |
+| `5` | **FUND** | The pooled fund, a book apart from PORT: members, deposits, holdings, trades, entry, setup, plus ANALYTICS and RISK on the fund's own scope |
+| `6` / `t` | **TAIL** | Named market events, 6 risk dimensions → composite, macro context (release calendar, Fed, curve, oil balance), sector rotation, CFTC positioning |
+| `7` | **CAL** | One calendar over every dated thing: macro releases, earnings / ex-dividend dates of thesis symbols and holdings, what the theses wait on (notes, question dates, tracked numbers), option expiries; month grid or agenda, reminders in the alert strip |
 | `h` | **HMAP** | One equity market as a sector treemap sized by market cap (`heatmap(US)`, `heatmap(TH, 52w)` …) |
 | `c` | **ASK** | Chat drawer over any view (see below) |
 
@@ -251,7 +252,7 @@ identical to the UI. Setup: [docs/mcp-server.md](docs/mcp-server.md).
 
 | Key | Action |
 |-----|--------|
-| `1` `2` `3` `4` `5` `6` | MKT · NEWS · BOND · PORT · TAIL · CAL |
+| `1` `2` `3` `4` `5` `6` `7` | MKT · NEWS · BOND · PORT · FUND · TAIL · CAL |
 | `b` `p` `t` `h` | BOND · PORT · TAIL · HMAP |
 | `c` | ASK |
 | `/`, `Ctrl+K` | Global symbol search |

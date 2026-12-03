@@ -4,7 +4,7 @@
 
 ## Start here
 
-1. [`project_summary.md`](project_summary.md) — how to run, tests, stack, env vars, 78 routers, DB schema (107 tables), 7 views + ASK, **agent access** (75 MCP tools · 27 ASK tools · REST), known issues, plan list
+1. [`project_summary.md`](project_summary.md) — how to run, tests, stack, env vars, 78 routers, DB schema (107 tables), 7 views + ASK, **agent access** (77 MCP tools · 27 ASK tools · REST), known issues, plan list
 2. [`AGENTS.md`](AGENTS.md) — writing rules for every file in `memory/` (read before writing)
 3. [`reference/gotchas.md`](reference/gotchas.md) — read before investigating a bug
 4. `sessions/INDEX.md` — what recent sessions changed (machine-local)
@@ -57,8 +57,9 @@ memory/
 | Plan | สถานะ |
 |------|--------|
 | [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |
+| [Fund Book — กองทุนกงสี](plans/fund-book.md) | 📋 planned 2026-10-13 — pooled fund apart from the personal book (same DB, `fund_id` + scope `fund:<id>`), members / deposits with units / manual distributions, view FUND `7`; Step 0 = account-scope refactor first; 10 points open with the user |
 | [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "Bloomberg Terminal" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |
-| [Unified calendar](plans/completed/unified-calendar.md) | ✅ done 2026-10-08 — the CAL view (`6`): macro, company, thesis and book dates on one grid (`calendar_feed.py`, no new table), reminders `cal:<KIND>` → thesis; found on the way: [start-up sweep acks TRADE GUARD / MARGIN alerts](reports/alert-orphan-sweep-risk-report.md) |
+| [Unified calendar](plans/completed/unified-calendar.md) | ✅ done 2026-10-08 — the CAL view (`7`): macro, company, thesis and book dates on one grid (`calendar_feed.py`, no new table), reminders `cal:<KIND>` → thesis; found on the way: [start-up sweep acks TRADE GUARD / MARGIN alerts](reports/alert-orphan-sweep-risk-report.md) |
 | [ASK — chat on every view](../components/bloomberg/ask/index.ts) | ✅ merged 2026-10-06 (PRs #90, #91) — providers, read-only tools, HISTORY files on Drive / app-data with pin · trash · restore, resumed-conversation dating, `search_sessions` / `read_session`; [LAN trust report](reports/ask-lan-trust-risk-report.md) |
 | [IV snapshot session date](reports/iv-snapshot-sync-conflicts-risk-report.md) | ✅ fixed 2026-10-06 (PR #93) — `us_session.py`; 61 sync conflicts resolved; re-dating old rows still open |
 | Same-origin write guard · backend `dev_server.py` reload | ✅ merged 2026-10-06 (PRs #89, #87) |
@@ -180,7 +181,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 
 | ต้องการ | ไฟล์ |
 |---------|------|
-| **Agent ตัวอื่นเรียกอะไรได้บ้าง** — MCP 75 tools (แบ่งกลุ่ม + เขียนได้/อ่านอย่างเดียว), ASK 27 tools, REST, คำสั่งนับซ้ำ | `project_summary.md` → "Agent access" · setup + guard rails `../docs/mcp-server.md` |
+| **Agent ตัวอื่นเรียกอะไรได้บ้าง** — MCP 77 tools (แบ่งกลุ่ม + เขียนได้/อ่านอย่างเดียว), ASK 27 tools, REST, คำสั่งนับซ้ำ | `project_summary.md` → "Agent access" · setup + guard rails `../docs/mcp-server.md` |
 | **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 78 routers, 107 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
 | **CAL** — ปฏิทินรวม, ไม่มีตารางของตัวเอง, เพิ่มแหล่งวันที่ใหม่ที่ไหน | `../CLAUDE.md` → "Calendar" · `reference/architecture.md` → Calendar |
 | **MKT DEPTH / Webull** — token, stream, TIME & SALES, VOL BY PRICE, วันหมดอายุ | `../CLAUDE.md` → Views `1` · `reference/api-endpoints.md` → Webull · `project_summary.md` → `WEBULL_*` |
@@ -209,7 +210,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **กฎการเขียน report / format / workflow** | **`AGENTS.md`** |
 | วิธี run app (2 terminals, env vars) | `reference/architecture.md` → "Running the app" |
 | Tech stack, API endpoints ทั้งหมด, DB schema | `project_summary.md` |
-| Keyboard shortcuts (`1`–`6`, `b` `p` `t` `h`, `c`, `/`, `y`, `i`, `Alt+N`) | `project_summary.md` → "Global keyboard shortcuts" |
+| Keyboard shortcuts (`1`–`7`, `b` `p` `t` `h`, `c`, `/`, `y`, `i`, `Alt+N`) | `project_summary.md` → "Global keyboard shortcuts" |
 | Key file paths (atoms, hooks, chart) | `reference/architecture.md` → "Key files" |
 | วิธีเพิ่ม view / endpoint ใหม่ | `reference/architecture.md` → "Navigation" + "Backend layout" |
 | Known bugs / limitations | `project_summary.md` → "Known Issues" |

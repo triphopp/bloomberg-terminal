@@ -20,6 +20,8 @@ import socket
 import ssl
 import struct
 
+import http_tls
+
 # ── MQTT ─────────────────────────────────────────────────────────────────────
 
 CONNECT, CONNACK, PUBLISH, PUBACK, PINGREQ, PINGRESP, DISCONNECT = 1, 2, 3, 4, 12, 13, 14
@@ -74,7 +76,9 @@ class MqttSocket:
 
     def __init__(self, host: str, port: int, timeout: float = 10.0, tls: bool = True):
         raw = socket.create_connection((host, port), timeout=timeout)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if tls else raw
+        # certifi's bundle (http_tls), not the system default: the python.org
+        # macOS build has no CA file, so the default context fails every handshake.
+        self.sock = http_tls.shared_context().wrap_socket(raw, server_hostname=host) if tls else raw
         self._buf = bytearray()
 
     def send(self, data: bytes) -> None:

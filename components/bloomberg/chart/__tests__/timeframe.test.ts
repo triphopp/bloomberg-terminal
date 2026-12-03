@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { applyInterval, applyPeriod, arrowShortcutAllowed, stepIn } from "../useChartTimeframe.ts";
+import { INTERVAL_VALID_RANGES } from "../types.ts";
+import {
+  BAR_INTERVALS,
+  TIME_PERIODS,
+  applyInterval,
+  applyPeriod,
+  arrowPeriods,
+  arrowShortcutAllowed,
+  stepIn,
+} from "../useChartTimeframe.ts";
 
 test("an interval that forces a period gives the hand-picked one back afterwards", () => {
   // 3M on 1D → 1W (cannot show 3M, forced to MAX) → 1D: back to 3M, not MAX.
@@ -61,4 +70,40 @@ test("arrow shortcuts stay out of typing, used keys, modifiers and owned control
   assert.equal(arrowShortcutAllowed(ev({ target: el("INPUT") })), false);
   assert.equal(arrowShortcutAllowed(ev({ target: el("DIV", false, true) })), false);
   assert.equal(arrowShortcutAllowed(ev({ target: el("DIV", true) })), false);
+});
+
+test("← / → on a candle chart stop at the ranges the interval covers", () => {
+  // 1M on 1D bars: ← used to land on 5D / 1D, which 1D bars cannot show.
+  assert.equal(stepIn(arrowPeriods("1d"), "1m", -1), "1m");
+  assert.equal(stepIn(arrowPeriods("1d"), "max", 1), "max");
+  assert.equal(stepIn(arrowPeriods("1wk"), "1y", -1), "1y");
+  assert.equal(stepIn(arrowPeriods("5m"), "1d", 1), "1d");
+  assert.equal(stepIn(arrowPeriods("2h"), "3m", 1), "1y");
+  // Area charts ignore the interval: every range.
+  assert.deepEqual(arrowPeriods("1d", "area"), TIME_PERIODS);
+});
+
+test("every arrow step from a legal pair gives a legal pair", () => {
+  const legal = (p: string, iv: (typeof BAR_INTERVALS)[number]) =>
+    INTERVAL_VALID_RANGES[iv].includes(p as never);
+  for (const iv of BAR_INTERVALS) {
+    for (const p of INTERVAL_VALID_RANGES[iv]) {
+      for (const dir of [1, -1] as const) {
+        const np = stepIn(arrowPeriods(iv), p, dir);
+        const r = applyPeriod(np, iv);
+        assert.ok(legal(r.timePeriod, r.barInterval), `${iv}/${p} → ${dir} gave ${np}`);
+        const ni = stepIn(BAR_INTERVALS, iv, dir);
+        const r2 = applyInterval(ni, p);
+        assert.ok(legal(r2.timePeriod, r2.barInterval), `${iv}/${p} ↕ ${dir} gave ${ni}`);
+      }
+    }
+  }
+});
+
+test("applyPeriod never hands back a pair the rules forbid", () => {
+  for (const p of TIME_PERIODS)
+    for (const iv of BAR_INTERVALS) {
+      const r = applyPeriod(p, iv);
+      assert.ok(INTERVAL_VALID_RANGES[r.barInterval].includes(r.timePeriod), `${p}/${iv}`);
+    }
 });

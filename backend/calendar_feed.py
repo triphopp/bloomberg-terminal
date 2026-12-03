@@ -620,6 +620,147 @@ def build(start: date, end: date, today: Optional[date] = None, *, fetch: bool =
     }
 
 
+# ── Agents: the same list, a part of it at a time ────────────────────────────
+#
+# `/api/calendar/agenda` (MCP `get_calendar`). A month of the full feed is
+# ~80,000 characters — more than an agent's tool result holds — so an agent
+# asks for the part it needs. What keeps a wrong answer from having anywhere to
+# come from: filters are exact and echoed back, an unknown category or thesis
+# is refused (never "no rows"), every answer says how many events matched and
+# whether this page is all of them, and a source that failed or is still
+# loading is named, so "nothing on that day" is never mistaken for "not asked".
+
+AGENDA_AHEAD_DAYS = 30
+AGENDA_LIMIT = 200
+AGENDA_MAX_LIMIT = 500
+IMPACTS = ("high", "medium", "low")
+
+# Sent with every agenda answer — prompt text: keep each line short and true.
+FIELDS = {
+    "id": "stable id of the event; its prefix says where the row lives (macro: · co: · note: · qdate: · track: · hold: · …)",
+    "date": "the day, YYYY-MM-DD. Company dates from Yahoo are US dates — an after-close release is the next morning in Asia",
+    "days_until": "days from `as_of` (negative = past)",
+    "category": "MACRO (releases, FOMC, rule dates) · COMPANY (earnings, ex-dividend, splits of thesis symbols and holdings) · "
+                "THESIS (dated notes, question-calendar dates, tracked numbers) · PORT (option expiries, HOLD reviews)",
+    "kind": "what it is inside the category (CPI, FOMC, EARNINGS, DIVIDEND, NOTE, QDATE, TRACK, EXPIRY, REVIEW, …)",
+    "tag": "sub-kind: a note's kind (CATALYST, RISK, …), a question date's kind (EARNINGS, FILING, …), a metric's role",
+    "estimated": "true = the date is not announced by its publisher (a rule, Yahoo's calendar, an agent's estimate) — say so when quoting it",
+    "impact": "MACRO only: high / medium / low",
+    "source": "where the date came from; `source_url` when there is a link",
+    "detail": "what hangs on the date: the note's body, the tracked numbers and their forecasts, a dividend amount",
+    "due": "true = the day has come and something linked to it has not been read since",
+    "done": "true = the day has passed and what waited on it was dealt with",
+    "theses": "the theses the event belongs to, and `via` — note, question, metric or symbol",
+    "ref": "the row behind the event: a thesis note, a question-calendar date (D-ref, its questions and what to read for each), a tracked metric (K-ref)",
+}
+RULES = [
+    "Filters are exact. `query` echoes what was applied; `total_matching` counts every match, `complete` says whether this page is all of them.",
+    "A flag that is absent from a row is false; a field that is absent is empty. Pass full=true for every field.",
+    "Zero matches is an answer — but read `notes` and `kinds_in_window` first: a source that failed or is still loading leaves its events out.",
+    "A macro event belongs to no thesis by itself. Never infer that link; the user makes it by writing a note on that day.",
+    "The calendar stores nothing. To add a date: a dated note on a thesis, or a question-calendar date when it belongs to no thesis.",
+]
+
+
+def _brief(e: dict) -> dict:
+    """One event without what is empty: None, "", False and [] are left out."""
+    out = {k: v for k, v in e.items()
+           if k not in ("theses", "ref") and v not in (None, "", False) and v != []}
+    if e.get("theses"):
+        out["theses"] = [{"id": t["id"], "symbol": t["symbol"], "via": t.get("via")} for t in e["theses"]]
+    ref = e.get("ref")
+    if ref:
+        kind = ref.get("type")
+        if kind == "question_date":
+            out["ref"] = {"type": kind, "ref": ref.get("ref"),
+                          "questions": [{"ref": q["ref"], "reads": q["reads"]} for q in ref.get("questions") or []]}
+        elif kind == "metric":
+            out["ref"] = {"type": kind, "ref": ref.get("ref")}
+        else:
+            out["ref"] = {k: v for k, v in ref.items() if v not in (None, "")}
+    return out
+
+
+def agenda(payload: dict, *, categories: Optional[list[str]] = None, kinds: Optional[list[str]] = None,
+           symbol: Optional[str] = None, thesis_id: Optional[str] = None, linked_only: bool = False,
+           macro_impact: Optional[list[str]] = None, offset: int = 0, limit: int = AGENDA_LIMIT,
+           full: bool = False) -> dict:
+    """A filtered page of `build()`'s answer. Pure: the caller validates the
+    filters (unknown category / impact / thesis is the route's 422)."""
+    events = payload["events"]
+    in_window: dict[str, dict[str, int]] = {}
+    for e in events:
+        by_kind = in_window.setdefault(e["category"], {})
+        by_kind[e["kind"]] = by_kind.get(e["kind"], 0) + 1
+
+    cats = set(categories or ())
+    want = {k.upper() for k in kinds or ()}
+    sym = (symbol or "").strip().upper()
+    impacts = set(macro_impact or ())
+
+    def keep(e: dict) -> bool:
+        if cats and e["category"] not in cats:
+            return False
+        if want and (e["kind"] or "").upper() not in want and (e["tag"] or "").upper() not in want:
+            return False
+        if sym and (e["symbol"] or "").upper() != sym:
+            return False
+        if thesis_id and not any(t["id"] == thesis_id for t in e["theses"]):
+            return False
+        if linked_only and not e["theses"]:
+            return False
+        if impacts and e["category"] == "MACRO" and e["impact"] not in impacts:
+            return False
+        return True
+
+    matched = [e for e in events if keep(e)]
+    page = matched[offset:offset + limit]
+    complete = offset + len(page) >= len(matched)
+
+    notes: list[str] = []
+    sources = payload["sources"]
+    for name, s in sources.items():
+        if not s.get("ok", True):
+            notes.append(f"Source '{name}' failed ({s.get('error', 'error')}): its events are missing from this answer.")
+    macro = sources.get("macro") or {}
+    if macro.get("ok") and macro.get("releases_ok") is False:
+        notes.append("FRED did not answer: CPI / NFP / PCE / GDP and the other release dates are missing; FOMC and rule dates stand.")
+    if macro.get("fomc_missing"):
+        notes.append(f"The window runs past the published FOMC schedule (through {macro.get('fomc_through')}): later meetings are not listed.")
+    company = sources.get("company") or {}
+    if company.get("pending"):
+        notes.append("Company dates are still loading for " + ", ".join(company["pending"][:20])
+                     + ": their earnings / dividend dates are missing, not absent — ask again in a few seconds.")
+    if company.get("failed"):
+        notes.append("Yahoo failed for " + ", ".join(sorted(company["failed"])[:20])
+                     + ": dates shown for them, if any, are the last good pull.")
+    if not matched:
+        notes.append("No event matches in this window. `kinds_in_window` lists what the window does hold.")
+    elif not complete:
+        notes.append(f"{len(page)} of {len(matched)} matching events are on this page: call again with offset={offset + len(page)}.")
+
+    thesis = next((t for t in payload["theses"] if t["id"] == thesis_id), None) if thesis_id else None
+    return {
+        "as_of": payload["as_of"],
+        "query": {
+            "start": payload["start"], "end": payload["end"],
+            "category": sorted(cats, key=_CAT_ORDER.get) or None, "kind": sorted(want) or None,
+            "symbol": sym or None, "thesis_id": thesis_id,
+            "thesis": {"symbol": thesis["symbol"], "title": thesis["title"]} if thesis else None,
+            "linked_only": linked_only, "macro_impact": [i for i in IMPACTS if i in impacts] or None,
+            "offset": offset, "limit": limit, "full": full,
+        },
+        "total_in_window": len(events), "total_matching": len(matched),
+        "returned": len(page), "complete": complete,
+        "next_offset": None if complete else offset + len(page),
+        "kinds_in_window": in_window,
+        "events": page if full else [_brief(e) for e in page],
+        "sources": sources, "notes": notes,
+        # The dictionary rides on the first page only — a second page is the same question.
+        **({"fields": FIELDS, "rules": RULES} if offset == 0 else {}),
+    }
+
+
 # ── Reminders ────────────────────────────────────────────────────────────────
 
 ALERT_LEAD_BDAYS = 1

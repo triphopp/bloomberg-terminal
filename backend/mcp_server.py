@@ -14,6 +14,7 @@ Run:  python backend/mcp_server.py        (registered in .mcp.json at repo root)
 """
 import json
 import os
+from datetime import date as _date
 from typing import Any, Literal, Optional
 
 from urllib.parse import urlsplit, urlunsplit
@@ -21,7 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
 import requests
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 def _ipv4_loopback(url: str) -> str:
@@ -62,6 +63,10 @@ mcp = MCPServer(
         "A finding that is only legible as a picture — a money-flow map, a cycle "
         "ladder, a cross-company comparison — goes in graph_create as one "
         "self-contained HTML page attached to the thesis (graph_list first). "
+        "When the source itself says it in an image (a report exhibit, a vendor "
+        "chart, a picture the user pasted), keep that image with figure_add (a "
+        "local file path + a caption that states the numbers on it), linked to "
+        "the zettel it backs. "
         "Never rewrite the thesis body or change status/conviction unless asked, and "
         "always give a reason. "
         "OPEN QUESTIONS: what a thesis does not know yet lives in PORT → TOOLS → "
@@ -102,6 +107,17 @@ mcp = MCPServer(
         "much may be lost. You ask, they answer; work out what each rule they set "
         "implies in numbers and say so, but never answer for them and never say buy, "
         "sell or hold. Record the rules only when told to. "
+        "CALENDAR: every dated thing — macro releases, earnings and ex-dividend dates "
+        "of thesis symbols and holdings, what the theses wait on, option expiries, "
+        "HOLD reviews — is one list (the CAL view), read with get_calendar. Filters are "
+        "exact; check `complete`, and read `notes` before saying nothing is scheduled: "
+        "a source that failed or is still loading leaves its events out. The calendar "
+        "stores nothing of its own: calendar_add writes a dated note on a thesis, or a "
+        "question-calendar date when the event belongs to no thesis — get_calendar "
+        "first, the event may already be there. A date is a claim: say where it came "
+        "from, mark it confirmed only with the publisher's own announcement, and say "
+        "`estimated` when you quote one that is. A macro event belongs to no thesis by "
+        "itself — never infer that link. "
         "TRADE HISTORY: the user's own past trades are rows in the terminal's "
         "database, read with get_trade_coverage (what exists, what each field means — "
         "call it first), get_trades, get_trade, get_trade_stats, get_option_trades. "
@@ -207,11 +223,15 @@ def _clean(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None}
 
 
-def _out_rows(data: dict, key: str = "rows") -> str:
+_TOTALS_STAND = "`totals` already covers every matching row."
+
+
+def _out_rows(data: dict, key: str = "rows", tail: str = _TOTALS_STAND) -> str:
     """`_out` for a paged list: when the result is over the cap, drop whole rows
     from the end and say so in the envelope, instead of cutting the JSON
     mid-row. A model that is handed a clipped list reads it as the whole list;
-    `complete: false` + `next_offset` is something it can act on."""
+    `complete: false` + `next_offset` is something it can act on. `tail` ends
+    the note: what in the envelope still speaks for every matching row."""
     text = json.dumps(data, ensure_ascii=False, default=str)
     rows = data.get(key)
     if len(text) <= MAX_CHARS or not isinstance(rows, list) or not rows:
@@ -224,23 +244,23 @@ def _out_rows(data: dict, key: str = "rows") -> str:
     lo, hi = 0, total  # the most rows that fit
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if _fits(out, key, rows, mid, total, offset):
+        if _fits(out, key, rows, mid, total, offset, tail):
             lo = mid
         else:
             hi = mid - 1
-    _fits(out, key, rows, lo, total, offset)
+    _fits(out, key, rows, lo, total, offset, tail)
     return json.dumps(out, ensure_ascii=False, default=str)
 
 
-def _fits(out: dict, key: str, rows: list, keep: int, total: int, offset: int) -> bool:
+def _fits(out: dict, key: str, rows: list, keep: int, total: int, offset: int,
+          tail: str = _TOTALS_STAND) -> bool:
     out[key] = rows[:keep]
     out["returned"] = keep
     out["complete"] = False
     out["next_offset"] = offset + keep
     out["notes"][-1] = (
         f"Output limit: {keep} of the {total} rows the server sent fit in this result. "
-        f"Call again with offset={offset + keep} for the rest; `totals` already covers "
-        "every matching row.")
+        f"Call again with offset={offset + keep} for the rest; {tail}")
     return len(json.dumps(out, ensure_ascii=False, default=str)) <= MAX_CHARS
 
 
@@ -1187,74 +1207,9 @@ def question_date_link(date_ref_or_id: str, question: str, reads: str = "") -> s
 
 # ── The calendar (CAL view): every dated thing in one list ────────────────────
 #
-# Read with get_calendar. A macro release or a company date that could answer
+# Read with get_calendar (below, with calendar_add). A macro release or a company date that could answer
 # an open question is tied to it with calendar_link_question — the question then
 # turns due on that day and comes back through question_queue.
-
-CalCategory = Literal["MACRO", "COMPANY", "THESIS", "PORT"]
-_CAL_KEEP = ("id", "date", "days_until", "category", "kind", "title", "symbol", "impact",
-             "estimated", "source", "source_url", "detail", "done", "due", "tag")
-
-
-def _cal_row(e: dict) -> dict:
-    row = {k: e[k] for k in _CAL_KEEP if e.get(k) not in (None, "", False)}
-    if e.get("theses"):
-        row["theses"] = [t["id"] for t in e["theses"]]
-    ref = e.get("ref") or {}
-    if ref.get("questions"):
-        row["questions"] = [{k: q.get(k) for k in ("ref", "title", "status", "reads")}
-                            for q in ref["questions"]]
-    elif ref.get("ref"):
-        row["ref"] = ref["ref"]
-    return row
-
-
-@mcp.tool()
-def get_calendar(
-    start: Optional[str] = None,
-    end: Optional[str] = None,
-    category: Optional[CalCategory] = None,
-    thesis_id: Optional[str] = None,
-    symbol: Optional[str] = None,
-    include_done: bool = False,
-    min_impact: Optional[Literal["high", "medium"]] = None,
-) -> str:
-    """The terminal's one calendar (CAL view), soonest first: MACRO releases (FOMC,
-    CPI, NFP, PCE, GDP …), COMPANY earnings / ex-dividend / splits of every thesis
-    symbol and holding, THESIS dates (dated notes, question-calendar dates with the
-    questions waiting on them, tracked-number releases) and PORT dates (option
-    expiries, HOLD reviews). start/end YYYY-MM-DD (default a week back → 45 days
-    ahead, at most 400 days). `estimated` = the day is not confirmed by its
-    publisher; `due` = the day has come and something waiting on it is unread;
-    `theses` = thesis ids the event belongs to (a macro event belongs to none by
-    itself). `pending` lists symbols whose company dates are still loading — ask
-    again in a few seconds before saying a company has no date.
-    To let an event answer an open question: calendar_link_question(event id, Q-ref)."""
-    data = _call("GET", f"{API}/api/calendar", params={"start": start, "end": end})
-    rank = {"high": 0, "medium": 1}
-    rows = []
-    for e in data["events"]:
-        if category and e["category"] != category:
-            continue
-        if not include_done and e.get("done"):
-            continue
-        if thesis_id and thesis_id not in {t["id"] for t in e.get("theses") or []}:
-            continue
-        if symbol and (e.get("symbol") or "").upper() != symbol.upper():
-            continue
-        if min_impact and e["category"] == "MACRO" and rank.get(e.get("impact") or "", 9) > rank[min_impact]:
-            continue
-        rows.append(_cal_row(e))
-    src = data.get("sources") or {}
-    failed = {k: v for k, v in src.items() if not v.get("ok")}
-    return _out(_clean({
-        "as_of": data["as_of"], "start": data["start"], "end": data["end"],
-        "events": rows, "count": len(rows),
-        "pending": (src.get("company") or {}).get("pending") or None,
-        "sources_failed": failed or None,
-        "fomc_listed_through": (src.get("macro") or {}).get("fomc_through"),
-    }))
-
 
 @mcp.tool()
 def calendar_link_question(event_id: str, question: str, reads: str) -> str:
@@ -1696,6 +1651,207 @@ def get_interview_spec() -> str:
               mime_type="text/markdown")
 def interview_spec_resource() -> str:
     return _read_ref(INTERVIEW_SPEC_FILE, "thesis-interview spec")
+
+
+# ── Calendar: every dated thing, one list ────────────────────────────────────
+#
+# The CAL view's feed (backend/calendar_feed.py). It has no table of its own:
+# what an agent adds is written where such rows already live — a dated note on a
+# thesis, or a row of the question calendar. Reading goes through the agenda
+# route, which filters and counts on the server; a month of the unfiltered feed
+# is twice MAX_CHARS.
+
+CALENDAR = f"{API}/api/calendar"
+
+
+@mcp.tool()
+def get_calendar(
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    category: Optional[str] = None,
+    kind: Optional[str] = None,
+    symbol: Optional[str] = None,
+    thesis_id: Optional[str] = None,
+    linked_only: bool = False,
+    macro_impact: Optional[str] = None,
+    offset: int = 0,
+    limit: int = 200,
+    full: bool = False,
+) -> str:
+    """The one calendar (the CAL view), soonest first: macro releases and FOMC,
+    earnings / ex-dividend / split dates of every thesis symbol and holding, what
+    the theses wait on (dated notes, question-calendar dates with their questions,
+    tracked numbers), option expiries and HOLD reviews.
+
+    start / end are YYYY-MM-DD (default: today → 30 days ahead; at most 400 days).
+    category: comma-separated MACRO, COMPANY, THESIS, PORT. kind: comma-separated
+    kinds or sub-kinds (EARNINGS, DIVIDEND, CPI, FOMC, NOTE, QDATE, TRACK, CATALYST,
+    FILING, …) — `kinds_in_window` in the answer lists what exists. symbol is exact.
+    thesis_id = events of that thesis; linked_only = events tied to any thesis.
+    macro_impact (high, medium, low) narrows MACRO events only.
+
+    Read the envelope before the rows: `query` echoes the filters, `total_matching`
+    counts every match, `complete: false` means this is one page (`next_offset`),
+    and `notes` names any source that failed or is still loading — its events are
+    missing, not absent. `estimated: true` = the date was not announced by its
+    publisher. Rows leave out what is empty; full=true returns every field. The
+    first page carries `fields` (what each field means) and `rules`.
+    An unknown category, impact or thesis is refused, never answered empty."""
+    data = _call("GET", f"{CALENDAR}/agenda", params={
+        "start": start, "end": end, "category": category, "kind": kind, "symbol": symbol,
+        "thesis_id": thesis_id, "linked_only": linked_only, "macro_impact": macro_impact,
+        "offset": offset, "limit": limit, "full": full}, timeout=60)
+    return _out_rows(data, key="events",
+                     tail="`total_matching` already counts every matching event.")
+
+
+@mcp.tool()
+def calendar_add(
+    title: str,
+    date: str,
+    thesis_id: Optional[str] = None,
+    detail: str = "",
+    source: str = "",
+    source_url: str = "",
+    confirmed: bool = False,
+    symbol: Optional[str] = None,
+    note_kind: Literal["CATALYST", "RISK", "SCENARIO", "NOTE", "QUESTION", "EVIDENCE"] = "CATALYST",
+    impact: Optional[Literal["bull", "bear", "mixed"]] = None,
+    date_kind: Literal["EARNINGS", "FILING", "DATA_RELEASE", "EVENT", "OTHER"] = "EVENT",
+    questions: Optional[list[dict]] = None,
+) -> str:
+    """Put a dated event on the calendar. The calendar has no table of its own, so
+    the event is written where such rows already live — the same two places the
+    CAL view's add form writes to:
+
+    · thesis_id given → a dated note on that thesis (`note_kind`, `impact`; `detail`
+      is the body, and `source` / `source_url` are added to it).
+    · no thesis_id → a row of the question calendar. `source` is required: where
+      the date came from (an IR announcement, a calendar tool, "estimated from
+      <pattern>"). confirmed=true only when the publisher itself announced the date,
+      with that announcement as source_url; anything else stays estimated.
+      `questions` = [{question: Q-ref, reads: what to read from it}] ties the date
+      to the questions it could answer (and through them to their theses).
+
+    Pass thesis_id or questions, not both. Call get_calendar first: earnings and
+    dividend dates of thesis symbols and holdings arrive by themselves, and one
+    event serves everything that waits on it. Never tie a macro release to a thesis
+    by inference — add the note only when the user said the thesis waits on it.
+    To move or confirm a date afterwards: question_date_update, or update_note.
+    Returns `written_to` and `event_id` — the id get_calendar shows it under."""
+    title, date = title.strip(), date.strip()[:10]
+    if not title:
+        raise ToolError("title is required — what happens on that day")
+    try:
+        _date.fromisoformat(date)
+    except ValueError:
+        raise ToolError("date: YYYY-MM-DD") from None
+    if thesis_id and questions:
+        raise ToolError("pass thesis_id (a dated note on that thesis) or questions "
+                        "(a question-calendar date tied through its questions), not both")
+    if thesis_id:
+        where = " ".join(x for x in (source.strip(), source_url.strip()) if x)
+        body = "\n\n".join(x for x in (detail.strip(), f"Date source: {where}" if where else "") if x)
+        note = _call("POST", f"{THESES}/{thesis_id}/notes", body=_clean({
+            "kind": note_kind, "title": title, "body": body, "impact": impact,
+            "watch_date": date, "status": "open"}))["note"]
+        return _out({"written_to": "thesis_note", "event_id": f"note:{note['id']}", "note": note})
+    if not source.strip():
+        raise ToolError("source is required for a date that belongs to no thesis — "
+                        "say where the date came from")
+    row = _call("POST", f"{QUESTIONS}/calendar", body=_clean({
+        "title": title, "date": date, "status": "CONFIRMED" if confirmed else "ESTIMATED",
+        "source": source.strip(), "source_url": source_url.strip(), "kind": date_kind,
+        "symbol": symbol, "note": detail, "questions": questions or []}))["date"]
+    return _out({"written_to": "question_calendar", "event_id": f"qdate:{row['id']}", "date": row})
+
+
+# ── Figures: the picture a finding rests on ──────────────────────────────────
+#
+# A zettel quotes the sentence it relies on. When the source says it in a picture
+# — a report exhibit, a benchmark chart — the picture itself is kept beside the
+# note (backend/research_figures.py): content-addressed files outside the repo
+# (the repo is public and an exhibit is usually licensed), in the synced cloud
+# folder when this machine has one. No delete tool: a figure is evidence.
+
+FIGURES = f"{API}/api/v2/figures"
+
+
+@mcp.tool()
+def figure_add(
+    path: str,
+    caption: str,
+    title: str = "",
+    zettel: str = "",
+    thesis_id: str = "",
+    symbols: str = "",
+    tags: str = "",
+    source_url: str = "",
+    source_publisher: str = "",
+    source_title: str = "",
+    source_published_at: Optional[str] = None,
+) -> str:
+    """Keep an image (PNG / JPEG / WebP / GIF, ≤15 MB) a finding rests on.
+
+    `path` is a file on THIS machine (an image the user pasted or dropped is
+    already a file — use its path). `caption` says in words what the picture
+    shows and the numbers on it — it is what search finds, so a figure without
+    a caption is invisible. Attach it: `zettel` = comma-separated Z-refs (zettel_create
+    the claim first, then the figure that backs it), `thesis_id` puts it on the
+    thesis timeline. Source fields are the publication the picture comes from;
+    `source_published_at` is the date of the source, not today.
+    The same picture added twice is one figure — the second add only adds links."""
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise ToolError(f"no file at {path}")
+    import base64
+    data = p.read_bytes()
+    return _out(_call("POST", FIGURES, timeout=60, body=_clean({
+        "data": base64.b64encode(data).decode(), "caption": caption, "title": title,
+        "zettel": zettel, "thesis_ids": thesis_id, "symbols": symbols, "tags": tags,
+        "source_url": source_url, "source_publisher": source_publisher,
+        "source_title": source_title, "source_published_at": source_published_at,
+        "original_name": p.name,
+    })))
+
+
+@mcp.tool()
+def figure_list(zettel: Optional[str] = None, thesis_id: Optional[str] = None,
+                symbol: Optional[str] = None, q: Optional[str] = None, limit: int = 50) -> str:
+    """Figures already kept (metadata only) — by note, thesis, symbol, or words in
+    the title / caption / source. Run before figure_add when unsure."""
+    return _out(_call("GET", FIGURES, params={
+        "zettel": zettel, "thesis_id": thesis_id, "symbol": symbol, "q": q, "limit": limit,
+    }))
+
+
+@mcp.tool(structured_output=False)
+def figure_get(figure_id: str, include_image: bool = True) -> list:
+    """One figure: its metadata and, with include_image, the picture itself so
+    you can read it again. figure_id = F-xxxxxxxxxx."""
+    meta = _call("GET", f"{FIGURES}/{figure_id}")["figure"]
+    out: list = [_out(meta)]
+    if include_image:
+        try:
+            r = _SESSION.get(f"{FIGURES}/{figure_id}/raw", headers={"X-Thesis-Actor": ACTOR}, timeout=30)
+            r.raise_for_status()
+        except requests.RequestException as exc:
+            out.append(f"(image not readable: {exc})")
+        else:
+            out.append(Image(data=r.content, format=meta["media_type"].split("/")[1]))
+    return out
+
+
+@mcp.tool()
+def figure_update(figure_id: str, reason: str, caption: Optional[str] = None,
+                  title: Optional[str] = None, tags: Optional[str] = None,
+                  add_zettel: str = "", add_thesis_id: str = "", add_symbols: str = "") -> str:
+    """Fix a figure's words or attach it to more notes / theses. Links are only
+    ever added, never removed."""
+    return _out(_call("PATCH", f"{FIGURES}/{figure_id}", body=_clean({
+        "caption": caption, "title": title, "tags": tags, "add_zettel": add_zettel,
+        "add_thesis_ids": add_thesis_id, "add_symbols": add_symbols, "reason": reason,
+    })))
 
 
 # ── Graphs: rendered analysis pages ──────────────────────────────────────────

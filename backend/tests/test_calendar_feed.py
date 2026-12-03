@@ -728,38 +728,168 @@ def test_only_events_that_can_answer_a_question_are_linked(env):
     assert missing.status_code == 404
 
 
-def test_mcp_get_calendar_filters_and_keeps_what_an_agent_needs(monkeypatch):
-    import json
+# ── Agents: /api/calendar/agenda and the MCP tools over it ───────────────────
+#
+# What these guard: an agent gets the part of the calendar it asked for and can
+# tell a complete answer from a page of one; a filter it mistyped is refused,
+# not answered empty; and what it adds lands where the CAL form would put it.
+
+def _agenda(env, start=-3, end=40, **params):
+    r = env.client.get("/api/calendar/agenda", params={"start": _iso(start), "end": _iso(end), **params})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _ids(payload):
+    return [e["id"] for e in payload["events"]]
+
+
+def _three(env):
+    nvda, intc = _thesis(env), _thesis(env, "INTC")
+    a = _note(env, nvda, "NVDA catalyst", _iso(2))
+    b = _note(env, intc, "INTC risk", _iso(4), kind="RISK")
+    d = env.client.post("/api/v2/questions/calendar", json={
+        "title": "TSMC monthly sales", "date": _iso(6), "source": "estimated from last month",
+        "kind": "DATA_RELEASE", "symbol": "TSM"}).json()["date"]
+    return nvda, intc, f"note:{a['id']}", f"note:{b['id']}", f"qdate:{d['id']}"
+
+
+def test_the_agenda_filters_exactly_and_echoes_what_it_applied(env):
+    nvda, intc, a, b, d = _three(env)
+    p = _agenda(env, category="thesis")
+    assert _ids(p) == [a, b, d] and p["query"]["category"] == ["THESIS"]
+    assert (p["total_matching"], p["returned"], p["complete"], p["next_offset"]) == (3, 3, True, None)
+    assert p["total_in_window"] >= 3 and p["kinds_in_window"]["THESIS"] == {"NOTE": 2, "QDATE": 1}
+    assert _ids(_agenda(env, kind="risk")) == [b]                    # a note's own kind is its tag
+    assert _ids(_agenda(env, kind="NOTE,DATA_RELEASE")) == [a, b, d]
+    by_symbol = _agenda(env, symbol="tsm")
+    assert _ids(by_symbol) == [d] and by_symbol["query"]["symbol"] == "TSM"
+    mine = _agenda(env, thesis_id=nvda["id"])
+    assert _ids(mine) == [a] and mine["query"]["thesis"] == {"symbol": "NVDA", "title": "NVDA thesis"}
+    assert _ids(_agenda(env, category="THESIS", linked_only=True)) == [a, b]
+    nothing = _agenda(env, symbol="AAPL")
+    assert nothing["total_matching"] == 0 and nothing["complete"] is True
+    assert any("kinds_in_window" in n for n in nothing["notes"])
+
+
+def test_agenda_rows_leave_out_what_is_empty_and_full_gives_the_cal_row(env):
+    nvda, _, a, _, d = _three(env)
+    brief = {e["id"]: e for e in _agenda(env, category="THESIS")["events"]}
+    assert brief[a] == {
+        "id": a, "date": _iso(2), "days_until": 2, "category": "THESIS", "kind": "NOTE", "tag": "CATALYST",
+        "title": "NVDA catalyst", "symbol": "NVDA", "source": "thesis note",
+        "theses": [{"id": nvda["id"], "symbol": "NVDA", "via": "note"}],
+        "ref": {"type": "note", "id": a.removeprefix("note:"), "thesis_id": nvda["id"], "status": "open"},
+    }
+    assert brief[d]["estimated"] is True and brief[d]["ref"]["ref"].startswith("D-")
+    full = {e["id"]: e for e in _agenda(env, category="THESIS", full=True)["events"]}
+    assert full[a] == _by_id(_get(env))[a]
+
+
+def test_the_agenda_pages_and_says_when_there_is_more(env):
+    t = _thesis(env)
+    for i in range(1, 6):
+        _note(env, t, f"day {i}", _iso(i))
+    first = _agenda(env, thesis_id=t["id"], limit=2)
+    assert [e["title"] for e in first["events"]] == ["day 1", "day 2"]
+    assert (first["total_matching"], first["returned"], first["complete"], first["next_offset"]) == (5, 2, False, 2)
+    assert "offset=2" in first["notes"][-1] and "fields" in first and "rules" in first
+    last = _agenda(env, thesis_id=t["id"], limit=2, offset=4)
+    assert [e["title"] for e in last["events"]] == ["day 5"]
+    assert (last["complete"], last["next_offset"]) == (True, None) and "fields" not in last
+
+
+def test_macro_impact_narrows_macro_events_and_nothing_else(env):
+    # MACRO's FRED dates come from fred_release_dates.events since 2026-11-25 (was ec.release_events).
+    env.monkeypatch.setattr(env.feed.fred_release_dates, "events", lambda s, e, **_: ([
+        {"date": _iso(3), "kind": "CPI", "label": "CPI", "sep": False, "impact": "high", "source": "FRED"},
+        {"date": _iso(5), "kind": "CLAIMS", "label": "Jobless claims", "sep": False, "impact": "low",
+         "source": "FRED"}] if s.year == TODAY.year or e.year == (TODAY + timedelta(days=40)).year else [],
+        {"ok": True, "releases": 2, "pending": [], "failed": {}}))
+    t = _thesis(env)
+    n = _note(env, t, "still here", _iso(4))
+    p = _agenda(env, start=0, end=10, macro_impact="HIGH", kind="CPI,CLAIMS,NOTE")
+    assert _ids(p) == [f"macro:CPI:{_iso(3)}", f"note:{n['id']}"] and p["query"]["macro_impact"] == ["high"]
+
+
+@pytest.mark.parametrize("params", [
+    {"category": "BOGUS"}, {"category": "MACRO,stocks"}, {"macro_impact": "huge"},
+    {"thesis_id": "no-such-thesis"}, {"limit": 0}, {"limit": 501}, {"offset": -1},
+    {"start": "tomorrow"}, {"start": "2026-10-10", "end": "2026-10-01"},
+])
+def test_a_mistyped_agenda_filter_is_refused_not_answered_empty(env, params):
+    assert env.client.get("/api/calendar/agenda", params=params).status_code == 422
+
+
+def test_the_agenda_names_a_source_that_failed_or_is_still_loading(env):
+    payload = {"as_of": "2026-10-13", "start": "2026-10-13", "end": "2026-11-12", "events": [], "theses": [],
+               "sources": {"macro": {"ok": False, "releases_ok": False, "fomc_through": "2027-12-08",
+                                     "fomc_missing": False},
+                           "notes": {"ok": False, "error": "OperationalError"},
+                           "company": {"ok": True, "pending": ["NVDA", "MU"], "failed": {"INTC": "timeout"}}}}
+    notes = " | ".join(env.feed.agenda(payload)["notes"])
+    assert "'notes' failed (OperationalError)" in notes and "'macro' failed" in notes
+    assert "still loading for NVDA, MU" in notes and "Yahoo failed for INTC" in notes
+
+
+def test_the_agenda_has_no_way_to_write(env):
+    for method in ("post", "put", "patch", "delete"):
+        assert getattr(env.client, method)("/api/calendar/agenda").status_code == 405
+
+
+@pytest.fixture()
+def mcp(env):
+    """The MCP tools, talking to this test's app instead of a running backend."""
+    pytest.importorskip("mcp.server.mcpserver")
     import mcp_server
 
-    def ev(eid, cat, kind, **kw):
-        return {"id": eid, "date": "2026-11-12", "days_until": 20, "category": cat, "kind": kind,
-                "title": kind, "symbol": None, "impact": None, "estimated": False, "source": "",
-                "source_url": "", "detail": "", "done": False, "due": False, "theses": [],
-                "ref": None, "tag": None, **kw}
+    def call(method, url, *, params=None, body=None, timeout=30):
+        r = env.client.request(method, url.removeprefix(mcp_server.API),
+                               params={k: v for k, v in (params or {}).items() if v is not None}, json=body)
+        if r.status_code >= 400:
+            raise mcp_server.BackendError(f"{method} {url} → {r.status_code}: {r.json().get('detail')}")
+        return r.json()
 
-    payload = {"as_of": "2026-10-23", "start": "2026-10-16", "end": "2026-12-07", "events": [
-        ev("macro:CPI:2026-11-12", "MACRO", "CPI", impact="high", source="FRED"),
-        ev("macro:JOLTS:2026-11-12", "MACRO", "JOLTS", impact="medium"),
-        ev("co:EARNINGS:NVDA:2026-11-19", "COMPANY", "EARNINGS", symbol="NVDA", estimated=True,
-           theses=[{"id": "t1"}]),
-        ev("co:DIVIDEND:NVDA:2026-09-01", "COMPANY", "DIVIDEND", symbol="NVDA", done=True,
-           theses=[{"id": "t1"}]),
-        ev("qdate:d1", "THESIS", "QDATE", theses=[{"id": "t1"}],
-           ref={"type": "question_date", "ref": "D-0001",
-                "questions": [{"ref": "Q-0001", "title": "q", "status": "OPEN", "reads": "rev", "id": "x"}]}),
-    ], "sources": {"macro": {"ok": True, "fomc_through": "2026-12-09"},
-                   "company": {"ok": True, "pending": ["AAPL"]}, "notes": {"ok": False, "error": "X"}}}
-    monkeypatch.setattr(mcp_server, "_call", lambda *a, **k: payload)
+    env.monkeypatch.setattr(mcp_server, "_call", call)
+    return mcp_server
 
-    out = json.loads(mcp_server.get_calendar())
-    assert [e["id"] for e in out["events"]] == ["macro:CPI:2026-11-12", "macro:JOLTS:2026-11-12",
-                                                "co:EARNINGS:NVDA:2026-11-19", "qdate:d1"]  # done left out
-    assert out["pending"] == ["AAPL"] and "notes" in out["sources_failed"]
-    q = out["events"][-1]
-    assert q["questions"] == [{"ref": "Q-0001", "title": "q", "status": "OPEN", "reads": "rev"}]
-    assert out["events"][2]["theses"] == ["t1"] and out["events"][2]["estimated"] is True
-    hi = json.loads(mcp_server.get_calendar(min_impact="high"))
-    assert "macro:JOLTS:2026-11-12" not in {e["id"] for e in hi["events"]}
-    t1 = json.loads(mcp_server.get_calendar(thesis_id="t1", include_done=True))
-    assert {e["kind"] for e in t1["events"]} == {"EARNINGS", "DIVIDEND", "QDATE"}
+
+def test_mcp_calendar_add_writes_where_the_cal_form_writes(env, mcp):
+    import json
+    t = _thesis(env)
+    on_thesis = json.loads(mcp.calendar_add("Q3 earnings call", _iso(3), thesis_id=t["id"], detail="watch DC margin",
+                                            source="IR page", source_url="https://ir.example/q3"))
+    assert on_thesis["written_to"] == "thesis_note" and on_thesis["note"]["watch_date"] == _iso(3)
+    assert on_thesis["note"]["body"] == "watch DC margin\n\nDate source: IR page https://ir.example/q3"
+    free = json.loads(mcp.calendar_add("ASML Q3 results", _iso(5), source="Yahoo calendar", symbol="ASML",
+                                       date_kind="EARNINGS"))
+    assert free["written_to"] == "question_calendar" and free["date"]["status"] == "ESTIMATED"
+
+    seen = json.loads(mcp.get_calendar(start=_iso(0), end=_iso(10), category="THESIS"))
+    assert [e["id"] for e in seen["events"]] == [on_thesis["event_id"], free["event_id"]]
+    assert seen["complete"] is True and seen["events"][1]["estimated"] is True
+
+    with pytest.raises(mcp.ToolError, match="source is required"):
+        mcp.calendar_add("no source", _iso(6))
+    with pytest.raises(mcp.ToolError, match="not both"):
+        mcp.calendar_add("both", _iso(6), thesis_id=t["id"], questions=[{"question": "Q-0001"}])
+    with pytest.raises(mcp.ToolError, match="YYYY-MM-DD"):
+        mcp.calendar_add("bad day", "next friday", source="me")
+    with pytest.raises(mcp.ToolError, match="422"):                  # confirmed needs the announcement
+        mcp.calendar_add("Investor day", _iso(7), source="IR page", confirmed=True)
+    with pytest.raises(mcp.ToolError, match="unknown BOGUS"):
+        mcp.get_calendar(category="BOGUS")
+
+
+def test_mcp_cuts_an_oversized_calendar_on_an_event_boundary(env, mcp):
+    import json
+    events = [{"id": f"note:{i:04d}", "title": "x" * 300} for i in range(400)]
+    data = {"query": {"offset": 0}, "total_matching": 400, "returned": 400, "complete": True,
+            "next_offset": None, "events": events, "notes": []}
+    env.monkeypatch.setattr(mcp, "_call", lambda *a, **k: data)
+    text = mcp.get_calendar()
+    out = json.loads(text)
+    kept = out["returned"]
+    assert len(text) <= mcp.MAX_CHARS and 0 < kept < 400 and out["events"] == events[:kept]
+    assert out["complete"] is False and out["next_offset"] == kept and out["total_matching"] == 400
+    assert f"offset={kept}" in out["notes"][-1] and "total_matching" in out["notes"][-1]

@@ -52,6 +52,25 @@
  * The copy contract holds without copies on this path: the points handed to
  * the library are built for that call and never read again, and the baseline
  * for the next comparison is the typed columns, which the library never sees.
+ *
+ * ── The one series that holds data (lightweight-charts 5.2.0) ───────────────
+ * `setData` on a series that is the ONLY one in its chart with points takes a
+ * shortcut inside the library (DataLayer: "if there is only 1 series, clear and
+ * fill from scratch"). When the new points have the same times as the old ones
+ * the library then keeps its previous list of time points, which no longer
+ * refers to the live ones. Nothing shows yet. The next series to receive data
+ * is indexed against that dead list, and the `setData` after it throws
+ * "Value is null" from the crosshair hit test — only while the pointer rests on
+ * the chart, which is why it looks random.
+ *
+ * It needs a chart whose indicators are all still empty: an intraday chart in
+ * the first minutes of a session (SKHU 5m, 10 bars, 2026-10-13), where a
+ * refetch revises an earlier bar and the first indicator value arrives after.
+ * Emptying the series first makes the library rebuild that list; with no other
+ * series holding data there is nothing else to re-index, and the viewport is
+ * kept. Hence `SeriesGroup`: one per chart, every series of it pushed through
+ * the same group — by both ways in. Without a group (tests, the benchmark) the
+ * series is taken to share its chart, and no empty push is made.
  */
 
 import type { BarColumns, BarsDelta } from "./columns.ts";
@@ -68,6 +87,22 @@ import type { SeriesColumns } from "./types";
 export interface SeriesLike<P> {
   setData(data: P[]): void;
   update(point: P): void;
+}
+
+/** One chart's series → how many points each holds now. */
+export type SeriesGroup = Map<object, number>;
+
+export const createSeriesGroup = (): SeriesGroup => new Map();
+
+/**
+ * `series` holds data and no other series of the chart does. Read from the
+ * group alone — it lives with the chart, while the module's last-push maps
+ * start empty again whenever this file is reloaded under a live chart.
+ */
+function holdsDataAlone(group: SeriesGroup, series: object): boolean {
+  if (!((group.get(series) ?? 0) > 0)) return false;
+  for (const [other, points] of group) if (other !== series && points > 0) return false;
+  return true;
 }
 
 /** Per series: the caller's array last pushed (never handed to LW itself). */
@@ -128,7 +163,12 @@ export function tailStart(prev: readonly unknown[], next: readonly unknown[]): n
  * scan would only find the same index again. For any other pair of arrays the
  * delta is ignored.
  */
-export function setSeriesData<P>(series: SeriesLike<P>, next: P[], delta?: BarsDelta | null): void {
+export function setSeriesData<P>(
+  series: SeriesLike<P>,
+  next: P[],
+  delta?: BarsDelta | null,
+  group?: SeriesGroup
+): void {
   const prev = lastPushed.get(series);
   let from = -1;
   if (prev && prev !== next) {
@@ -138,9 +178,13 @@ export function setSeriesData<P>(series: SeriesLike<P>, next: P[], delta?: BarsD
       from = tailStart(prev, next);
     }
   }
-  if (from < 0) series.setData(next.map(copy));
-  else for (let i = from; i < next.length; i++) series.update(copy(next[i]));
+  if (from < 0) {
+    // See the header: a refill of the only series with data goes through empty.
+    if (next.length && group && holdsDataAlone(group, series)) series.setData([]);
+    series.setData(next.map(copy));
+  } else for (let i = from; i < next.length; i++) series.update(copy(next[i]));
   lastPushed.set(series, next);
+  group?.set(series, next.length);
 }
 
 // ── Columnar series ──────────────────────────────────────────────────────────
@@ -195,17 +239,26 @@ export function setSeriesColumns<P>(
   next: SeriesColumns,
   bars: BarColumns,
   delta?: BarsDelta | null,
-  causal = false
+  causal = false,
+  group?: SeriesGroup
 ): void {
   const n = bars.length;
-  const from = columnsTailStart(lastColumns.get(series), next, bars, delta, causal);
+  const prev = lastColumns.get(series);
+  const from = columnsTailStart(prev, next, bars, delta, causal);
   if (from < 0) {
-    series.setData(seriesPoints(next, bars.times) as P[]);
+    const points = seriesPoints(next, bars.times) as P[];
+    // As in setSeriesData: the only series with data is refilled through empty.
+    if (points.length && group && holdsDataAlone(group, series)) {
+      series.setData([]);
+    }
+    series.setData(points);
   } else {
     for (let i = from; i < n; i++) {
       const item = itemAt(next, bars.times, i);
       if (item) series.update(item as P);
     }
   }
-  lastColumns.set(series, { cols: next, bars, last: lastItemSlot(next, n) });
+  const last = lastItemSlot(next, n);
+  lastColumns.set(series, { cols: next, bars, last });
+  group?.set(series, last + 1);
 }
