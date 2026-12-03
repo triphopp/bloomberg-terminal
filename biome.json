@@ -13,8 +13,8 @@
   "overrides": [
     {
       "include": [
-        "components/bloomberg/views/market-view.tsx",
-        "components/bloomberg/views/stock-view.tsx"
+        "components/ceres/views/market-view.tsx",
+        "components/ceres/views/stock-view.tsx"
       ],
       "linter": {
         "rules": {

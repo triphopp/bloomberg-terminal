@@ -68,7 +68,7 @@ US Sector Correlation & Geometric Regime Detection module ใน Bloomberg Termi
 ```
 backend/routers/regime.py          ← FastAPI endpoint
 app/api/regime/correlation/route.ts ← Next.js proxy
-components/bloomberg/views/
+components/ceres/views/
   sector-regime-heatmap.tsx         ← React component
 ```
 

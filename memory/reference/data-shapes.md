@@ -22,7 +22,7 @@ Only drawings for the current symbol + bar interval render.
 
 `GET /api/v2/portfolio/history-review` returns `{total:number,summary:[{account_id,record_type,review_status,count}],rows:[PortfolioHistoryReview]}` with optional `account_id`, `review_status`, `review_decision`, `limit` and `offset`. `PortfolioHistoryReview` contains source coordinates and hash, recorded trade/cash values, market day/high/low, `entry_price_check`, `exit_price_check`, `review_status`, optional `lot_match_status` (`covered_cost_near` | `covered_cost_mismatch` | `insufficient_prior_buy_qty`), `matched_source_rows`, `unmatched_quantity`, `source_weighted_cost`, and optional `review_decision` (`IMPORTED` | `REVIEW_REQUIRED`) / `review_note` (JSON with source hashes, proposed dates/prices/quantity/P&L, reason, 97 linked `missing_buy_proposals` across 2024–25 review rows, and trade ID when imported). Review rows alone do not feed cash, holdings, P&L or NAV; 20 separately posted 2024–25 trades do. Review statuses: `buy_candidate`, `sale_candidate`, `mark_candidate` (recorded date does not support exit price; later sale is also possible), `ambiguous_both_prices`, `unresolved`, `investment_match`, `amount_conflict`. Market daily range and same-symbol lot coverage support plausibility only; neither confirms a broker execution.
 
-Exports in `components/bloomberg/views/portfolio/accounting-types.ts`:
+Exports in `components/ceres/views/portfolio/accounting-types.ts`:
 
 - `AccountingFinding`: `{code, severity:'error'|'warn'|'info', account_id:string|null, symbol:string|null, message, evidence:Record<string,unknown>}`; backend additionally returns nullable `fix` (currently no automatic fixes).
 - H2 finding evidence includes `{currency,lowest,date,first_negative_date,first_negative_balance,negative_event_days,basis}`. Amounts are reconstructed from legacy transaction dates before EDIT offsets; they are not asserted broker balances.
@@ -58,11 +58,11 @@ The first preparation phase added no persisted schema. Existing `ledger_events` 
   status: { running; last_error: string|null; cooldown; rows_last_run; expected_as_of; stored; contracts } }
 ```
 Basis (`/api/cot/basis`): `{window, as_of, released, unit, stats:{am|lev|dealer:{net,d_net,z,pct,n}}, series:[{date,released,am,lev,dealer,oi}] (10Y-eq, oldest first), tenors:[snapshot contract + dv01_net{grp:number}], status}`
-Webull depth (`/api/webull/depth`): `{symbol, category: US_STOCK|US_ETF, overnight, bids:[{price, size, count|null}] (high→low), asks:[…] (low→high), levels, depth_requested, has_counts, quote_time (ISO UTC)|null, source:{name, endpoint, environment, retrieved_at}}`. `count` = entries in the upstream level's `order[]` (per market participant), null when absent. Errors `{detail:{message, code}}`. TS: `DepthBook` in `components/bloomberg/lib/depth-book.ts`.
+Webull depth (`/api/webull/depth`): `{symbol, category: US_STOCK|US_ETF, overnight, bids:[{price, size, count|null}] (high→low), asks:[…] (low→high), levels, depth_requested, has_counts, quote_time (ISO UTC)|null, source:{name, endpoint, environment, retrieved_at}}`. `count` = entries in the upstream level's `order[]` (per market participant), null when absent. Errors `{detail:{message, code}}`. TS: `DepthBook` in `components/ceres/lib/depth-book.ts`.
 
-Webull status (`/api/webull/status`) adds `verify_lock: {since, until, reason}|null` — unix seconds; set after Webull's `417 VERIFY_FAILURE_EXCEED_LIMIT`. Error code `verify_locked` (423 on the token routes, 409 on depth). TS: `WebullStatus`, `DepthErrorCode` in `components/bloomberg/hooks/useDepth.ts`.
+Webull status (`/api/webull/status`) adds `verify_lock: {since, until, reason}|null` — unix seconds; set after Webull's `417 VERIFY_FAILURE_EXCEED_LIMIT`. Error code `verify_locked` (423 on the token routes, 409 on depth). TS: `WebullStatus`, `DepthErrorCode` in `components/ceres/hooks/useDepth.ts`.
 
-Webull trades (`/api/webull/ticks`, SSE `event: trades`): `{t: ms, price, size, side: "B"|"S"|"N", session}`. TS: `Trade`, `TapeTotals` in `components/bloomberg/lib/trade-tape.ts`.
+Webull trades (`/api/webull/ticks`, SSE `event: trades`): `{t: ms, price, size, side: "B"|"S"|"N", session}`. TS: `Trade`, `TapeTotals` in `components/ceres/lib/trade-tape.ts`.
 
 Webull breadth (`/api/webull/breadth`): `{sectors:[{id, name, advanced, declined, flat, net, breadth: 0–1|null, change_ratio, volume, market_value}] (by market_value), total:{advanced, declined, flat, net, breadth, sectors, sectors_up, sectors_down, change_ratio (value-weighted), market_value}, stale, stale_reason, source}`. `breadth` = up / (up + down): unchanged names are left out (Webull counts untraded listings as unchanged). `change_ratio` is a ratio (0.0055 = +0.55%). TS: `BreadthData` in `views/webull-market-panels.tsx`.
 
@@ -733,7 +733,7 @@ RStats = `{n, win_pct, avg_return_pct, expectancy_r, avg_win_r, avg_loss_r}`.
 {"type": "done",    "model": "deepseek-chat", "usage": {"input_tokens": 0, "output_tokens": 0}, "private": false}
 ```
 
-`reset` = the text so far was a preamble before a tool call, the panel clears it. `sources` (2026-10-06, sent just before `done`, only when there are any) = the pages `read_page` opened for this answer, in order, no duplicates — shown as PAGES READ; the links an answer cites are still written into its text. `done.private` = the answer was written from private data (a thesis / question / tracked number / zettel tool, `read_screen` on PORT, or `get_page_data` of page `portfolio`); the panel shows PRIVATE and sends `private: true` with later questions of the conversation. A stream ends with `done` or `error`, never both; a model that returns no text ends with `error`. An event type the page does not know is skipped. Request body: `{question, images[], history[{role, content, images[]?, at?}], symbols[], page, focus[], context, screen, private, session, provider, model}` — `history[].at` = when a user turn was asked (epoch ms; sent as `[asked YYYY-MM-DD HH:MM]` before it), `session` = the saved conversation id (2026-10-06). TS: `AskEvent`, `AskMessage`, `AskStatus` in `components/bloomberg/ask/types.ts`.
+`reset` = the text so far was a preamble before a tool call, the panel clears it. `sources` (2026-10-06, sent just before `done`, only when there are any) = the pages `read_page` opened for this answer, in order, no duplicates — shown as PAGES READ; the links an answer cites are still written into its text. `done.private` = the answer was written from private data (a thesis / question / tracked number / zettel tool, `read_screen` on PORT, or `get_page_data` of page `portfolio`); the panel shows PRIVATE and sends `private: true` with later questions of the conversation. A stream ends with `done` or `error`, never both; a model that returns no text ends with `error`. An event type the page does not know is skipped. Request body: `{question, images[], history[{role, content, images[]?, at?}], symbols[], page, focus[], context, screen, private, session, provider, model}` — `history[].at` = when a user turn was asked (epoch ms; sent as `[asked YYYY-MM-DD HH:MM]` before it), `session` = the saved conversation id (2026-10-06). TS: `AskEvent`, `AskMessage`, `AskStatus` in `components/ceres/ask/types.ts`.
 
 **Saved conversation file** (`<root>/<YYYY-MM>/<id>.json`, `backend/ask_sessions.py`): `{v: 1, id, created_at, updated_at, device, page, model, messages[]}` — a message keeps `role, content, at, tools, sources, error, model, private, lostImages`, and a user message with pictures has `image_files: ["<id>.<message>-<n>.jpg"]` (files beside the JSON; the API returns them as `images` data URLs again). List row / `AskSessionMeta`: `{id, title, created_at, updated_at, questions, private, pinned, device, page}` — file-level `pinned: true` (set by PATCH, carried over by every save, never moves `updated_at`). TS in `ask/sessions.ts`. ASK tool results: `search_sessions` → `{query, days, scanned, sessions:[{id, title, created_at, updated_at, questions, current?, matches?:[{role, asked, text}]}]}`; `read_session` → `{id, title, created_at, updated_at, exchanges, items:[{n, asked, question, answer, pictures?, error?}], continue_from}` (answers cut at 4,000 chars; `continue_from` null when all fit).
 
@@ -1027,7 +1027,7 @@ Flags: `TREND_UP`/`TREND_DOWN`, `GOLDEN_CROSS`/`DEATH_CROSS`, `RSI_OVERBOUGHT`/`
 
 ## Business Cycle (`GET /api/cycle`) — 2026-10-07
 
-TypeScript: `CycleData` in `components/bloomberg/views/tail/cycle.tsx`.
+TypeScript: `CycleData` in `components/ceres/views/tail/cycle.tsx`.
 
 ```jsonc
 {
@@ -1515,7 +1515,7 @@ No endpoint or backend response changes. Existing `IndicatorSpec` persists these
 } }
 ```
 
-Runtime-only types from `components/bloomberg/chart/bollinger-fit.ts`:
+Runtime-only types from `components/ceres/chart/bollinger-fit.ts`:
 
 ```ts
 interface BollingerStats {
@@ -1552,7 +1552,7 @@ No API/DB shape changes. Optional persisted `IndicatorSpec` uses existing `chart
 } }
 ```
 
-`display` is `percent` or `absolute`. Window params use the global BARS/DAYS input unit and are converted to bars before computation; `maxRatio` never scales. Transient `ChartIndicator.config.inputParams` preserves raw settings for gear edits. Runtime types from `components/bloomberg/chart/indicators/atr.ts`:
+`display` is `percent` or `absolute`. Window params use the global BARS/DAYS input unit and are converted to bars before computation; `maxRatio` never scales. Transient `ChartIndicator.config.inputParams` preserves raw settings for gear edits. Runtime types from `components/ceres/chart/indicators/atr.ts`:
 
 ```ts
 interface AtrRegimeConfig {
@@ -1572,7 +1572,7 @@ interface AtrRegimePoint {
 
 Percent values are percentage points (1 = 1%), not fractions. `baselinePercent` excludes the current bar. `thresholdPercent = baselinePercent × maxRatio`; `thresholdAbsolute = thresholdPercent × close / 100`. Null means unavailable; complete zero-baseline history also yields unknown classification. These diagnostics are derived locally and not persisted.
 
-`components/bloomberg/chart/types.ts` additionally defines native line point colors and explicit missing points:
+`components/ceres/chart/types.ts` additionally defines native line point colors and explicit missing points:
 
 ```ts
 interface SeriesDataPoint { time: string | number; value: number; color?: string }
@@ -1586,7 +1586,7 @@ The ATR factory returns `atr-regime-line` and `atr-regime-threshold` line series
 
 ## MKT IV Smile runtime types — 2026-09-13
 
-`components/bloomberg/lib/iv-smile.ts` describes the consumed chain subset, chart rows and optional fit response. No new persisted schema:
+`components/ceres/lib/iv-smile.ts` describes the consumed chain subset, chart rows and optional fit response. No new persisted schema:
 
 ```ts
 interface IvSmileOption {
@@ -1848,7 +1848,7 @@ interface NavGrowthPoint { date: string; nav: number; flow: number; capital_flow
 ### /returns row (2026-09-25 additions)
 ```ts
 interface ReturnsRow { cagr_pct; xirr_pct; xirr_flag?: string | null; xirr_capital_pct?: number | null; xirr_capital_flag?: string | null; net_deposited?: number; nav_now?: number; simple_pct; invested; end_value; holding_days; first_date; name? }
-// flags → components/bloomberg/views/portfolio/tabs/AnalyticsTab.tsx XIRR_FLAG_TEXT (hide → "—", caveat → value + "*")
+// flags → components/ceres/views/portfolio/tabs/AnalyticsTab.tsx XIRR_FLAG_TEXT (hide → "—", caveat → value + "*")
 ```
 
 ```ts
@@ -2010,7 +2010,7 @@ Rows keyed by SYMBOL (allocation-detail folds accounts); `trades` is symbol-leve
 `snapshot` keys by writer: REBALANCE HOLD → `weight_pct target_pct growth_pct sell_shares sell_value est_realized price`; guard HOLD → `codes floor_price first_entry`; stop edit → `stop_from stop_to price_entry trade_id`. Table `risk_decisions (id PK, kind, decision, account_id, symbol, yf_symbol, reason NOT NULL, snapshot JSON, review_on, ref_id, source, cleared_at, created_at)` — append-only except `cleared_at`; machine-local, NOT synced.
 
 ## MARKET MONITOR custom rows (`GET /api/tick-custom`, 2026-10-07)
-`{ "items": [<market-data row, "id" = symbol>], "missing": ["BADSYM"], "lastUpdated": "…Z", "dataSource": "yfinance" }`. Board layout is browser-side: `localStorage["bloomberg_tickdata_custom"]` = `{ "sections": [{"id": "c:mylist", "label": "MY LIST", "rows": [{"symbol": "IXG", "label"?: "…"}]}], "hiddenRows": ["volatility|VIX 1D"], "hiddenSections": ["ratesJP"] }` (`TickBoardPrefs`, `components/bloomberg/lib/tick-board.ts`).
+`{ "items": [<market-data row, "id" = symbol>], "missing": ["BADSYM"], "lastUpdated": "…Z", "dataSource": "yfinance" }`. Board layout is browser-side: `localStorage["bloomberg_tickdata_custom"]` = `{ "sections": [{"id": "c:mylist", "label": "MY LIST", "rows": [{"symbol": "IXG", "label"?: "…"}]}], "hiddenRows": ["volatility|VIX 1D"], "hiddenSections": ["ratesJP"] }` (`TickBoardPrefs`, `components/ceres/lib/tick-board.ts`).
 
 ## Factor exposure (`GET /api/v2/portfolio/risk/factors`, 2026-10-07)
 ```json
@@ -2073,7 +2073,7 @@ PAPER `GET /api/paper/accounts/{id}/summary` gained `options_value`; `equity` = 
 
 ## Questions (`/api/v2/questions`) — 2026-10-01
 
-TypeScript: `components/bloomberg/views/portfolio/tabs/questions/types.ts`.
+TypeScript: `components/ceres/views/portfolio/tabs/questions/types.ts`.
 
 ```ts
 QState  { status: "OPEN"|"WATCH"|"CLEAR"|"DROPPED"; reason: string; level: QLevel|null; basis: string|null;
@@ -2094,7 +2094,7 @@ Refused answer: HTTP 422 with `detail = {code: "ANSWER_REFUSED", level, missing:
 
 ## Tracking (`/api/v2/tracking`) — 2026-10-02
 
-TypeScript: `components/bloomberg/views/portfolio/tabs/tracking/types.ts`.
+TypeScript: `components/ceres/views/portfolio/tabs/tracking/types.ts`.
 
 ```ts
 TState   { status: "KILL"|"DUE"|"OFF"|"SETUP"|"WAITING"|"RETIRED";
@@ -2127,7 +2127,7 @@ Refusals: HTTP 422 with `detail = {code: "METRIC_REFUSED" | "EXPECTATION_REFUSED
 
 ## Anti-thesis (`/api/v2/antithesis`) — 2026-10-08
 
-TypeScript: `components/bloomberg/views/portfolio/tabs/theses/anti/types.ts`.
+TypeScript: `components/ceres/views/portfolio/tabs/theses/anti/types.ts`.
 
 ```ts
 AClaim     { id; ref: "C-0007"; thesis_id; symbol; statement; negation; basis; stake: "KEY"|"SUPPORT";
@@ -2211,7 +2211,7 @@ and the sign of `pnl_amount` differ. Errors: 422 (unreadable filter — the sent
 
 ## Pre-buy CHECK (`/api/prebuy-check/{symbol}`) — 2026-10-23
 
-TS: `components/bloomberg/hooks/usePrebuyCheck.ts` (`PrebuyCheck`, `PrebuyCheckItem`, `PrebuyEvent`).
+TS: `components/ceres/hooks/usePrebuyCheck.ts` (`PrebuyCheck`, `PrebuyCheckItem`, `PrebuyEvent`).
 
 ```jsonc
 {
@@ -2244,7 +2244,7 @@ TS: `components/bloomberg/hooks/usePrebuyCheck.ts` (`PrebuyCheck`, `PrebuyCheckI
 
 ## Calendar (`/api/calendar`) — 2026-10-08
 
-TS: `components/bloomberg/views/calendar/types.ts` (`CalPayload`, `CalEvent`, `CalThesis`, `CalRef`).
+TS: `components/ceres/views/calendar/types.ts` (`CalPayload`, `CalEvent`, `CalThesis`, `CalRef`).
 
 ```jsonc
 {

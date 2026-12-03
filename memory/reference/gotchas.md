@@ -382,17 +382,17 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | "I need to change..." | File | Location hint |
 |----------------------|------|---------------|
 | Polymarket signal enrichment (status/direction/delta) | `backend/routers/polymarket.py` | `_classify_signal()` + `_get_24h_delta()` |
-| Portfolio column persistence | `components/bloomberg/views/portfolio/tabs/OpenPositionsTab.tsx` | `useState` initializer + `useEffect([showCols])` |
-| MACRO tab list | `components/bloomberg/views/macro-view.tsx` | line ~55: `MacroTab` type + tab array |
+| Portfolio column persistence | `components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx` | `useState` initializer + `useEffect([showCols])` |
+| MACRO tab list | `components/ceres/views/macro-view.tsx` | line ~55: `MacroTab` type + tab array |
 | SIGNALS tab content (rotation + sector) | `views/rotation-tab.tsx`, `views/sector-tab.tsx` | imported in macro-view.tsx |
-| Portfolio tab list | `components/bloomberg/views/portfolio/index.tsx` | `tabList` array, lines 27–35 |
-| Polymarket NEWS column | `components/bloomberg/views/news-view.tsx` | `PolymarketColumn` component |
-| View routing (which component renders) | `components/bloomberg/layout/bloomberg-terminal.tsx` | switch/conditional blocks |
-| Nav buttons | `components/bloomberg/layout/terminal-header.tsx` | button array |
-| Keyboard shortcuts | `components/bloomberg/layout/terminal-layout.tsx` | `handleKeyDown` |
-| Global search | `components/bloomberg/core/global-search.tsx` | — |
-| Jotai atoms | `components/bloomberg/atoms/index.ts` | all atom definitions |
-| React Query hooks | `components/bloomberg/hooks/` | `useMarketData.ts`, `useStockData.ts`, etc. |
+| Portfolio tab list | `components/ceres/views/portfolio/index.tsx` | `tabList` array, lines 27–35 |
+| Polymarket NEWS column | `components/ceres/views/news-view.tsx` | `PolymarketColumn` component |
+| View routing (which component renders) | `components/ceres/layout/ceres-terminal.tsx` | switch/conditional blocks |
+| Nav buttons | `components/ceres/layout/terminal-header.tsx` | button array |
+| Keyboard shortcuts | `components/ceres/layout/terminal-layout.tsx` | `handleKeyDown` |
+| Global search | `components/ceres/core/global-search.tsx` | — |
+| Jotai atoms | `components/ceres/atoms/index.ts` | all atom definitions |
+| React Query hooks | `components/ceres/hooks/` | `useMarketData.ts`, `useStockData.ts`, etc. |
 | Backend env vars | `backend/config.py` | all constants loaded here |
 | SQLite schema | `backend/db.py` | `init_db()` function |
 | Options Greeks math | `backend/greeks.py` | `compute_greeks()`, `_gc_correction()` |
@@ -680,7 +680,7 @@ CAPM `RET` เปลี่ยนไปใช้ **XIRR** แล้ว (กระ
 
 **Symptom:** panel ที่ไม่เกี่ยวกันหายไปทั้งแถบ + console `TypeError: events.filter is not a function` หลัง `502 (Bad Gateway)`
 
-**Cause:** `useAlertEvents` ([useAlertRules.ts:166](../../components/bloomberg/hooks/useAlertRules.ts)) ใช้ `.then(r => r.json())` โดยไม่เช็ค `r.ok`. Next proxy ตอบ `{ "error": "..." }` เมื่อ backend timeout → React Query เก็บ **object** เป็น success data → `query.data ?? []` ไม่ช่วย (object เป็น truthy) → `events.filter(...)` throw ที่ระดับ layout ซึ่งไม่มี error boundary
+**Cause:** `useAlertEvents` ([useAlertRules.ts:166](../../components/ceres/hooks/useAlertRules.ts)) ใช้ `.then(r => r.json())` โดยไม่เช็ค `r.ok`. Next proxy ตอบ `{ "error": "..." }` เมื่อ backend timeout → React Query เก็บ **object** เป็น success data → `query.data ?? []` ไม่ช่วย (object เป็น truthy) → `events.filter(...)` throw ที่ระดับ layout ซึ่งไม่มี error boundary
 
 **Pattern ที่ต้องระวังทั่วโปรเจกต์:** ทุก `queryFn` ที่เขียน `.then((r) => r.json())` แล้วผู้เรียกคาดว่าได้ array — `?? []` กันได้แค่ `undefined` ไม่ได้กัน error object. ต้อง `if (!res.ok) throw` + `Array.isArray(data) ? data : []`
 
@@ -997,7 +997,7 @@ pattern ใน CLAUDE.md (`useState(() => loadDefaults())`) ถูกต้อ�
 อาการ: overlay ชี้ไป element ที่ conditional ตาม state นั้น เช่น `{isRot && <div/>}`
 (`sector-regime-heatmap.tsx:803`) หรือค่า inline style ไม่ตรง (`height:509` vs `height:"220px"`)
 
-**แก้ที่ราก:** `app/page.tsx` โหลด `BloombergTerminal` ด้วย `dynamic(..., { ssr: false })`
+**แก้ที่ราก:** `app/page.tsx` โหลด `CeresTerminal` ด้วย `dynamic(..., { ssr: false })`
 ทั้ง terminal เป็น client-only อยู่แล้ว (ข้อมูลมาจาก React Query หลัง mount) SSR ไม่ได้อะไรเลย
 ผลพลอยได้: hydration mismatch จาก browser extension (Dark Reader ฉีด `--darkreader-inline-*`) หายไปด้วย
 
@@ -1152,7 +1152,7 @@ panel แบบ dropdown (`absolute`) เลี่ยงกับดักนี
 หลัง rebuild เปลี่ยน hash, request ค้าง) `next/dynamic` ไม่มี timeout ให้ตั้ง —
 มันจะโชว์ `loading` fallback ไปเรื่อยๆ ไม่มี error boundary ไหนจับได้ เพราะไม่มี error
 
-**Fix:** fallback ต้องเฝ้าตัวเอง — `components/bloomberg/core/boot-screen.tsx`
+**Fix:** fallback ต้องเฝ้าตัวเอง — `components/ceres/core/boot-screen.tsx`
 นับเวลา, ยังไม่ mount ภายใน 12s → `location.reload()` หนึ่งครั้ง (แทน refresh ที่คนกดเอง),
 กัน loop ด้วย `sessionStorage["bloomberg_boot_retry_at"]` ในกรอบ 60s → รอบสองโชว์ปุ่ม RETRY
 และดัก `window.error` ที่เป็น `ChunkLoadError` เพื่อ reload ทันที
@@ -1164,7 +1164,7 @@ panel แบบ dropdown (`absolute`) เลี่ยงกับดักนี
 
 **Fix ชั้นสอง:** inline `<script>` ใน `app/layout.tsx` → `app/boot-watchdog.tsx`
 รันจาก HTML ตรงๆ ไม่พึ่ง chunk ใดเลย → 12s ถ้า `window.__BT_MOUNTED__` ยังไม่ถูกเซ็ต
-(เซ็ตใน `bloomberg-terminal.tsx` useEffect) → reload หนึ่งครั้ง, รอบสองโชว์แถบแดง
+(เซ็ตใน `ceres-terminal.tsx` useEffect) → reload หนึ่งครั้ง, รอบสองโชว์แถบแดง
 `#boot-stalled` แทนการ reload ซ้ำ
 
 **เบาะแสเพิ่ม (2026-09-10):** พิมพ์ URL ในช่อง address bar → ค้าง / เปิดผ่าน shortcut → ไม่ค้าง
@@ -1423,7 +1423,7 @@ IV/greeks/spot ณ อดีต **rebuild ไม่ได้** เพราะ p
 | ratio เทียบข้าม symbol ไม่ได้ | z-score | variance ต่างกัน → threshold เดียวหมายถึงคนละเรื่อง |
 | MAD = 0 (ค่าซ้ำเกินครึ่ง) | fallback เป็น σ แล้วถ้ายัง 0 → คืน null | float error ทิ้ง σ ไว้ ~1e-16 → หารแล้ว z ระเบิดเป็น 1e15 (`MIN_SIGMA` 1e-6) |
 
-**ที่อยู่:** `components/bloomberg/lib/volume-stats.ts` (frontend) + `backend/alerts/operands._vol_z_series`
+**ที่อยู่:** `components/ceres/lib/volume-stats.ts` (frontend) + `backend/alerts/operands._vol_z_series`
 (daily bars, mirror กันเป๊ะ — มี pinned vector ใน `tests/test_alerts_operands.py` กันไม่ให้ drift)
 
 ---
@@ -1527,7 +1527,7 @@ Regression test: `backend/tests/test_sync_surrogate_id.py` (5 เคส)
 **อาการ:** console ยิง `Maximum update depth exceeded` ~50-67 ครั้งทุกครั้งที่เปิดแท็บ NEWS
 (React หยุดเองที่ depth 50 จึงไม่ค้าง แต่กลบ error จริงทั้งหมดใน console)
 
-**สาเหตุ:** `components/bloomberg/views/news/watchlist-tab.tsx:269-286`
+**สาเหตุ:** `components/ceres/views/news/watchlist-tab.tsx:269-286`
 
 ```tsx
 const sectors = data?.sectors ?? [];   // data ยังไม่มา → [] ใหม่ทุก render
@@ -1856,7 +1856,7 @@ z ของ **ระดับ** จึงตอบว่า "sector นี้ใ
 - Yahoo chart API `meta.currentTradingPeriod` มีแค่ 3 ช่วง — `pre` (04:00–09:30),
   `regular` (09:30–16:00), `post` (16:00–20:00) ไม่มี period ที่สี่
 - `marketState` ช่วง 20:00–04:00 = `PREPRE`/`POSTPOST`/`CLOSED` ซึ่งโค้ดตีเป็น "CLOSED"
-  อยู่แล้วใน `components/bloomberg/core/market-session.tsx` — ถูกต้องตามข้อมูลที่มี
+  อยู่แล้วใน `components/ceres/core/market-session.tsx` — ถูกต้องตามข้อมูลที่มี
 
 การซื้อขาย overnight จริง (Blue Ocean ATS, 24X) เดินผ่าน venue ที่ Yahoo ไม่ได้ feed
 ถ้าอยากได้ต้องต่อ provider อื่น (Polygon/Databento/broker API) = แหล่งข้อมูลใหม่ ไม่ใช่การแก้ view
@@ -2401,7 +2401,7 @@ inside the click task. Also WHAT-IF SIM re-rendered both Recharts charts on ever
 (click task 110 ms → 1 ms, no long task); `ScenarioChart` / `SummaryTable` are `memo` (keystroke ~40 → ~20 ms dev).
 **Rule:** a "jump to view X, tab Y" request must be read in the target's `useState` initializer, never applied by a
 mount effect; a view swap triggered from a click should go through `startTransition`.
-**Follow-up same day — MKT:** entering MKT was a 313 ms click task (dev). Now `bloomberg-terminal.tsx` renders the view
+**Follow-up same day — MKT:** entering MKT was a 313 ms click task (dev). Now `ceres-terminal.tsx` renders the view
 from `useDeferredValue(currentView)` with a memoised element → every nav path (links, keys, search, ribbons) swaps
 views as interruptible background work (click task 13 ms, no long task). Also: `AlertPickerDialog` mounts only while
 open (it was mounted closed in every watchlist row via `SymbolContextMenu` / `AlertBellCell`, ~30 ms of each MKT
@@ -2440,7 +2440,7 @@ FX_CONVERT legs from Dime's statement (LEDGER → FX CONVERT) before closing a p
 ## Thai ticker typed without `.BK` → empty chart / "no data" (2026-09-30)
 Search found `CPALL.BK`, but every path that uses the **typed** text instead of a picked result (MKT SYMBOL `<GO>`,
 global-search Enter before results load, terminal `compare(CPALL, PTT)` / bare lookup) sent `CPALL` to Yahoo, which has
-no such symbol. Fix: run typed input through `resolveSymbol()` (`components/bloomberg/lib/resolve-symbol.ts` →
+no such symbol. Fix: run typed input through `resolveSymbol()` (`components/ceres/lib/resolve-symbol.ts` →
 `/api/stock/resolve`). The terminal executor resolves symbol args for `group: "analysis"` commands only — HEATMAP takes
 market codes (TH, US) and metrics that must never become `TH.BK`. New input box that accepts a ticker → resolve it too.
 
@@ -2509,8 +2509,8 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - **ETF / future / index symbols were asked of Yahoo `.info` again every 10 minutes** (no sector → "Unclassified" → treated as a failed lookup): ~0.6 s on each such request. A quoteType that never has a sector is now final (`_NO_SECTOR_TYPES`) and remembered for 7 days.
 - **Polymarket pool**: the caller that found the 10-min pool expired downloaded all 13 MB itself (~1 s). Now served stale (≤ 30 min) while a thread refreshes. Signals compute 200–320 ms → ~110 ms: the search text is lower-cased once per pool (`_HAY`), and the 16 SQLite writes go to one writer thread after the answer.
 - **Per-ticker ladder (`/api/polymarket/stock/{sym}`) 3.5 s → 0.5 s**: `/public-search` already returns each event with its markets and prices; the per-event `/events?slug=` calls (7 for MSFT, one after another through a 2-worker pool) fetched the same Cloudflare snapshot again.
-- **ASK streaming re-rendered the whole NEWS view per token** (the conversation state lives in `NewsView`). Events are applied in one state update per 50 ms (`useNewsAsk`), tabs and the Polymarket column are `memo`'d in `views/news/index.tsx`, rows and finished answers are `memo`'d. **2026-10-06:** state moved out of `NewsView` into `components/bloomberg/ask/store.ts`; the column holds `useAsk()` itself, so a hosting view does not re-render per token at all (`useAskConversation`).
-- **ASK must not be copied into a view.** It had two mounts (NEWS column, quick drawer) with state in `useState` per mount and `currentView !== "news"` checks in the shell and header. Now one module, `components/bloomberg/ask`: the shell's `<AskDock />` serves every view; a view that wants a column mounts `<AskBar />` + `<AskColumn />`; a view that wants the model to know what is on screen calls `useAskContext()`. Never test the view name to decide where ASK shows — `AskColumn` registers itself as host.
+- **ASK streaming re-rendered the whole NEWS view per token** (the conversation state lives in `NewsView`). Events are applied in one state update per 50 ms (`useNewsAsk`), tabs and the Polymarket column are `memo`'d in `views/news/index.tsx`, rows and finished answers are `memo`'d. **2026-10-06:** state moved out of `NewsView` into `components/ceres/ask/store.ts`; the column holds `useAsk()` itself, so a hosting view does not re-render per token at all (`useAskConversation`).
+- **ASK must not be copied into a view.** It had two mounts (NEWS column, quick drawer) with state in `useState` per mount and `currentView !== "news"` checks in the shell and header. Now one module, `components/ceres/ask`: the shell's `<AskDock />` serves every view; a view that wants a column mounts `<AskBar />` + `<AskColumn />`; a view that wants the model to know what is on screen calls `useAskContext()`. Never test the view name to decide where ASK shows — `AskColumn` registers itself as host.
 - **Benchmarking trap**: a script that calls `http://localhost:9317` from Python or PowerShell on Windows pays ~2 s per request (tries `::1` first; uvicorn listens on 127.0.0.1 only) — it made every endpoint look 2 s slow. Use `127.0.0.1`. Node's fetch (the Next proxies) is not affected (~100 ms first call, then keep-alive).
 - **Every backend `.py` edit takes the backend down while a browser tab is open** (the `--reload` hang above, 2026-09-26): the old worker waits for the SSE stream to close and stops accepting. After editing, stop the old `spawn_main` child at once; do not leave edits sitting between tool calls.
 

@@ -18,7 +18,7 @@
  * slow: see PROGRESS_GRACE_MS below.
  *
  * `window.__BT_MOUNTED__` is set by the terminal on mount (see
- * `components/bloomberg/layout/bloomberg-terminal.tsx`).
+ * `components/ceres/layout/ceres-terminal.tsx`).
  */
 
 const RELOAD_AFTER_MS = 12_000;

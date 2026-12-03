@@ -1,0 +1,331 @@
+"use client";
+
+/**
+ * OPT — options analysis for one underlying (Shift+O, nav key 8, `options(SYM)`).
+ *
+ * The STRUCTURE → IV panel on MKT is a 350px glance; this is the room for it:
+ *   top    IV SMILE (the same model and panel, full size) │ TERM · MOVE / GEX / TAPE · HEDGE CHECK
+ *   bottom the options workbench (CHAIN · STRATEGIES · BUILDER · GREEKS · VOL SURFACE)
+ * One expiry drives all three: picking it in any of them moves the others.
+ *
+ * The symbol is `optionsSymbolAtom` (kept across reloads). Shift+O from MKT or a
+ * stock page hands it the symbol on screen first.
+ *
+ * Not on the quote stream: while the US regular session is open the page
+ * re-reads the chains every 5 min and the term surface every 10 (the backend's
+ * cache for each, `lib/options-live.ts`); shut, it reads once and waits for ↻.
+ * The header says which, and how old the data is.
+ */
+
+import { useAtom, useAtomValue } from "jotai";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useAskContext } from "../../ask";
+import { isDarkModeAtom, optionsSymbolAtom } from "../../atoms";
+import { useIvSmile } from "../../hooks/useIvSmile";
+import { useStockQuote } from "../../hooks/useStockData";
+import { fmtPriceStd } from "../../lib/number-format";
+import {
+  OPT_REFRESH_MS,
+  fmtDataAge,
+  liveInterval,
+  usRegularSessionOpen,
+} from "../../lib/options-live";
+import { ceresColors } from "../../lib/theme-config";
+import { IvSmilePanel } from "../iv-smile-panel";
+import { OptionsTab } from "../options-tab";
+import { GexPanel } from "./gex-panel";
+import { SplitDivider, useSplitShare } from "./split-divider";
+import { TapePanel } from "./tape-panel";
+import { TermPanel, useTermStructure } from "./term-panel";
+
+const ACCENT = "#FF9800";
+type RightPane = "term" | "gex" | "tape";
+const RIGHT_PANES: readonly RightPane[] = ["term", "gex", "tape"];
+const LS_RIGHT = "bloomberg_opt_right";
+const LIVE_COLOR = "#4CAF50";
+
+/** Wall clock for the session check and the data age; ticks every 30 s. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+export function OptionsView() {
+  const isDarkMode = useAtomValue(isDarkModeAtom);
+  const colors = isDarkMode ? ceresColors.dark : ceresColors.light;
+  const [symbol, setSymbol] = useAtom(optionsSymbolAtom);
+  const [draft, setDraft] = useState(symbol);
+  useEffect(() => setDraft(symbol), [symbol]);
+
+  // Smile │ right panel split, draggable (split-divider.tsx).
+  const [split, setSplit] = useSplitShare();
+  const topRow = useRef<HTMLDivElement>(null);
+
+  // Right-hand panel: TERM, GEX or TAPE. GEX is fetched only while shown — in US
+  // hours its first read takes up to a dozen expiries from Yahoo.
+  const [right, setRight] = useState<RightPane>(() => {
+    if (typeof window === "undefined") return "term";
+    try {
+      const saved = localStorage.getItem(LS_RIGHT) as RightPane | null;
+      return saved && RIGHT_PANES.includes(saved) ? saved : "term";
+    } catch {
+      return "term";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_RIGHT, right);
+    } catch {
+      /* ignore */
+    }
+  }, [right]);
+
+  const now = useNow();
+  const live = usRegularSessionOpen(new Date(now));
+  const chainMs = liveInterval(live, OPT_REFRESH_MS.chain);
+  const smile = useIvSmile(symbol || null, !!symbol, chainMs);
+  const term = useTermStructure(
+    symbol || null,
+    smile.quotedOnly,
+    liveInterval(live, OPT_REFRESH_MS.surface)
+  );
+  const updatedAt = Math.max(term.updatedAt, ...smile.slices.map((s) => s.dataVersion ?? 0));
+  const age = fmtDataAge(updatedAt, now);
+  const expiry = smile.expiry;
+  const row = term.rows.find((r) => r.expiry === expiry);
+  // SPOT = the live price (the stock page's quote: stream + poll). The smile, term and
+  // ±1σ were computed from the chain, read at its own underlying price minutes ago
+  // (backend cache + 5-min poll) — shown beside SPOT when the two differ.
+  const chainSpot = smile.slices.find((s) => s.data)?.data?.spot ?? term.spot ?? null;
+  const quote = useStockQuote(symbol || null).data;
+  const livePx =
+    quote && quote.regularMarketPrice > 0 && String(quote.symbol ?? "").toUpperCase() === symbol
+      ? quote.regularMarketPrice
+      : null;
+  const spot = livePx ?? chainSpot;
+  const chainLag =
+    livePx != null &&
+    chainSpot != null &&
+    chainSpot > 0 &&
+    Math.abs(chainSpot / livePx - 1) >= 0.001
+      ? chainSpot
+      : null;
+
+  useAskContext(
+    symbol
+      ? {
+          symbols: [symbol],
+          note: `Options analysis of ${symbol}${expiry ? `, expiry ${expiry}` : ""}`,
+        }
+      : null
+  );
+
+  const submit = () => {
+    const next = draft.trim().toUpperCase();
+    if (next && next !== symbol) setSymbol(next);
+  };
+  const sec = { color: colors.textSecondary };
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden font-mono" style={{ background: "#000" }}>
+      {/* ── Header: underlying + the expiry's headline numbers ─────────────── */}
+      <div
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 shrink-0 border-b text-[11px]"
+        style={{ borderColor: colors.border }}
+      >
+        <span className="font-bold tracking-wider" style={{ color: ACCENT }}>
+          OPT
+        </span>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+          className="flex items-center gap-1"
+        >
+          <input
+            aria-label="Underlying symbol"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value.toUpperCase())}
+            onBlur={submit}
+            spellCheck={false}
+            className="w-24 bg-transparent outline-none font-bold text-[12px] border-b"
+            style={{ color: colors.text, borderColor: colors.border }}
+          />
+        </form>
+        <Stat
+          colors={colors}
+          label="SPOT"
+          value={spot != null && spot > 0 ? fmtPriceStd(spot) : "—"}
+        />
+        {chainLag != null && (
+          <span
+            className="whitespace-nowrap -ml-3"
+            style={sec}
+            title="The smile, term structure, ±1σ and the chain below were computed from the option chain, read when the underlying was at this price. They catch up on the next chain read (every 5 min while the US market is open, or ↻)."
+          >
+            · CHAIN @ {fmtPriceStd(chainLag)}
+          </span>
+        )}
+        <Stat
+          colors={colors}
+          label="EXP"
+          value={expiry ? `${expiry} · ${row?.days ?? "—"}D` : "—"}
+        />
+        <Stat
+          colors={colors}
+          label="ATM IV"
+          value={row?.atmIv != null ? `${row.atmIv.toFixed(1)}%` : "—"}
+          color={ACCENT}
+        />
+        <Stat
+          colors={colors}
+          label="±1σ"
+          value={
+            // ATM IV·√(days/365) is a share of price: apply it to the live SPOT, not the
+            // surface's underlying price of up to 10 min ago.
+            row?.movePct != null && spot != null && spot > 0
+              ? `${fmtPriceStd((spot * row.movePct) / 100)} (${row.movePct.toFixed(1)}%)`
+              : "—"
+          }
+        />
+        <Stat
+          colors={colors}
+          label="SKEW 90/110"
+          value={row?.skew != null ? `${row.skew > 0 ? "+" : ""}${row.skew.toFixed(1)} vp` : "—"}
+        />
+        {term.shape && <Stat colors={colors} label="TERM" value={term.shape.shape} />}
+        <span
+          className="ml-auto whitespace-nowrap"
+          title={
+            live
+              ? "US session open: chains re-read every 5 min, term surface every 10 min (the backend's cache for each). GEX re-reads every 5 min on its own."
+              : "US market shut: Yahoo zeroes bid / ask / OI outside 09:30–16:00 ET, so the page does not re-read. ↻ reads now."
+          }
+        >
+          {live ? (
+            <span style={{ color: LIVE_COLOR }}>● AUTO 5M</span>
+          ) : (
+            <span style={sec}>MARKET SHUT · NO AUTO</span>
+          )}
+          {age && <span style={sec}> · DATA {age.toUpperCase()}</span>}
+        </span>
+        <button
+          type="button"
+          aria-label="Refresh options data"
+          className="hover:opacity-70"
+          onClick={() => {
+            smile.refresh();
+            term.refetch();
+          }}
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${smile.fetching || term.fetching ? "animate-spin" : ""}`}
+            style={sec}
+          />
+        </button>
+      </div>
+
+      {!symbol ? (
+        <div className="flex-1 flex items-center justify-center text-[12px]" style={sec}>
+          Type an underlying above (e.g. SPY, INTC).
+        </div>
+      ) : (
+        <>
+          {/* ── Top: smile │ term structure ─────────────────────────────────── */}
+          <div
+            ref={topRow}
+            className="flex shrink-0 border-b"
+            style={{ height: "48%", minHeight: 320, borderColor: colors.border }}
+          >
+            <div className="min-w-0 shrink-0" style={{ width: `${split}%` }}>
+              <IvSmilePanel model={smile} colors={colors} />
+            </div>
+            <SplitDivider share={split} onChange={setSplit} rowRef={topRow} colors={colors} />
+            <div className="flex-1 min-w-0 flex flex-col">
+              <div
+                className="flex items-center gap-3 px-2 py-0.5 shrink-0 border-b text-[10px] font-bold"
+                style={{ borderColor: colors.border }}
+              >
+                {(
+                  [
+                    ["term", "TERM · MOVE"],
+                    ["gex", "GEX · DEALER Γ"],
+                    ["tape", "TAPE · HEDGE CHECK"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={right === id}
+                    onClick={() => setRight(id)}
+                    style={{ color: right === id ? ACCENT : colors.textSecondary }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex-1 min-h-0">
+                {right === "gex" ? (
+                  <GexPanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
+                ) : right === "tape" ? (
+                  <TapePanel symbol={symbol} colors={colors} />
+                ) : (
+                  <TermPanel
+                    model={term}
+                    colors={colors}
+                    selectedExpiry={expiry}
+                    onSelectExpiry={smile.selectExpiry}
+                    onShowAll={() => smile.setQuotedOnly(false)}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Bottom: workbench ───────────────────────────────────────────── */}
+          <div
+            className="flex-1 min-h-0 overflow-y-auto px-3 py-2"
+            style={{ background: colors.background }}
+          >
+            <OptionsTab
+              key={symbol}
+              symbol={symbol}
+              colors={colors}
+              expiry={expiry}
+              onExpiryChange={smile.selectExpiry}
+              allExpiries
+              refetchMs={chainMs}
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  color,
+  colors,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+  colors: typeof ceresColors.dark;
+}) {
+  return (
+    <span className="whitespace-nowrap">
+      <span style={{ color: colors.textSecondary }}>{label} </span>
+      <span className="tabular-nums" style={{ color: color ?? colors.text }}>
+        {value}
+      </span>
+    </span>
+  );
+}

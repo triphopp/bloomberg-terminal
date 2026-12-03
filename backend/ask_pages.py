@@ -3,7 +3,7 @@
 Two levels, cheapest first:
 
 1. The screen — the text of the view the user has open, captured by the browser
-   when the question is sent (`components/bloomberg/ask/screen.ts`). It is what
+   when the question is sent (`components/ceres/ask/screen.ts`). It is what
    the user sees: the tab that is open, the period that is picked, the numbers
    as displayed. No request is made to read it.
 2. The data behind a view — one section at a time, from the endpoint the view

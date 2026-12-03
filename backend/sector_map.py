@@ -361,7 +361,7 @@ def to_gics(label: str | None) -> str:
 # one. A label from the OTHER list (SNDK filed as the SET code ETRON on Dime —
 # the form looked the sector up before the account switch landed) is invisible
 # in the form's picker and splits one exposure into two in every breakdown.
-# Mirrors components/bloomberg/views/portfolio/constants.ts — keep them equal.
+# Mirrors components/ceres/views/portfolio/constants.ts — keep them equal.
 
 SET_SECTORS = (
     "AGRI", "FOOD", "FASHION", "HOME", "PERSON", "MEDIA", "COMM", "HELTH", "TOURISM",

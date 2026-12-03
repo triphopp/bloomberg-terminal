@@ -11,7 +11,7 @@ import {
   RVOL_LABELS,
   SMA_LABELS,
   STOCHASTIC_LABELS,
-} from "../../../components/bloomberg/chart/indicators/alertLabels.ts";
+} from "../../../components/ceres/chart/indicators/alertLabels.ts";
 import { validateNode } from "../ast.ts";
 import { CONCEPT_META } from "../concepts.ts";
 import { defaultLabelParams, resolveCalibration } from "../labels.ts";

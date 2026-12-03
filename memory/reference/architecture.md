@@ -154,11 +154,11 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
 - `bot_cache.json` — BOT API (auctions, rates, fx)
 
 ### Frontend
-- `components/bloomberg/layout/bloomberg-terminal.tsx` — view router (7 views: MKT · NEWS · BOND · PORT · TAIL · CAL · HMAP, plus the stock view), shortcuts, URL ↔ view sync, dev `BackendStatusBanner`
-- `components/bloomberg/layout/terminal-header.tsx` / `mobile-nav.tsx` — nav links (`<a href>` via `view-navigation.ts`)
-- `components/bloomberg/atoms/index.ts` — Jotai atoms (currentViewAtom)
-- `components/bloomberg/hooks/useTerminalUI.ts` — view navigation handlers
-- `components/bloomberg/views/market-view.tsx` — MKT default view (eager-loaded); exports `MarketView` + `KeyIndicatorsBar`
+- `components/ceres/layout/ceres-terminal.tsx` — view router (7 views: MKT · NEWS · BOND · PORT · TAIL · CAL · HMAP, plus the stock view), shortcuts, URL ↔ view sync, dev `BackendStatusBanner`
+- `components/ceres/layout/terminal-header.tsx` / `mobile-nav.tsx` — nav links (`<a href>` via `view-navigation.ts`)
+- `components/ceres/atoms/index.ts` — Jotai atoms (currentViewAtom)
+- `components/ceres/hooks/useTerminalUI.ts` — view navigation handlers
+- `components/ceres/views/market-view.tsx` — MKT default view (eager-loaded); exports `MarketView` + `KeyIndicatorsBar`
 
 ### Next.js proxies (app/api/)
 - `bot/auctions/route.ts` — GET + DELETE (cache clear)

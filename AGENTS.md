@@ -30,7 +30,7 @@ Windows: `BloombergTerminal.exe` (tray launcher) runs both — see CLAUDE.md →
 - Never fetch Yahoo Finance directly from Next.js — always go through the Python backend
 - Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
 - Backend is modular: `main.py` (app init) + `config.py` + `db.py` + `routers/*.py`
-- State lives in Jotai atoms (`components/bloomberg/atoms/index.ts`) + React Query for server data
+- State lives in Jotai atoms (`components/ceres/atoms/index.ts`) + React Query for server data
 - Native `<select>` menus must use the app-wide popup palette in `styles/globals.css` (`color-scheme` plus explicit `<option>` foreground/background, with light/forced-colors variants). Do not style only the closed select with light text on a transparent background: Windows can render its popup with a light system background. Verify new selectors in DCF/IV-style panels on Windows and Mac when available.
 
 ## Rust kernels — `backend/native/bt_native` (2026-12-02)
@@ -105,7 +105,7 @@ the 12-section Thai beginner report, and the rules — facts only, say "ไม�
 ### Add a new frontend view
 1. `atoms/index.ts` — add string literal to view atom union
 2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/bloomberg-terminal.tsx` — add `{currentView === "X" && <XView />}` block
+3. `layout/ceres-terminal.tsx` — add `{currentView === "X" && <XView />}` block
 4. `layout/terminal-header.tsx` — add nav button
 5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
 

@@ -42,7 +42,7 @@ npm run test:views     # 63 pass (2026-10-09; 7 of them = day-context on the por
 npm run test:alerts    # 44 pass
 npm run test:watchlist # 24 pass
 npm run test:ask       # 36 pass (ASK history, sessions, math, persist, proxy rules)
-node --test components/bloomberg/core/__tests__/*.test.ts   # 3 pass (navigation + Thai-layout shortcuts)
+node --test components/ceres/core/__tests__/*.test.ts   # 3 pass (navigation + Thai-layout shortcuts)
 npm run lint           # biome
 ```
 
@@ -59,13 +59,13 @@ This Windows box denies the system temp dir to pytest — pass `--basetemp` to a
 | Frontend | Next.js 16 App Router, React 19, TypeScript |
 | State | Jotai (atoms) + TanStack React Query |
 | Charts | lightweight-charts v5 via our `chartkit/` + `chart/` (ModularChart, panes, event rail, regression channels), Recharts for dashboards |
-| Styling | Tailwind CSS, `bloombergColors` theme; text-only controls (`styles/globals.css`) |
+| Styling | Tailwind CSS, `ceresColors` theme; text-only controls (`styles/globals.css`) |
 | Backend | Python FastAPI (port 9317) — 80 routers, `main.py` mounts them; `dev_server.py` = auto-reload runner |
 | Data | yfinance through a provider registry (`sources/`) + app-wide Yahoo gate (`yahoo_gate.py`, 6 concurrent) + shared request coordinator (`market_requests.py`) |
 | Macro / rates | FRED (+ Alpha Vantage fallback), Japan MOF JGB CSV, CBOE vol CSVs, Treasury fiscaldata |
 | Filings / positioning | SEC EDGAR (submissions, 8-K EX-99.1, XBRL, EFTS 424B2/424B5), CFTC Socrata (TFF + Disaggregated) |
 | Other | Polymarket Gamma, Binance aggTrades, World Bank, BOT API, SEC Thailand, SDMX central banks, dramexchange |
-| AI | ASK (`components/bloomberg/ask` + `routers/news_ai.py`): DeepSeek by default, OpenAI / Anthropic / Gemini / OpenRouter / Groq / custom OpenAI-compatible, read-only tool loop; Claude API (portfolio AI), Ollama (optional, clippings endpoints only), MCP server `backend/mcp_server.py` |
+| AI | ASK (`components/ceres/ask` + `routers/news_ai.py`): DeepSeek by default, OpenAI / Anthropic / Gemini / OpenRouter / Groq / custom OpenAI-compatible, read-only tool loop; Claude API (portfolio AI), Ollama (optional, clippings endpoints only), MCP server `backend/mcp_server.py` |
 | Database | SQLite `backend/portfolio.db`; sync between machines = op-log (`backend/sync/oplog.py`, `OPLOG_ENABLED`) through the Google Drive folder (`SYNC_DIR`); the older JSON snapshot merge stays as fallback |
 | Options | Black-Scholes + Gram-Charlier (`greeks.py`), Raw SVI (`analytics/svi.py`), payoff (`analytics/option_payoff.py`), CRR American IV (`analytics/american_iv.py`) |
 | Native (Rust) | `backend/native/bt_native` — one PyO3 crate, kernels as submodules (`iv` today), loaded by `backend/native_ext.py`, optional: numpy twin runs without it. Rules: CLAUDE.md → Rust kernels (2026-12-02) |
@@ -167,7 +167,7 @@ Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo
 | `watchlist_signals.py` | `/api/watchlist/{quotes,signals,sparklines}` | shared `market_snapshots.py` / `market_requests.py` |
 | `news_rotation.py` | `/api/news/rotation`, `/api/news/rotation/members` | NEWS right column → ROTATION: headlines per ROT group, tone counted, CONFIRMS / DIVERGES vs quadrant; STOCKS = the group's largest members with their own news, rolled up by weight (2026-10-23) |
 | `news.py` / `news_watchlist.py` / `social.py` | `/api/news/*`, `/api/social/feed` | 7 news sources, RSS, RSSHub/Graph API. Watchlist news = one stored pull per (symbol, source), kept across restarts in `backend/cache/news_watchlist.json` (`persist_cache.py`); `wait` / `settle` / `pending` let the tab paint before the slow sources answer (2026-10-05) |
-| `news_ai.py` + `ask_sessions.py` | `/api/news/ask` (POST, SSE) · `/ask/status` · `/ask/key` · `/ask/models` · `/ask/sessions[/{id}]` (GET / PUT / PATCH pin / DELETE → trash) · `/ask/sessions/trash[/{id}[/restore]]` · `/ask/sessions/config` — ASK, the chat on every view (`components/bloomberg/ask`). Tools (27, read-only): terminal data, `read_screen` / `get_page_data` (`ask_pages.py`), theses · questions · tracked numbers · anti-thesis board (`get_antithesis`, 2026-10-08) · zettel · company accounts (`ask_research.py`), `search_sessions` / `read_session` (saved conversations), `search_web_news`, `read_page` (`web_reader.py`), `web_search` (Tavily/Brave). Conversations are files outside the repo (`<SYNC_DIR>/ask-sessions` or app-data; pin, trash, restore, erase only from trash); history turns carry `[asked …]`, a resumed conversation is told its figures are old, turns past the 12-turn window go as one-line digests (2026-10-06) | OpenAI chat-completions format via `requests` (upstream sources DeepSeek / Tavily / Brave Search); `backend/.env` re-read per question |
+| `news_ai.py` + `ask_sessions.py` | `/api/news/ask` (POST, SSE) · `/ask/status` · `/ask/key` · `/ask/models` · `/ask/sessions[/{id}]` (GET / PUT / PATCH pin / DELETE → trash) · `/ask/sessions/trash[/{id}[/restore]]` · `/ask/sessions/config` — ASK, the chat on every view (`components/ceres/ask`). Tools (27, read-only): terminal data, `read_screen` / `get_page_data` (`ask_pages.py`), theses · questions · tracked numbers · anti-thesis board (`get_antithesis`, 2026-10-08) · zettel · company accounts (`ask_research.py`), `search_sessions` / `read_session` (saved conversations), `search_web_news`, `read_page` (`web_reader.py`), `web_search` (Tavily/Brave). Conversations are files outside the repo (`<SYNC_DIR>/ask-sessions` or app-data; pin, trash, restore, erase only from trash); history turns carry `[asked …]`, a resumed conversation is told its figures are old, turns past the 12-turn window go as one-line digests (2026-10-06) | OpenAI chat-completions format via `requests` (upstream sources DeepSeek / Tavily / Brave Search); `backend/.env` re-read per question |
 | `polymarket.py` / `polymarket_stock.py` | `/api/polymarket/*` | Gamma API (client-side filtering, see gotchas) |
 | `company_filings.py` | `/api/company/{filings,outlook,xbrl}/{symbol}` | SEC EDGAR (US only) |
 | `series.py` | `/api/v2/series/*` (generic indicator series; dramexchange DRAM/NAND) | SQLite + `series_sources/` |
@@ -585,7 +585,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 
 **Removed views** (backend routers kept unless noted): CLIP `4` (2026-09-25 — `clippings-view.tsx` + `app/api/clippings/*` deleted, `clippings.py` stays), CRDT `6` (2026-09-25 — merged into BOND → CONDITIONS; `crisis.py` stays), GMOV `3` (2026-09-25 — replaced by HMAP; `/api/heatmap*` stays without UI), MACRO `5` (2026-09-17 — folded into TAIL; `/api/macro`, `/api/sovereign/*`, `/api/country-rotation`, `/api/sector`, `/api/allocation` stay), CRYP `C` + FX `E` (2026-08-01 — FX in MARKET MONITOR, crypto via search; `crypto.py`/`fx.py` stay), GVOL, EQTY, RMI. `views/volatility-view.tsx` is still exported from `views/index.ts` but not routed.
 
-### Global keyboard shortcuts (`layout/bloomberg-terminal.tsx`)
+### Global keyboard shortcuts (`layout/ceres-terminal.tsx`)
 
 | Key | Action | Key | Action |
 |-----|--------|-----|--------|
@@ -756,7 +756,7 @@ Rule (memory/AGENTS.md §6b): a new plan adds a `- [ ]` line here; a finished pl
 - [x] **BBW Squeeze Hazard Study** — done 2026-09-09 — ตอบว่า BB Width ต้องบีบเท่าไหร่ถึงยก P(volatility expansion ภายใน h วัน) เหนือ base rate และโมเดล rank+duration+RV-term ชนะกฎ `BBW ≤ 1.05×min125` เดิมหรือไม่; S&P500 500 ตัว, purged walk-forward, holdout แตะครั้งเดียว (`plans/completed/bbw-squeeze-hazard.md`, ผล: `D:/Agents/Claude/backtest-idea/05_bbw_squeeze/results/2026-09-09/report.md`)
 - [x] **Quant Market State (per-symbol REGIME)** — done 2026-09-13 — latent-state framework ต่อหุ้น: OHLCV → feature + redundancy check → Gaussian HMM → `MarketState_t = [RegimeProbability, Trend, Momentum, Volatility]` + ประโยคสรุป + strategy compatibility ที่คำนวณจากสถิติ conditional ของ symbol เอง; panel REGIME ใน NEWS (ข้าง RATE STRESS) + tab ใน stock-view; แยก market interpretation ออกจาก trading decision และแยก dashboard mode (fit in-sample, label causal) ออกจาก validation mode (walk-forward) (`plans/completed/market-state-regime.md`)
 - [x] **Volume Z-Score + Volume Event Classifier** — done 2026-09-13 — volume ดิบไม่ให้ข้อมูลเพราะเป็น level ที่ไม่มีสเกลอ้างอิงและไม่มีผลลัพธ์ติดมา; แก้ baseline RVOL จาก mean → median/MAD บน ln(V) (spike เดิมไม่ดัน baseline ค้าง 20 แท่ง) + cumulative-session mode แก้แท่งที่ยังเปิดอ่านเป็น quiet + classifier 6 event types (climax/absorption/vacuum/breakout/noDemand/dryUp) เป็น chip บน price pane + ตาราง event ที่มีคอลัมน์ forward return (`plans/completed/volume-zscore-events.md`)
-- [x] **Dynamic Chart History** — ซูมออกจนสุดข้อมูลแล้วกราฟโหลดช่วงถัดไปเอง (3M→YTD→1Y→5Y→MAX) โดยไม่เสียมุมมอง; lib ของเราเอง `components/bloomberg/chartkit/` (pure core + engine adapter) เตรียมไว้เขียน candle engine เอง — done 2026-08-25 (`plans/completed/dynamic-chart-history.md`)
+- [x] **Dynamic Chart History** — ซูมออกจนสุดข้อมูลแล้วกราฟโหลดช่วงถัดไปเอง (3M→YTD→1Y→5Y→MAX) โดยไม่เสียมุมมอง; lib ของเราเอง `components/ceres/chartkit/` (pure core + engine adapter) เตรียมไว้เขียน candle engine เอง — done 2026-08-25 (`plans/completed/dynamic-chart-history.md`)
 - [x] **TAIL Risk Monitor v2** — CBOE vol data (VIX/VIX9D/VIX3M/VIX6M/VVIX/SKEW/OVX/GVZ/VXN) แทน yfinance ที่ค้าง 28 วัน, tri-state signals, 6 risk dimensions, composite นับมิติไม่ใช่นับ signal — done 2026-08-16 (`plans/completed/tail-risk-v2.md`)
 - [x] **Company OUTLOOK (SEC EDGAR)** — guidance ที่บริษัทยื่นใน 8-K EX-99.1 + คำพูด CEO + MD&A forward-looking + งบ as-reported จาก XBRL; แท็บ OUTLOOK ใน stock-view + แถบใน NEWS — done 2026-08-15 (`plans/completed/company-outlook-edgar.md`)
 - [x] **Thesis Notes** — sub-tab NOTES ในหน้า THESES: standing scenario/risk/catalyst/question ที่แก้ในที่ได้ (kind, impact bull/bear, likelihood×severity, watch date, pin, resolve/reopen) + `thesis_notes` table + sync + `/notes/due` cross-thesis feed — done 2026-08-31 (`plans/completed/thesis-notes.md`)

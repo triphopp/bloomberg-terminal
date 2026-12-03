@@ -4,7 +4,7 @@
  * into a RuleNode, so a rule mixing labels and hand-built compares still
  * has exactly one AST, one evaluator, one storage format (plan §0).
  *
- * Intentionally has zero dependency on components/bloomberg/chart/* — the
+ * Intentionally has zero dependency on components/ceres/chart/* — the
  * chart registry imports FROM here, never the reverse, so the graph stays a
  * DAG (chart/types.ts -> lib/alerts/labels.ts -> lib/alerts/{ast,concepts,calibrate}.ts).
  *

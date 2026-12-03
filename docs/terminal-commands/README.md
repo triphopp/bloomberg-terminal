@@ -127,7 +127,7 @@ zscore(GLD, 2y)
 ## ไฟล์ Implementation
 
 ```
-components/bloomberg/terminal/
+components/ceres/terminal/
 ├── types.ts        — Token, AstNode, CommandResult, TerminalCtx
 ├── lexer.ts        — tokenizer
 ├── parser.ts       — tokens → AST

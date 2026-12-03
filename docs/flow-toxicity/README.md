@@ -2,8 +2,8 @@
 
 Order-flow one-sidedness indicator ใน Bloomberg Terminal chart (pane indicator, category `volume`)
 
-**Source:** [`components/bloomberg/chart/indicators/flow-toxicity.ts`](../../components/bloomberg/chart/indicators/flow-toxicity.ts)
-**Registry:** [`components/bloomberg/chart/indicators/index.ts`](../../components/bloomberg/chart/indicators/index.ts)
+**Source:** [`components/ceres/chart/indicators/flow-toxicity.ts`](../../components/ceres/chart/indicators/flow-toxicity.ts)
+**Registry:** [`components/ceres/chart/indicators/index.ts`](../../components/ceres/chart/indicators/index.ts)
 
 ---
 

@@ -1,6 +1,6 @@
 """ASK: the terminal's chat, answered by a model with live data tools (SSE).
 
-The frontend is `components/bloomberg/ask` — one conversation on every view.
+The frontend is `components/ceres/ask` — one conversation on every view.
 The model does not answer from memory. Every tool is read-only and runs here:
 
 * **terminal tools** — GETs against this backend's own endpoints (watchlist

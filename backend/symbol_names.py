@@ -1,6 +1,6 @@
 """How a symbol and its name are shown — one place, backend side.
 
-The frontend mirror is `components/bloomberg/lib/symbol-display.ts`; the two
+The frontend mirror is `components/ceres/lib/symbol-display.ts`; the two
 must give the same answer (tests/test_symbol_names.py and
 lib/__tests__/symbol-display.test.ts pin the same cases).
 

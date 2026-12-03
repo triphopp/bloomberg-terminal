@@ -178,7 +178,7 @@ beats the default in code, so a port or key migration can silently not apply on 
 bloomberg-terminal/
 ├── app/api/                  Next.js proxy routes → Python backend (never call Yahoo from here)
 ├── proxy.ts                  Next 16 middleware: refuses cross-site writes to /api/**
-├── components/bloomberg/
+├── components/ceres/
 │   ├── ask/                  ASK — the only chat code (drawer, column, history, model panel)
 │   ├── atoms/                Jotai state
 │   ├── chart/ · chartkit/    chart engine, indicators, event rail, floating chart windows

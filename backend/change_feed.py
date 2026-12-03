@@ -23,7 +23,7 @@ import re
 from db import get_db
 
 # Tables the frontend refreshes on change (keep in sync with CHANGE_KEYS in
-# components/bloomberg/hooks/useChangeFeed.ts).
+# components/ceres/hooks/useChangeFeed.ts).
 WATCHED: tuple[str, ...] = ("chart_drawings",)
 
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
