@@ -97,7 +97,7 @@ export const chartScalingUnitAtom = atom(
       typeof next === "function" ? next(readScaling(get(scalingStorageAtom))) : next
     )
 );
-export const tickerEnabledAtom = atom(true); // Bloomberg crawl strip
+export const tickerEnabledAtom = atom(true); // ticker crawl strip
 
 // The thesis picked in PORT → TOOLS, shared by THESES, QUESTIONS and TRACK so
 // moving between the three stays on the same subject. "" = none / every thesis.

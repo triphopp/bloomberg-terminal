@@ -39,7 +39,7 @@ router = APIRouter()
 
 _SESSION = requests.Session()
 _SESSION.headers.update({
-    "User-Agent": "BloombergTerminal/1.0",
+    "User-Agent": "ceres/1.0",
     "Accept": "application/json",
 })
 _TIMEOUT = DEFAULT_HTTP_TIMEOUT

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# bloomberg.sh — Bloomberg Terminal launcher (Linux / macOS)
-# Usage: bloomberg [start|stop|status|logs|restart|open]
+# ceres.sh — ceres launcher (Linux / macOS)
+# Usage: ceres [start|stop|status|logs|restart|open]
 # Install globally: bash scripts/install.sh
 
 set -euo pipefail
@@ -8,7 +8,7 @@ set -euo pipefail
 # ── Paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-PID_FILE="${TMPDIR:-/tmp}/bloomberg-terminal.pids"
+PID_FILE="${TMPDIR:-/tmp}/ceres.pids"
 LOG_DIR="$PROJECT_ROOT/logs"
 BACKEND_LOG="$LOG_DIR/backend.log"
 FRONTEND_LOG="$LOG_DIR/frontend.log"
@@ -66,7 +66,7 @@ cmd_start() {
     frontend_pid=$(get_pid "frontend")
 
     if is_running "$backend_pid" && is_running "$frontend_pid"; then
-        info "Already running. Use 'bloomberg status' to check."
+        info "Already running. Use 'ceres status' to check."
         return
     fi
 
@@ -79,10 +79,10 @@ cmd_start() {
         export CLIPPINGS_DIR THESES_DIR SOURCES_DIR OLLAMA_URL
         nohup "$PYTHON" -m uvicorn main:app --port 8000 --reload --timeout-graceful-shutdown 3 \
             >> "$BACKEND_LOG" 2>&1 &
-        echo $! > /tmp/bloomberg-backend.pid
+        echo $! > /tmp/ceres-backend.pid
     )
     local bpid
-    bpid=$(cat /tmp/bloomberg-backend.pid)
+    bpid=$(cat /tmp/ceres-backend.pid)
     save_pid "backend" "$bpid"
     ok "Backend PID: $bpid"
 
@@ -92,17 +92,17 @@ cmd_start() {
     (
         cd "$PROJECT_ROOT"
         nohup npm run dev >> "$FRONTEND_LOG" 2>&1 &
-        echo $! > /tmp/bloomberg-frontend.pid
+        echo $! > /tmp/ceres-frontend.pid
     )
     local fpid
-    fpid=$(cat /tmp/bloomberg-frontend.pid)
+    fpid=$(cat /tmp/ceres-frontend.pid)
     save_pid "frontend" "$fpid"
     ok "Frontend PID: $fpid"
 
     sleep 3
-    ok "Bloomberg Terminal running at http://localhost:3000"
+    ok "ceres running at http://localhost:3000"
     info "Logs: $LOG_DIR"
-    info "Run 'bloomberg open' to launch in browser"
+    info "Run 'ceres open' to launch in browser"
 }
 
 # ── stop ──────────────────────────────────────────────────────────────────────
@@ -123,12 +123,12 @@ cmd_stop() {
         fi
     done
     clear_pids
-    ok "Bloomberg Terminal stopped"
+    ok "ceres stopped"
 }
 
 # ── status ────────────────────────────────────────────────────────────────────
 cmd_status() {
-    echo -e "\n  ${CYAN}Bloomberg Terminal Status${NC}"
+    echo -e "\n  ${CYAN}ceres Status${NC}"
     echo    "  ──────────────────────────"
 
     for service in backend frontend; do
@@ -188,17 +188,17 @@ cmd_open() {
 cmd_help() {
     echo -e "${CYAN}"
     cat <<EOF
-  bloomberg — Bloomberg Terminal launcher
+  ceres — ceres launcher
 
   Commands:
-    bloomberg start    Start backend + frontend in background (default)
-    bloomberg stop     Stop all processes
-    bloomberg status   Show running status + memory usage
-    bloomberg logs     Show recent logs (both services)
-    bloomberg logs backend   Show backend logs only
-    bloomberg restart  Stop then start
-    bloomberg open     Open http://localhost:3000 in browser
-    bloomberg help     Show this help
+    ceres start    Start backend + frontend in background (default)
+    ceres stop     Stop all processes
+    ceres status   Show running status + memory usage
+    ceres logs     Show recent logs (both services)
+    ceres logs backend   Show backend logs only
+    ceres restart  Stop then start
+    ceres open     Open http://localhost:3000 in browser
+    ceres help     Show this help
 
   Logs:  $LOG_DIR
   PIDs:  $PID_FILE

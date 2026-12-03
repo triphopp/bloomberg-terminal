@@ -1,4 +1,4 @@
-# Bloomberg Terminal — Single startup script
+# ceres — Single startup script
 # Usage (bypass execution policy): powershell -ExecutionPolicy Bypass -File .\start.ps1
 # Or double-click start.bat which calls this automatically.
 
@@ -12,7 +12,7 @@ param(
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 Write-Host ""
-Write-Host "  Bloomberg Terminal Launcher" -ForegroundColor Cyan
+Write-Host "  ceres launcher" -ForegroundColor Cyan
 Write-Host "  Backend  -> http://localhost:$BackendPort" -ForegroundColor DarkGray
 Write-Host "  Frontend -> http://localhost:$FrontendPort" -ForegroundColor DarkGray
 Write-Host ""
@@ -41,7 +41,7 @@ $backendCmd = "cd /d `"$root\backend`" && " +
     "python dev_server.py --port $BackendPort"
 
 Write-Host "  [1/2] Starting backend (cmd window)..." -ForegroundColor Green
-Start-Process cmd -ArgumentList "/k", "title Bloomberg Backend :$BackendPort && $backendCmd"
+Start-Process cmd -ArgumentList "/k", "title ceres backend :$BackendPort && $backendCmd"
 
 # ── Wait for backend to be ready ──────────────────────────────────────────────
 Write-Host "  Waiting for backend on :$BackendPort" -NoNewline -ForegroundColor Yellow
@@ -74,7 +74,7 @@ $frontendCmd = if (Test-Path $nextBin) {
 }
 
 Write-Host "  [2/2] Starting frontend (cmd window)..." -ForegroundColor Cyan
-Start-Process cmd -ArgumentList "/k", "title Bloomberg Frontend :$FrontendPort && $frontendCmd"
+Start-Process cmd -ArgumentList "/k", "title ceres frontend :$FrontendPort && $frontendCmd"
 
 Write-Host ""
 Write-Host "  Both processes launched in separate cmd windows." -ForegroundColor White
@@ -85,4 +85,4 @@ Write-Host "  To stop: close the two cmd windows, or press Ctrl+C in each." -For
 # ── Auto-open browser after 6s ─────────────────────────────────────────────────
 Write-Host "  Opening browser in 6 seconds..." -ForegroundColor DarkGray
 Start-Sleep -Seconds 6
-Start-Process "http://bloomberg.localhost:$FrontendPort"
+Start-Process "http://ceres.localhost:$FrontendPort"

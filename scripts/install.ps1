@@ -1,12 +1,19 @@
-# install.ps1 — Install bloomberg command globally on Windows
+# install.ps1 — Install ceres command globally on Windows
 # Run once: powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
 $PROJECT_ROOT = Split-Path -Parent $PSScriptRoot
-$SCRIPT_SRC   = "$PROJECT_ROOT\scripts\bloomberg.ps1"
+$SCRIPT_SRC   = "$PROJECT_ROOT\scripts\ceres.ps1"
 $INSTALL_DIR  = "$env:USERPROFILE\bin"
-$WRAPPER_PATH = "$INSTALL_DIR\bloomberg.bat"
+$WRAPPER_PATH = "$INSTALL_DIR\ceres.bat"
+# The command was `bloomberg` before the rename to ceres (2026-12-03); its
+# wrapper points at a script that no longer exists.
+$LEGACY_PATH  = "$INSTALL_DIR\bloomberg.bat"
+if ((Test-Path $LEGACY_PATH) -and ((Get-Content $LEGACY_PATH -Raw) -like "*scripts\bloomberg.ps1*")) {
+    Remove-Item $LEGACY_PATH -Force
+    Write-Host "  [OK] Removed the old bloomberg command" -ForegroundColor Green
+}
 
-Write-Host "Bloomberg Terminal — Global Install" -ForegroundColor Cyan
+Write-Host "ceres — Global Install" -ForegroundColor Cyan
 Write-Host "────────────────────────────────────"
 
 # 1. Create ~/bin if needed
@@ -43,7 +50,7 @@ try {
 
 Write-Host ""
 Write-Host "  Installation complete!" -ForegroundColor Green
-Write-Host "  Restart your terminal, then run: bloomberg start" -ForegroundColor Cyan
+Write-Host "  Restart your terminal, then run: ceres start" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  If you use Windows Terminal / PowerShell, you can also add to `$PROFILE:" -ForegroundColor Gray
-Write-Host "    function bloomberg { & '$SCRIPT_SRC' @args }" -ForegroundColor Gray
+Write-Host "    function ceres { & '$SCRIPT_SRC' @args }" -ForegroundColor Gray

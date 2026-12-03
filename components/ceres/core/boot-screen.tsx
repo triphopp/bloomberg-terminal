@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
  * to compile, a `ChunkLoadError` after a rebuild changed the hashes, a stalled
  * request. `next/dynamic` has no timeout: when its import() promise neither
  * resolves nor rejects the fallback stays on screen forever, which reads as
- * "the terminal is stuck on BLOOMBERG until I hit refresh".
+ * "the terminal is stuck on BLOOMBERG until I hit refresh" (the boot word before the rename to ceres).
  *
  * So this screen watches itself. Still mounted after RELOAD_AFTER_MS → reload
  * once, which is exactly the refresh the user was doing by hand. If the reload
@@ -97,8 +97,10 @@ export function BootScreen() {
       className="flex flex-col items-center justify-center h-screen gap-3"
       style={{ background: "#000" }}
     >
+      {/* Same mark as the static boot markup in app/layout.tsx; "ceres" is always lowercase. */}
+      <img src="/icon.png" alt="" width={56} height={56} />
       <span className="text-sm font-bold font-mono tracking-[0.3em]" style={{ color: "#ff9900" }}>
-        BLOOMBERG
+        ceres
       </span>
 
       {stalled ? (

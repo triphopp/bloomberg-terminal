@@ -30,7 +30,7 @@ from requests.adapters import HTTPAdapter
 #: (connect, read) seconds. A healthy feed answers in < 2.5 s (measured 2026-09-30).
 FEED_TIMEOUT = (4, 8)
 
-_UA = "Mozilla/5.0 (compatible; BloombergTerminal/1.0; +news)"
+_UA = "Mozilla/5.0 (compatible; ceres/1.0; +news)"
 
 _SESSION = requests.Session()
 _SESSION.headers.update({"User-Agent": _UA})

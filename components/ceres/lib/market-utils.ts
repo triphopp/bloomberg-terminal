@@ -1,4 +1,4 @@
-// Market data utilities for Bloomberg Terminal clone
+// Market data utilities for ceres
 import type { MarketItem } from "../types";
 
 /**

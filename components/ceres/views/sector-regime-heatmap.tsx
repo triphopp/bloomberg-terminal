@@ -140,23 +140,23 @@ function saveDefaults(mode: Mode, period: Period, geomView: GeomView) {
   }
 }
 
-// ── Color scales — Bloomberg Terminal theme ───────────────────────────────────
-// CORR: -1 = Bloomberg teal #00A0C8, 0 = near-black, +1 = Bloomberg orange #FF9800
-// GEOM:  0 = near-black (co-moving),  1 = Bloomberg amber #FFB300 (orthogonal)
+// ── Color scales — ceres theme ───────────────────────────────────
+// CORR: -1 = teal #00A0C8, 0 = near-black, +1 = orange #FF9800
+// GEOM:  0 = near-black (co-moving),  1 = amber #FFB300 (orthogonal)
 
 function corrColor(v: number): string {
   if (v >= 0) {
-    // near-black → Bloomberg orange #FF9800 (255, 152, 0)
+    // near-black → orange #FF9800 (255, 152, 0)
     const t = v;
     return `rgb(${Math.round(12 + t * 243)},${Math.round(8 + t * 144)},${Math.round(5 * (1 - t))})`;
   }
-  // near-black → Bloomberg teal #00A0C8 (0, 160, 200)
+  // near-black → teal #00A0C8 (0, 160, 200)
   const t = -v;
   return `rgb(${Math.round(12 * (1 - t))},${Math.round(8 + t * 152)},${Math.round(5 + t * 195)})`;
 }
 
 function geomColor(v: number): string {
-  // near-black → Bloomberg amber #FFB300 (255, 179, 0)
+  // near-black → amber #FFB300 (255, 179, 0)
   const t = Math.max(0, Math.min(1, v));
   return `rgb(${Math.round(12 + t * 243)},${Math.round(10 + t * 169)},${Math.round(5 * (1 - t))})`;
 }

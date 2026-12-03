@@ -885,7 +885,7 @@ def _render_index(conn, notes: list[dict], conflicts: list[dict]) -> str:
     lines = [
         "---", "title: Zettelkasten index", f"updated_at: {_now()}", "---", "",
         "# Zettelkasten", "",
-        "Exported from the Bloomberg Terminal knowledge base. **The database is the",
+        "Exported from the ceres knowledge base. **The database is the",
         "source of truth** — edits made here are overwritten on the next export.", "",
     ]
     if conflicts:

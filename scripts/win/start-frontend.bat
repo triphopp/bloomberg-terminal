@@ -1,7 +1,7 @@
 @echo off
 :: Frontend only, in a visible window (debugging).
-:: Normal start-up goes through BloombergTerminal.exe in the repo root.
-title Bloomberg Frontend :9318
+:: Normal start-up goes through ceres.exe in the repo root.
+title ceres frontend :9318
 cd /d "%~dp0..\.."
 
 echo.

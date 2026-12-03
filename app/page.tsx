@@ -4,6 +4,7 @@ import { Provider } from "jotai";
 import dynamic from "next/dynamic";
 import { BootScreen } from "../components/ceres/core/boot-screen";
 import { QueryClientProvider } from "../components/ceres/providers/query-client-provider";
+import { StorageHandoff } from "./storage-handoff";
 
 /**
  * The terminal renders client-side only.
@@ -26,7 +27,10 @@ export default function Home() {
   return (
     <Provider>
       <QueryClientProvider>
-        <CeresTerminal />
+        {/* Saved settings move from the old host first (lib/storage-handoff.ts). */}
+        <StorageHandoff fallback={<BootScreen />}>
+          <CeresTerminal />
+        </StorageHandoff>
       </QueryClientProvider>
     </Provider>
   );

@@ -67,7 +67,7 @@ def _fetch_via_rsshub(username: str, limit: int) -> list[dict]:
     """Fetch Facebook page posts via RSSHub RSS feed."""
     feed = fetch_feed(
         f"{RSSHUB_URL}/facebook/page/{username}",
-        headers={"User-Agent": "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"},
+        headers={"User-Agent": "Mozilla/5.0 (compatible; ceres/1.0)"},
     )
     if feed.get("bozo") and not feed.entries:
         raise RuntimeError(f"feedparser bozo: {feed.get('bozo_exception')}")
@@ -226,7 +226,7 @@ def _fetch_rss(name: str, url: str, limit: int) -> list[dict]:
     try:
         _, entries = fetch_items(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; ceres/1.0)"},
             limit=limit,
         )
         out = []

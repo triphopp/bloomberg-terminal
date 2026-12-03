@@ -10,6 +10,7 @@ const json = { "content-type": "application/json" };
 
 test("the app's own page may post", () => {
   for (const host of [
+    "ceres.localhost:9318",
     "bloomberg.localhost:9318",
     "localhost:9318",
     "127.0.0.1:9318",
@@ -73,8 +74,8 @@ test("every other write: same origin whatever the body, another site never", () 
   for (const type of ["multipart/form-data; boundary=x", "text/plain;charset=UTF-8", ""]) {
     const own = {
       "content-type": type,
-      host: "bloomberg.localhost:9318",
-      origin: "http://bloomberg.localhost:9318",
+      host: "ceres.localhost:9318",
+      origin: "http://ceres.localhost:9318",
       "sec-fetch-site": "same-origin",
     };
     assert.equal(crossOriginReason(headers(own)), null, type);

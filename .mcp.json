@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "bloomberg-terminal": {
+    "ceres": {
       "command": "python",
       "args": ["backend/mcp_server.py"],
       "env": {

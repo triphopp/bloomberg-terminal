@@ -1,5 +1,5 @@
 """
-Bloomberg-style market crawl endpoint.
+Market crawl endpoint.
 
 GET /api/ticker
 Returns curated market data (indices, FX, commodities) + active alerts
@@ -512,7 +512,7 @@ def prewarm() -> None:
 @router.get("")
 def get_ticker(account_id: str = Query("all")):
     """
-    Bloomberg crawl data: indices + VIX + commodities + FX + active alerts.
+    Crawl data: indices + VIX + commodities + FX + active alerts.
 
     Stale-while-revalidate: a payload older than FRESH_TTL is still returned
     while a background thread refreshes it, so the bar only ever goes empty on

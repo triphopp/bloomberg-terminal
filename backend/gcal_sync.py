@@ -1,7 +1,7 @@
 """Google Calendar — the CAL view's events, pushed one way into the user's Google account.
 
 Nothing new is stored in the database. Every event `calendar_feed.build()` lists
-goes into one secondary calendar, "Bloomberg Terminal", that this app creates
+goes into one secondary calendar, "ceres", that this app creates
 in the user's account; the phone's Google Calendar then reminds without the
 terminal being open. Nothing comes back: an event edited or deleted in Google
 is put back on the next pass, because the terminal's own rows (thesis notes,
@@ -60,7 +60,7 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 API = "https://www.googleapis.com/calendar/v3"
 DEFAULT_SCOPE = "https://www.googleapis.com/auth/calendar.app.created"
 
-CALENDAR_NAME = "Bloomberg Terminal"
+CALENDAR_NAME = "ceres"
 CATEGORIES = ("MACRO", "COMPANY", "THESIS", "PORT")
 IMPACTS = ("high", "medium", "all")
 DEFAULT_SETTINGS = {"categories": ["MACRO", "COMPANY", "THESIS"], "macro_impact": "medium"}
@@ -360,7 +360,7 @@ def ensure_calendar() -> str:
     else:
         made = _api("POST", "/calendars", body={
             "summary": CALENDAR_NAME,
-            "description": "Pushed by the Bloomberg Terminal CAL view (one way). Edits here are "
+            "description": "Pushed by the ceres CAL view (one way). Edits here are "
                            "overwritten — change the note or date in the terminal instead.",
             "timeZone": os.getenv("GCAL_TIMEZONE", "").strip() or "Asia/Bangkok",
         }) or {}
@@ -421,7 +421,7 @@ def event_body(e: dict) -> dict:
         lines.append(f"source: {e['source']}")
     if e.get("source_url"):
         lines.append(e["source_url"])
-    lines.append("— Bloomberg Terminal · CAL (key 6)")
+    lines.append("— ceres · CAL (key 7)")
     day = date.fromisoformat(e["date"][:10])
     body = {
         "summary": summary[:250],

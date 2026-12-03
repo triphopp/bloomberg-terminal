@@ -1,5 +1,5 @@
-# bloomberg.ps1 — Bloomberg Terminal launcher (Windows)
-# Usage: bloomberg [start|stop|status|logs|restart|open]
+# ceres.ps1 — ceres launcher (Windows)
+# Usage: ceres [start|stop|status|logs|restart|open]
 # Install globally: Run scripts\install.ps1 once
 
 param(
@@ -10,7 +10,7 @@ param(
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 $PROJECT_ROOT = Split-Path -Parent $PSScriptRoot
-$PID_FILE     = "$env:TEMP\bloomberg-terminal.pids"
+$PID_FILE     = "$env:TEMP\ceres.pids"
 $LOG_DIR      = "$PROJECT_ROOT\logs"
 $BACKEND_LOG  = "$LOG_DIR\backend.log"
 $FRONTEND_LOG = "$LOG_DIR\frontend.log"
@@ -57,13 +57,13 @@ function Is-Running {
 }
 
 # ── Commands ──────────────────────────────────────────────────────────────────
-function Start-Bloomberg {
+function Start-Ceres {
     $stored = Get-StoredPids
     if ($stored.Count -gt 0) {
         $backendOk  = $stored.ContainsKey("backend")  -and (Is-Running $stored["backend"])
         $frontendOk = $stored.ContainsKey("frontend") -and (Is-Running $stored["frontend"])
         if ($backendOk -and $frontendOk) {
-            Write-Info "Already running. Use 'bloomberg status' to check."
+            Write-Info "Already running. Use 'ceres status' to check."
             return
         }
     }
@@ -98,12 +98,12 @@ function Start-Bloomberg {
     "backend=$($backendProc.Id)`nfrontend=$($frontendProc.Id)" | Set-Content $PID_FILE
 
     Start-Sleep -Milliseconds 3000
-    Write-Ok "Bloomberg Terminal running at http://localhost:$FRONTEND_PORT"
+    Write-Ok "ceres running at http://localhost:$FRONTEND_PORT"
     Write-Info "Logs: $LOG_DIR"
-    Write-Info "Run 'bloomberg open' to launch in browser"
+    Write-Info "Run 'ceres open' to launch in browser"
 }
 
-function Stop-Bloomberg {
+function Stop-Ceres {
     $stored = Get-StoredPids
     if ($stored.Count -eq 0) {
         Write-Info "No running instance found."
@@ -128,17 +128,17 @@ function Stop-Bloomberg {
     }
 
     Remove-Item $PID_FILE -ErrorAction SilentlyContinue
-    Write-Ok "Bloomberg Terminal stopped"
+    Write-Ok "ceres stopped"
 }
 
 function Show-Status {
     $stored = Get-StoredPids
     if ($stored.Count -eq 0) {
-        Write-Info "Bloomberg Terminal: STOPPED"
+        Write-Info "ceres: STOPPED"
         return
     }
 
-    Write-Host "`n  Bloomberg Terminal Status" -ForegroundColor Cyan
+    Write-Host "`n  ceres Status" -ForegroundColor Cyan
     Write-Host "  ─────────────────────────"
     foreach ($name in $stored.Keys) {
         $pid = $stored[$name]
@@ -173,22 +173,22 @@ function Show-Logs {
 }
 
 function Open-Browser {
-    Start-Process "http://bloomberg.localhost:$FRONTEND_PORT"
+    Start-Process "http://ceres.localhost:$FRONTEND_PORT"
 }
 
 function Show-Help {
     Write-Host @"
 
-  bloomberg  — Bloomberg Terminal launcher
+  ceres  — ceres launcher
 
   Commands:
-    bloomberg start    Start backend + frontend in background (default)
-    bloomberg stop     Stop all processes
-    bloomberg status   Show running status + memory usage
-    bloomberg logs     Show recent logs (both services)
-    bloomberg restart  Stop then start
-    bloomberg open     Open the terminal in your browser
-    bloomberg help     Show this help
+    ceres start    Start backend + frontend in background (default)
+    ceres stop     Stop all processes
+    ceres status   Show running status + memory usage
+    ceres logs     Show recent logs (both services)
+    ceres restart  Stop then start
+    ceres open     Open the terminal in your browser
+    ceres help     Show this help
 
   Logs stored in: $LOG_DIR
   PIDs stored in: $PID_FILE
@@ -198,11 +198,11 @@ function Show-Help {
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 switch ($Command) {
-    "start"   { Start-Bloomberg }
-    "stop"    { Stop-Bloomberg  }
+    "start"   { Start-Ceres }
+    "stop"    { Stop-Ceres  }
     "status"  { Show-Status     }
     "logs"    { Show-Logs       }
-    "restart" { Stop-Bloomberg; Start-Sleep 1; Start-Bloomberg }
+    "restart" { Stop-Ceres; Start-Sleep 1; Start-Ceres }
     "open"    { Open-Browser    }
     "help"    { Show-Help       }
 }

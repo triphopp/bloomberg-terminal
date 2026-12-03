@@ -13,7 +13,7 @@ export interface Theme {
 }
 
 /**
- * Single hook for all Bloomberg Terminal styling.
+ * Single hook for all ceres styling.
  *
  * Usage:
  *   const { colors, styles, isDark } = useTheme();

@@ -335,7 +335,7 @@ def bonds_supply():
 
 _EFTS_URL = "https://efts.sec.gov/LATEST/search-index"
 # SEC wants "Company contact@domain" and 403s a parenthesised comment
-_SEC_HEADERS = {"User-Agent": "BloombergTerminal/1.0 admin@localhost.com"}
+_SEC_HEADERS = {"User-Agent": "ceres/1.0 admin@localhost.com"}
 _EFTS_QUERY = '"aggregate principal amount"'
 _EFTS_FORMS = "424B2,424B5"
 

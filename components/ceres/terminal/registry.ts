@@ -206,7 +206,7 @@ const SETTINGS: CommandDef[] = [
   {
     name: "ALERT ON",
     group: "setting",
-    description: "Show Bloomberg ticker crawl",
+    description: "Show the ticker crawl",
     handler: (_, ctx) => {
       ctx.setTickerEnabled(true);
       return { kind: "action" };
@@ -215,7 +215,7 @@ const SETTINGS: CommandDef[] = [
   {
     name: "ALERT OFF",
     group: "setting",
-    description: "Hide Bloomberg ticker crawl",
+    description: "Hide the ticker crawl",
     handler: (_, ctx) => {
       ctx.setTickerEnabled(false);
       return { kind: "action" };

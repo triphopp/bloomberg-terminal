@@ -7,7 +7,7 @@ triggers bump `table_versions.seq`; the heartbeat carries the versions and the
 frontend refetches only what moved (`hooks/useChangeFeed.ts`).
 
 Triggers, not a Python hook: every writer goes through SQLite — routers, sync
-apply, `bloomberg-terminal` MCP (its own process), scripts — so none can be
+apply, `ceres` MCP (its own process), scripts — so none can be
 missed.
 
 Postgres (plans/central-db-cloud-primary.md): the same table + plpgsql

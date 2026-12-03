@@ -56,7 +56,7 @@ async def gcal_callback(state: str = Query(""), code: str = Query(""), error: st
             await run_in_threadpool(gc.finish_auth, state, code)
             # The first pass can take a minute (one call per event): not on this page's time.
             threading.Thread(target=gc.run_if_connected, daemon=True, name="gcal-first-sync").start()
-            msg, ok = "Google Calendar connected — the Bloomberg Terminal calendar is being filled.", True
+            msg, ok = "Google Calendar connected — the ceres calendar is being filled.", True
         except gc.GcalError as exc:
             msg, ok = str(exc), False
     return HTMLResponse(_PAGE.format(

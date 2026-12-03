@@ -139,7 +139,7 @@ export function GooglePanel({ colors }: { colors: Colors }) {
   const disconnect = () => {
     if (!window.confirm("เลิกเชื่อม Google Calendar บนเครื่องนี้?")) return;
     const drop = window.confirm(
-      'ลบปฏิทิน "Bloomberg Terminal" ใน Google ทิ้งด้วยหรือไม่?\n\nOK = ลบปฏิทิน (ทุกเครื่องที่ใช้ปฏิทินนี้จะสร้างใหม่ตอนเชื่อมครั้งหน้า)\nCancel = เก็บปฏิทินไว้ แค่หยุดส่ง'
+      'ลบปฏิทิน "ceres" ใน Google ทิ้งด้วยหรือไม่?\n\nOK = ลบปฏิทิน (ทุกเครื่องที่ใช้ปฏิทินนี้จะสร้างใหม่ตอนเชื่อมครั้งหน้า)\nCancel = เก็บปฏิทินไว้ แค่หยุดส่ง'
     );
     void run("disconnect", async () => {
       const r = await fetch(`/api/gcal/disconnect?delete_calendar=${drop}`, { method: "POST" });
@@ -184,7 +184,7 @@ export function GooglePanel({ colors }: { colors: Colors }) {
         <span style={st.revoked ? { color: "#B06000" } : dim}>
           {st.revoked
             ? "Google ไม่รับการเชื่อมเดิมแล้ว (ถูกยกเลิก หรือแอปยังอยู่ในโหมด Testing ซึ่งหมดอายุใน 7 วัน) — กด CONNECT ใหม่"
-            : 'ส่งเหตุการณ์ใน CAL ขึ้นปฏิทินแยกชื่อ "Bloomberg Terminal" ใน Google ทางเดียว — กดจากเครื่องที่รันแอป ไม่ใช่จากมือถือ'}
+            : 'ส่งเหตุการณ์ใน CAL ขึ้นปฏิทินแยกชื่อ "ceres" ใน Google ทางเดียว — กดจากเครื่องที่รันแอป ไม่ใช่จากมือถือ'}
         </span>
       </>
     );

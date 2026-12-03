@@ -11,7 +11,7 @@
 #                 macOS: Homebrew + Xcode Command Line Tools · Windows: winget
 #   2. python     backend/requirements.txt — macOS/Linux into .venv/ at the repo
 #                 root (Homebrew's Python refuses system-wide pip), Windows into
-#                 the Python on PATH (the one BloombergTerminal.exe starts)
+#                 the Python on PATH (the one ceres.exe starts)
 #   3. node       npm install
 #   4. rust       the backend's Rust kernels, backend/native/bt_native (rebuilt when its source changed)
 #   5. env files  .env.local + backend/.env from their templates (npm run doctor:fix)
@@ -111,7 +111,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 find_python() {
   local cmd order="python3 python py"
-  # Windows: `python` is what BloombergTerminal.exe starts; python3 may be the Store stub.
+  # Windows: `python` is what ceres.exe starts; python3 may be the Store stub.
   [ "$OS" = windows ] && order="python py python3"
   for cmd in $order; do
     if have "$cmd" && "$cmd" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
@@ -397,8 +397,8 @@ setup_build() {
     ok ".next build exists (npm run build again after pulling UI changes)"
     return
   fi
-  local why="BloombergTerminal.exe serves this build (next start, ~110 MB instead of ~1.2 GB for next dev)"
-  [ "$OS" = windows ] || why="only needed for 'npm start'; 'npm run dev' / 'bloomberg start' do not use it"
+  local why="ceres.exe serves this build (next start, ~110 MB instead of ~1.2 GB for next dev)"
+  [ "$OS" = windows ] || why="only needed for 'npm start'; 'npm run dev' / 'ceres start' do not use it"
   info "$why"
   if confirm "npm run build now (2–4 minutes)?"; then
     npm run build && ok "frontend built" || fail "npm run build failed"
@@ -408,7 +408,7 @@ setup_build() {
 }
 
 # ── run ───────────────────────────────────────────────────────────────────────
-printf '%sBloomberg Terminal — setup%s  (%s)\n' "$B" "$N" "$ROOT"
+printf '%sceres — setup%s  (%s)\n' "$B" "$N" "$ROOT"
 [ "$CHECK" = 1 ] && echo "  --check: report only, nothing is installed or written"
 
 if [ "$KEYS_ONLY" = 1 ]; then
@@ -442,7 +442,7 @@ case "$OS" in
   *)
     [ -x "$ROOT/.venv/bin/python" ] && echo "    source .venv/bin/activate      (the backend's Python, for npm scripts)"
     echo "    npm run dev:no-ollama          (backend :9317 + frontend :9318 in this terminal)"
-    echo "    bash scripts/install.sh        (once: adds 'bloomberg start|stop|status|logs')" ;;
+    echo "    bash scripts/install.sh        (once: adds 'ceres start|stop|status|logs')" ;;
 esac
-echo "    open http://bloomberg.localhost:9318"
+echo "    open http://ceres.localhost:9318"
 [ "${#FAILURES[@]}" -eq 0 ]

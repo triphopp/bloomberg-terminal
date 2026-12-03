@@ -13,12 +13,12 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName",      "Bloomberg Terminal (local)"
-            VALUE "FileDescription",  "Bloomberg Terminal Launcher"
+            VALUE "CompanyName",      "ceres (local)"
+            VALUE "FileDescription",  "ceres launcher"
             VALUE "FileVersion",      "1.0.0.0"
-            VALUE "InternalName",     "BloombergTerminal"
-            VALUE "OriginalFilename", "BloombergTerminal.exe"
-            VALUE "ProductName",      "Bloomberg Terminal"
+            VALUE "InternalName",     "ceres"
+            VALUE "OriginalFilename", "ceres.exe"
+            VALUE "ProductName",      "ceres"
             VALUE "ProductVersion",   "1.0.0.0"
         END
     END

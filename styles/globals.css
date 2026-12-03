@@ -8,7 +8,7 @@
   }
 }
 
-/* ── Bloomberg Ticker Crawl ────────────────────────────────────────────────── */
+/* ── Ticker crawl ────────────────────────────────────────────────── */
 @keyframes ticker-scroll {
   0%   { transform: translateX(0); }
   100% { transform: translateX(-50%); }
@@ -55,7 +55,7 @@ body.light select option {
   :root {
     --font-mono: "Courier New", Courier, monospace;
 
-    /* ── Bloomberg Terminal Design Tokens ─────────────────────────────────
+    /* ── ceres design tokens ─────────────────────────────────
      * Use these as Tailwind arbitrary values: bg-[var(--bb-surface)]
      * or in inline styles: var(--bb-accent)
      * All values match ceresColors.dark in theme-config.ts

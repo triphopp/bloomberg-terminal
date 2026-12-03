@@ -1,5 +1,5 @@
 {
-  "name": "bloomberg",
+  "name": "ceres",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -24,7 +24,7 @@
     "test:chart": "node --test components/ceres/chart/__tests__/*.test.ts",
     "bench:chart": "node components/ceres/chart/__tests__/tick.bench.ts",
     "test:session": "node --test components/ceres/lib/__tests__/*.test.ts",
-    "test:ask": "node --test components/ceres/ask/__tests__/*.test.ts lib/__tests__/ask-proxy.test.ts",
+    "test:ask": "node --test components/ceres/ask/__tests__/*.test.ts lib/__tests__/ask-proxy.test.ts lib/__tests__/storage-handoff.test.ts",
     "test:views": "node --test components/ceres/views/news/__tests__/*.test.ts components/ceres/views/stock/market-state/__tests__/*.test.ts components/ceres/views/portfolio/__tests__/*.test.ts components/ceres/views/calendar/__tests__/*.test.ts",
     "icons": "node scripts/gen-icons.mjs",
     "analyze": "ANALYZE=true next build",

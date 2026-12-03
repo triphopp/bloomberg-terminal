@@ -57,7 +57,7 @@ def reload_mode() -> bool:
 
 
 def supervised() -> bool:
-    """Started by BloombergTerminal.exe, which restarts a backend that exits."""
+    """Started by ceres.exe, which restarts a backend that exits."""
     return os.environ.get("BT_SUPERVISOR") == "launcher"
 
 

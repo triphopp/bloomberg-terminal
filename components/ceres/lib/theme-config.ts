@@ -7,7 +7,7 @@ export function cn(...inputs: ClassValue[]) {
 
 // ── Color Tokens ──────────────────────────────────────────────────────────────
 //
-// Single source of truth for all Bloomberg Terminal colors.
+// Single source of truth for all ceres colors.
 // Views should reference tokens by name — never hardcode hex values inline.
 //
 // Migration note:
@@ -142,7 +142,7 @@ export const ceresColors = { dark, light };
 
 // ── Component Style Presets ───────────────────────────────────────────────────
 //
-// Pre-built inline style objects for common Bloomberg UI patterns.
+// Pre-built inline style objects for common terminal UI patterns.
 // Usage:
 //   const { styles } = useTheme();
 //   <div style={styles.panelHeader}>...</div>

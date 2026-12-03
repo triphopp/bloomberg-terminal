@@ -191,7 +191,7 @@ def test_webhook(url: str) -> tuple[bool, str | None]:
         snapshot: dict[str, float | None] = {}
 
     class _FakeRule:
-        name = "Webhook test — bloomberg-terminal"
+        name = "Webhook test — ceres"
 
     return deliver_webhook(url, _FakeEvent(), _FakeRule())
 

@@ -4,7 +4,7 @@
  * `app/page.tsx` loads the terminal through `dynamic(ssr:false)`, so the server
  * still ships the loading fallback as static HTML. When the client bundle never
  * loads or never executes (a dev chunk that 404s after a rebuild, a request that
- * stalls, a script error before hydration), that static "BLOOMBERG" markup is
+ * stalls, a script error before hydration), that static "ceres" markup is
  * all that is left on screen: React never mounts, so no React-side timer can
  * fire and no error boundary is reached. The page just sits there until someone
  * hits refresh by hand.

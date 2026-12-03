@@ -1,11 +1,11 @@
 @echo off
-:: Bloomberg Terminal - start everything.
-:: Thin wrapper around BloombergTerminal.exe (the real launcher, tools\launcher).
+:: ceres - start everything.
+:: Thin wrapper around ceres.exe (the real launcher, tools\launcher).
 :: Builds the exe on first run if it is not there yet.
 setlocal
 cd /d "%~dp0"
 
-if not exist "BloombergTerminal.exe" (
+if not exist "ceres.exe" (
     echo  Launcher not built yet - building...
     call "tools\launcher\build.bat" || (
         echo.
@@ -15,5 +15,5 @@ if not exist "BloombergTerminal.exe" (
     )
 )
 
-start "" "BloombergTerminal.exe" %*
+start "" "ceres.exe" %*
 endlocal

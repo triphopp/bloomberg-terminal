@@ -1,4 +1,4 @@
-// Time period utilities for Bloomberg Terminal clone
+// Time period utilities for ceres
 
 /**
  * Get the start date for a specific time period from today

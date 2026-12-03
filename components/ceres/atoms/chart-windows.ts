@@ -13,7 +13,7 @@ import {
 } from "../chart/window-geometry";
 
 /**
- * Floating chart windows — Bloomberg-style multi-chart popups.
+ * Floating chart windows — multi-chart popups.
  *
  * Each entry is one free-floating window rendered by <ChartWindowLayer /> at the
  * terminal root, so the windows survive view switches (MKT → MACRO → …).

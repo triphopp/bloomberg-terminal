@@ -29,7 +29,7 @@ _NITTER_INSTANCES = [
     "nitter.kavin.rocks",
 ]
 
-_UA = "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"
+_UA = "Mozilla/5.0 (compatible; ceres/1.0)"
 
 # X mirrors that did not answer (DNS gone, refused, 5xx) and when to try them
 # again. Asked every 5 minutes, five dead hosts failing DNS together read in
