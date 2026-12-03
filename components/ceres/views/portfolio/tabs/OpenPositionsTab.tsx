@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom } from "jotai";
 import { AlertTriangle, ChevronDown, ChevronRight, Clock, Loader2, RefreshCw } from "lucide-react";
 import React, { useState, useCallback, useEffect, useMemo } from "react";
-import { currentViewAtom, marketSearchSymbolAtom } from "../../../atoms";
+import { currentViewAtom, marketSearchSymbolAtom, optionsSymbolAtom } from "../../../atoms";
 import { SessionGlyph } from "../../../core/market-session";
 import { useLiveQuery } from "../../../hooks/useLiveQuery";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
@@ -116,13 +116,23 @@ function DerivativesSection({
   lots,
   colors,
   pct,
+  onOpenOptions,
 }: {
   lots: OptionLot[];
   colors: Colors;
   /** value (display currency) → % of NAV for the selected scope. */
   pct: (v: number | null | undefined) => number | null;
+  /** A click on a row (not its symbol) → PORT → OPTIONS. Absent = rows do nothing. */
+  onOpenOptions?: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  // A click on the underlying → the OPT view on that symbol.
+  const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
+  const setCurrentView = useSetAtom(currentViewAtom);
+  const openOptView = (symbol: string) => {
+    setOptionsSymbol(symbol.toUpperCase());
+    setCurrentView("options");
+  };
 
   if (lots.length === 0) return null;
 
@@ -136,7 +146,7 @@ function DerivativesSection({
   const noGreeks = lots.filter((l) => l.delta_exp_usd === null).length;
 
   return (
-    <div className="border-t mt-1" style={{ borderColor: "#f59e0b44" }}>
+    <div className="flex-shrink-0 border-b" style={{ borderColor: "#f59e0b44" }}>
       <button
         aria-pressed={collapsed}
         type="button"
@@ -177,141 +187,176 @@ function DerivativesSection({
       </button>
 
       {!collapsed && (
-        <table className="w-full text-[9px] font-mono">
-          <thead>
-            <tr style={{ color: colors.textSecondary }}>
-              {[
-                "Underlying",
-                "Type",
-                "Strike",
-                "Expiry",
-                "Qty",
-                "Entry",
-                "Mark",
-                "Value",
-                "Unrealized",
-                "Δ",
-                "Θ/day",
-                "Δ exp",
-                "% PORT",
-                "Δ % NAV",
-              ].map((h) => (
-                <th
-                  key={h}
-                  className="px-2 py-0.5 text-left font-bold"
-                  title={
-                    h === "% PORT"
-                      ? "Premium market value ÷ NAV (holdings + options + cash)"
-                      : h === "Δ % NAV"
-                        ? "Delta notional ÷ NAV — stock-equivalent exposure, signed"
-                        : undefined
-                  }
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {lots.map((l) => {
-              const typeColor = l.option_type === "call" ? "#00FF00" : "#FF4444";
-              const nativeSym = l.currency === "USD" ? "$" : "";
-              return (
-                <tr key={l.id} className="border-b" style={{ borderColor: "#1a1a1a" }}>
-                  <td className="px-2 py-1 font-bold" style={{ color: colors.text }}>
-                    {l.underlying}
-                  </td>
-                  <td className="px-2 py-1">
-                    <span
-                      className="text-[8px] px-0.5 rounded"
-                      style={{ color: typeColor, border: `1px solid ${typeColor}` }}
-                    >
-                      {l.option_type.toUpperCase()}
-                    </span>
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                    {nativeSym}
-                    {fmtPx(l.strike)}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-right"
-                    style={{ color: l.expired ? "#FF4444" : colors.textSecondary }}
-                  >
-                    {l.expiry}
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                    {fmtQty(l.quantity)}
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                    {nativeSym}
-                    {fmtPx(l.entry_price)}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-right"
-                    style={{ color: l.mark_stale ? "#f59e0b" : colors.text }}
-                    title={l.mark_stale ? "No quote — held at entry cost" : undefined}
-                  >
-                    {nativeSym}
-                    {fmtPx(l.mark)}
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                    {fmtAmt(l.market_value_usd)}
-                  </td>
-                  <td className="px-2 py-1 text-right">
-                    <span style={{ color: pnlColor(l.unrealized_pnl_usd) }}>
-                      {l.unrealized_pnl_usd >= 0 ? "+" : "-"}
-                      {fmtAmt(Math.abs(l.unrealized_pnl_usd))}
-                      {l.unrealized_pct_usd !== null && (
-                        <span className="text-[8px] ml-0.5">
-                          ({l.unrealized_pct_usd >= 0 ? "+" : ""}
-                          {fmt(l.unrealized_pct_usd, 1)}%)
-                        </span>
-                      )}
-                    </span>
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                    {l.delta === null ? <span style={{ color: "#444" }}>—</span> : fmt(l.delta, 3)}
-                  </td>
-                  <td className="px-2 py-1 text-right">
-                    {l.theta_exp_usd === null ? (
-                      <span style={{ color: "#444" }}>—</span>
-                    ) : (
-                      <span style={{ color: pnlColor(l.theta_exp_usd) }}>
-                        {fmt(l.theta_exp_usd, 1)}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                    {l.delta_exp_usd === null ? (
-                      <span style={{ color: "#444" }} title="No IV — greeks undefined for this lot">
-                        —
-                      </span>
-                    ) : (
-                      fmtAmt(l.delta_exp_usd)
-                    )}
-                  </td>
-                  <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                    {fmtWeight(pct(l.market_value_base))}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-right"
-                    style={{
-                      color:
-                        l.delta_notional_base == null ? "#444" : pnlColor(l.delta_notional_base),
-                    }}
+        // On top of the stock table now — a long options book scrolls in its
+        // own box instead of pushing the stocks off the screen.
+        <div className="overflow-y-auto" style={{ maxHeight: "35vh" }}>
+          <table className="w-full text-[9px] font-mono">
+            <thead>
+              <tr style={{ color: colors.textSecondary }}>
+                {[
+                  "Underlying",
+                  "Type",
+                  "Strike",
+                  "Expiry",
+                  "Qty",
+                  "Entry",
+                  "Mark",
+                  "Value",
+                  "Unrealized",
+                  "Δ",
+                  "Θ/day",
+                  "Δ exp",
+                  "% PORT",
+                  "Δ % NAV",
+                ].map((h) => (
+                  <th
+                    key={h}
+                    className="px-2 py-0.5 text-left font-bold"
                     title={
-                      l.delta_notional_base == null
-                        ? "No IV — delta undefined, exposure unknown"
+                      h === "% PORT"
+                        ? "Premium market value ÷ NAV (holdings + options + cash)"
+                        : h === "Δ % NAV"
+                          ? "Delta notional ÷ NAV — stock-equivalent exposure, signed"
+                          : undefined
+                    }
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {lots.map((l) => {
+                const typeColor = l.option_type === "call" ? "#00FF00" : "#FF4444";
+                const nativeSym = l.currency === "USD" ? "$" : "";
+                return (
+                  <tr
+                    key={l.id}
+                    className={`border-b${onOpenOptions ? " cursor-pointer hover:bg-white/5" : ""}`}
+                    style={{ borderColor: "#1a1a1a" }}
+                    title={onOpenOptions ? "Open PORT → OPTIONS" : undefined}
+                    onClick={onOpenOptions}
+                    onKeyDown={
+                      onOpenOptions
+                        ? (e) => {
+                            if (e.key === "Enter") onOpenOptions();
+                          }
                         : undefined
                     }
                   >
-                    {fmtWeight(pct(l.delta_notional_base))}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    <td className="px-2 py-1 font-bold">
+                      <button
+                        type="button"
+                        className="font-bold hover:underline"
+                        style={{ color: colors.text }}
+                        title={`Open OPT on ${l.underlying}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openOptView(l.underlying);
+                        }}
+                      >
+                        {l.underlying}
+                      </button>
+                    </td>
+                    <td className="px-2 py-1">
+                      <span
+                        className="text-[8px] px-0.5 rounded"
+                        style={{ color: typeColor, border: `1px solid ${typeColor}` }}
+                      >
+                        {l.option_type.toUpperCase()}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
+                      {nativeSym}
+                      {fmtPx(l.strike)}
+                    </td>
+                    <td
+                      className="px-2 py-1 text-right"
+                      style={{ color: l.expired ? "#FF4444" : colors.textSecondary }}
+                    >
+                      {l.expiry}
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
+                      {fmtQty(l.quantity)}
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
+                      {nativeSym}
+                      {fmtPx(l.entry_price)}
+                    </td>
+                    <td
+                      className="px-2 py-1 text-right"
+                      style={{ color: l.mark_stale ? "#f59e0b" : colors.text }}
+                      title={l.mark_stale ? "No quote — held at entry cost" : undefined}
+                    >
+                      {nativeSym}
+                      {fmtPx(l.mark)}
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
+                      {fmtAmt(l.market_value_usd)}
+                    </td>
+                    <td className="px-2 py-1 text-right">
+                      <span style={{ color: pnlColor(l.unrealized_pnl_usd) }}>
+                        {l.unrealized_pnl_usd >= 0 ? "+" : "-"}
+                        {fmtAmt(Math.abs(l.unrealized_pnl_usd))}
+                        {l.unrealized_pct_usd !== null && (
+                          <span className="text-[8px] ml-0.5">
+                            ({l.unrealized_pct_usd >= 0 ? "+" : ""}
+                            {fmt(l.unrealized_pct_usd, 1)}%)
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
+                      {l.delta === null ? (
+                        <span style={{ color: "#444" }}>—</span>
+                      ) : (
+                        fmt(l.delta, 3)
+                      )}
+                    </td>
+                    <td className="px-2 py-1 text-right">
+                      {l.theta_exp_usd === null ? (
+                        <span style={{ color: "#444" }}>—</span>
+                      ) : (
+                        <span style={{ color: pnlColor(l.theta_exp_usd) }}>
+                          {fmt(l.theta_exp_usd, 1)}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
+                      {l.delta_exp_usd === null ? (
+                        <span
+                          style={{ color: "#444" }}
+                          title="No IV — greeks undefined for this lot"
+                        >
+                          —
+                        </span>
+                      ) : (
+                        fmtAmt(l.delta_exp_usd)
+                      )}
+                    </td>
+                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
+                      {fmtWeight(pct(l.market_value_base))}
+                    </td>
+                    <td
+                      className="px-2 py-1 text-right"
+                      style={{
+                        color:
+                          l.delta_notional_base == null ? "#444" : pnlColor(l.delta_notional_base),
+                      }}
+                      title={
+                        l.delta_notional_base == null
+                          ? "No IV — delta undefined, exposure unknown"
+                          : undefined
+                      }
+                    >
+                      {fmtWeight(pct(l.delta_notional_base))}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -478,12 +523,15 @@ export function OpenPositionsTab({
   currency,
   colors,
   onOpenThesis,
+  onOpenOptions,
 }: {
   accountId: string;
   currency: "THB" | "USD";
   colors: Colors;
   /** Jump to TOOLS → THESES for this symbol (existing thesis, or a new one). */
   onOpenThesis?: (symbol: string) => void;
+  /** Jump to PORT → OPTIONS (a click on a derivatives row). */
+  onOpenOptions?: () => void;
 }) {
   const setCurrentView = useSetAtom(currentViewAtom);
   const setMarketSearchSymbol = useSetAtom(marketSearchSymbolAtom);
@@ -1327,6 +1375,15 @@ export function OpenPositionsTab({
           </div>
         )}
       </div>
+
+      {/* Derivatives first, outside the scroll box: the riskiest lines of the
+          book stay in sight however far the stock table is scrolled. */}
+      <DerivativesSection
+        lots={data?.options ?? []}
+        colors={colors}
+        pct={navPct}
+        onOpenOptions={onOpenOptions}
+      />
 
       {/* Scrollable positions zone */}
       {positions.length === 0 && !loading ? (
@@ -2220,9 +2277,6 @@ export function OpenPositionsTab({
           </div>
         </div>
       )}
-
-      {/* Derivatives section — below equities, collapsible */}
-      <DerivativesSection lots={data?.options ?? []} colors={colors} pct={navPct} />
 
       {sellCtx && (
         <SellModal
