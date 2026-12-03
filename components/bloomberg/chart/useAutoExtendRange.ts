@@ -16,67 +16,20 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type LogicalRange, buildLadder, nextWider, planExtend, planPrefetch } from "../chartkit";
 import {
-  type LadderStep,
-  type LogicalRange,
-  buildLadder,
-  nextWider,
-  planExtend,
-  planPrefetch,
-} from "../chartkit";
-import { type BarInterval, INTERVAL_VALID_RANGES, type TimePeriod } from "./types";
+  SETTLE_PREFETCH_MAX_SPAN_DAYS,
+  ladderSteps,
+  periodSpanDays,
+  periodStartIndex,
+  warmupPeriod,
+} from "./period-warmup";
+import type { BarInterval, TimePeriod } from "./types";
 
-/**
- * Approximate span of each window, in days — used only to ORDER them.
- *
- * `ytd` is the one that moves: in January it is days, in December it is a year.
- * Computed per call so the ladder puts it where it actually belongs today,
- * which is also why it may collapse onto a neighbouring rung (a mid-year `ytd`
- * and `1y`… are close but not equal; an early-April `ytd` and `3m` are).
- */
-export function periodSpanDays(period: TimePeriod, now: Date = new Date()): number {
-  switch (period) {
-    case "1d":
-      return 1;
-    case "5d":
-      return 5;
-    case "1m":
-      return 30;
-    case "3m":
-      return 90;
-    case "ytd": {
-      const start = Date.UTC(now.getUTCFullYear(), 0, 1);
-      return Math.max(1, Math.round((now.getTime() - start) / 86_400_000));
-    }
-    case "1y":
-      return 365;
-    case "5y":
-      return 1825;
-    case "max":
-      return Number.POSITIVE_INFINITY;
-  }
-}
-
-/** The windows this bar interval can legally cover, as ladder steps. */
-export function ladderSteps(interval: BarInterval, now?: Date): LadderStep<TimePeriod>[] {
-  return INTERVAL_VALID_RANGES[interval].map((period) => ({
-    period,
-    spanDays: periodSpanDays(period, now),
-  }));
-}
+export { ladderSteps, periodSpanDays, periodStartIndex, warmupPeriod };
 
 /** How long a requested extend may stay in flight before the lock is dropped. */
 const PENDING_TIMEOUT_MS = 8000;
-
-/**
- * Widest window the settle-time prefetch may warm unasked, in days.
- *
- * Warming "one rung ahead" is cheap from 3M (→ YTD) but from 1Y the next rung
- * is 5Y — five times the bars and the slowest Yahoo pull — fired for every
- * chart anyone opens at the default window. Past this, a window is only warmed
- * once a gesture actually heads for the edge.
- */
-const SETTLE_PREFETCH_MAX_SPAN_DAYS = 400;
 
 export interface AutoExtendOptions {
   symbol: string | null;
@@ -110,6 +63,11 @@ export interface AutoExtendState {
   atMaxHistory: boolean;
   /** True while the chart is showing more than the user asked for. */
   extended: boolean;
+  /**
+   * True when `effectivePeriod` is wider only to warm indicators up: the
+   * viewport and the period stats should start at `periodStartIndex(…, period)`.
+   */
+  warmup: boolean;
   /**
    * Identity of the user's own choice. Unchanged by an auto-extend, so the
    * chart can tell "same view, more bars" (keep the viewport) from "different
@@ -171,7 +129,8 @@ export function useAutoExtendRange({
     }
   }, [barCount]);
 
-  const effectivePeriod = extendedPeriod ?? period;
+  const warmPeriod = enabled ? warmupPeriod(period, interval) : null;
+  const effectivePeriod = extendedPeriod ?? warmPeriod ?? period;
   const atMaxHistory = nextWider(buildLadder(ladderSteps(interval)), effectivePeriod) === null;
 
   /**
@@ -269,6 +228,7 @@ export function useAutoExtendRange({
     onLogicalRange,
     atMaxHistory,
     extended: extendedPeriod !== null && extendedPeriod !== period,
+    warmup: extendedPeriod === null && warmPeriod !== null,
     viewportKey,
   };
 }

@@ -21,6 +21,7 @@ from market_snapshots import get_quote, get_history, history_future
 from sector_map import classify
 from sources import market_data
 import symbol_names
+import valuation_history
 
 _DETAIL_TTL = 3600  # 1 hour — financials, events, SEC filings
 
@@ -1362,45 +1363,60 @@ def stock_pe_history(symbol: str):
             _stock_cache.set(cache_key, data)
             return data
 
-        q_dates = [q[0] for q in quarters]
-        q_eps = [q[1] for q in quarters]
+        report_dates = sorted({_to_date(i) for i in eps_df.index})
+        steps = valuation_history.eps_steps(quarters)
 
-        import bisect
-        history = []
+        closes = []
         for ts, prow in px.iterrows():
             close = _safe_float(prow.get("Close"))
-            if close is None:
-                continue
-            bar_date = _to_date(ts)
-            # index of last quarter reported on/before this bar
-            j = bisect.bisect_right(q_dates, bar_date) - 1
-            if j < 3:
-                continue  # need 4 trailing quarters
-            ttm_eps = q_eps[j] + q_eps[j - 1] + q_eps[j - 2] + q_eps[j - 3]
-            pe = round(close / ttm_eps, 2) if ttm_eps > 0 else None
-            history.append({
-                "time":  bar_date.strftime("%Y-%m-%d"),
-                "pe":    pe,
-                "eps":   round(ttm_eps, 4),
-                "close": round(close, 2),
-            })
+            if close is not None:
+                closes.append((_to_date(ts), close))
 
-        pe_vals = [h["pe"] for h in history if h["pe"] is not None]
-        stats = None
-        if pe_vals:
-            s = pd.Series(pe_vals)
-            stats = {
-                "current": pe_vals[-1],
-                "min":     round(float(s.min()), 2),
-                "max":     round(float(s.max()), 2),
-                "median":  round(float(s.median()), 2),
-                "p10":     round(float(s.quantile(0.10)), 2),
-                "p90":     round(float(s.quantile(0.90)), 2),
-                # percentile rank of the latest P/E within its own history (0–100)
-                "currentPct": round(float((s <= pe_vals[-1]).mean() * 100), 1),
-            }
+        # FCF per share and the 10Y are extras: a failure leaves those modes
+        # empty and never takes the P/E line down with it.
+        fcf = []
+        try:
+            def _fcf_rows(cf, inc):
+                rows = []
+                if cf is None or cf.empty:
+                    return rows
+                for col in cf.columns:
+                    fcf_v = _safe_float(cf[col].get("Free Cash Flow"))
+                    sh = None
+                    if inc is not None and not inc.empty and col in inc.columns:
+                        sh = _safe_float(inc[col].get("Diluted Average Shares")) or _safe_float(
+                            inc[col].get("Basic Average Shares"))
+                    rows.append((_to_date(col), fcf_v, sh))
+                return rows
+            annual = _fcf_rows(_get_df(ticker, "cashflow"), _get_df(ticker, "income_stmt", "financials"))
+            quarterly = _fcf_rows(_get_df(ticker, "quarterly_cashflow"),
+                                  _get_df(ticker, "quarterly_income_stmt", "quarterly_financials"))
+            fcf = valuation_history.fcf_steps(annual, quarterly, report_dates)
+        except Exception as exc:  # noqa: BLE001 — optional layer
+            print(f"[pe-history] {symbol}: fcf skipped: {exc}")
 
-        data = {"history": history, "stats": stats, "earnings": earnings_out}
+        # One weekly 10Y series serves every symbol — cached on its own key.
+        rates = _stock_cache.get("tnx:1wk:max", ttl=_DETAIL_TTL) or []
+        if not rates:
+            try:
+                tnx = market_data.get_ticker("^TNX").history(period="max", interval="1wk")
+                if tnx is not None and not tnx.empty:
+                    for ts, rrow in tnx.iterrows():
+                        y = _safe_float(rrow.get("Close"))
+                        if y is not None and y > 0:
+                            rates.append((_to_date(ts), y))
+                    _stock_cache.set("tnx:1wk:max", rates)
+            except Exception as exc:  # noqa: BLE001 — optional layer
+                print(f"[pe-history] {symbol}: 10Y skipped: {exc}")
+
+        history, bands = valuation_history.weekly_history(closes, steps, fcf, rates)
+        stats = bands["pe"]
+        data = {
+            "history": history, "stats": stats, "earnings": earnings_out,
+            "steps": steps, "fcf": fcf,
+            "rates": [{"time": d.isoformat(), "y10": round(y, 3)} for d, y in rates],
+            "rateLabel": "US 10Y", "bands": bands,
+        }
         _stock_cache.set(cache_key, data)
         return data
 

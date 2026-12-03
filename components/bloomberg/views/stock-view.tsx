@@ -42,9 +42,9 @@ import {
 } from "../chart";
 import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
-import { PEPane } from "../chart/PEPane";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
+import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { useSdBands } from "../chart/useSdBands";
 import { BloombergButton } from "../core/bloomberg-button";
@@ -953,12 +953,15 @@ function QuantitativeTab({
                 fontSize: 10,
                 fontFamily: "monospace",
               }}
+              labelStyle={{ color: colors.textSecondary }}
               formatter={(val: number, name: string) => [
                 name === "normal" ? val.toFixed(1) : val,
                 name === "normal" ? "Normal fit" : "Count",
               ]}
             />
-            <Bar dataKey="count" isAnimationActive={false} maxBarSize={18}>
+            {/* fill = tooltip colour only (each bar is painted by its <Cell>); without it the
+                "Count" line is black on the dark tooltip box. */}
+            <Bar dataKey="count" fill={colors.text} isAnimationActive={false} maxBarSize={18}>
               {histChartData.map((entry, i) => (
                 <Cell
                   key={i}
@@ -2273,6 +2276,8 @@ function IncomeSubTab({
                 }}
                 formatter={(value: number) => [valueFmt(value), METRIC_LABELS[financialMetric]]}
                 labelStyle={{ color: colors.textSecondary }}
+                // Bars are coloured only through <Cell>: without this the value line is black.
+                itemStyle={{ color: colors.text }}
                 cursor={{ fill: colors.border, fillOpacity: 0.2 }}
               />
               <Bar dataKey="value" isAnimationActive={false} radius={[2, 2, 0, 0]}>
@@ -4341,6 +4346,13 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     togglePE,
     peData,
     peLoading,
+    valuationIndicator,
+    valuationMode,
+    setValuationMode,
+    visibleIndicators,
+    hiddenIndicatorIds,
+    toggleIndicatorHidden,
+    setAllIndicatorsHidden,
     setIntradayData,
     needsIntradayData,
     showFootprint,
@@ -4350,8 +4362,16 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     updateIndicatorConfig,
   } = useChartIndicators({ symbol: activeSymbol, barInterval, chartType });
 
+  // What <ModularChart> draws: F&G has a pane of its own below; the valuation
+  // pane (P/E button) rides inside the chart. Memoised — the chart reads this
+  // array's identity as structure and would rebuild on every render otherwise.
+  const modularIndicators = useMemo(() => {
+    const list = visibleIndicators.filter((i) => i.id !== "fear-greed");
+    return valuationIndicator ? [...list, valuationIndicator] : list;
+  }, [visibleIndicators, valuationIndicator]);
+
   // ── Fear & Greed data injection ────────────────────────────────────────────
-  const fearGreedActive = chartIndicators.some((i) => i.id === "fear-greed");
+  const fearGreedActive = visibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: ["fear-greed-history", timePeriod],
     queryFn: () => fetch(`/api/fear-greed/history?period=${timePeriod}`).then((r) => r.json()),
@@ -4933,6 +4953,9 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                       onRemove={removeChartIndicator}
                       windowUnit={chartWindowUnit}
                       onToggleWindowUnit={toggleChartWindowUnit}
+                      hiddenIds={hiddenIndicatorIds}
+                      onToggleHidden={toggleIndicatorHidden}
+                      onSetAllHidden={setAllIndicatorsHidden}
                     />
                     {/* Volume Profile toggle */}
                     {ohlcvData.some((d) => (d.volume ?? 0) > 0) && (
@@ -5140,7 +5163,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                   isDark={isDarkMode}
                   colors={colors}
                   height={260}
-                  indicators={chartIndicators.filter((i) => i.id !== "fear-greed")}
+                  indicators={modularIndicators}
                   overlays={chartOverlays}
                   drawingOverlay={chartDrawingOverlay}
                   eventMarkers={eventMarkers}
@@ -5164,7 +5187,13 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                   <FearGreedPane data={fearGreedQuery.data.history} colors={colors} height={100} />
                 )}
                 {showPE && peData?.history && peData.history.length > 0 && (
-                  <PEPane data={peData.history} stats={peData.stats} colors={colors} height={110} />
+                  <ValuationStrip
+                    data={peData}
+                    bars={ohlcvData}
+                    mode={valuationMode}
+                    onMode={setValuationMode}
+                    colors={colors}
+                  />
                 )}
                 {showVolumeEvents && ohlcvData.length > 0 && (
                   <VolumeEventPanel data={ohlcvData} colors={colors} height={130} />

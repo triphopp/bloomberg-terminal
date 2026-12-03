@@ -47,6 +47,7 @@ import { outlineBars } from "./bar-borders";
 import { type BarsDelta, barColumns, barsDelta } from "./columns.ts";
 import { createEventRailOverlay } from "./event-rail-overlay";
 import { placeEvents } from "./event-reaction";
+import { FutureTimeAxisPrimitive } from "./future-time-axis";
 import { createHeatmapOverlay } from "./heatmap-overlay";
 import { getIndicatorEntry } from "./indicators";
 import { rsiColumns } from "./indicators/rsi";
@@ -60,9 +61,17 @@ import {
   rsiLevelPreview,
 } from "./indicators/rsiScale";
 import { OverlayPrimitive } from "./overlay-primitive";
-import { clampPaneHeight, computePaneLayout, paneKey, subPaneKeyAtOffset } from "./pane-layout";
+import {
+  TIME_AXIS_FALLBACK,
+  computePaneLayout,
+  draggedPaneHeights,
+  paneKey,
+  paneStretchFactors,
+  subPaneKeyAtOffset,
+} from "./pane-layout";
 import { PointLabelsPrimitive } from "./point-labels-primitive";
 import { createPriceGridOverlay } from "./price-grid-overlay";
+import { type BuildInputs, changedBuildInputs } from "./rebuild-guard";
 import {
   fillSeries,
   indicatorOutputs,
@@ -182,6 +191,12 @@ export interface ModularChartProps {
    * always fit (the previous behaviour).
    */
   viewportKey?: string;
+  /**
+   * First bar a fit should show. Bars before it are loaded only so indicators
+   * have warmed up (see `warmupPeriod`); they stay reachable by scrolling left.
+   * Read at fit time through a ref, so it never rebuilds the chart.
+   */
+  fitFromIndex?: number;
 }
 
 // ── Pane sizing ──────────────────────────────────────────────────────────────
@@ -259,6 +274,7 @@ export function ModularChart({
   futureRoomBars = 0,
   onLogicalRange,
   viewportKey,
+  fitFromIndex = 0,
 }: ModularChartProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -293,11 +309,19 @@ export function ModularChart({
   viewportKeyRef.current = viewportKey;
   const futureRoomRef = useRef(futureRoomBars);
   futureRoomRef.current = futureRoomBars;
-  /** fitContent, plus `futureRoomBars` of whitespace right of the last bar. */
+  const fitFromRef = useRef(fitFromIndex);
+  fitFromRef.current = fitFromIndex;
+  /**
+   * fitContent from `fitFromIndex`, plus `futureRoomBars` of whitespace right
+   * of the last bar.
+   */
   const fitView = useCallback((chart: IChartApi, bars: OhlcvBar[]) => {
     const room = futureRoomRef.current;
-    if (room > 0 && bars.length > 0) {
-      chart.timeScale().setVisibleLogicalRange({ from: 0, to: bars.length - 1 + room });
+    const from = Math.min(Math.max(0, fitFromRef.current), Math.max(0, bars.length - 1));
+    if ((room > 0 || from > 0) && bars.length > 0) {
+      const ts = chart.timeScale();
+      const pad = room > 0 ? room : ts.options().rightOffset;
+      ts.setVisibleLogicalRange({ from: from > 0 ? from - 0.5 : 0, to: bars.length - 1 + pad });
     } else {
       chart.timeScale().fitContent();
     }
@@ -415,7 +439,8 @@ export function ModularChart({
     const out: Record<string, number> = {};
     for (const indicator of paneIndicators) {
       const entry = getIndicatorEntry(indicator.id);
-      if (entry?.preferredPaneHeight) out[paneKey(indicator.id)] = entry.preferredPaneHeight;
+      const pref = entry?.preferredPaneHeight ?? indicator.preferredPaneHeight;
+      if (pref) out[paneKey(indicator.id)] = pref;
     }
     return out;
   }, [paneIndicators.map((i) => i.id).join(",")]);
@@ -429,6 +454,30 @@ export function ModularChart({
   // Serialised layout — the effect must rebuild when a restored height changes,
   // and `heightFor` is a fresh closure every render so it cannot be a dep itself.
   const paneHeightSig = paneKeys.map((k) => `${k}:${heightFor(k)}`).join(",");
+  // The inputs of the last build, so a dev rebuild can say which one fired it
+  // (`rebuild-guard.ts`). Same names, same order as the effect's deps.
+  const lastBuildInputsRef = useRef<BuildInputs | null>(null);
+  // Read by the live chart when the space it is given changes. Height is NOT a
+  // rebuild input: a toolbar that wraps one row (a button label growing from
+  // "%" to "1/2"), a panel opening below, a window resize — each used to tear
+  // the chart down and lose the price scale the user had dragged. The chart is
+  // resized in place instead (`applyLayoutRef`).
+  const chartHeightRef = useRef(chartHeight);
+  chartHeightRef.current = chartHeight;
+  const heightForRef = useRef(heightFor);
+  heightForRef.current = heightFor;
+  /** Resize the live chart and its sub-panes to the current layout. */
+  const applyLayoutRef = useRef<(() => void) | null>(null);
+  /**
+   * The price scale as it stood at the last teardown, tagged like
+   * `savedViewportRef`. Restored only when the time range is restored too —
+   * same view, rebuilt for a reason the user did not ask for (an overlay
+   * toggled, an indicator added) — and only when the user had taken the scale
+   * off auto: an auto scale refits by itself and needs nothing kept.
+   */
+  const savedPriceScaleRef = useRef<{ key: string; range: { from: number; to: number } } | null>(
+    null
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: chart is fully rebuilt from these inputs; colors object identity is intentionally excluded
   useEffect(() => {
@@ -437,6 +486,28 @@ export function ModularChart({
     // Measure before building. Otherwise the fallback height creates a chart
     // that is torn down as soon as ResizeObserver reports the real pane size.
     if (!container || data.length === 0 || !heightReady) return;
+
+    // A rebuild of the view already on screen is the "chart reset" users see.
+    // Development names its cause, so a tool or a size sneaking into the build
+    // inputs shows up the first time it fires, not as a bug report.
+    const buildInputs: BuildInputs = {
+      isDark,
+      heightReady,
+      indicators,
+      overlays,
+      pricePrecision,
+      rsiScale,
+      rebuildTick,
+    };
+    if (process.env.NODE_ENV !== "production") {
+      const changed = changedBuildInputs(lastBuildInputsRef.current, buildInputs);
+      if (changed.length > 0 && drawnViewportKeyRef.current === viewportKeyRef.current) {
+        console.warn(
+          `[chart] rebuilt by ${changed.join(", ")} (same view). Expected when an overlay or indicator is added/removed; if a tool click or a resize did this, its state belongs in drawingOverlay / is applied in place (chart/rebuild-guard.ts).`
+        );
+      }
+    }
+    lastBuildInputsRef.current = buildInputs;
 
     const gridColor = isDark ? "#2a2a2a" : "#dcdcdc";
 
@@ -457,7 +528,7 @@ export function ModularChart({
     // ── Create chart ──
     const chart = createChart(container, {
       width: container.clientWidth,
-      height: chartHeight,
+      height: chartHeightRef.current,
       layout: {
         background: { color: "transparent" },
         textColor: colors.textSecondary,
@@ -525,6 +596,17 @@ export function ModularChart({
     // biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
     setSeriesData(candleSeries, outlineBars(data, overlays) as any[]);
     mainSeriesRef.current = candleSeries;
+    // Dates under the whitespace right of the last bar — the library labels
+    // only the bars it holds. Reads the live bars, so refills need no call.
+    candleSeries.attachPrimitive(
+      new FutureTimeAxisPrimitive(() => dataRef.current, {
+        textColor: colors.textSecondary,
+        labelBackground: colors.surface,
+        labelText: colors.text,
+        fontSize: 10,
+        fontFamily: "monospace",
+      })
+    );
     const initialReference = referencePriceLineRef.current;
     if (initialReference && Number.isFinite(initialReference.price) && initialReference.price > 0) {
       activeReferenceLineRef.current = candleSeries.createPriceLine({
@@ -582,9 +664,10 @@ export function ModularChart({
 
     // ── Render pane indicators — each gets its own isolated pane ──
     // Panes are recorded as they are created (a pane is skipped when the series
-    // has too few bars, so pane index does not track indicator index) and read
-    // back on teardown to capture whatever the user dragged them to.
-    const builtPanes: { key: string; baseline: number | null; read: () => number }[] = [];
+    // has too few bars, so pane index does not track indicator index). Their
+    // heights are set once they all exist (`applyPaneLayout`), and a divider the
+    // user drags is read back from them.
+    const builtPanes: { key: string; pane: ReturnType<typeof chart.addPane> }[] = [];
     for (const indicator of paneIndicators) {
       if (data.length < indicator.minBars) continue;
       const outputs = indicatorOutputs(indicator, data);
@@ -597,8 +680,7 @@ export function ModularChart({
 
       const key = paneKey(indicator.id);
       const subPane = chart.addPane();
-      subPane.setHeight(heightFor(key));
-      builtPanes.push({ key, baseline: null, read: () => subPane.getHeight() });
+      builtPanes.push({ key, pane: subPane });
 
       // "standard" pins RSI to 0–100 so the overbought/oversold lines sit where
       // the eye expects them; "autofit" is lightweight-charts' own autoscale,
@@ -687,7 +769,9 @@ export function ModularChart({
             crosshairMarkerVisible: false,
             ...(pinRsiRange
               ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }
-              : {}),
+              : output.autoscale === false
+                ? { autoscaleInfoProvider: () => null }
+                : {}),
             ...(rsiPriceFormat ? { priceFormat: rsiPriceFormat } : {}),
           });
           fillSeries(series, output, data);
@@ -703,6 +787,35 @@ export function ModularChart({
     }
 
     subPaneKeysRef.current = builtPanes.map((p) => p.key);
+
+    /**
+     * Size every pane to the current layout. Stretch factors, not
+     * `pane.setHeight()`: see `paneStretchFactors` — setHeight works from the
+     * last layout's heights and settles somewhere else whenever the chart has
+     * not been laid out since (just built, just resized).
+     */
+    const applyPaneLayout = () => {
+      if (builtPanes.length === 0) return;
+      const heightOf = heightForRef.current;
+      let axisHeight = 0;
+      try {
+        axisHeight = chart.timeScale().height();
+      } catch {
+        /* not laid out yet */
+      }
+      const factors = paneStretchFactors(
+        chartHeightRef.current,
+        axisHeight > 0 ? axisHeight : TIME_AXIS_FALLBACK,
+        builtPanes.map((p) => heightOf(p.key))
+      );
+      try {
+        chart.panes()[0]?.setStretchFactor(factors[0]);
+        builtPanes.forEach((p, i) => p.pane.setStretchFactor(factors[i + 1]));
+      } catch {
+        /* chart torn down mid-call */
+      }
+    };
+    applyPaneLayout();
 
     // ── RSI levels projected onto the price pane ──
     // Drawn as price lines on the current state, not as a series: the answer is
@@ -782,6 +895,16 @@ export function ModularChart({
       saved.key === currentViewportKey &&
       applyVisibleRange(chart, saved.range);
     if (!restored) fitView(chart, data);
+    const savedScale = savedPriceScaleRef.current;
+    if (restored && savedScale !== null && savedScale.key === currentViewportKey) {
+      try {
+        const scale = chart.priceScale("right");
+        scale.setAutoScale(false);
+        scale.setVisibleRange(savedScale.range);
+      } catch {
+        /* scale not ready — leave it on auto */
+      }
+    }
     // A resize can force a rebuild while the query still serves the old view
     // as placeholder data. Keep its old identity so the real bars fit on arrival.
     if (!waitingForNewViewBars) drawnViewportKeyRef.current = currentViewportKey;
@@ -963,34 +1086,63 @@ export function ModularChart({
     );
 
     /**
-     * Re-record what the panes currently measure.
-     *
-     * setHeight() is a request, not an assignment — lightweight-charts turns it
-     * into a stretch factor and normalises across panes, so asking for 80 can
-     * settle at 28. Diffing teardown height against the *requested* value would
-     * flag every pane as user-resized on the first rebuild and pin panes nobody
-     * touched, so the baseline is the settled height instead.
-     *
-     * Re-taken after any programmatic resize too: chart.resize() renormalises
-     * every pane, and that must not be mistaken for a drag either.
+     * A divider the user drags becomes that pane's stored height — and nothing
+     * else does. The heights are read when the pointer goes down on a divider
+     * (lightweight-charts draws it with a row-resize cursor) and again once the
+     * drag has been drawn. Inferring a drag from "the pane measures something
+     * else than before" also caught the chart's own relayouts (a resize is laid
+     * out a frame later), stored them as drags on the next view switch, and the
+     * pane crept larger every time (2026-12-02).
      */
-    const takeBaseline = () => {
-      for (const p of builtPanes) {
+    const readPaneHeights = () =>
+      builtPanes.map((p) => {
         try {
-          p.baseline = Math.round(p.read());
+          return p.pane.getHeight();
         } catch {
-          /* pane gone — leave the previous baseline */
+          return 0;
         }
+      });
+    let dragStart: number[] | null = null;
+    let dragFrame = 0;
+    const commitDrag = () => {
+      dragFrame = 0;
+      if (!dragStart) return;
+      const dragged = draggedPaneHeights(
+        builtPanes.map((p) => p.key),
+        dragStart,
+        readPaneHeights()
+      );
+      dragStart = null;
+      if (Object.keys(dragged).length > 0) setPaneHeights((prev) => ({ ...prev, ...dragged }));
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (builtPanes.length > 0 && target?.style?.cursor === "row-resize") {
+        dragStart = readPaneHeights();
       }
+    };
+    const onPointerUp = () => {
+      if (!dragStart || dragFrame) return;
+      // The last move is drawn on lightweight-charts' next frame — read after it.
+      dragFrame = requestAnimationFrame(() => {
+        dragFrame = requestAnimationFrame(commitDrag);
+      });
+    };
+    container.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerUp, true);
+
+    // The space changed (height, width, or a pane height stored elsewhere —
+    // another chart's drag): resize this chart in place. Rebuilding would throw
+    // away the price scale, the viewport and any drawing in progress for what
+    // is only a new size.
+    applyLayoutRef.current = () => {
+      chart.resize(container.clientWidth, chartHeightRef.current);
+      applyPaneLayout();
     };
 
     // ── Resize observer ──
-    const ro = new ResizeObserver(() => {
-      if (container) {
-        chart.resize(container.clientWidth, chartHeight);
-        takeBaseline();
-      }
-    });
+    const ro = new ResizeObserver(() => applyLayoutRef.current?.());
     ro.observe(container);
 
     /**
@@ -1012,39 +1164,38 @@ export function ModularChart({
     };
     appliedDataRef.current = data;
 
-    // First baseline, once the initial layout has settled.
-    const baselineFrame = requestAnimationFrame(takeBaseline);
-
     return () => {
-      cancelAnimationFrame(baselineFrame);
-      // Read pane heights back BEFORE the chart is destroyed. A drag only lives
-      // inside the chart instance, so this teardown is the single point where a
-      // resize can be captured — miss it and the next rebuild silently reverts
-      // to the computed default, which is exactly what used to happen on every
-      // view switch. Panes with no baseline yet (torn down inside the same frame
-      // they were built) are skipped: no drag can have happened.
-      const dragged: Record<string, number> = {};
-      for (const p of builtPanes) {
-        if (p.baseline === null) continue;
-        try {
-          const now = Math.round(p.read());
-          if (now > 0 && Math.abs(now - p.baseline) > 1) dragged[p.key] = clampPaneHeight(now);
-        } catch {
-          /* pane already gone — nothing to capture */
-        }
-      }
-      if (Object.keys(dragged).length > 0) {
-        setPaneHeights((prev) => ({ ...prev, ...dragged }));
-      }
+      // A drag released a frame ago is not stored yet — store it now.
+      if (dragFrame) cancelAnimationFrame(dragFrame);
+      commitDrag();
+      container.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerUp, true);
 
       // Captured before the chart is destroyed — and in TIME, not bar indices:
       // extending history prepends bars, so index 0 stops meaning the same bar.
       if (drawnViewportKeyRef.current !== undefined) {
         const range = captureVisibleRange(chart);
         savedViewportRef.current = range ? { key: drawnViewportKeyRef.current, range } : null;
+        // A scale the user dragged (auto off) survives the rebuild; an auto one
+        // is left to refit over whatever the new build draws.
+        let scale: { from: number; to: number } | null = null;
+        try {
+          const ps = chart.priceScale("right");
+          const vr = ps.getVisibleRange();
+          if (!ps.options().autoScale && vr && Number.isFinite(vr.from) && Number.isFinite(vr.to)) {
+            scale = { from: vr.from, to: vr.to };
+          }
+        } catch {
+          /* chart already half gone — fall back to auto */
+        }
+        savedPriceScaleRef.current = scale
+          ? { key: drawnViewportKeyRef.current, range: scale }
+          : null;
       }
 
       refillRef.current = null;
+      applyLayoutRef.current = null;
       updateEventRailRef.current = null;
       updateDrawingRef.current = null;
       unwatchRange();
@@ -1063,10 +1214,11 @@ export function ModularChart({
     // `data` is absent on purpose — new bars go in through the refill effect
     // below, which is the whole point of keeping the chart alive. So is
     // `rsiBasis`: it moves with every bar and is read through a ref instead.
+    // Nor are `chartHeight` / `paneHeightSig`: a new size is applied to the live
+    // chart by the layout effect below. Rebuilding for it reset the price scale
+    // whenever anything above the chart changed height (a toolbar wrapping).
     isDark,
     heightReady,
-    chartHeight,
-    paneHeightSig,
     indicators,
     overlays,
     pricePrecision,
@@ -1088,6 +1240,12 @@ export function ModularChart({
     if (!ts || futureRoomBars <= 0) return;
     if (ts.scrollPosition() < futureRoomBars) ts.scrollToPosition(futureRoomBars, false);
   }, [futureRoomBars]);
+
+  // A new size → resize the live chart in place (see `applyLayoutRef`).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the signature IS the layout; the values are read through refs
+  useEffect(() => {
+    applyLayoutRef.current?.();
+  }, [chartHeight, paneHeightSig]);
 
   // Drawings repaint in place (see `drawingOverlay`).
   useEffect(() => {

@@ -20,6 +20,7 @@ import { INDICATOR_REGISTRY } from "../indicators/index.ts";
 import type { ChartIndicator, IndicatorFactory, IndicatorRegistryEntry } from "../types.ts";
 import { datasets } from "./fixtures.ts";
 import { createAbsorption } from "./legacy/absorption.ts";
+import { createADX } from "./legacy/adx.ts";
 import { createATR } from "./legacy/atr.ts";
 import { createBollingerB } from "./legacy/bollinger-b.ts";
 import { createBollingerWidth } from "./legacy/bollinger-width.ts";
@@ -47,6 +48,7 @@ const LEGACY: Record<string, IndicatorFactory> = {
   macd: createMACD,
   rsi: createRSI,
   stochastic: createStochastic,
+  adx: createADX,
   "atr-regime": createATR,
   bollinger: createBollingerBands,
   "bollinger-b": createBollingerB,
@@ -110,6 +112,11 @@ function configsFor(e: IndicatorRegistryEntry): Config[] {
     rvol: [
       { scale: "z", mode: "cum", baseline: "mean" },
       { lookback: 5, mode: "cum" },
+    ],
+    adx: [
+      { period: 2, smoothing: 1 },
+      { period: 5, smoothing: 3, level: 20 },
+      { period: 30, smoothing: 50 },
     ],
     ichimoku: [{ tenkan: 3, kijun: 5, senkou: 8, shift: 1 }],
   };

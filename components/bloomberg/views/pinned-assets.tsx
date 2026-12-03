@@ -1242,7 +1242,7 @@ const CompactWatchRow = memo(function CompactWatchRow({
   score: number | undefined;
   quoteError: string | undefined;
   colors: ThemeColors;
-  onOpen: (symbol: string, e?: { shiftKey?: boolean }) => void;
+  onOpen: (symbol: string, e?: { shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }) => void;
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
   /** position in the sorted list — what handleReorder indexes */
@@ -1380,7 +1380,7 @@ function fmtCachedAge(ms: number): string {
  */
 export const PinnedAssets = memo(function PinnedAssets({
   onSymbolClick,
-}: { onSymbolClick?: (symbol: string) => void } = {}) {
+}: { onSymbolClick?: (symbol: string, e?: { altKey?: boolean; metaKey?: boolean }) => void } = {}) {
   const [isDarkMode] = useAtom(isDarkModeAtom);
   const colors = isDarkMode ? bloombergColors.dark : bloombergColors.light;
 
@@ -1856,13 +1856,16 @@ export const PinnedAssets = memo(function PinnedAssets({
    * caller of this component wants the same behaviour, and the row click
    * handlers below have several call sites.
    */
-  const handleSymbolClick = (symbol: string, e?: { shiftKey?: boolean }) => {
+  const handleSymbolClick = (
+    symbol: string,
+    e?: { shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }
+  ) => {
     if (e?.shiftKey) {
       openChartWindow({ symbol });
       return;
     }
     if (onSymbolClick) {
-      onSymbolClick(symbol);
+      onSymbolClick(symbol, e);
     } else {
       setStockSymbol(symbol);
       setCurrentView("stock");
@@ -1901,7 +1904,8 @@ export const PinnedAssets = memo(function PinnedAssets({
   const handlersRef = useRef({ open: handleSymbolClick, remove: handleDeletePin });
   handlersRef.current = { open: handleSymbolClick, remove: handleDeletePin };
   const stableOpen = useCallback(
-    (symbol: string, e?: { shiftKey?: boolean }) => handlersRef.current.open(symbol, e),
+    (symbol: string, e?: { shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }) =>
+      handlersRef.current.open(symbol, e),
     []
   );
   const stableRemove = useCallback((id: string) => handlersRef.current.remove(id), []);

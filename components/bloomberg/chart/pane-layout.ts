@@ -39,6 +39,62 @@ export function paneKey(indicatorId: string): string {
 export const PANE_SEPARATOR = 1;
 
 /**
+ * Time-axis height with the chart's 10px monospace labels. Only used before the
+ * first layout, when lightweight-charts still reports 0 for it; any error here
+ * scales every pane by the same tiny ratio and never accumulates.
+ */
+export const TIME_AXIS_FALLBACK = 26;
+
+/**
+ * Stretch factors that lay the panes out at exactly the requested pixel heights.
+ *
+ * Why not `pane.setHeight()`: it converts pixels into stretch factors from the
+ * heights of the LAST layout, and lightweight-charts lays out on its next
+ * animation frame. A pane added a moment ago measures 0, a chart that was just
+ * resized still measures its old size — so the same request settled at a
+ * different height depending on timing (volume asked for 80 and drew 28). Stretch
+ * factors are only ratios: give each sub-pane its height in pixels and the price
+ * pane whatever is left, and the next layout draws exactly that, whenever it runs.
+ *
+ * Returns `[main, ...subs]` in pane order.
+ */
+export function paneStretchFactors(
+  chartHeight: number,
+  timeAxisHeight: number,
+  subHeights: number[]
+): number[] {
+  const separators = subHeights.length * PANE_SEPARATOR;
+  const subTotal = subHeights.reduce((sum, h) => sum + h, 0);
+  // A stretch factor of 0 would hide a pane outright; 1 keeps it a sliver.
+  const main = Math.max(1, chartHeight - timeAxisHeight - separators - subTotal);
+  return [main, ...subHeights.map((h) => Math.max(1, h))];
+}
+
+/**
+ * The sub-pane heights a separator drag changed: heights read when the pointer
+ * went down on a divider against heights read once the drag has been drawn.
+ *
+ * Only a drag the user made may become a stored height. Inferring one from "the
+ * pane measures something else than it did" also catches every relayout the
+ * chart did by itself — a resize lands a frame late — and storing those made the
+ * pane creep larger on each view switch (2026-12-02).
+ */
+export function draggedPaneHeights(
+  keys: string[],
+  before: number[],
+  after: number[]
+): Record<string, number> {
+  const dragged: Record<string, number> = {};
+  if (before.length !== keys.length || after.length !== keys.length) return dragged;
+  for (let i = 0; i < keys.length; i++) {
+    const now = Math.round(after[i]);
+    if (now > 0 && Math.abs(now - Math.round(before[i])) > 1)
+      dragged[keys[i]] = clampPaneHeight(now);
+  }
+  return dragged;
+}
+
+/**
  * Which sub-pane sits under a y offset inside the chart container.
  *
  * `paneHeights` is what the chart reports right now — `[main, ...subs]` — not

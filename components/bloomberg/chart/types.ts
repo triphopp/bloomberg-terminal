@@ -223,6 +223,12 @@ export interface IndicatorSeriesOutput {
   labels?: PointLabel[];
   /** Line series only — show the latest value as a label on the price axis. */
   lastValueVisible?: boolean;
+  /**
+   * Sub-pane line series only. `false` = a guide (a band edge, a median) that
+   * must not stretch the pane's autoscale — the data sets the range, and the
+   * guide shows only when the data comes near it.
+   */
+  autoscale?: boolean;
   priceScaleId?: string; // separate scale for pane indicators
   opacity?: number;
   /**
@@ -320,6 +326,12 @@ export interface ChartIndicator {
    */
   // biome-ignore lint/suspicious/noExplicitAny: config values are indicator-specific, intentionally untyped
   causal?: boolean | ((config: Record<string, any>) => boolean);
+
+  /**
+   * Pane height request for an indicator that is not in INDICATOR_REGISTRY
+   * (the registry entry's `preferredPaneHeight` otherwise). Same ceiling rules.
+   */
+  preferredPaneHeight?: number;
 
   /** Minimum bars required before this indicator can produce output */
   minBars: number;
