@@ -1,0 +1,23 @@
+[package]
+name = "bt_native"
+version = "0.1.0"
+edition = "2021"
+description = "Rust kernels for the Bloomberg Terminal backend (see README.md)"
+publish = false
+
+[lib]
+name = "bt_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.24", features = ["abi3-py39"] }
+numpy = "0.24"
+libm = "0.2"
+
+[features]
+extension-module = ["pyo3/extension-module"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

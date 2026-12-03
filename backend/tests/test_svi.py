@@ -96,8 +96,13 @@ def test_invalid_points_and_duplicates_do_not_inflate_sample_count():
     assert fit["rmseIvPct"] < 1e-5
 
 
-def test_optimizer_failure_is_reported_and_never_painted_as_fit(monkeypatch):
-    monkeypatch.setattr(svi, "least_squares", lambda *a, **kw: SimpleNamespace(success=False))
+@pytest.mark.parametrize("engine", ["scipy", "rust"])
+def test_optimizer_failure_is_reported_and_never_painted_as_fit(monkeypatch, engine):
+    if engine == "scipy":
+        monkeypatch.setattr(svi, "_native", None)
+        monkeypatch.setattr(svi, "least_squares", lambda *a, **kw: SimpleNamespace(success=False))
+    else:
+        monkeypatch.setattr(svi, "_native", SimpleNamespace(fit=lambda *a: None))  # no start converged
     result = svi.fit_raw_svi(sample_slice(), 100, 0.5)
     assert result["status"] == "unavailable"
     assert "did not converge" in result["reason"]
@@ -194,3 +199,57 @@ def test_chain_still_serves_explicit_expiry_after_threadpool_change(client, monk
     assert result["expirations"] == expirations
     assert result["calls"][0]["impliedVolatility"] == 0.3
     assert result["freshness"]["source"]
+
+
+def _pull_of_bad_wing(spread_of_bad):
+    """Fit a clean smile whose 3 deep-ITM-style strikes are shifted +8 vol points."""
+    samples = sample_slice()
+    truth = [r["ivPercent"] for r in samples]
+    for row in samples:
+        row["spreadPct"] = 0.5
+    for i in (0, 1, 2):
+        samples[i]["ivPercent"] += 8
+        samples[i]["spreadPct"] = spread_of_bad
+    fit = svi.fit_raw_svi(samples, 100, 0.5)
+    assert fit["status"] == "ok" and fit["weighted"] is True
+    fitted = evaluate(fit, [r["strike"] for r in samples])
+    return float(np.max(np.abs(fitted[3:] - np.array(truth[3:]))))
+
+
+def test_spread_weighting_lets_a_wide_quote_pull_less_than_a_tight_one():
+    wide = _pull_of_bad_wing(spread_of_bad=40)
+    tight = _pull_of_bad_wing(spread_of_bad=0.5)
+    assert wide < tight
+    assert wide < 0.1
+
+
+def test_weighted_fit_recovers_a_clean_smile_and_partial_spreads_fall_back_to_unweighted():
+    samples = sample_slice()
+    for row in samples:
+        row["spreadPct"] = 1.0 + abs(np.log(row["strike"] / 100)) * 20
+    fit = svi.fit_raw_svi(samples, 100, 0.5)
+    assert fit["status"] == "ok" and fit["weighted"] is True
+    assert fit["rmseIvPct"] < 1e-4
+    del samples[5]["spreadPct"]
+    assert svi.fit_raw_svi(samples, 100, 0.5)["weighted"] is False
+
+
+def test_endpoint_labels_a_forward_reference(client):
+    result = client.post("/api/options/smile-fit", json={**body(), "reference": "forward"}).json()
+    assert result["coordinate"] == "log(K/F)"
+    assert client.post("/api/options/smile-fit",
+                       json={**body(), "reference": "strike"}).status_code == 422
+
+
+def test_sigma_cannot_bend_tighter_than_a_quarter_of_one_sd_move():
+    """Noisy, nearly linear quotes (SNDK-like) used to drive sigma to its 0.001 bound: a V."""
+    rng = np.random.default_rng(3)
+    k = np.linspace(-0.27, 0.21, 50)
+    iv = 97 - 18 * k + rng.normal(0, 1.5, k.size)
+    samples = [{"strike": float(94 * np.exp(v)), "ivPercent": float(x), "spreadPct": float(s)}
+               for v, x, s in zip(k, iv, rng.uniform(4, 22, k.size))]
+    time = 0.0813
+    fit = svi.fit_raw_svi(samples, 94, time)
+    assert fit["status"] == "ok"
+    median_w = float(np.median((iv / 100) ** 2 * time))
+    assert fit["parameters"]["sigma"] >= svi.SIGMA_FLOOR_SHARE * np.sqrt(median_w) - 1e-9
