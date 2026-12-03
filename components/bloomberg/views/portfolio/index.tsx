@@ -23,6 +23,7 @@ import { QuestionBadges, QuestionsTab, useQuestionCounts } from "./tabs/question
 import { ResearchTab } from "./tabs/research";
 import { TrackBadges, TrackingTab, useTrackCounts } from "./tabs/tracking";
 import type { Account, Summary } from "./types";
+import { GuardInboxBadge, useGuardInbox } from "./ui/GuardInboxPanel";
 import type { OptionEntryPrefill } from "./ui/OptionEntryForm";
 import type { TransferHint } from "./ui/SlipReader";
 import { SummaryBar } from "./ui/SummaryBar";
@@ -141,6 +142,8 @@ export function PortfolioView() {
   const [toolsSub, setToolsSub] = useState<ToolsSub>(() => toolsRequest?.sub ?? "theses");
   // Open questions across every thesis — the badge on TOOLS and on QUESTIONS.
   const { data: qCounts } = useQuestionCounts();
+  // TRADE GUARD / MARGIN alerts waiting in PORT → RISK — counted on the tab.
+  const guardInbox = useGuardInbox();
   // Tracked numbers that came due, missed, or crossed a kill line — same two places.
   const { data: tCounts } = useTrackCounts();
   // A miss in TRACK opens a question; this carries the jump to it in QUESTIONS.
@@ -540,6 +543,7 @@ export function PortfolioView() {
           setActive={setTopTab}
           colors={colors}
           badges={{
+            risk: <GuardInboxBadge {...guardInbox.badge} />,
             tools: (
               <>
                 <QuestionBadges pending={qCounts?.pending ?? 0} watch={0} />

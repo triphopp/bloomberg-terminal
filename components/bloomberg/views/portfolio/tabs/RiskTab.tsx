@@ -27,6 +27,7 @@ import { BearPathPanel, BearPathStrip, useBearTilt } from "../ui/BearPathPanel";
 import { CotCrowdingPanel } from "../ui/CotCrowdingPanel";
 import { DecisionJournalPanel } from "../ui/DecisionJournalPanel";
 import { FactorExposurePanel } from "../ui/FactorExposurePanel";
+import { GuardInboxPanel } from "../ui/GuardInboxPanel";
 import { MarginCard } from "../ui/MarginCard";
 import { MonteCarloPanel } from "../ui/MonteCarloPanel";
 import { RebalancePanel, useRebalance } from "../ui/RebalancePanel";
@@ -448,6 +449,9 @@ export function RiskTab({
 
       {subTab === "summary" && (
         <div className="space-y-2 mb-2">
+          {/* TRADE GUARD / MARGIN alerts not yet acknowledged — the ones that
+              no longer pop on every view wait here (lib/guard-inbox.ts). */}
+          {!fundScopeOf(accountId) && <GuardInboxPanel colors={colors} onOpen={go} />}
           <RiskSummaryCard
             metrics={metrics}
             rebal={rebal.data}

@@ -622,6 +622,9 @@ def _ruleless_notify(rule_id: str, snapshot: dict) -> list[str]:
     return ["ticker"]
 
 
+SEQ_WINDOW_DAYS = 30
+
+
 @router.get("/events")
 def list_events(limit: int = 100, acked: bool | None = None, rule_id: str | None = None):
     # LEFT JOIN, not INNER: alert_events deliberately has no FK to alert_rules
@@ -632,12 +635,20 @@ def list_events(limit: int = 100, acked: bool | None = None, rule_id: str | None
     # ticker/toast/sound are render hints that live on the *rule*, and this is
     # the only payload the browser sees (alerts/notify.py module docstring).
     query = """
-        SELECT e.*, r.name AS rule_name, r.notify_json AS rule_notify
+        SELECT e.*, r.name AS rule_name, r.notify_json AS rule_notify,
+               (SELECT COUNT(*) FROM alert_events p
+                 WHERE p.rule_id = e.rule_id AND p.symbol = e.symbol AND p.id <= e.id
+                   AND julianday(p.fired_at) > julianday(e.fired_at) - ?) AS seq
         FROM alert_events e
         LEFT JOIN alert_rules r ON r.id = e.rule_id
     """
     clauses = []
-    params: list[Any] = []
+    # `seq` = this event's place among the same condition's (rule_id, symbol)
+    # events of the last SEQ_WINDOW_DAYS. The client pops a TRADE GUARD /
+    # MARGIN condition aloud only for its first few (guard-inbox.ts); after
+    # that it waits quietly in PORT → RISK. A condition gone for a month
+    # starts again at 1.
+    params: list[Any] = [SEQ_WINDOW_DAYS]
     if acked is not None:
         clauses.append("e.acked = ?")
         params.append(int(acked))
@@ -663,6 +674,7 @@ def list_events(limit: int = 100, acked: bool | None = None, rule_id: str | None
                        else _ruleless_notify(r["rule_id"], snapshot)),
             "notifiedAt": r["notified_at"],
             "notifyError": r["notify_error"],
+            "seq": r["seq"],
         })
     return out
 

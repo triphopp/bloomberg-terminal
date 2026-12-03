@@ -49,6 +49,7 @@ import { useOpenDepth } from "../alerts/useOpenAlertTarget";
 import { useOpenRisk } from "../alerts/useOpenRisk";
 import { useOpenCalendarTarget } from "../alerts/useOpenTools";
 import { describeWebull, isWebullEvent, webullHeadline } from "../alerts/webull-alert";
+import { isQuietGuard, splitGuardBatch } from "../lib/guard-inbox";
 import { type AlertEvent, ruleDisplayName, useAlertEvents } from "./useAlertRules";
 
 const WATERMARK_KEY = "bt.alerts.lastAnnouncedEventId";
@@ -187,8 +188,26 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
     // CALENDAR reminders are a date coming up, not a breach: one toast per
     // thesis for the batch, and the action is the thesis the dates belong to.
     const isReminder = (e: AlertEvent) => isCalendarEvent(e) && e.notify.includes("toast");
+    // TRADE GUARD / MARGIN: a condition pops only for its first few events,
+    // and a batch for at most a few of them (lib/guard-inbox.ts). The rest
+    // wait in PORT → RISK, counted on its tab — one line says how many.
+    const guardNew = ordered.filter((e) => isGuardEvent(e) && e.notify.includes("toast"));
+    const { loud, held } = splitGuardBatch(guardNew);
+    const loudIds = new Set(loud.map((e) => e.id));
     for (const event of ordered) {
-      if (!isReminder(event)) announce(event);
+      if (isReminder(event)) continue;
+      if (isGuardEvent(event) && event.notify.includes("toast") && !loudIds.has(event.id)) {
+        continue;
+      }
+      announce(event);
+    }
+    const heldFresh = held.filter((e) => !isQuietGuard(e)).length;
+    if (heldFresh) {
+      toast(`TRADE GUARD · +${heldFresh} more`, {
+        description: "รายการที่เหลือรออยู่ใน PORT → RISK",
+        style: { "--bb-toast-rule": "#FFB300" } as CSSProperties,
+        action: { label: "OPEN RISK →", onClick: () => openRisk("summary") },
+      });
     }
     for (const t of calendarToasts(ordered.filter(isReminder))) {
       toast(t.title, {
@@ -203,10 +222,11 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
 
     announcedRef.current = maxId;
     writeWatermark(maxId);
-  }, [events, announce, openCalendarTarget]);
+  }, [events, announce, openCalendarTarget, openRisk]);
 
   return {
-    tickerEvents: events.filter((e) => e.notify.includes("ticker")),
+    // A guard condition past its first few events is listed in PORT → RISK only.
+    tickerEvents: events.filter((e) => e.notify.includes("ticker") && !isQuietGuard(e)),
     ackEvents,
   };
 }
