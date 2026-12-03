@@ -3,6 +3,9 @@
 GET /api/stream/quotes?symbols=AAPL,BTC-USD,PTT.BK[&focus=…][&mounted=…]
   → text/event-stream, one `data:` line per second at most:
     {"AAPL": {"price": 231.4, "change": 1.2, "change_pct": 0.52, "ts": 1790...}, ...}
+  An option contract (Yahoo symbol, e.g. SPY261231C00600000) also carries
+  `"bid"` / `"ask"` when both sides are quoted — and its ticks arrive ~15 min
+  after the trade (OPRA's delay for free data; equities are 1–2 s).
   Only symbols that ticked since the previous message are included; the first
   message carries whatever is already cached. A `: ping` comment every 15s
   keeps proxies from closing an idle stream (weekend, closed market).

@@ -130,6 +130,27 @@ export function localPayoff(legs: PayoffLeg[], spot: number, points = 121): Payo
   };
 }
 
+/** Relative move of the streamed price that triggers a new backend pricing. */
+export const STREAM_REPRICE = 0.005;
+
+/**
+ * A backend result moved to a newer spot: the marker, the if-expired-now P&L
+ * and the breakeven distances are arithmetic and follow it; `pnl_today` and
+ * POP are Black-Scholes and stay at the backend's spot until it prices again.
+ */
+export function withSpot(r: PayoffResult, legs: PayoffLeg[], spot: number): PayoffResult {
+  if (!(spot > 0) || spot === r.spot) return r;
+  return {
+    ...r,
+    spot,
+    breakevens: r.breakevens.map((b) => ({
+      ...b,
+      move_pct: Number(((b.price / spot - 1) * 100).toFixed(2)),
+    })),
+    current: { ...r.current, pnl_if_expired_now: Number(payoffAt(legs, spot).toFixed(2)) },
+  };
+}
+
 /**
  * Expiry payoff immediately, then the modelled lines when the backend answers.
  *
@@ -142,10 +163,16 @@ export function usePayoff(
   {
     debounceMs = 400,
     spot: spotOverride = null,
+    streamSpot = null,
   }: {
     debounceMs?: number;
     /** A price the user typed — used instead of the live quote when set. */
     spot?: number | null;
+    /** The underlying's live price from the Yahoo stream. Moves the spot, the
+     *  if-expired-now P&L and the breakeven distances on every tick, locally;
+     *  the backend (T+0 line, POP) is asked again only once the price has
+     *  drifted more than `STREAM_REPRICE` from the one it last priced at. */
+    streamSpot?: number | null;
   } = {}
 ) {
   // Tagged with the legs it was computed for. After a keystroke the local
@@ -153,7 +180,10 @@ export function usePayoff(
   // remote result must not win over it.
   const [remote, setRemote] = useState<{ key: string; data: PayoffResult } | null>(null);
   const [liveSpot, setSpot] = useState<number | null>(null);
-  const spot = spotOverride && spotOverride > 0 ? spotOverride : liveSpot;
+  const live = streamSpot && streamSpot > 0 ? streamSpot : null;
+  const spot = spotOverride && spotOverride > 0 ? spotOverride : (live ?? liveSpot);
+  const liveRef = useRef(live);
+  liveRef.current = live;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -192,7 +222,10 @@ export function usePayoff(
         const r = await fetch("/api/options/payoff", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ legs: payloadLegs, spot: payloadSpot ?? undefined }),
+          body: JSON.stringify({
+            legs: payloadLegs,
+            spot: payloadSpot ?? liveRef.current ?? undefined,
+          }),
           signal: controller.signal,
         });
         const d = await r.json();
@@ -231,8 +264,25 @@ export function usePayoff(
   // Prefer the backend's answer once it lands: it carries the T+0 line and POP,
   // and its expiry line is the same arithmetic.
   const fresh = remote && remote.key === key ? remote.data : null;
+
+  // Price drifted from what the backend priced at → ask again (debounced like
+  // a keystroke). Not on every tick: one POST a second for a line that moves
+  // a pixel is waste.
+  const remoteSpot = fresh?.spot ?? null;
+  useEffect(() => {
+    if (spotOverride || !live || !remoteSpot) return;
+    if (Math.abs(live / remoteSpot - 1) > STREAM_REPRICE) setNonce((n) => n + 1);
+  }, [live, remoteSpot, spotOverride]);
+
+  const shown = useMemo(
+    () =>
+      fresh && live && !spotOverride && key
+        ? withSpot(fresh, JSON.parse(key).legs as PayoffLeg[], live)
+        : fresh,
+    [fresh, live, spotOverride, key]
+  );
   return {
-    payoff: fresh ?? local,
+    payoff: shown ?? local,
     loading,
     spot,
     error,

@@ -229,3 +229,12 @@ def test_on_frame_updates_latest_and_snapshot():
     v, out = qs.snapshot(["ZZTEST"], 0)
     assert out["ZZTEST"] == {"price": 12.5, "change": 0.5, "change_pct": 4.0, "ts": 42}
     assert qs.snapshot(["ZZTEST"], v)[1] == {}
+
+
+def test_on_frame_passes_an_option_book_through():
+    # An option contract carries bid/ask; an equity sends 0 and keeps its shape.
+    qs._on_frame(_frame(id="ZZ261231C00100000", price=8.8, bid=7.9, ask=8.5, time=43, market_hours=1))
+    out = qs.snapshot(["ZZ261231C00100000"], 0)[1]["ZZ261231C00100000"]
+    assert (out["price"], out["bid"], out["ask"], out["ts"]) == (8.8, 7.9, 8.5, 43)
+    qs._on_frame(_frame(id="ZZONESIDE", price=1.0, bid=0.9, time=44, market_hours=1))
+    assert "bid" not in qs.snapshot(["ZZONESIDE"], 0)[1]["ZZONESIDE"]

@@ -1,14 +1,17 @@
 "use client";
 import { Clock, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import type { Colors } from "../helpers";
 import { fmt, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
 import { PayoffModal } from "../modals/PayoffModal";
+import { type OptionLiveInfo, applyOptionTicks, quoteAge, yahooOptionSymbol } from "../option-live";
 import type { OptionEntryPrefill } from "../ui/OptionEntryForm";
 import { type OptionTrade, OptionTradeLog } from "../ui/OptionTradeLog";
 import { PayoffCalculator } from "../ui/PayoffCalculator";
 import { PayoffChart } from "../ui/PayoffChart";
+import { type PayoffCalcFill, fillFromLot } from "../ui/payoff-fill";
 import { type PayoffLeg, usePayoff } from "../ui/usePayoff";
 import { usePortfolioNav } from "../ui/usePortfolioNav";
 import { fmtWeight } from "../weights";
@@ -57,7 +60,15 @@ export interface OptionLot {
   multiplier: number;
   spot: number | null;
   mark: number;
-  mark_source: "last" | "mid" | "ask" | "entry_cost" | "intrinsic_expired";
+  /** `stream_*` = set in the browser from a Yahoo stream tick (option-live.ts). */
+  mark_source:
+    | "last"
+    | "mid"
+    | "ask"
+    | "entry_cost"
+    | "intrinsic_expired"
+    | "stream_last"
+    | "stream_mid";
   mark_stale: boolean;
   expired: boolean;
   implied_volatility: number | null;
@@ -100,6 +111,8 @@ const MARK_LABEL: Record<OptionLot["mark_source"], string> = {
   ask: "ask",
   entry_cost: "no quote — held at cost",
   intrinsic_expired: "expired — intrinsic",
+  stream_last: "last trade, Yahoo stream (~15 min delayed)",
+  stream_mid: "bid/ask mid, Yahoo stream (~15 min delayed) — last trade was outside the book",
 };
 
 function Greek({
@@ -139,10 +152,21 @@ function PositionRow({
   onEdit,
   onPayoff,
   onDelete,
+  selected,
+  onSelect,
+  live,
+  now,
 }: {
   lot: OptionLot;
+  /** What the Yahoo stream added to this lot, if anything. */
+  live?: OptionLiveInfo;
+  now: number;
   colors: Colors;
   pct: (v: number | null | undefined) => number | null;
+  /** This row is the one shown in the PAYOFF CALCULATOR above. */
+  selected: boolean;
+  /** Click anywhere on the row (not on its buttons) = show / hide its payoff. */
+  onSelect: () => void;
   onClose: () => void;
   onEdit: () => void;
   onPayoff: () => void;
@@ -154,15 +178,49 @@ function PositionRow({
   const dte = Math.round((new Date(lot.expiry).getTime() - Date.now()) / 86_400_000);
   const expiryColor =
     lot.expired || dte <= 7 ? "#FF4444" : dte <= 21 ? "#f59e0b" : colors.textSecondary;
+  // Age of the contract tick that set the mark — never under ~15 min (OPRA delay).
+  const markAge = quoteAge(live?.markTs ?? null, now);
 
   return (
-    <tr className="border-b text-[10px] font-mono" style={{ borderColor: colors.border }}>
+    <tr
+      // biome-ignore lint/a11y/useSemanticElements: a table row that is picked by a click — a <button> cannot be a <tr>
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className="border-b text-[10px] font-mono cursor-pointer hover:bg-white/[0.03]"
+      style={{
+        borderColor: colors.border,
+        background: selected ? `${colors.accent}1a` : undefined,
+        boxShadow: selected ? `inset 2px 0 0 ${colors.accent}` : undefined,
+      }}
+      title={
+        selected
+          ? "Shown in PAYOFF CALCULATOR — click again to clear"
+          : "Show this position's payoff in PAYOFF CALCULATOR"
+      }
+    >
       <td className="px-2 py-1.5">
         <span className="font-bold" style={{ color: colors.text }}>
           {lot.underlying}
         </span>
         {lot.spot !== null && (
-          <span className="ml-1 text-[8px]" style={{ color: colors.textSecondary }}>
+          <span
+            className="ml-1 text-[8px]"
+            style={{ color: live?.spotLive ? colors.text : colors.textSecondary }}
+            title={
+              live?.spotLive
+                ? "Underlying — live, Yahoo stream (1–2 s)"
+                : "Underlying — last pull from the backend"
+            }
+          >
             @{fmt(lot.spot, 2)}
           </span>
         )}
@@ -193,11 +251,24 @@ function PositionRow({
       <td className="px-2 py-1.5 text-right">
         <span
           style={{ color: lot.mark_stale ? "#f59e0b" : colors.text }}
-          title={MARK_LABEL[lot.mark_source]}
+          title={[
+            MARK_LABEL[lot.mark_source],
+            live?.bid != null && live?.ask != null
+              ? `bid ${fmtPx(live.bid)} / ask ${fmtPx(live.ask)}`
+              : null,
+            live?.markTs ? `traded ${new Date(live.markTs).toLocaleString()}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         >
           {nativeSym}
           {fmtPx(lot.mark)}
         </span>
+        {markAge && (
+          <span className="ml-1 text-[8px]" style={{ color: "#f59e0b" }}>
+            {markAge}
+          </span>
+        )}
       </td>
       <td className="px-2 py-1.5 text-right" style={{ color: colors.text }}>
         {fmtAmt(lot.market_value_usd)}
@@ -256,7 +327,12 @@ function PositionRow({
       >
         {fmtWeight(pct(lot.delta_notional_base))}
       </td>
-      <td className="px-2 py-1.5">
+      {/* The row's own buttons never also pick the row. */}
+      <td
+        className="px-2 py-1.5"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -313,7 +389,7 @@ export function OptionsTab({
   /** ADD and CLOSE are entered in PORTFOLIO → ENTRY, the one place fills are typed. */
   onOpenEntry: (p: OptionEntryPrefill) => void;
 }) {
-  const [lots, setLots] = useState<OptionLot[]>([]);
+  const [rawLots, setLots] = useState<OptionLot[]>([]);
   const [loading, setLoading] = useState(false);
   const [seeding, setSeeding] = useState(false);
   // A lot IS its OPEN trade, so editing the lot edits that trade. The modal
@@ -322,9 +398,64 @@ export function OptionsTab({
   const [editingTrade, setEditingTrade] = useState<OptionTrade | null>(null);
   const [editLoading, setEditLoading] = useState(false);
   const [payoffLot, setPayoffLot] = useState<OptionLot | null>(null);
+  // The lot whose payoff the calculator shows. `calcFill` is what it was
+  // handed: undefined until a row is first clicked, so the calculator keeps
+  // whatever was typed into it before.
+  const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
+  const [calcFill, setCalcFill] = useState<PayoffCalcFill | null | undefined>(undefined);
+  const toggleLot = (lot: OptionLot) => {
+    if (selectedLotId === lot.id) {
+      setSelectedLotId(null);
+      setCalcFill(null);
+      return;
+    }
+    setSelectedLotId(lot.id);
+    setCalcFill(fillFromLot(lot));
+  };
   // LOTS is what you hold; TRADES is what you did. A lot is derived from its
   // trades, so the two views cannot disagree.
   const [view, setView] = useState<"lots" | "trades">("lots");
+  // Yahoo stream: the underlyings tick live, the contracts ~15 min late
+  // (option-live.ts). Ticks are applied over the backend's numbers; the next
+  // REST load replaces them. Greeks are never recomputed from the mix.
+  const [ticks, setTicks] = useState<Record<string, QuoteTick>>({});
+  const optSym = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const l of rawLots) {
+      const y = yahooOptionSymbol(l);
+      if (y && !l.expired) m.set(l.id, y);
+    }
+    return m;
+  }, [rawLots]);
+  const streamSymbols = useMemo(
+    () => [...new Set([...rawLots.map((l) => l.underlying.toUpperCase()), ...optSym.values()])],
+    [rawLots, optSym]
+  );
+  const onTicks = useCallback(
+    (t: Record<string, QuoteTick>) => setTicks((prev) => ({ ...prev, ...t })),
+    []
+  );
+  useQuoteStream(streamSymbols, onTicks, view === "lots");
+  const { lots, liveInfo } = useMemo(() => {
+    const info = new Map<string, OptionLiveInfo>();
+    const out = rawLots.map((l) => {
+      const sym = optSym.get(l.id);
+      const r = applyOptionTicks(
+        l,
+        ticks[l.underlying.toUpperCase()],
+        sym ? ticks[sym] : undefined
+      );
+      info.set(l.id, r.info);
+      return r.lot;
+    });
+    return { lots: out, liveInfo: info };
+  }, [rawLots, optSym, ticks]);
+  // Ages in the mark column count up without a tick.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
   const { breakdown: navParts, pct: navPct } = usePortfolioNav(
     accountId,
     currency === "USD" ? "USD" : "THB"
@@ -506,7 +637,16 @@ export function OptionsTab({
         />
       )}
 
-      {view === "lots" && <PayoffCalculator colors={colors} />}
+      {view === "lots" && (
+        <PayoffCalculator
+          colors={colors}
+          fill={calcFill}
+          onClear={() => {
+            setSelectedLotId(null);
+            setCalcFill(null);
+          }}
+        />
+      )}
 
       {/* Book totals — the same figures the account rollup in PORT now counts */}
       {view === "lots" && lots.length > 0 && (
@@ -593,7 +733,8 @@ export function OptionsTab({
           style={{ borderColor: "#f59e0b44", background: "#f59e0b11", color: "#f59e0b" }}
         >
           <Clock className="w-3 h-3 flex-shrink-0" />
-          Market data via Yahoo Finance · ~15 min delay · Greeks computed from chain IV · For
+          Yahoo Finance stream · underlying live · option prices ~15 min delayed (OPRA) — the age
+          beside each mark · Greeks from chain IV at the last refresh, not re-priced on ticks · For
           position tracking only, not active trading decisions
           {unpriced > 0 && (
             <span className="ml-1 font-bold">
@@ -653,6 +794,10 @@ export function OptionsTab({
                     lot={lot}
                     colors={colors}
                     pct={navPct}
+                    live={liveInfo.get(lot.id)}
+                    now={now}
+                    selected={selectedLotId === lot.id}
+                    onSelect={() => toggleLot(lot)}
                     onClose={() =>
                       onOpenEntry({
                         account_id: lot.account_id,

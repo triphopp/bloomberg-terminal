@@ -1,10 +1,20 @@
 "use client";
 import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx, pnlColor } from "../helpers";
 import { PayoffChart } from "./PayoffChart";
+import {
+  type CalcState,
+  type LegInput,
+  type PayoffCalcFill,
+  calcStateFromFill,
+  newLeg,
+} from "./payoff-fill";
 import { type PayoffLeg, usePayoff } from "./usePayoff";
+
+export type { PayoffCalcFill } from "./payoff-fill";
 
 // PAYOFF CALCULATOR — type in an option (or a few legs) and see its payoff
 // before trading it. Nothing is booked; fills are still entered in
@@ -12,35 +22,7 @@ import { type PayoffLeg, usePayoff } from "./usePayoff";
 // the T+0 line and POP arrive from `/api/options/payoff` when the contract
 // is quoted on the chain.
 
-interface LegInput {
-  id: string;
-  side: "BUY" | "SELL";
-  option_type: "call" | "put";
-  strike: string;
-  expiry: string;
-  premium: string;
-  contracts: string;
-  multiplier: string;
-}
-
-interface CalcState {
-  underlying: string;
-  spot: string;
-  legs: LegInput[];
-}
-
 const STORAGE_KEY = "bloomberg_payoff_calc";
-
-const newLeg = (from?: LegInput): LegInput => ({
-  id: `l${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
-  side: "BUY",
-  option_type: from?.option_type ?? "call",
-  strike: "",
-  expiry: from?.expiry ?? "",
-  premium: "",
-  contracts: from?.contracts ?? "1",
-  multiplier: from?.multiplier ?? "100",
-});
 
 const DEFAULT_STATE: CalcState = { underlying: "", spot: "", legs: [newLeg()] };
 
@@ -49,7 +31,18 @@ const num = (v: string) => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function PayoffCalculator({ colors }: { colors: Colors }) {
+export function PayoffCalculator({
+  colors,
+  fill,
+  onClear,
+}: {
+  colors: Colors;
+  /** When this changes (a new object), the calculator is replaced by it and
+   *  opened. `null` = empty calculator. `undefined` = leave it alone. */
+  fill?: PayoffCalcFill | null;
+  /** CLEAR was pressed. */
+  onClear?: () => void;
+}) {
   const [open, setOpen] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     try {
@@ -79,6 +72,15 @@ export function PayoffCalculator({ colors }: { colors: Colors }) {
       /* ignore */
     }
   }, [st]);
+  // A row picked (or un-picked) in the positions table replaces what is typed.
+  // Keyed on the object, so the first render with `undefined` does nothing and
+  // the state restored from localStorage survives a reload.
+  useEffect(() => {
+    if (fill === undefined) return;
+    setSt(fill ? calcStateFromFill(fill) : DEFAULT_STATE);
+    if (fill) setOpen(true);
+  }, [fill]);
+
   useEffect(() => {
     try {
       localStorage.setItem(`${STORAGE_KEY}_open`, open ? "1" : "0");
@@ -119,9 +121,23 @@ export function PayoffCalculator({ colors }: { colors: Colors }) {
     [underlying, st.legs]
   );
 
+  // The underlying's price, live from the Yahoo stream (1–2 s). A typed SPOT
+  // still wins. Option premiums here are the ones typed in, not streamed.
+  const [streamPx, setStreamPx] = useState<{ sym: string; px: number } | null>(null);
+  const onTicks = useCallback(
+    (t: Record<string, QuoteTick>) => {
+      const q = t[underlying];
+      if (q && q.price > 0) setStreamPx({ sym: underlying, px: q.price });
+    },
+    [underlying]
+  );
+  useQuoteStream(underlying ? [underlying] : [], onTicks, open && !!underlying);
+  const streamSpot = streamPx?.sym === underlying ? streamPx.px : null;
+
   const spotOverride = num(st.spot);
   const { payoff, loading, spot, error, retry } = usePayoff(legs.length ? legs : null, {
     spot: spotOverride && spotOverride > 0 ? spotOverride : null,
+    streamSpot,
   });
 
   // Premium paid (−) or received (+) to open the whole set.
@@ -177,7 +193,8 @@ export function PayoffCalculator({ colors }: { colors: Colors }) {
                 style={{ color: colors.textSecondary }}
                 title="Leave blank to use the live price. Type one to see the payoff around a price of your own."
               >
-                SPOT (ว่าง = ราคาล่าสุด)
+                SPOT (ว่าง = ราคาล่าสุด
+                {streamSpot && !(spotOverride && spotOverride > 0) ? " · LIVE" : ""})
                 <input
                   className={iField}
                   style={iStyle}
@@ -190,7 +207,10 @@ export function PayoffCalculator({ colors }: { colors: Colors }) {
               </label>
               <button
                 type="button"
-                onClick={() => setSt(DEFAULT_STATE)}
+                onClick={() => {
+                  setSt(DEFAULT_STATE);
+                  onClear?.();
+                }}
                 className="px-2 py-0.5 text-[8px] font-bold border rounded shrink-0"
                 style={{ borderColor: colors.border, color: colors.textSecondary }}
               >
