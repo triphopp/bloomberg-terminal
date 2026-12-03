@@ -39,7 +39,7 @@ Still pending: broker cost-method confirmation, actual opening statements, remai
 
 ## Running
 
-See `project_summary.md` → How to Run (tray launcher `BloombergTerminal.exe`, `npm run dev:all`, or two terminals on ports **9317** backend / **9318** frontend).
+See `project_summary.md` → How to Run (tray launcher `ceres.exe`, `npm run dev:all`, or two terminals on ports **9317** backend / **9318** frontend).
 
 ## Data flow
 ```

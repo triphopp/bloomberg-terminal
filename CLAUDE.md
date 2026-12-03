@@ -1,4 +1,4 @@
-# Bloomberg Terminal — Claude Instructions
+# ceres — Claude Instructions
 
 > **Start every session by reading [`memory/project_summary.md`](memory/project_summary.md)**
 > It contains the full picture: features, architecture, all key files, env vars, run commands, and known issues.
@@ -18,10 +18,10 @@ cd backend
 python dev_server.py --port 9317     # uvicorn --reload, minus its 10-20 s stall on Windows
 
 # Frontend (Terminal 2)
-npm run dev   # → http://bloomberg.localhost:9318 (or localhost:9318)
+npm run dev   # → http://ceres.localhost:9318 (or localhost:9318)
 ```
 
-**Windows one-click / start-up:** `BloombergTerminal.exe` (repo root) — native tray
+**Windows one-click / start-up:** `ceres.exe` (repo root) — native tray
 launcher, starts both servers hidden, logs to `logs\`, kills them on quit.
 Build with `tools\launcher\build.bat`; `start.bat` builds it on first run.
 Details + flags: `tools/launcher/README.md`. Auto-start at log-on:
@@ -30,9 +30,9 @@ launcher if it dies) or the tray's "Run at Windows start-up" (`HKCU\...\Run`) �
 never a copy of the exe in `shell:startup`. The launcher also restarts a dead
 backend/frontend by itself (3 tries, budget resets when healthy). **Frontend = `next start` by default** (2026-11-26):
 when `.next\BUILD_ID` exists, else `next dev` with a tray notice; `--dev` forces dev (~1.2 GB vs ~110 MB) — after a UI
-edit or a pull, `npm run build` + tray Restart servers. **Fixing a UI bug (agents too): `BloombergTerminal.exe --mode dev`**
+edit or a pull, `npm run build` + tray Restart servers. **Fixing a UI bug (agents too): `ceres.exe --mode dev`**
 — the same frontend on the same port switches to hot reload, so the user and the agent see one server (do not start a
-second `next dev`); finish with `npm run build` then `BloombergTerminal.exe --mode prod` (exit 0 = answering again).
+second `next dev`); finish with `npm run build` then `ceres.exe --mode prod` (exit 0 = answering again).
 **Backend auto-reloads
 by default** (`--no-reload` to opt out) through `backend/dev_server.py`, not `uvicorn --reload`: on Windows uvicorn swaps
 its worker with a console Ctrl-C that reaches a windowless process 10–20 s late (and, before `--timeout-graceful-shutdown`,
@@ -43,15 +43,30 @@ before debugging a "missing" route or field (`GET /api/dev/status`). Icons (exe 
 มาจาก `npm run icons` (`scripts/gen-icons.mjs`) แหล่งเดียว. Per-server debug windows live in
 `scripts\win\`.
 
+## Name — ceres, always lowercase (2026-12-03)
+
+The app is **ceres** — written lowercase everywhere it shows (title, boot screen, docs, launcher), never
+"Ceres" or CSS-uppercased. It was "Bloomberg Terminal" until 2026-12-03; what still carries the old name does so
+on purpose: the `bloomberg_*` localStorage keys (renaming them drops every saved setting), the launcher's mutex /
+window class (an old `BloombergTerminal.exe` must still see a running `ceres.exe`), the label inside the Webull
+shared-token key (`webull_client._shared_key` — changing it locks every machine out of the token on the Drive),
+and the legacy fallbacks (app-data folder `BloombergTerminal` is used while no `ceres` one exists —
+`ask_sessions.app_data_root()`; the old Run-key value, root key and log-on task are migrated by the launcher /
+`install-startup-task.ps1`). `bloomberg.localhost` stays an accepted host (CORS, `next.config.mjs`): a page opened
+there posts its localStorage to `/api/storage-handoff` and moves to `ceres.localhost`, which copies in what it lacks
+(`lib/storage-handoff.ts`, `app/storage-handoff.tsx`) — a browser keeps storage per origin, so a host change
+without it looks like every setting was lost. Genuine third-party mentions (Bloomberg news, paid data) stay.
+Icons come from `assets/brand/ceres-emblem.png` (`npm run icons`).
+
 ## Ports
 
 Backend **9317**, frontend **9318** (off the crowded 3000/8000 pair). The UI opens at
-`http://bloomberg.localhost:9318` — browsers map `*.localhost` to loopback themselves, so it
+`http://ceres.localhost:9318` — browsers map `*.localhost` to loopback themselves, so it
 needs no hosts entry or cert (a `.dev` name would be forced to HTTPS by Chrome's HSTS preload). Changing them
 touches three places and nothing else:
 1. `.env.local` → `PYTHON_API_URL`
 2. `backend/.env` → `CORS_ORIGINS`
-3. whatever starts the servers — `BloombergTerminal.exe --backend-port N --frontend-port N`,
+3. whatever starts the servers — `ceres.exe --backend-port N --frontend-port N`,
    or `BACKEND_PORT` / `FRONTEND_PORT` for the `dev:all` / `dev:no-ollama` npm scripts.
 
 Every `app/api/**` proxy imports `PYTHON_API` from `lib/constants.ts` — never
@@ -342,7 +357,7 @@ lets a macro release or a company date answer an open question — the event is 
 `question_queue`. A macro event is linked to a question only, never inferred onto a thesis.
 `pytest tests/test_calendar_feed.py` · `npm run test:views`.
 
-**Google Calendar (2026-10-11)** — CAL → GOOGLE pushes the same events, one way, into a "Bloomberg Terminal" calendar in
+**Google Calendar (2026-10-11)** — CAL → GOOGLE pushes the same events, one way, into a "ceres" calendar in
 the user's Google account (`backend/gcal_sync.py`, `routers/gcal.py`, `/api/gcal/*`). Still no table: the Google event id
 is a hash of the CAL id and a body hash rides in `extendedProperties.private`, so a pass writes only what changed and
 deletes only events of ours. Nothing comes back from Google — an edit made there is overwritten; never add a write path

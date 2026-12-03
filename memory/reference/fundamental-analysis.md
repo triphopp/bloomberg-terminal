@@ -1,9 +1,9 @@
 # Fundamental Analysis — "วิเคราะห์พื้นฐาน" spec
 
 **อัปเดตล่าสุด:** 2026-09-28
-**ใช้เมื่อ:** ผู้ใช้สั่ง "วิเคราะห์พื้นฐาน [บริษัท / ticker]" (ผ่าน bloomberg-terminal MCP หรือช่องทางไหนก็ได้)
+**ใช้เมื่อ:** ผู้ใช้สั่ง "วิเคราะห์พื้นฐาน [บริษัท / ticker]" (ผ่าน ceres MCP หรือช่องทางไหนก็ได้)
 **ใช้กับ:** ทุก agent (Claude, Codex, DeepSeek, …) — ต้องหาข้อมูลและตอบตาม spec นี้เหมือนกัน
-**ส่งผ่าน MCP:** ไฟล์นี้คือแหล่งเดียว — MCP `bloomberg-terminal` อ่านไฟล์นี้ตอนเรียก และให้บริการเป็น tool `get_fundamental_spec`, prompt `fundamental_analysis(symbol, thesis_id)` และ resource `spec://fundamental-analysis` (แก้ไฟล์นี้แล้วมีผลทันที ไม่ต้อง restart MCP)
+**ส่งผ่าน MCP:** ไฟล์นี้คือแหล่งเดียว — MCP `ceres` อ่านไฟล์นี้ตอนเรียก และให้บริการเป็น tool `get_fundamental_spec`, prompt `fundamental_analysis(symbol, thesis_id)` และ resource `spec://fundamental-analysis` (แก้ไฟล์นี้แล้วมีผลทันที ไม่ต้อง restart MCP)
 
 ---
 

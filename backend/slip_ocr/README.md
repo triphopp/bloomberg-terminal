@@ -5,7 +5,7 @@ parses the broker's layout, checks the numbers against each other, and returns
 the form fields to fill in. It never saves anything. The host app decides what
 to do with the result.
 
-Today it lives in `bloomberg-terminal/backend/slip_ocr/`. It imports nothing
+Today it lives in `ceres/backend/slip_ocr/`. It imports nothing
 from the host, so the folder can become its own repo without changes:
 
 ```bash

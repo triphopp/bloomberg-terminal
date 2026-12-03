@@ -17,11 +17,11 @@ pip install -r backend/requirements.txt    # brings in mcp>=2.2,<3
 ## Claude Code
 
 Nothing to install — `.mcp.json` at the repo root is picked up when a session starts in
-this folder; approve the `bloomberg-terminal` server once when prompted. To use it from
+this folder; approve the `ceres` server once when prompted. To use it from
 any folder instead:
 
 ```bash
-claude mcp add bloomberg-terminal --scope user -- python D:/Agents/Claude/bloomberg-terminal-main/backend/mcp_server.py
+claude mcp add ceres --scope user -- python D:/Agents/Claude/bloomberg-terminal-main/backend/mcp_server.py
 ```
 
 ## Claude Desktop
@@ -34,7 +34,7 @@ quitting from the tray, not just closing the window.
 ```jsonc
 {
   "mcpServers": {
-    "bloomberg-terminal": {
+    "ceres": {
       // absolute interpreter path: Desktop does not inherit your shell PATH
       "command": "C:\\Users\\<you>\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe",
       "args": ["D:\\Agents\\Claude\\bloomberg-terminal-main\\backend\\mcp_server.py"],
@@ -145,7 +145,7 @@ sha256-compared; a page edited locally is never overwritten by a pull). The `v<N
 history stays on the machine that made the edit.
 
 Where it shows up: PORT → TOOLS → THESES → **GRAPHS**, and at
-`http://bloomberg.localhost:9318/api/v2/graphs/<slug>/render` as a plain link.
+`http://ceres.localhost:9318/api/v2/graphs/<slug>/render` as a plain link.
 
 Prompts:
 - `review_thesis(thesis_id)` — read the thesis, size the position, hunt for evidence

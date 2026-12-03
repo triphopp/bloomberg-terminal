@@ -387,7 +387,7 @@ retire, reopen or delete (403). Next.js proxy: `app/api/v2/tracking/[[...path]]/
 
 ## Google Calendar (`routers/gcal.py`) — 2026-10-11
 
-CAL pushed one way into a "Bloomberg Terminal" calendar in the user's Google account; logic `backend/gcal_sync.py`.
+CAL pushed one way into a "ceres" calendar in the user's Google account; logic `backend/gcal_sync.py`.
 Next.js proxy `app/api/gcal/[...path]/route.ts` (status · connect · sync · disconnect · settings; sync 180 s timeout).
 - `GET /api/gcal/status` → `{configured, connected, revoked, calendar_id, shared_calendar, connected_at, scope,
   settings:{categories, macro_impact}, last_sync:{at, ok, events, created, updated, deleted, unchanged, failed, error}|null,
@@ -662,7 +662,7 @@ Proxy: `app/api/v2/portfolio/margin/[[...path]]` (GET + PUT, 60 s timeout). No c
 - `GET /api/webull/depth?symbol=AAPL&depth=10&overnight=false` — upstream `GET /market-data/stocks/depths/list`. `depth` 1–50. Tries `US_STOCK` then `US_ETF`, remembers which answered (24 h). Symbols outside the feed (index, future, FX, crypto, `.BK`) → 422 without an upstream call.
 - Errors: `detail = {message, code}`, code ∈ `keys` (424) · `token_missing` / `token_pending` (409) · `subscription` (403) · `unsupported` (422) · `empty` (404) · `rate_limit` (429) · `upstream` (424 — never 5xx, `main.py` would blank the reason).
 - Cache: success 1 s (panel polls every 2 s; Webull limit 300 / 60 s), refusals 20 s (negative cache). A token in `PENDING` is re-checked at most every 10 s (Webull answered 429 on `/auth/tokens/check` at one call / 3 s, 2026-10-08); a failed check keeps it pending.
-- Token file: `<app-data>/BloombergTerminal/webull/token-<hash of host+key>.json` or `WEBULL_TOKEN_DIR`; a folder inside the repo is refused. Invalid after 15 days without a call.
+- Token file: `<app-data>/ceres/webull/token-<hash of host+key>.json` or `WEBULL_TOKEN_DIR`; a folder inside the repo is refused. Invalid after 15 days without a call.
 - Levels returned = what the account is entitled to: Nasdaq Basic (free) → 1 level; more needs the **OpenAPI** TotalView subscription (the in-app one does not count). `levels` < `depth_requested` says so.
 - Proxy: `app/api/webull/[...path]/route.ts` (GET status/depth, POST token, token/check).
 - **Live book (2026-10-08)** — `GET /api/webull/depth/stream?symbol=&depth=&overnight=` → `text/event-stream`: `data:` = a depth answer (same shape, `source.endpoint` = `stream: quote`), `event: state` = `{live, state, error}` when it changes, `: ping` every 15 s. Proxy `app/api/webull/depth/stream/route.ts` (pass-through, closes upstream with the tab).
@@ -1165,6 +1165,7 @@ Router `backend/routers/slip_ocr.py` (adds `form.account_hint` from its `ACCOUNT
 
 Two engines. Legacy snapshot merge (`sync/manager.py`, `SYNC_ENABLED`) or the **op log** (`sync/oplog.py`, `OPLOG_ENABLED=true`, 2026-09-27) — the op log switches the snapshot merge off.
 - `GET /api/changes` (`routers/changes.py`, 2026-09-28) — `{tables: {chart_drawings: <seq>}}` from `table_versions`, bumped by DB triggers on every write (`backend/change_feed.py`). Read through the heartbeat.
+- `POST /api/storage-handoff` · `GET /api/storage-handoff?ticket=` (Next-only, `app/api/storage-handoff/route.ts`, 2026-12-03) — carries a browser's localStorage from the old host `bloomberg.localhost` to `ceres.localhost`. POST body = `{key: string}` (≤ 20 M chars) → `{ticket, keys}`, held in the Next server's memory 5 min; GET returns `{items}` once (404 unknown / expired / already read). Used only by `app/storage-handoff.tsx`; logic `lib/storage-handoff.ts`.
 - `GET /api/heartbeat` (Next-only, `app/api/heartbeat/route.ts`, 2026-09-28) — the header's background state in ONE browser poll (15s): `{dev, sync, providers, changes, errors}` = `/api/dev/status` (dev only, else `null`) + `/api/sync/status` + `/api/providers`, fetched in parallel over loopback; a failed part is `null` + `errors.<part>`, never a failed heartbeat. Read by `useHeartbeat` (`useSync`, `useProviders`, `BackendStatusBanner`). The three proxies stay for curl/diagnostics.
 - `GET /api/sync/status` — snapshot engine: `{enabled, device, sync_dir, reachable, last_pull, last_push, last_conflicts}`. Op log adds `{mode:"oplog", root, pending, ops, open_conflicts, peers:[{device, at, state: in_sync|catching_up|DIVERGED}], diverged, last_sync, last_error, last_result}` and maps `last_pull/last_push = last_sync`, `last_conflicts = open_conflicts` for the header chip.
 - `POST /api/sync/pull` · `POST /api/sync/push` — snapshot engine; with the op log both run one full round (`sync_once`).

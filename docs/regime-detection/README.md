@@ -1,6 +1,6 @@
 # Regime Detection — Overview
 
-US Sector Correlation & Geometric Regime Detection module ใน Bloomberg Terminal
+US Sector Correlation & Geometric Regime Detection module ใน ceres
 
 ---
 

@@ -9,8 +9,8 @@
 
 | Command | Action |
 |---------|--------|
-| `ALERT ON` | Show Bloomberg ticker crawl (bottom strip) |
-| `ALERT OFF` | Hide Bloomberg ticker crawl |
+| `ALERT ON` | Show the ticker crawl (bottom strip) |
+| `ALERT OFF` | Hide the ticker crawl |
 | `ALERT CLEAR` | Clear all regime change alert events |
 
 ---

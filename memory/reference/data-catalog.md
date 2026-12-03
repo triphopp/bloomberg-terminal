@@ -1,4 +1,4 @@
-# Data Catalog — Bloomberg Terminal
+# Data Catalog — ceres
 
 > ไฟล์นี้สรุปข้อมูลทุกหมวดที่ระบบดึงได้ เพื่อใช้วางแผน Data Analysis
 > แต่ละหมวดระบุ: endpoint · fields · granularity · ความถี่ · ข้อจำกัด
@@ -386,7 +386,7 @@ page_name, post_text, post_url, published_at, likes, comments
 ## สรุปภาพรวม — Data Map สำหรับ Analysis
 
 ```
-Bloomberg Terminal Data
+ceres data
 │
 ├── PRICE DATA (Real-time / Historical)
 │   ├── Equities       → หมวด 1 (indices), 3 (stocks), 13 (ETFs)

@@ -1,4 +1,4 @@
-# Bloomberg Terminal — Codex Instructions
+# ceres — Codex Instructions
 
 > **Start every session by reading [`memory/project_summary.md`](memory/project_summary.md)**
 > It contains the full picture: features, architecture, all key files, env vars, run commands, and known issues.
@@ -21,10 +21,10 @@ cd backend
 python dev_server.py --port 9317
 
 # Frontend (Terminal 2)
-npm run dev   # → http://bloomberg.localhost:9318
+npm run dev   # → http://ceres.localhost:9318
 ```
 
-Windows: `BloombergTerminal.exe` (tray launcher) runs both — see CLAUDE.md → Quick reference.
+Windows: `ceres.exe` (tray launcher) runs both — see CLAUDE.md → Quick reference.
 
 ## Rules
 - Never fetch Yahoo Finance directly from Next.js — always go through the Python backend

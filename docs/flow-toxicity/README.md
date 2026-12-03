@@ -1,6 +1,6 @@
 # Flow Toxicity — Overview
 
-Order-flow one-sidedness indicator ใน Bloomberg Terminal chart (pane indicator, category `volume`)
+Order-flow one-sidedness indicator ใน ceres chart (pane indicator, category `volume`)
 
 **Source:** [`components/ceres/chart/indicators/flow-toxicity.ts`](../../components/ceres/chart/indicators/flow-toxicity.ts)
 **Registry:** [`components/ceres/chart/indicators/index.ts`](../../components/ceres/chart/indicators/index.ts)

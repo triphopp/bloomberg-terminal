@@ -1,6 +1,6 @@
 # Terminal Command System — Overview
 
-Bloomberg-style command language สำหรับ Bloomberg Terminal  
+command language สำหรับ ceres  
 เปิดด้วย `/` หรือ `Ctrl+K` จากทุก view
 
 ---
