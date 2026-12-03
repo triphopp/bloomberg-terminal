@@ -411,6 +411,13 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 
 ## Env Var → Feature Map
 
+**An empty key with an inline comment is not empty (fixed 2026-12-02).** python-dotenv reads
+`EIA_API_KEY=      # https://…` as the value `"# https://…"` — a truthy fake key, so a feature that falls
+back when the key is missing (EIA → `DEMO_KEY`) sends the comment instead. `backend/.env.example` was
+written that way for 15 keys, and `npm run doctor:fix` copies it verbatim. The template now puts the note
+on the line above; `python scripts/setup_env.py tidy backend/.env` (run by `scripts/setup.sh` step 5)
+fixes a file made from the old template. A comment after a real value (`LIMIT=250  # note`) is fine.
+
 | Missing env var | What breaks |
 |----------------|-------------|
 | `FRED_API_KEY` | MACRO view + CRDT (crisis) fail silently — no data shown |
@@ -450,6 +457,8 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | `TAIL_SNAPSHOT_INTERVAL=0` | TAIL board recorder pass off (default 3600 s); a /signals compute still records its day — a day nobody opens TAIL then leaves no row in `tail_signal_snapshots`, and credit / DCC / regime / events / risk level for that day are gone for good |
 | `CALENDAR_SCAN_INTERVAL=0` | CALENDAR reminders off (default 1800 s) — the CAL view still works; no `cal:<KIND>` rows reach the alert strip |
 | `DIVIDEND_AUTO_INTERVAL=0` | AUTO DIV off (default 21600 s) — dividends are no longer booked by themselves; DIV SUGGESTIONS chips still offer them. `DIVIDEND_AUTO_LOOKBACK_DAYS` (default 60) = how far back an ex-date is booked automatically; older gaps stay chips |
+| `OI_SNAPSHOT_INTERVAL=0` | OI of OPT → GEX symbols no longer re-taken in US hours by the background loop; GEX then refreshes only when the page is opened in session, else shows the last kept session (`live:false`, `oiAsOf` older) |
+| `TAPE_INTERVAL=0` | Webull time-and-sales recorder off (default 20 s per symbol, `tape_store.py`) → no new days in `backend/cache/tape/`, `/api/tape/*/hedge-test` stops gaining days. **The gap is permanent**: Webull's list holds only the last ≤1000 prints and takes no start time. Also off while the Webull token is missing (status `waiting_token`) or the keys are unset. `TAPE_SYMBOLS` (added first) · `TAPE_MAX_SYMBOLS` (8) · `TAPE_CALLS_PER_MIN` (100 of Webull's 300 / 60 s) · `TAPE_KEEP_DAYS` (90). Tests set `TAPE_INTERVAL=0` in `conftest.py`. **Shared via Drive** (`tape_drive.py`, `<SYNC_DIR>/tape`): one machine records — lease `recorder.json`, stale after 180 s; `TAPE_RECORDER=never` = read only; status `drive.state` writer / reader / local_only. Pieces `<start>-<end>-<device>.bin.gz` every `TAPE_DRIVE_CHUNK_S` (60), joined into `<day>.bin.gz` after the close. **Two machines with the same hostname** both think they hold the lease → set `SYNC_DEVICE_ID`. A machine whose local copy no longer continues the Drive's chain (another took over) never uploads it — `drive.lastUpload.skipped` says so; `TAPE_DRIVE=off` = local only |
 | `IV_SNAPSHOT_INTERVAL=0` | ATM IV recorder off → SD heatmap stops gaining columns. **The gap is permanent**: the provider exposes only the CURRENT IV of a chain, so a day nobody recorded can never be back-filled |
 
 ## Anti-pattern: SQLite `.db` on a cloud drive
@@ -2220,6 +2229,19 @@ height changed → rebuild.
 place, never rebuilds) — `useChartIndicators().drawingOverlay` = REG channels + trend lines.
 Tool buttons reserve their width (`minWidth` in ch; undo/× kept laid out with `visibility`).
 **Rule:** anything that changes per click goes in `drawingOverlay`, never in `overlays`. Drawings persist in the backend (`chart_drawings`, synced) — 2026-09-27.
+**Came back 2026-12-01 with Price Range** (`%` → `1/2` → `2/2` widened the button, the
+flex-wrap toolbar gained a row — worse in a split chart). The REG `minWidth` was a per-button
+patch; the general fix is in `ModularChart`: **height is no longer a rebuild input** —
+`chartHeight` / `paneHeightSig` left the build effect's deps, a layout effect calls
+`applyLayoutRef` (`chart.resize` + `pane.setHeight`, dragged panes read back first). And any
+rebuild that does happen for the same `viewportKey` restores a price scale the user had taken
+off auto (`savedPriceScaleRef`, saved at teardown next to the time range).
+**Rule:** never add a size to the build effect's deps; a new button needs no reserved width.
+**Guard (2026-12-01):** `chart/rebuild-guard.ts` `BUILD_INPUTS` is the deps list —
+`chart/__tests__/rebuild-guard.test.ts` (in `npm run test:chart`) fails if the effect's deps
+differ from it, if a size enters it, or if tool state (`*Armed`, `*Pending`, `range*`, `trend*`,
+`regression*`, `drawing*` …) feeds `overlays`. In `next dev` every rebuild of a view already on
+screen prints `[chart] rebuilt by <input>` in the console — a tool click must never print it.
 
 ## PORT positions shook at 110% browser zoom — ResizeObserver → state → own width (fixed 2026-10-03)
 `OpenPositionsTab` measured its scroll box (`ResizeObserver` → `setScrollW`) and set the sticky group headers to
@@ -2755,3 +2777,45 @@ reports a delay and React Query retries something that cannot succeed. Test:
 **Also measured the same day (`GET /api/dev/memory`, after visiting all 8 views):** all TTLCaches together = 6 MB (largest `routers/cycle.py` 2.5 MB); live DataFrames 6 MB; resident ~400 MB is imported libraries (~2,500 modules). A byte limit on caches is not worth it until `/api/dev/memory` says otherwise.
 
 **And:** `next dev` holds 1.2–1.5 GB on this app; `next start` ~110 MB. The launcher that held it had been started at log-on (parent `explorer.exe`) with `--no-browser` only, although the Run key and the scheduled task both pass `--prod` — where that command line came from was not found. **Fixed in the launcher the same day:** `next start` is the default whenever `.next\BUILD_ID` exists (`--dev` to opt out; no build → `next dev` + tray notice), so a start with no flags no longer costs a gigabyte. Check the command line (`Get-CimInstance Win32_Process`) and the tray menu's "Frontend:" line before blaming the code. To debug the UI, switch the running frontend with `BloombergTerminal.exe --mode dev` (back: `npm run build` + `--mode prod`) — one server for the user and the agent, not a second `next dev` beside a stale build.
+
+## Chart indicator lines start a month in, fill only after a scroll (2026-12-01)
+
+**Symptom:** MKT / chart window at 3M: EMA 20 (any window indicator) is blank for the first ~20 bars on first open; panning or zooming makes it appear.
+**Cause:** the 3M fetch is ~63 bars and EMA 20 has no value for its first 19. A scroll fired auto-extend (`useAutoExtendRange`), which loaded the next window and the line filled in.
+**Fix:** 1M / 3M / YTD load one rung wider (`warmupPeriod` in `chart/period-warmup.ts` — the same rung the settle prefetch already warmed, so no extra request) and the chart fits from the picked window's first bar (`ModularChart` `fitFromIndex`, `periodStartIndex`). Period stats (O/H/L/C, %, avg vol, line chart) read only the picked window. The hook's `warmup` flag says which case is on.
+
+### IV smile looks ragged / SVI comes out as a V (2026-12-02)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Call/put IV jump 3–10 pp strike to strike (SNDK) | Not the model: each point sits inside its own bid→ask IV width (SNDK 2026-12-31: 4–22 vol pts). ITM wings are worst (little time value) | Read the width before blaming the IV: `/api/options/american-iv` returns `ivBid`/`ivAsk`. Use OTM smile; SVI is spread-weighted |
+| Raw SVI draws a sharp V | Noisy, near-linear quotes do not identify sigma; the weighted fit ran it to the 0.001 bound for an RMSE 0.004 pp better than sigma 0.05 | Sigma floor `SIGMA_FLOOR_SHARE`·√median(w) in `analytics/svi.py` — do not lower it to chase RMSE |
+| Deep-ITM call before an ex-date shows no IV in IV CRR | Price ≈ exercise value; vega ~0, so any vol fits and the tree's last cent would decide it | Intended (`MIN_VEGA_PER_PT`, `EEP_ERR_SHARE` in `analytics/american_iv.py`) |
+| `bt_native built from older source than native/bt_native/src` in the log | A pull changed a Rust kernel and this machine did not rebuild. The build carries `SOURCE_HASH` (FNV over `src/*.rs`, `build.rs`); `native_ext.load` compares it with the checkout and refuses a stale build | `bash scripts/setup.sh` (step 4) or `python backend/native/bt_native/build.py`, then restart the backend. `tests/test_american_iv_native.py::test_installed_build_is_current_and_in_use` fails on such a machine on purpose |
+| IV CRR slow again (~0.6–1.5 s per expiry) / `engine: "numpy"` in `/api/options/{s}/american-iv` | `bt_native` not installed on this machine, or refused by `native_ext.load` (log: `bt_native … using numpy`): another `iv` KERNEL_VERSION, or a stale build | `bash scripts/setup.sh` or `python backend/native/bt_native/build.py`, then restart the backend (or save `analytics/american_iv.py` so dev_server reloads). Plain `pip install ./backend/native/bt_native` fails on Windows when maturin.exe is not on PATH — use the script. Change a kernel → change its numpy twin the same way; `tests/test_american_iv_native.py` holds them equal. (The crate was `crr_tree` until 2026-12-02: `pip uninstall crr-tree` if a machine still has it.) |
+
+### Option IV "Insufficient IV points" / a 3% ATM IV before the US open (2026-12-02)
+- **Symptom:** STRUCTURE → IV or OPT says "Insufficient IV points" for a liquid name (INTC, 0C / 0P); the chain shows bid/ask 0.00, OI 0, call IV 0.0%, put IV 12.5–50%.
+- **Cause:** not a bug — outside 09:30–16:00 ET Yahoo zeroes bid, ask and OI and leaves placeholder `impliedVolatility` (≈0 on calls, 0.125 / 0.5 on puts). Volume and last price stay. Any curve read off those IVs is fiction.
+- **Rule:** read IV from two-sided quotes only (bid > 0 and ask > 0) — the smile's QUOTED default, `lib/options-term.ts` `isQuoted`, `ask_pages._surface`. A new reader of option IV applies the same filter and says the market is shut when nothing is left, never draws the placeholders. ALL IV stays a switch the user flips.
+- **Same cause, OI (2026-12-02):** outside US hours Yahoo's OI is 0 on every contract, yet `clean_df` marks it `openInterestAvailable: true` (a reported 0) — the IV panel's OI overlay then draws an empty book. Anything that needs OI outside the session reads the kept session (`backend/option_oi.py`) instead. CBOE's delayed-quotes JSON (which carries OI) sits behind a Cloudflare bot wall (403) — do not try to get around it.
+- **Same cause, session open (2026-12-02 09:44 ET):** OI is back at the open but bid / ask fill over the first minutes — SPY 3 of 3,098 contracts quoted. An hourly OI snapshot taken then gave GEX IVs from 3 strikes and dropped 5.4M OI for an hour. `option_oi.needs_capture` now retakes a capture under `THIN_QUOTES` (50%) quoted after `THIN_REFRESH_S` (5 min); the route adds `quotedShare` and a note, the panel a THIN QUOTES line.
+
+### Chart header "not live" before the US open — PRE price squeezed to 0px (2026-12-02)
+- **Symptom:** in PRE / POST the watchlist moves (`59.70 P −4.54%`) while the MKT chart header sits on `$62.54 +5.64%` and shows only a `● PRE` badge; split chart panes and chart windows show no extended price at all.
+- **Cause:** the header's `regularMarketPrice` / change are the last close by design (the quote stream keeps only `market_hours == 1` ticks, so PRE / POST are REST-only, ~60 s, everywhere). The extended price was rendered by `ExtendedHoursPrice`, but it was `min-w-0 overflow-hidden` and sat after DETAILS / CHECK — on a full row it shrank to 0px. `ChartPanel` (split panes, chart windows) never rendered it.
+- **Fix:** `ExtendedHoursPrice` is `shrink-0` and formats with `fmtPriceStd`; MKT puts the session badge + extended price right after %CHG; `ChartPanel` renders it after its change. Never fold the PRE / POST price into the regular price field.
+- **Rule:** a number that is the only live one on a header row must not be `min-w-0`; put it beside what it moves from and let the static items after it give up width (on a narrow MKT header the CHECK chip clips now, not the price).
+
+### recharts tooltip text black on the dark tooltip box (2026-12-02)
+- **Symptom:** hovering a bar shows a tooltip whose value line blends into the background (OPT → GEX).
+- **Cause:** recharts (2.15, `DefaultTooltipContent`) paints each item `color: entry.color || '#000'`, and the colour is the series' `stroke` (Line / Area) or `fill` (Bar). A `<Bar>` coloured only through `<Cell fill>` has none → black text on the dark box. Lines and areas with a `stroke` are fine; `contentStyle.color` does NOT reach the items (they carry their own inline colour), only the label.
+- **Fix:** bar-only chart → `itemStyle={{ color: colors.text }}`. Bars mixed with lines / areas → give the `<Bar>` a `fill={colors.text}` (the Cells still paint every bar; the series fill only colours the tooltip line), so the other items keep their own colours. Or a `content` renderer with explicit colours (`GexTip` in `views/options/gex-panel.tsx`). A tooltip box with a hard-coded dark background must not take `colors.text` (it is `#111` in the light palette) — use `colors.surface` for the box.
+- **Fixed 2026-12-02:** MKT AREA chart volume + MACD histogram, TAIL signal history, stock page QUANTITATIVE return histogram + FINANCIALS → INCOME. Audit in `memory/reports/recharts-tooltip-contrast-risk-report.md`.
+- **Checking it:** in a hidden Browser pane, `getComputedStyle` on the tooltip label can report a stale colour (the app has `transition: all`); read the inline `style` attribute or look at a screenshot.
+
+### Chart indicator pane grows by itself on every view switch (2026-12-02)
+- **Symptom:** MKT (single chart or split panes) — the oscillator pane under the price (ADX, MACD …) gets taller each time you leave the view and come back, until it takes half the chart; `localStorage["chart:pane-heights"]` holds heights nobody dragged.
+- **Cause:** two lightweight-charts timing facts. (1) `chart.resize()` and `pane.setStretchFactor()` are laid out on the library's NEXT animation frame, so `pane.getHeight()` right after them is the old height. `ModularChart` took its "what the user dragged" baseline right after a resize, and on teardown stored every pane that no longer matched it as a drag — any relayout (a toolbar wrapping, the window or a split resizing) became a stored height, and the next mount built from it. (2) `pane.setHeight(px)` converts pixels to stretch factors from the last layout's heights; on a pane added a moment ago (height 0) the result is arbitrary — volume asked for 80 and drew 28.
+- **Fix:** panes are sized with stretch factors computed from the requested pixels (`pane-layout.ts` `paneStretchFactors`: each sub-pane its px, the price pane the rest) — the next layout draws exactly the request whenever it runs. A height is stored only from a real divider drag: heights read on `pointerdown` on the row-resize separator vs. two frames after `pointerup` (`draggedPaneHeights`). Storage moved to `chart:pane-heights-v2` (the old key's values cannot be told apart from real drags). Volume declares `preferredPaneHeight: SUB_PANE_MIN` to keep the thin strip it showed by accident.
+- **Rule:** never call `pane.setHeight()` and never infer a drag by diffing heights against a baseline — lightweight-charts' heights lag a frame behind every programmatic change. Reproduce in a headless Chromium (Playwright), not the Browser pane: a hidden pane runs no `requestAnimationFrame`, so the library never lays out.

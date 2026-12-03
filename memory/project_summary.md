@@ -20,7 +20,8 @@
 | Way | Command | Notes |
 |-----|---------|-------|
 | Windows tray launcher | `BloombergTerminal.exe` (repo root) | starts both servers hidden, logs to `logs\`, restarts a dead server (3 tries), backend auto-reload through `backend/dev_server.py` by default (`--no-reload`, `--prod`, `--dev`, `--local-only`; `--mode dev|prod` switches the running frontend on the same port); frontend `next start` by default when `.next\BUILD_ID` exists, else `next dev` + tray notice (2026-11-26). Build: `tools\launcher\build.bat`; details `tools/launcher/README.md`. Log-on start: `scripts\win\install-startup-task.ps1` |
-| One command | `npm run dev:all` / `npm run dev:no-ollama` | `BACKEND_PORT` / `FRONTEND_PORT` override |
+| One command | `npm run dev:all` / `npm run dev:no-ollama` | `BACKEND_PORT` / `FRONTEND_PORT` override; uses `.venv/` when setup made one |
+| **Set up a machine** | `bash scripts/setup.sh` | tools, pip (`.venv/` on macOS/Linux), npm, Rust kernels, env files, API keys (hidden input → `backend/.env`); every step skips itself when done; `--check` / `--keys` / `--help` (2026-12-02) |
 | Two terminals | `cd backend && python dev_server.py --port 9317` (Windows; elsewhere `python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3`) + `npm run dev` | |
 
 - Ports: backend **9317**, frontend **9318**, UI at `http://bloomberg.localhost:9318`. Changing them touches `.env.local` (`PYTHON_API_URL`), `backend/.env` (`CORS_ORIGINS`) and whatever starts the servers — see `CLAUDE.md` → Ports.
@@ -59,14 +60,15 @@ This Windows box denies the system temp dir to pytest — pass `--basetemp` to a
 | State | Jotai (atoms) + TanStack React Query |
 | Charts | lightweight-charts v5 via our `chartkit/` + `chart/` (ModularChart, panes, event rail, regression channels), Recharts for dashboards |
 | Styling | Tailwind CSS, `bloombergColors` theme; text-only controls (`styles/globals.css`) |
-| Backend | Python FastAPI (port 9317) — 79 routers, `main.py` mounts them; `dev_server.py` = auto-reload runner |
+| Backend | Python FastAPI (port 9317) — 80 routers, `main.py` mounts them; `dev_server.py` = auto-reload runner |
 | Data | yfinance through a provider registry (`sources/`) + app-wide Yahoo gate (`yahoo_gate.py`, 6 concurrent) + shared request coordinator (`market_requests.py`) |
 | Macro / rates | FRED (+ Alpha Vantage fallback), Japan MOF JGB CSV, CBOE vol CSVs, Treasury fiscaldata |
 | Filings / positioning | SEC EDGAR (submissions, 8-K EX-99.1, XBRL, EFTS 424B2/424B5), CFTC Socrata (TFF + Disaggregated) |
 | Other | Polymarket Gamma, Binance aggTrades, World Bank, BOT API, SEC Thailand, SDMX central banks, dramexchange |
 | AI | ASK (`components/bloomberg/ask` + `routers/news_ai.py`): DeepSeek by default, OpenAI / Anthropic / Gemini / OpenRouter / Groq / custom OpenAI-compatible, read-only tool loop; Claude API (portfolio AI), Ollama (optional, clippings endpoints only), MCP server `backend/mcp_server.py` |
 | Database | SQLite `backend/portfolio.db`; sync between machines = op-log (`backend/sync/oplog.py`, `OPLOG_ENABLED`) through the Google Drive folder (`SYNC_DIR`); the older JSON snapshot merge stays as fallback |
-| Options | Black-Scholes + Gram-Charlier (`greeks.py`), Raw SVI (`analytics/svi.py`), payoff (`analytics/option_payoff.py`) |
+| Options | Black-Scholes + Gram-Charlier (`greeks.py`), Raw SVI (`analytics/svi.py`), payoff (`analytics/option_payoff.py`), CRR American IV (`analytics/american_iv.py`) |
+| Native (Rust) | `backend/native/bt_native` — one PyO3 crate, kernels as submodules (`iv` today), loaded by `backend/native_ext.py`, optional: numpy twin runs without it. Rules: CLAUDE.md → Rust kernels (2026-12-02) |
 
 ---
 
@@ -99,6 +101,9 @@ YAHOO_MAX_CONCURRENT  — default 6
 QUOTE_PROVIDER_DEFAULT / QUOTE_AUTO_FAILOVER — quote registry
 QUOTE_STREAM_MAX_SYMBOLS (default 900) — live stream budget across all Yahoo sockets (90/socket)
 IV_SNAPSHOT_INTERVAL (default 10800, 0 = off) / IV_SNAPSHOT_SYMBOLS — ATM IV recorder
+OI_SNAPSHOT_INTERVAL (default 1200, 0 = off) / OI_SNAPSHOT_SYMBOLS — option OI kept from the last US session for OPT → GEX (`backend/option_oi.py`, files `backend/cache/options_oi/`; Yahoo shows OI only in US hours) (2026-12-02)
+TAPE_INTERVAL (default 20 s per symbol, 0 = off) / TAPE_SYMBOLS / TAPE_MAX_SYMBOLS (8) / TAPE_CALLS_PER_MIN (100) / TAPE_KEEP_DAYS (90) — Webull time and sales kept day by day for the dealer-hedging test (`backend/tape_store.py`, files `backend/cache/tape/<SYM>/<date>.bin` + `.json`; the list holds only the last ≤1000 prints) (2026-12-03)
+TAPE_DRIVE (auto / off) / TAPE_DRIVE_CHUNK_S (60) / TAPE_RECORDER (auto / never) / TAPE_LOCAL_KEEP_DAYS (7) — the tape on the shared Drive (`backend/tape_drive.py`, `<SYNC_DIR>/tape/`): one machine records (lease), every machine reads; pieces every 60 s, one file per day after the close (2026-12-03)
 SERIES_REFRESH_INTERVAL — indicator series collectors
 TAIL_SNAPSHOT_INTERVAL (default 3600, 0 = off) — TAIL board recorder (tail_snapshots.py); every successful /signals compute records too
 ALERT_SCAN_INTERVAL   — alert rule scanner
@@ -128,7 +133,7 @@ DEV_ORIGINS=                           — optional, comma-separated extra host 
 
 ## Backend Architecture — Modular Routers
 
-`main.py` = app init + CORS + schema init + router mounting (78 routers). All logic in `backend/routers/`.
+`main.py` = app init + CORS + schema init + router mounting (79 routers). All logic in `backend/routers/`.
 Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo_gate` load before any router.
 
 | Router file | Prefix | Source |
@@ -145,6 +150,7 @@ Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo
 | `google_trends.py` | `/api/trends/daily?geo=US` · `/api/trends/interest?keywords=a,b&geo=&timeframe=today 12-m` (no UI; MCP `get_trending_searches` / `get_google_trends`) | Google Trends public RSS (30 min, fail 5 min) + unofficial explore/multiline endpoints (6 h, 429 → fail 30 min, never retried around); every response has a `source` block; upstream source `Google Trends` |
 | `fiscal_ai.py` | `/api/fiscal/status` · `/api/fiscal/{kind}/{symbol}?period=` (profile, income, balance, cashflow, ratios, adjusted, segments-kpis, earnings-summary, ir-events, fund-letters, news-summary) · `/api/fiscal/transcript/{symbol}/{q3-2026}` (no UI; MCP `get_fiscal_data`) | Fiscal.ai API v1–v3, key in `X-Api-Key` header; daily budget persisted in `logs/fiscal_ai_usage.json` (429 when spent); cache 12 h, fail 10 min; no key → 424; upstream source `Fiscal.ai` |
 | `webull.py` | `/api/webull/status` · `POST /api/webull/token` · `POST /api/webull/token/check` · `/api/webull/depth?symbol=&depth=&overnight=` · `/api/webull/depth/stream` (SSE, pushed by `webull_stream.py`) — order-book depth, US stocks + ETFs, Webull OpenAPI (`webull_client.py`: signature + token file in app-data). Cache 1 s, refusals 20 s. MKT STRUCTURE → DEPTH (2026-10-08) |
+| `tape.py` | `/api/tape/status` · `/api/tape/{symbol}/days` · `/api/tape/{symbol}/bars?date=&bar=60` · `/api/tape/{symbol}/hedge-test?bar=60&days=60&flow=all` — recorded Webull prints (`tape_store.py`) and the dealer-hedging test (`analytics/tape_flow.py`, Rust `bt_native.tape`). Read-only, no UI yet (2026-12-03) |
 | `prebuy_check.py` | `/api/prebuy-check/{symbol}` — pre-buy CHECK of the chart symbol: measured conflicts (sector Lagging in ROT via the Select Sector SPDR files / SET file, below 200D or a falling 50D, earnings ≤5 d, high-impact macro ≤3 d, weight / sector weight after a size-S buy over the TRADE GUARD caps) + open questions (no thesis / kill line / holding rules) → tier A/B/C → size ×1/×0.5/×0 capped by GUARD; events of the month; no composite, no buy/sell words. Rules `backend/prebuy_check.py`. MKT STRUCTURE → CHECK + chart chip (2026-10-23) | ROT + history + `calendar_feed` + TRADE GUARD + SQLite |
 | `cot.py` | `/api/cot/{snapshot,history,basis,factor,portfolio,status}` | CFTC Socrata, 17 contracts, background refresh → `cot_*` tables; endpoints read SQLite only |
 | `discover.py` | `/api/search-stats/{hit,top,{symbol}}`, `/api/most-active` (MKT FREQ / ACTIVE) | SQLite `search_hits` + yfinance `screen("most_actives")` |
@@ -155,7 +161,7 @@ Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo
 | `global_yields.py` | `/api/macro/global-yields` (no UI consumer) | FRED |
 | `cycle.py` | `/api/cycle` — business-cycle readings from official indicators by their published definitions (NBER, Sahm, Chauvet–Piger, CFNAI, GDP-based index, yield-curve probit, OECD CLI, CBO gaps, PCE vs 2%, SEP longer-run + Taylor 1993, NFCI), each with rule, source, track record vs NBER and S&P 500 after past signals; no composite. Logic `backend/cycle.py` (2026-10-07) | FRED (21 series) + yfinance ^GSPC / SPY; 6 h, last-good 36 h |
 | `tail_risk.py` | `/api/tail-risk/*` — events, 6 dimensions, macro context (incl. `oil` + ENERGY → CPI axis, `/oil`), rotation, `cot_crowding` (context only) | CBOE CSV + yfinance + in-process crisis/fear_greed/ticker/cot + EIA weekly (`oil_inventory.py`) |
-| `options.py` | `/api/options/*` — chains, positions + Greeks, `POST smile-fit`, `POST payoff`, IV snapshots / SD bands | yfinance + greeks.py + SciPy SVI |
+| `options.py` | `/api/options/*` — chains, positions + Greeks, `POST smile-fit`, `POST payoff`, IV snapshots / SD bands, `GET {symbol}/gex` (gamma exposure, OPT → GEX, 2026-12-02) | yfinance + greeks.py + SciPy SVI + `analytics/gex.py` + `option_oi.py` snapshots |
 | `pins.py` | `/api/pins/*` (watchlist groups, assets, tags) | SQLite |
 | `watchlist_signals.py` | `/api/watchlist/{quotes,signals,sparklines}` | shared `market_snapshots.py` / `market_requests.py` |
 | `news_rotation.py` | `/api/news/rotation`, `/api/news/rotation/members` | NEWS right column → ROTATION: headlines per ROT group, tone counted, CONFIRMS / DIVERGES vs quadrant; STOCKS = the group's largest members with their own news, rolled up by weight (2026-10-23) |
@@ -557,7 +563,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 
 ---
 
-## Frontend Views — 7 views (CAL added 2026-10-08)
+## Frontend Views — 8 views (CAL added 2026-10-08, OPT added 2026-12-02)
 
 | Key | Button | View | Component |
 |-----|--------|------|-----------|
@@ -567,6 +573,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 | `4` / `p` | PORT | Portfolio | `portfolio-view.tsx` → `views/portfolio/` — PORTFOLIO (POSITIONS incl. TAKEOVER strip · OPTIONS · TRADES · CASH · ENTRY) · ANALYTICS (P&L dashboard: KPI strip, flagged XIRR, period returns, PORTFOLIO GROWTH (TWR, deposit ▲ / withdrawal ▼ / EDIT ◆, estimated span shaded, monthly table) · ROTATION) · RISK (6 pages since 2026-10-07: สรุป = plain-words risk + down-tilted paths 3/5/7/21/42 days + margin + TRADE GUARD + decision journal + the methods (VaR/CVaR/ERC/EWS, FUTURES POSITIONING vs BOOK) · REBALANCE with "ยังไม่ขาย" + reason · BUDGET · FACTOR · WHAT-IF · MONTE CARLO · ขาลง · OPTIONS) · TOOLS (RESEARCH, 2026-10-09: the analysis pages of every thesis in one list, newest first, paged to the panel height — no scroll, ‹ ใหม่กว่า / เก่ากว่า ›, search, unread filter, jump to the page's thesis · one thesis navigator shared by THESES · QUESTIONS · TRACK — search, kind / sector / status / owed-work / unread filters, selection kept across the three; THESES: THESIS / NOTES / KB Zettelkasten / RESEARCH (ex-GRAPHS, internals still `graph*`) / HISTORY / TRADES / AI · QUESTIONS: tree (foldable) + cross-thesis search + calendar · TRACK: tracked numbers, forecast vs actual; read marks on all of it · IMPORT · AUDIT incl. ACCOUNTING CHECK). PAPER tab + ANALYTICS → BACKTEST removed 2026-10-02 (backend routers stay) |
 | `6` | CAL | Calendar | `views/calendar/` (2026-10-08) — one calendar over macro releases, earnings / ex-dividend dates of thesis symbols and holdings, dated thesis notes · question dates · tracked numbers, option expiries and HOLD reviews (`/api/calendar`). Month grid or agenda, filters by category / kind / thesis, day panel with source and linked theses (one click to the thesis NOTES or the question), add → thesis note or question date. Reminders `cal:<KIND>` in the alert strip; TAIL's event strip links here. **GOOGLE** button → push to Google Calendar (`/api/gcal/*`, 2026-10-11). Command `CAL` |
 | `7` | FUND | Fund | `views/fund/` (2026-10-13) — the pooled fund, a book apart from PORT: MEMBERS (capital share = what results are shared by, units beside it) · DEPOSITS (preview → record → reverse) · HOLDINGS · TRADES · ENTRY (PORT's tabs / form with scope `fund:<id>`) · SETUP. `/api/v2/fund/*`; writes carry `book` and `backend/book_guard.py` refuses the wrong book. Command `FUND` |
+| `8` / `Shift+O` | OPT | Options analysis | `views/options/` (2026-12-02) — one underlying: IV SMILE full size (same `useIvSmile` / `IvSmilePanel` as STRUCTURE → IV) │ TERM STRUCTURE · EXPECTED MOVE (`/api/options/{symbol}/surface` → `lib/options-term.ts`: ATM IV, 90P/110C, skew, ±1σ by expiry, contango/backwardation) · GEX · DEALER Γ tab (gamma exposure by strike / profile / zero-gamma / walls from the last US session's OI, dealer side assumed and stated) over the stock page's `OptionsTab` workbench (CHAIN · STRATEGIES · BUILDER · GREEKS · VOL SURFACE); one expiry drives all three. Shift+O opens it on the MKT chart / stock symbol; STRUCTURE → IV ↗ opens it; command `options(SYM)`. Two-sided quotes only by default (Yahoo zeroes bid/ask outside US hours) |
 | `5` / `t` | TAIL | Tail Risk Monitor | `tail-risk-view.tsx` + `views/tail/` — MARKET EVENTS (named cross-asset shocks; SEVERE raises the composite) · 6 risk dimensions → composite · MACRO CONTEXT (not in composite: event strip, Fed, curve, regime, latest prints, MACRO READ) · SECTOR ROTATION (turnover tilt + self-recorded ETF AUM) · POSITIONING (CFTC crowding flags; `cot_crowding` shown with CTX tag, `counted: False`) · BUSINESS CYCLE (official indicators by their published definitions + track record; context, `views/tail/cycle.tsx`) |
 | `h` | — | HMAP (no nav button) | `heatmap-view.tsx` — one market as a sector treemap (~275 names); command `heatmap(TH)`, `heatmap(US, 52w)`; metrics 1D · 52W · 50D · 200D · HIGH · RVOL switch without a request; click → stock view, shift-click → floating chart |
 
@@ -581,7 +588,8 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 
 | Key | Action | Key | Action |
 |-----|--------|-----|--------|
-| `1`–`6` | MKT · NEWS · BOND · PORT · TAIL · CAL | `b` `p` `t` `h` | BOND · PORT · TAIL · HMAP |
+| `1`–`8` | MKT · NEWS · BOND · PORT · FUND · TAIL · CAL · OPT (nav order) | `b` `p` `t` `h` | BOND · PORT · TAIL · HMAP |
+| `Shift+O` | OPT on the chart / stock symbol | | |
 | `/`, `Ctrl+K` | global search | `i` | focus MKT symbol search |
 | `y` | %Chg YTD ↔ daily (THB ↔ USD in PORT) | `Ctrl+R` | refresh data |
 | `Esc` | back / close overlay | `?` | shortcut help |
@@ -629,6 +637,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 
 Rule (memory/AGENTS.md §6b): a new plan adds a `- [ ]` line here; a finished plan becomes `- [x] … done YYYY-MM-DD` only with a Completion Evidence section.
 
+- [ ] **Dealer hedge tape test** — เก็บ Webull time & sales รายวัน (`tape_store.py`) → ทดสอบว่า flow หลังราคาขยับเอียงต่างกันในวัน GEX บวก/ลบไหม (`analytics/tape_flow.py`, Rust `bt_native.tape`, `/api/tape/*`); backend เสร็จ 2026-12-03 เหลือ UI ใน OPT → GEX, ASK section, รอข้อมูล ≥20 วันต่อกลุ่ม (`plans/dealer-hedge-tape.md`)
 - [ ] **Google Calendar sync** — CAL → ปฏิทิน "Bloomberg Terminal" ใน Google ผ่าน Calendar API ทางเดียว (OAuth Desktop + PKCE, scope `calendar.app.created`, event id = hash ของ id ใน CAL ไม่มีตารางใหม่, เลือกหมวดได้ PORT ปิดไว้) (`plans/google-calendar-sync.md`)
 - [ ] **Sector Allocation System** — sector ตาม cycle / สัดส่วนเงินสด ที่มีหลักฐานรองรับ; backtest 2026-10-07 (`backend/analytics/alloc_rules.py` + `alloc_backtest.py`, `research/sector_allocation/`): ไม่มีกฎไหน VALID — trend WEAK, cycle → sector DEAD, tilt ที่ข้อมูลรองรับ 0pp → ผู้ใช้เลือกทำเป็นระบบเตือน: TAIL → BUSINESS CYCLE (`/api/cycle`, `backend/cycle.py`, `views/tail/cycle.tsx`) ตัวชี้วัดทางการตามนิยามต้นทาง โค้ดเสร็จ 2026-10-07; เหลือผู้ใช้ตรวจหน้าจอ + ตัดสิน engine เดิม (`/api/sector/signal`, `/api/allocation/signal`) (`plans/sector-allocation-system.md`)
 - [ ] **Thesis Navigator Redesign** — THESES / QUESTIONS / TRACK: navigator ตัวเดียว (ค้นหา + กรอง kind / sector / สถานะ / งานค้าง / ยังไม่อ่าน), `theses` += `kind` `sector` `tags`, ค้นคำถามข้าม thesis + พับกิ่ง, เครื่องหมายอ่านแล้ว (`read_marks`), ตัวอักษรอ่าน IBM Plex (`.reading`), GRAPHS → RESEARCH; โค้ดเสร็จ 2026-10-02 เหลือ pull + restart ทุกเครื่องก่อนใส่ kind / tags / อ่านแล้ว และผู้ใช้ตรวจหน้าจอ (`plans/thesis-navigator-redesign.md`)

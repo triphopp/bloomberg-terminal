@@ -8,7 +8,8 @@
 2. [`AGENTS.md`](AGENTS.md) — writing rules for every file in `memory/` (read before writing)
 3. [`reference/gotchas.md`](reference/gotchas.md) — read before investigating a bug
 4. `sessions/INDEX.md` — what recent sessions changed (machine-local)
-5. Repo root: [`../CLAUDE.md`](../CLAUDE.md) (rules, ports, upstream log, pattern cookbook) · [`../README.md`](../README.md) (user-facing overview)
+5. Repo root: [`../CLAUDE.md`](../CLAUDE.md) (rules, ports, upstream log, pattern cookbook, **Rust kernels**, `scripts/setup.sh`) · [`../README.md`](../README.md) (user-facing overview)
+6. Rust kernels: [`../backend/native/bt_native/README.md`](../backend/native/bt_native/README.md) — which kernels exist, build, why one is refused, how to add one
 
 ## โครงสร้าง
 
@@ -55,6 +56,7 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |
 | [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "Bloomberg Terminal" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |
 | [Unified calendar](plans/completed/unified-calendar.md) | ✅ done 2026-10-08 — the CAL view (`6`): macro, company, thesis and book dates on one grid (`calendar_feed.py`, no new table), reminders `cal:<KIND>` → thesis; found on the way: [start-up sweep acks TRADE GUARD / MARGIN alerts](reports/alert-orphan-sweep-risk-report.md) |
 | [ASK — chat on every view](../components/bloomberg/ask/index.ts) | ✅ merged 2026-10-06 (PRs #90, #91) — providers, read-only tools, HISTORY files on Drive / app-data with pin · trash · restore, resumed-conversation dating, `search_sessions` / `read_session`; [LAN trust report](reports/ask-lan-trust-risk-report.md) |
