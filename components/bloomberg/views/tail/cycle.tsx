@@ -9,6 +9,10 @@
  * history, and what the S&P 500 did after past signals. There is no composite
  * score and no phase of our own making — `backend/cycle.py` explains why.
  *
+ * First the four questions an analysis needs (lib/cycle-brief.ts, 2026-11-30:
+ * fifteen rows at once read as "a lot, and nothing to use"); every row, its
+ * rule and track record, and WHAT FOLLOWS open under ALL INDICATORS.
+ *
  * Context for the book, never in the risk level. The lines under WHAT FOLLOWS
  * are tied to a definition, a count from history, or a test in this repo; the
  * sector-by-phase table that used to be the obvious thing to put here was
@@ -16,7 +20,8 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { type Card, type Point, cycleBrief } from "../../lib/cycle-brief";
 
 type Tone = "good" | "watch" | "bad" | "neutral" | "unknown";
 
@@ -72,6 +77,8 @@ interface Indicator {
   companion?: { label: string; value: number; line: string; on: boolean };
   track?: Track;
   market?: MarketAfter | null;
+  history?: Point[];
+  probability_history?: Point[];
 }
 
 interface Group {
@@ -333,9 +340,105 @@ function IndicatorRow({
   );
 }
 
+const DRIFT = {
+  toward: { mark: "▲", color: "#FF8800", text: "แย่ลง" },
+  away: { mark: "▼", color: "#4CAF50", text: "ดีขึ้น" },
+  flat: { mark: "▬", color: "#777", text: "ทรงตัว" },
+  unknown: { mark: "", color: "#555", text: "" },
+} as const;
+
+/** A 24-point line with its reference line dashed. */
+function Spark({ points, line }: { points: Point[]; line: number | null }) {
+  if (points.length < 2) return null;
+  const W = 120;
+  const H = 28;
+  const vals = points.map((p) => p.value).concat(line == null ? [] : [line]);
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (const v of vals) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  const span = hi - lo || 1;
+  const y = (v: number) => 2 + (1 - (v - lo) / span) * (H - 4);
+  const d = points
+    .map(
+      (p, i) =>
+        `${i ? "L" : "M"}${((i * W) / (points.length - 1)).toFixed(1)},${y(p.value).toFixed(1)}`
+    )
+    .join(" ");
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: "block", flexShrink: 0 }}>
+      <title>history</title>
+      {line != null && (
+        <line x1={0} x2={W} y1={y(line)} y2={y(line)} stroke="#5a1f1f" strokeDasharray="3 2" />
+      )}
+      <path d={d} fill="none" stroke="#9a9a9a" strokeWidth={1} />
+    </svg>
+  );
+}
+
+function BriefCard({ c }: { c: Card }) {
+  const color = TONE[c.tone];
+  const drift = DRIFT[c.move.drift];
+  return (
+    <div className={box} style={{ borderColor: c.tone === "bad" ? "#5a1f1f" : "#1e1e1e" }}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span style={head}>{c.question}</span>
+        <span style={{ color: "#555", fontSize: 9 }}>{c.as_of}</span>
+      </div>
+      <span style={{ color, fontSize: 14, fontWeight: "bold", lineHeight: 1.2 }}>{c.answer}</span>
+      <span className="tabular-nums" style={{ color: "#CCC", fontSize: 10 }}>
+        {c.figure}
+      </span>
+      {c.moveText && (
+        <span style={{ fontSize: 9.5, color: drift.color }}>
+          {drift.mark} {c.moveText} · {drift.text}
+        </span>
+      )}
+      {c.dots && (
+        <span className="flex flex-wrap gap-x-2" style={{ fontSize: 9 }}>
+          {c.dots.map((d) => (
+            <span
+              key={d.label}
+              style={{ color: d.on ? TONE.bad : "#6a6a6a" }}
+              title={`${Math.round(d.progress * 100)}% ของทางถึงเส้น`}
+            >
+              {d.on ? "●" : "○"} {d.label} {Math.round(d.progress * 100)}%
+            </span>
+          ))}
+        </span>
+      )}
+      <span style={{ color: "#777", fontSize: 9, lineHeight: 1.45 }}>{c.note}</span>
+      <div className="flex items-end justify-between gap-2">
+        <Spark points={c.spark} line={c.sparkLine} />
+        <span style={{ color: "#4a4a4a", fontSize: 8.5 }}>{c.sparkLabel}</span>
+      </div>
+    </div>
+  );
+}
+
+const DETAIL_KEY = "bloomberg_cycle_detail_open";
+
 export function CyclePanel() {
   const { data, isLoading } = useCycle();
   const [open, setOpen] = useState<string | null>(null);
+  const [detail, setDetail] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem(DETAIL_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(DETAIL_KEY, detail ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [detail]);
+  const brief = useMemo(() => (data?.ok && data.groups ? cycleBrief(data) : null), [data]);
 
   if (isLoading || !data) {
     return (
@@ -356,6 +459,51 @@ export function CyclePanel() {
     );
   }
 
+  return (
+    <div className="flex flex-col gap-2">
+      {brief && (
+        <div
+          className="grid gap-2 content-start items-stretch"
+          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}
+        >
+          {brief.cards.map((c) => (
+            <BriefCard key={c.key} c={c} />
+          ))}
+        </div>
+      )}
+
+      <button
+        type="button"
+        aria-pressed={detail}
+        onClick={() => setDetail((v) => !v)}
+        className="self-start font-bold hover:opacity-80"
+        style={{ color: detail ? "#FF9800" : "#777", fontSize: 9.5, letterSpacing: "0.08em" }}
+      >
+        {detail ? "▾" : "▸"} ALL INDICATORS (
+        {data.groups.reduce((n, g) => n + g.indicators.length, 0)}) · นิยาม · สถิติย้อนหลัง · WHAT
+        FOLLOWS
+      </button>
+
+      {detail && <CycleDetail data={data} open={open} setOpen={setOpen} />}
+
+      <span style={{ color: "#4a4a4a", fontSize: 8.5, lineHeight: 1.5 }}>
+        {data.note}
+        {data.stale_hours != null && ` · ใช้ข้อมูลที่ดึงไว้ ${data.stale_hours} ชม.ก่อน (FRED ไม่ตอบ)`}
+        {data.missing.length > 0 && ` · ขาด: ${data.missing.join(", ")}`}
+      </span>
+    </div>
+  );
+}
+
+function CycleDetail({
+  data,
+  open,
+  setOpen,
+}: {
+  data: CycleData;
+  open: string | null;
+  setOpen: (id: string | null) => void;
+}) {
   return (
     <div className="flex flex-col gap-2">
       <Headline data={data} />
@@ -406,11 +554,7 @@ export function CyclePanel() {
         })}
       </div>
 
-      <span style={{ color: "#4a4a4a", fontSize: 8.5, lineHeight: 1.5 }}>
-        {data.note} · กดแถวเพื่อดูนิยามตามต้นทาง
-        {data.stale_hours != null && ` · ใช้ข้อมูลที่ดึงไว้ ${data.stale_hours} ชม.ก่อน (FRED ไม่ตอบ)`}
-        {data.missing.length > 0 && ` · ขาด: ${data.missing.join(", ")}`}
-      </span>
+      <span style={{ color: "#4a4a4a", fontSize: 8.5 }}>กดแถวเพื่อดูนิยามตามต้นทาง</span>
     </div>
   );
 }

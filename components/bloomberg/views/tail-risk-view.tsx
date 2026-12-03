@@ -30,6 +30,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  SHAPE_COLOR,
+  SHAPE_HINT,
+  SHAPE_LABEL,
+  termYRange,
+  vixTermShape,
+} from "../lib/vix-term-shape";
 import { CyclePanel } from "./tail/cycle";
 import { type Decomposition, EnergySpreadsPanel, RealRatesPanel } from "./tail/decomposition";
 import {
@@ -196,7 +203,7 @@ function signed(v: number | null, digits = 2): string {
   return `${v >= 0 ? "+" : ""}${v.toFixed(digits)}`;
 }
 
-// ── VIX term structure curve ──────────────────────────────────────────────────
+// ── VIX term structure curve ── (label: lib/vix-term-shape.ts)────────────────────────────────────────────────
 
 function VixTermCurve({ term }: { term: TailRiskData["vix_term"] }) {
   const pts = [
@@ -206,7 +213,12 @@ function VixTermCurve({ term }: { term: TailRiskData["vix_term"] }) {
     { label: "6M", value: term.vix6m },
   ];
   const usable = pts.filter((p) => p.value != null) as { label: string; value: number }[];
-  const inverted = term.backwardation_front === true || term.backwardation_back === true;
+  // The word on the box: BACKWARDATION only when 30D > 3M; a 9D-over-30D
+  // kink is FRONT KINK (lib/vix-term-shape.ts). The FRONT/BACK flags below
+  // still show each comparison as the backend reports it.
+  const shape = vixTermShape(term);
+  const inverted = shape === "BACKWARDATION";
+  const shapeColor = SHAPE_COLOR[shape];
 
   const W = 200;
   const H = 66;
@@ -216,9 +228,8 @@ function VixTermCurve({ term }: { term: TailRiskData["vix_term"] }) {
   let path = "";
   let coords: { x: number; y: number; p: { label: string; value: number } }[] = [];
   if (usable.length >= 2) {
-    const vals = usable.map((p) => p.value);
-    const min = Math.min(...vals);
-    const max = Math.max(...vals);
+    // At least 4 VIX points tall: a 1-point spread must not look like a spike.
+    const [min, max] = termYRange(usable.map((p) => p.value));
     const span = max - min || 1;
     coords = usable.map((p, i) => ({
       x: PAD_X + (i * (W - PAD_X * 2)) / (usable.length - 1),
@@ -234,24 +245,15 @@ function VixTermCurve({ term }: { term: TailRiskData["vix_term"] }) {
     <div
       className="flex flex-col gap-1 p-2 border"
       style={{
-        borderColor: inverted ? "#CC2200" : "#1e1e1e",
+        borderColor: inverted ? "#CC2200" : shape === "FRONT_KINK" ? "#3d2a00" : "#1e1e1e",
         backgroundColor: inverted ? "#140000" : "#070707",
       }}
+      title={SHAPE_HINT[shape]}
     >
       <div className="flex items-center justify-between">
         <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>VIX TERM</span>
-        <span
-          style={{
-            color: inverted ? "#FF4444" : "#44AA66",
-            fontSize: 9,
-            fontWeight: "bold",
-          }}
-        >
-          {term.backwardation_front == null && term.backwardation_back == null
-            ? "NO DATA"
-            : inverted
-              ? "BACKWARDATION"
-              : "CONTANGO"}
+        <span style={{ color: shapeColor, fontSize: 9, fontWeight: "bold" }}>
+          {SHAPE_LABEL[shape]}
         </span>
       </div>
 
@@ -290,7 +292,7 @@ function VixTermCurve({ term }: { term: TailRiskData["vix_term"] }) {
       )}
 
       <div className="flex justify-between" style={{ fontSize: 9 }}>
-        <span style={{ color: term.backwardation_front ? "#FF4444" : "#333" }}>
+        <span style={{ color: term.backwardation_front ? "#FFB300" : "#333" }}>
           FRONT {term.backwardation_front == null ? "N/A" : term.backwardation_front ? "INV" : "OK"}
         </span>
         <span style={{ color: term.backwardation_back ? "#FF4444" : "#333" }}>
@@ -557,6 +559,9 @@ function HistoryChart({ history, events }: { history: HistoryItem[]; events: Mac
         <Tooltip
           contentStyle={{ backgroundColor: "#0d0d0d", border: "1px solid #2a2a2a", fontSize: 11 }}
           labelStyle={{ color: "#888" }}
+          // The bars are coloured only through <Cell>, so the series has no colour and
+          // recharts would draw this line black on the dark box.
+          itemStyle={{ color: "#ddd" }}
           formatter={(v: number, name: string) => [
             v,
             name === "signals_on" ? "Signals on" : "Alert dimensions",
