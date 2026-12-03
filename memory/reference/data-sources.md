@@ -224,7 +224,8 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 | **FRED** | ✅ `FRED_API_KEY` | series สหรัฐเกือบทั้งหมด — ผ่าน §2. วันประกาศของ release ใดๆ (รวมวันในอนาคต): `fred/release/dates?release_id=…&include_release_dates_with_no_data=true`; series อยู่ release ไหน: `fred/series/release?series_id=…` — ตาราง series → release ที่ backend อ่านอยู่ใน `backend/fred_release_dates.py` (ขึ้น CAL) |
 | **ก.ล.ต. (SEC TH)** | ✅ `SEC_*` keys | กองทุน, หุ้นกู้, One Report — ผ่าน §2 |
 | **Fiscal.ai** | ✅ `FISCAL_AI_API_KEY` (โควตารายวัน) | fundamentals, transcripts — ผ่าน MCP |
-| **Webull OpenAPI (TH)** | ✅ `WEBULL_APP_KEY` + `WEBULL_APP_SECRET` + token (2FA ในแอป) | L2 depth US stocks/ETFs — docs: developer.webull.co.th; ไม่มี SET, ไม่มี option depth |
+| **Webull OpenAPI (TH)** | ✅ `WEBULL_APP_KEY` + `WEBULL_APP_SECRET` + token (2FA ในแอป) | L2 depth US stocks/ETFs — docs: developer.webull.co.th; ไม่มี SET, ไม่มี option depth. **Option quote เรียลไทม์มี** ที่ `/openapi/market-data/option/snapshot` (category `US_OPTION`) แต่ต้องสมัคร US_OPTION (OPRA, เสียเงิน) ใน Webull — ยิงจริง 2026-11-30 ได้ 403 `MARKET_DATA_NOT_SUBSCRIBED`; `/market-data/stocks/*` และ `/market-data/snapshot` ตอบ 417 `UNSUPPORTED_CATEGORY` กับ US_OPTION |
+| **Yahoo pricing WebSocket** (`backend/quote_stream.py`) | ✅ ไม่ต้องมี key | หุ้น/ETF/คริปโต ช้า 1–2 วินาที. รับ option contract (OCC symbol เช่น `SPY261231C00600000`, quote_type 13, มี bid/ask) ได้ แต่ **ช้า ~15 นาทีพอดี (903–908 วินาที)** — วัดจริง 2026-11-30; contract ที่ไม่ค่อยมีคนเทรดอาจไม่มี tick เลยในหลายนาที |
 | **Alpha Vantage** | ✅ `ALPHA_VANTAGE_API_KEY` | ราคา / fundamentals สำรอง |
 | EIA | ⚠️ `EIA_API_KEY` ยังไม่ตั้ง — ใช้ `DEMO_KEY` (10 ครั้ง/ชม.) | น้ำมัน สต๊อก พลังงานสหรัฐ — มีแล้วที่ `/api/tail-risk/oil` (สต๊อก crude/gasoline/distillate/Cushing/SPR, กำลังผลิต, refinery util, demand รายสัปดาห์ เทียบ 5 ปี) |
 | BEA / Census | ❌ ยังไม่มี | GDP สหรัฐละเอียด, ค้าปลีก |
@@ -279,6 +280,8 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 - **forbes.com → 403** และ **investor.sandisk.com ข่าวแจก → timeout 60s** กับ WebFetch (ตรวจ 2026-10-07) — ใช้ TrendForce News / EE Times ที่รายงานต่อแทน และติดป้ายแหล่งรอง
 - **invezz.com → 403** และ **barchart.com/story/news/… คืนหน้าว่าง** กับ WebFetch (ตรวจ 2026-10-07)
 - **cnbc.com transcript → 403**, **amd.com/en/blogs/… → timeout 60s**, **news.futunn.com คืนหน้าว่าง** กับ WebFetch (ตรวจ 2026-10-09) — คำพูดของ CFO OpenAI ใน Mad Money และบล็อก CPU:GPU ของ AMD จึงยังเป็นแหล่งรองผ่านสรุปของสื่ออื่น
+- **Option chain นอกเวลาตลาดสหรัฐ: Yahoo ให้ OI = 0, bid/ask = 0, IV เป็นค่าหลอก** (ตรวจ 2026-12-02 04:40 ET: SPY 288/288, INTC 182/182 สัญญา) — OI ใช้ได้เฉพาะ 09:30–16:00 ET; ของที่ต้องใช้ OI ทั้งวันอ่านจาก snapshot ของรอบตลาดล่าสุด (`backend/option_oi.py`, `/api/options/{symbol}/gex`)
+- **CBOE delayed quotes** `cdn.cboe.com/api/global/delayed_quotes/options/<SYM>.json` → 307 ไป `cdn-api.cboe.com` → **403 (Cloudflare bot)** จาก curl (ตรวจ 2026-12-02) — ห้ามพยายามเลี่ยง; ยังไม่มีแหล่ง OI/gamma ฟรีที่อ่านได้นอกเวลาตลาด
 - **OpenAI ไม่เปิดเผยจำนวนผู้ใช้รายประเทศ และ Anthropic ไม่เปิดเผยจำนวนผู้ใช้หรือผู้จ่ายเงิน** (ตรวจ 2026-10-09) — ตัวเลขผู้ใช้สหรัฐและผู้ใช้ Claude Code ที่เห็นในเว็บรวมสถิติเป็นค่าประมาณจาก traffic ไม่มีต้นทาง ใช้ได้แค่ลำดับขนาด
 
 ---

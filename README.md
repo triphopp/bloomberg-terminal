@@ -86,11 +86,29 @@ Keys and the model are set from **MODEL ▸** in the panel (written to `backend/
 
 ## Setup
 
+One script, any machine (macOS / Linux terminal, or Git Bash on Windows):
+
+```bash
+bash scripts/setup.sh           # installs what is missing, then asks for the API keys
+bash scripts/setup.sh --check   # report only
+bash scripts/setup.sh --keys    # only the keys
+```
+
+It checks Node 20.9+, Python 3.11+ and Rust (offers Homebrew / apt / winget / rustup for what is
+missing, each after a yes), installs `backend/requirements.txt` (macOS / Linux into `.venv/`),
+runs `npm install`, builds the Rust kernels (`backend/native/bt_native`), creates `.env.local` and
+`backend/.env` from their templates, asks for each key with hidden typing (FRED required; ASK,
+search and EIA recommended; the rest optional) and writes them to `backend/.env` only. Safe to run
+again after a pull: every step skips itself when done. `--help` lists the flags.
+
+By hand:
+
 ```bash
 # backend
 cd backend
 pip install -r requirements.txt
 cp .env.example .env          # add FRED_API_KEY at minimum
+python native/bt_native/build.py  # optional: Rust kernels (needs rustup); numpy otherwise
 
 # frontend (repo root)
 npm install

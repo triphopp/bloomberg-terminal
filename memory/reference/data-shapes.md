@@ -118,7 +118,13 @@ Intraday `date` = `"YYYY-MM-DDTHH:MM:SS"` exchange-local (AAPL 15:30 = New York)
 - `pe` = weekly close ÷ TTM (rolling 4Q) Reported EPS; `null` เมื่อ TTM EPS ≤ 0 (gap ในเส้น)
 - `stats.currentPct` = percentile rank ของ P/E ล่าสุดในประวัติตัวเอง (0–100) → ใช้ label CHEAP/FAIR/EXPENSIVE
 - EPS = adjusted/street (Yahoo) ไม่ใช่ GAAP → absolute P/E ต่ำกว่า TrendSpider, trend เหมือน
-- `PEPane.tsx` consume shape นี้; frontend clip Y domain กัน early-stage spike (max 788x)
+- **เพิ่ม 2026-11-30** (`backend/valuation_history.py`, additive — field เดิมไม่เปลี่ยน):
+  - `history[]` + `growth` (TTM EPS YoY %), `peg` (P/E ÷ growth, null เมื่อ growth ≤ 0), `ey` (100/P/E), `y10`, `erp` (ey − y10, pp), `fcfYield` (%)
+  - `steps[]` `{date, ttmEps, growth}` — TTM EPS valid ตั้งแต่ **วันประกาศงบ** (ไม่ใช่วันปิดไตรมาส)
+  - `fcf[]` `{date, periodEnd, basis: "FY"|"TTM", fcfTtm, shares, fcfPs}` — valid ตั้งแต่ earnings date แรกหลังปิดงวด (ไม่มี → +45 วัน); shares = Diluted Average Shares
+  - `rates[]` `{time, y10}` weekly ^TNX · `rateLabel: "US 10Y"` (ใช้กับหุ้นไทยด้วย — เป็น proxy)
+  - `bands` `{pe, peg, erp, fcfYield}` แต่ละตัว = shape เดียวกับ `stats` (`stats` = `bands.pe`)
+- Consumer: `lib/valuation.ts` `valuationColumns` คิดค่าใหม่ต่อแท่งเทียนจาก close ของแท่งนั้น (pane `indicators/valuation.ts` + `ValuationStrip`); P/E/PEG มี display cap กัน spike ช่วง IPO
 
 ## Adaptive DCF (`GET|POST /api/dcf/{symbol}`)
 
@@ -186,6 +192,57 @@ Next.js proxies the existing Python `GET /api/options/{symbol}?expiry=`. IV is a
 ```
 
 Illustrative values; `calls`/`puts` rows do not include Greeks. Backend `clean_df` rounds IV to4 decimals and fills missing numeric quotes with0, so chart consumers must validate positive/finite IV and usable bid/ask. No chain schema changed for MKT IV Smile. The Next.js proxy now preserves backend status and string detail as `{error: string}`:404 means no options, transport failures remain502.
+
+## Options surface (`GET /api/options/{sym}/surface`)
+```json
+{ "symbol": "INTC", "spot": 62.54, "expirations": ["2026-12-04", "…first 10"],
+  "surface": [{ "expiry": "2026-12-31", "strike": 62.0, "moneyness": -0.8635, "iv": 41.2,
+                "type": "call", "bid": 2.31, "ask": 2.36 }],
+  "freshness": { "source": "yahoo_finance", "delay_minutes": 15, "fetched_at": "…" } }
+```
+- `moneyness` and `iv` are **percent** (the chain's `impliedVolatility` is a fraction); rows only for |moneyness| ≤ 40 and IV > 1%
+- `bid`/`ask` (2026-12-02): 0 outside US hours — readers keep `bid > 0 && ask > 0` (`lib/options-term.ts` `isQuoted`); an old cached payload without them is taken as quoted
+- OPT turns it into `TermRow[]` (`lib/options-term.ts`); ASK `get_page_data("options","term")` into `{symbol, spot, term:[{expiry, days, contracts, atm_iv_pct, put90_iv_pct, call110_iv_pct, skew_vol_pts, move_1sd, move_1sd_pct}], unquoted_contracts_dropped}`
+
+## Gamma exposure (`GET /api/options/{sym}/gex?maxDte=60`)
+```json
+{ "symbol": "SPY", "available": true, "spot": 684.1, "snapshotSpot": 683.9,
+  "oiAsOf": "2026-12-01", "capturedAt": "2026-12-01 15:02:11", "quotedShare": 0.82, "live": false, "maxDte": 60,
+  "expiriesCaptured": ["2026-12-01", "…"], "convention": "Dealers assumed LONG calls and SHORT puts …",
+  "units": "USD of underlying per 1% move",
+  "rate": { "continuous": 0.0421, "source": "FRED DGS3MO", "asOf": "2026-11-28" },
+  "contracts": 1840, "ivFilled": 212, "skippedOi": 0,
+  "net": 1.92e9, "callGex": 4.1e9, "putGex": -2.18e9, "gross": 6.28e9,
+  "zeroGamma": 671.4, "callWall": 700.0, "putWall": 660.0, "engine": "rust",
+  "strikes": [{ "strike": 680.0, "callGex": 2.1e8, "putGex": -1.5e8, "netGex": 6.0e7, "callOi": 41000, "putOi": 52000 }],
+  "expiries": [{ "expiry": "2026-12-05", "days": 3.2, "netGex": 8.1e8, "gross": 2.0e9, "share": 0.32 }],
+  "profile": [{ "spot": 581.5, "netGex": -3.3e9 }],
+  "notes": ["212 contracts without a two-sided quote took the IV of the quoted strikes around them.", "…"] }
+```
+- money = USD of underlying per 1% move (Γ·OI·100·S²·0.01); **sign = the convention** (calls +, puts −), `gross` has no sign assumption
+- `strikes` only within spot ±20%; totals and `expiries` cover every captured contract ≤ `maxDte`; `profile` = 61 points over spot ±15%
+- `zeroGamma` / walls may be `null`; walls are by dollar gamma, not by OI
+- `engine` = `"rust"` (`bt_native.gex`) or `"numpy"` — same numbers
+- `quotedShare` = share of kept contracts with bid and ask at capture (`null` when none kept); under 0.5 the backend retakes it every 5 min and the first note says so
+- `available:false` → only `{symbol, available, reason}` (no snapshot yet and the US market is shut)
+
+## Tape hedge test (`GET /api/tape/{sym}/hedge-test?bar=60&days=60&flow=all`)
+```json
+{ "symbol": "SPY", "barSeconds": 60, "flow": "all", "engine": "rust", "daysStored": 24, "daysUsed": 24,
+  "groups": { "long":  { "b": -0.0021, "seB": 0.0004, "tB": -5.2, "c": 0.21, "seC": 0.01, "bars": 4600, "days": 12 },
+              "short": { "b":  0.0018, "seB": 0.0005, "tB":  3.6, "c": 0.19, "seC": 0.01, "bars": 4550, "days": 12 },
+              "unknown": null, "all": { "…": "…" } },
+  "difference": { "shortMinusLong": 0.0039, "se": 0.0006, "t": 6.1 }, "enough": false, "minDays": 20,
+  "days": [{ "date": "2026-12-02", "group": "long", "gexNet": 1.9e9, "gexGross": 6.3e9, "spot": 684.1,
+             "rows": 380, "b": -0.002, "seB": 0.001, "coveredShare": 0.97, "holes": 2, "prints": 812345,
+             "volume": 5.1e7, "quoteSidedShare": 0.48, "retAutocorr": -0.04,
+             "hedgeSharesPer1Pct": 2.8e6, "hedgeShareOfVolume": 0.055 }],
+  "model": "f[k+1] = a_day + b·r[k] + c·f[k] + e — …", "reading": "Under the GEX convention …", "asOf": "…" }
+```
+- `b` = change in next-bar flow imbalance per 1 bp of the last bar's move; group = sign of the day's **first** GEX reading (`net` > 0 long)
+- a group fit is `null` with fewer than ~3 usable bars; `enough` needs `minDays` days in both long and short
+- `hedgeSharesPer1Pct` = GEX net ÷ spot (shares the convention says dealers trade per 1%); `hedgeShareOfVolume` = its size vs the day's recorded volume
+- bars count only stretches with no hole (`coveredShare`); `quoteSidedShare` = share of volume Webull sided (the rest by tick rule)
 
 ## SD Bands (`GET /api/options/{sym}/sd-bands?mode=occupancy&horizonDays=30`)
 ```json
@@ -1558,7 +1615,9 @@ Backend chain rows now add `openInterestAvailable:boolean` without changing lega
 
 ### Raw SVI fit / tenor types and API
 
-`POST /api/options/smile-fit` (Next.js and Python path) accepts `{referencePrice:number, timeYears:number, series:Array<{name:"call"|"put"|"otm", points:SviSample[]}>}`. Input IV is percentage units (30 means30%, not0.30); each fit models total variance `w=(ivPercent/100)^2*timeYears`. Payload limits and errors are in `api-endpoints.md`.
+`AmericanIvResponse` / `AmericanIvContract` (`lib/iv-smile.ts`, 2026-12-02) mirror `GET /api/options/american-iv` — see `api-endpoints.md` (`engine` "rust"|"numpy" added 2026-12-02: which tree kernel ran; the TS type does not read it); `SmilePricing` is `{source:"mid", forward, discount, timeYears}` (Black-76) | `{source:"crr", contracts}`; `buildIvSmile(...).model` is `"crr" | "b76" | "yahoo"`.
+
+`POST /api/options/smile-fit` (Next.js and Python path) accepts `{referencePrice:number, timeYears:number, reference?:"spot"|"forward", series:Array<{name:"call"|"put"|"otm", points:SviSample[]}>}`; `SviSample = {strike, ivPercent, spreadPct?}` (2026-12-02). Response `coordinate` is `"log(K/F)"` when `reference:"forward"`; each `RawSviFit` carries `weighted:boolean` (true only when every point had `spreadPct`) and `engine:"rust"|"scipy"` (which optimiser fitted it — `bt_native.svi` or scipy `least_squares`; the TS type does not read it). Input IV is percentage units (30 means30%, not0.30); each fit models total variance `w=(ivPercent/100)^2*timeYears`. Payload limits and errors are in `api-endpoints.md`.
 
 ```ts
 type SmileSide = "both" | "otm" | "call" | "put";
@@ -1575,7 +1634,7 @@ interface RawSviFit {
   referencePrice: number; timeYears: number;
 }
 interface SviFitResponse {
-  model: "raw_svi"; coordinate: "log(K/S)"; objective: "soft_l1_total_variance";
+  model: "raw_svi"; coordinate: "log(K/S)" | "log(K/F)"; objective: "soft_l1_total_variance";
   series: Partial<Record<"call" | "put" | "otm", RawSviFit>>;
 }
 interface SmileTenor { months: number[]; expiry: string | null; days: number | null }
@@ -2223,6 +2282,11 @@ TS: `components/bloomberg/views/calendar/types.ts` (`CalPayload`, `CalEvent`, `C
   "theses": [{"id": "…", "symbol": "INTC", "title": "…", "status": "draft"}]   // the pick list of the add form
 }
 ```
+
+Every row of `GET /api/alerts/events` carries `seq` (2026-11-30): its place, 1-based, among the same
+`(ruleId, symbol)`'s events of the last 30 days. TRADE GUARD / MARGIN pop (toast · modal · ticker) only while
+`seq ≤ 3`, and one batch pops at most 3 of them; the rest are listed in PORT → RISK → สรุป (`GuardInboxPanel`)
+and counted on the RISK tab (`lib/guard-inbox.ts`).
 
 A CALENDAR reminder in `GET /api/alerts/events`: `ruleId "cal:<KIND>"`, `ruleName "CALENDAR · <KIND>"`,
 `barTime "<date>#<8-hex>"`, and — unlike indicator alerts — a `snapshot` of strings:
