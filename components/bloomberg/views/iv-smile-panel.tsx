@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { useIvSmile } from "../hooks/useIvSmile";
+import { isEuropeanOptionSymbol, type useIvSmile } from "../hooks/useIvSmile";
 import {
   SMILE_TENOR_MONTHS,
   type SmileFitMode,
@@ -22,6 +22,7 @@ import {
   smilePlotRows,
   smileWingMetrics,
 } from "../lib/iv-smile";
+import { fmtPriceStd } from "../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
 import type { bloombergColors } from "../lib/theme-config";
 
@@ -40,7 +41,10 @@ const tenorColor = (months: number[], index: number) =>
   ] ?? TENOR_COLORS[0];
 
 const WING_TITLE =
-  "Observed, filtered quotes. 25Δ uses Black-Scholes spot delta with zero carry and linear interpolation between OTM strikes; no extrapolation. SKEW = C25Δ − P25Δ. CURV = (C25Δ + P25Δ)/2 − ATM IV. Values are IV percentage points; — means the required quotes are unavailable.";
+  "Observed, filtered quotes. 25Δ uses Black-76 forward delta on the model forward (IV CRR / B76) or zero-carry spot delta (IV YF), with linear interpolation between OTM strikes; no extrapolation. SKEW = C25Δ − P25Δ. CURV = (C25Δ + P25Δ)/2 − ATM IV. Values are IV percentage points; — means the required quotes are unavailable.";
+
+const IV_SOURCE_TITLE =
+  "IV from each contract's bid/ask mid with the market's model. CRR (stocks, ETFs — American): Cox-Ross-Rubinstein tree with discrete dividends, the US short rate and a residual yield that puts call and put IV together at the money, as Cboe / OptionMetrics / ORATS quote them; contracts priced almost only by early exercise show no IV. B76 (index options — European): Black-76 on the forward read from put-call parity. Unquoted contracts are dropped; Raw SVI is weighted by each quote's bid→ask IV width. YF: Yahoo's own impliedVolatility (its price, rate and dividend choices are not published).";
 
 export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelProps) {
   const {
@@ -51,6 +55,7 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
     noOptions,
     rangePercent,
     quotedOnly,
+    ivSource,
     fitMode,
     compare,
     side,
@@ -109,7 +114,7 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
   const wingMetrics = model.slices.map((slice) => ({
     expiry: slice.expiry,
     months: slice.months,
-    values: smileWingMetrics(slice.prepared?.points ?? [], slice.data?.spot ?? 0, slice.timeYears),
+    values: smileWingMetrics(slice.prepared?.points ?? [], slice.reference, slice.timeYears),
   }));
   const formatPp = (value: number | null) =>
     value == null ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}pp`;
@@ -135,6 +140,14 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
             : null;
   const spot =
     firstData && Number.isFinite(firstData.spot) && firstData.spot > 0 ? firstData.spot : null;
+  const firstSlice = model.slices.find((s) => s.data);
+  const firstParity = firstSlice?.parity ?? null;
+  const firstTree = firstSlice?.american ?? null;
+  const treeError = model.slices.find((s) => s.americanError)?.americanError ?? null;
+  const firstRate =
+    firstParity?.source === "parity" && firstSlice && firstSlice.timeYears > 0
+      ? -Math.log(firstParity.discount) / firstSlice.timeYears
+      : null;
   const spotVisible =
     spot != null &&
     spot >= (plotRows[0]?.strike ?? Number.POSITIVE_INFINITY) &&
@@ -269,14 +282,27 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
         </select>
         <button
           type="button"
-          aria-pressed={quotedOnly}
-          title="Quoted: finite IV, positive bid and ask ≥ bid. All IV includes unquoted contracts."
+          aria-label="IV source: own mid IV"
+          aria-pressed={ivSource === "mid"}
+          title={IV_SOURCE_TITLE}
           className="px-1 py-0.5"
           style={control}
-          onClick={() => model.setQuotedOnly(!quotedOnly)}
+          onClick={() => model.setIvSource(ivSource === "mid" ? "yahoo" : "mid")}
         >
-          {quotedOnly ? "QUOTED" : "ALL IV"}
+          {ivSource === "yahoo" ? "IV YF" : isEuropeanOptionSymbol(symbol) ? "IV B76" : "IV CRR"}
         </button>
+        {ivSource === "yahoo" && (
+          <button
+            type="button"
+            aria-pressed={quotedOnly}
+            title="Quoted: finite IV, positive bid and ask ≥ bid. All IV includes unquoted contracts."
+            className="px-1 py-0.5"
+            style={control}
+            onClick={() => model.setQuotedOnly(!quotedOnly)}
+          >
+            {quotedOnly ? "QUOTED" : "ALL IV"}
+          </button>
+        )}
         <button
           type="button"
           aria-label="Show open interest"
@@ -621,7 +647,12 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
         >
           <summary className="cursor-pointer">SVI DETAILS · independent expiry fits</summary>
           <div className="max-h-24 overflow-y-auto leading-4">
-            <div>Robust total variance fit · k=ln(K/S) · ACT/365 days · no wing extrapolation.</div>
+            <div>
+              Robust total variance fit · k=ln(K/
+              {model.slices.some((s) => s.parity || s.american) ? "F" : "S"}) · ACT/365 days · no
+              wing extrapolation
+              {curves.some((c) => c.fit?.weighted) ? " · residuals in bid/ask IV widths" : ""}.
+            </div>
             <div>Positive variance constrained; not an arbitrage-free surface.</div>
             {curves.map((curve) => (
               <div key={curve.id} style={{ color: curve.color }}>
@@ -656,6 +687,34 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
         </span>
         {spot != null && (
           <span>S {spot.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+        )}
+        {firstTree && (
+          <span
+            title={[
+              `CRR American, ${firstTree.steps} steps, control variate; ${firstTree.priced} contracts priced in ${firstTree.elapsedMs} ms.`,
+              `Rate ${(firstTree.rate.continuous * 100).toFixed(2)}% cont. (${firstTree.rate.source ?? "—"}${firstTree.rate.asOf ? `, ${firstTree.rate.asOf}` : ""}).`,
+              `Residual yield ${(firstTree.residualYield * 100).toFixed(2)}% from ${firstTree.residualPairs} near-ATM call/put pairs (borrow cost, dividend error, spot timing).`,
+              firstTree.dividends.length
+                ? `Dividends before expiry: ${firstTree.dividends.map((d) => `${d.date} ${d.amount}${d.estimated ? " est." : ""}`).join(", ")}.`
+                : "No dividend before expiry.",
+              `T ${(firstTree.timeYears * 365).toFixed(2)} days to 16:00 New York.`,
+              ...firstTree.notes,
+            ].join(" ")}
+          >
+            CRR · F {fmtPriceStd(firstTree.forward)} · q{" "}
+            {(firstTree.residualYield * 100).toFixed(2)}%
+            {firstTree.dividends.length ? ` · DIV ${firstTree.dividends.length}` : ""}
+          </span>
+        )}
+        {treeError && !firstTree && <span title={treeError.message}>CRR FAILED → B76</span>}
+        {firstParity && (
+          <span
+            title={`${firstParity.source === "parity" ? `Put-call parity over ${firstParity.pairs} near-ATM call/put pairs: C − P = DF·(F − K). DF ${firstParity.discount.toFixed(4)} (implied rate ${firstRate == null ? "—" : `${(firstRate * 100).toFixed(2)}%`}).` : "Spot used as forward."}${firstParity.note ? ` ${firstParity.note}` : ""}`}
+          >
+            {firstParity.source === "parity"
+              ? `F ${fmtPriceStd(firstParity.forward)} · PARITY ${firstParity.pairs}`
+              : "F = S"}
+          </span>
         )}
         {model.showOi && (
           <span title="Latest reported chain OI, generally updated after clearing. The fetch timestamp is not the OI observation date; no daily OI history is stored.">

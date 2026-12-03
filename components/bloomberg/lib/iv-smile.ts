@@ -28,6 +28,218 @@ export interface IvSmilePoint {
   strike: number;
   callIV: number | null;
   putIV: number | null;
+  /** IV(ask) − IV(bid) in percentage points; only when IV is solved from the quote. */
+  callSpread?: number | null;
+  putSpread?: number | null;
+}
+
+/**
+ * "mid" = IV from the quoted bid/ask mid with the market's model: CRR American (discrete
+ * dividends, short rate, residual yield — backend) for stocks/ETFs, Black-76 on the parity
+ * forward for European index options. "yahoo" = Yahoo's own figure.
+ */
+export type IvSource = "mid" | "yahoo";
+
+/** One contract of `GET /api/options/american-iv`; IVs are fractions, null = no readable IV. */
+export interface AmericanIvContract {
+  side: "call" | "put";
+  strike: number;
+  contractSymbol?: string | null;
+  ivMid: number | null;
+  ivBid: number | null;
+  ivAsk: number | null;
+  eep: number;
+}
+
+export interface AmericanIvResponse {
+  symbol: string;
+  expiry: string;
+  model: "crr_american";
+  steps: number;
+  spot: number;
+  timeYears: number;
+  rate: { continuous: number; quoted: number | null; source: string | null; asOf: string | null };
+  dividends: { date: string; amount: number; estimated: boolean; declared: boolean }[];
+  residualYield: number;
+  residualPairs: number;
+  forward: number;
+  discount: number;
+  notes: string[];
+  contracts: AmericanIvContract[];
+  priced: number;
+  elapsedMs: number;
+}
+
+/** Forward and discount factor read out of the chain itself through put-call parity. */
+export interface ParityForward {
+  forward: number;
+  discount: number;
+  pairs: number;
+  source: "parity" | "spot";
+  /** Why spot was used, or how the parity fit was adjusted. */
+  note: string | null;
+}
+
+export type SmilePricing =
+  | { source: "mid"; forward: number; discount: number; timeYears: number }
+  | { source: "crr"; contracts: AmericanIvContract[] };
+
+/** W. J. Cody / West double-precision normal CDF (|error| ~1e-15), enough to invert cheap OTM wings. */
+export function normCdf(x: number): number {
+  const z = Math.abs(x);
+  let c: number;
+  if (z > 37) c = 0;
+  else {
+    const e = Math.exp(-0.5 * z * z);
+    if (z < 7.07106781186547) {
+      let n = 3.52624965998911e-2 * z + 0.700383064443688;
+      n = n * z + 6.37396220353165;
+      n = n * z + 33.912866078383;
+      n = n * z + 112.079291497871;
+      n = n * z + 221.213596169931;
+      n = n * z + 220.206867912376;
+      let d = 8.83883476483184e-2 * z + 1.75566716318264;
+      d = d * z + 16.064177579207;
+      d = d * z + 86.7807322029461;
+      d = d * z + 296.564248779674;
+      d = d * z + 637.333633378831;
+      d = d * z + 793.826512519948;
+      d = d * z + 440.413735824752;
+      c = (e * n) / d;
+    } else {
+      let d = z + 0.65;
+      d = z + 4 / d;
+      d = z + 3 / d;
+      d = z + 2 / d;
+      d = z + 1 / d;
+      c = e / d / 2.506628274631;
+    }
+  }
+  return x > 0 ? 1 - c : c;
+}
+
+/** Undiscounted Black-76 price. */
+export function blackPrice(
+  forward: number,
+  strike: number,
+  timeYears: number,
+  sigma: number,
+  isCall: boolean
+): number {
+  const v = sigma * Math.sqrt(timeYears);
+  const d1 = (Math.log(forward / strike) + 0.5 * v * v) / v;
+  const d2 = d1 - v;
+  return isCall
+    ? forward * normCdf(d1) - strike * normCdf(d2)
+    : strike * normCdf(-d2) - forward * normCdf(-d1);
+}
+
+/**
+ * Black-76 implied vol (fraction) of an UNDISCOUNTED price; null when the price sits on or
+ * outside the no-arbitrage bounds — a mid at intrinsic has no time value to read a vol from.
+ */
+export function blackIv(
+  price: number,
+  forward: number,
+  strike: number,
+  timeYears: number,
+  isCall: boolean
+): number | null {
+  if (!(price > 0 && forward > 0 && strike > 0 && timeYears > 0)) return null;
+  const intrinsic = Math.max(isCall ? forward - strike : strike - forward, 0);
+  if (price <= intrinsic * (1 + 1e-12) || price >= (isCall ? forward : strike)) return null;
+  let lo = 1e-4;
+  let hi = 10;
+  if (blackPrice(forward, strike, timeYears, lo, isCall) > price) return null;
+  if (blackPrice(forward, strike, timeYears, hi, isCall) < price) return null;
+  for (let i = 0; i < 100 && hi - lo > 1e-10; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (blackPrice(forward, strike, timeYears, mid, isCall) < price) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+const quoteOf = (option: IvSmileOption) => {
+  const { bid, ask } = option;
+  return typeof bid === "number" &&
+    Number.isFinite(bid) &&
+    bid > 0 &&
+    typeof ask === "number" &&
+    Number.isFinite(ask) &&
+    ask >= bid
+    ? { bid, ask, mid: (bid + ask) / 2 }
+    : null;
+};
+
+/**
+ * C − P = DF·(F − K): a weighted line through the call/put mid differences of the strikes
+ * nearest spot gives DF (−slope) and F (intercept/DF) without assuming a rate or a dividend.
+ * US single-stock options are American, so only near-ATM strikes are used (early-exercise
+ * premium is smallest there). An implausible DF is clamped to an implied rate of −5%…+15%
+ * and F re-read at that DF; fewer than 3 pairs → spot with DF 1, and the note says so.
+ */
+export function parityForward(
+  chain: Pick<IvSmileChain, "calls" | "puts" | "spot">,
+  timeYears: number
+): ParityForward {
+  const spot = chain.spot;
+  const fallback = (note: string): ParityForward => ({
+    forward: spot,
+    discount: 1,
+    pairs: 0,
+    source: "spot",
+    note,
+  });
+  if (!(Number.isFinite(spot) && spot > 0 && Number.isFinite(timeYears) && timeYears > 0))
+    return fallback("No spot or time to expiry.");
+  const puts = new Map<number, { mid: number; spread: number }>();
+  for (const p of chain.puts) {
+    const q = quoteOf(p);
+    if (q && Number.isFinite(p.strike)) puts.set(p.strike, { mid: q.mid, spread: q.ask - q.bid });
+  }
+  const pairs = chain.calls
+    .flatMap((c) => {
+      const q = quoteOf(c);
+      const p = puts.get(c.strike);
+      if (!q || !p || Math.abs(c.strike / spot - 1) > 0.1) return [];
+      const spread = Math.max(q.ask - q.bid + p.spread, 0.01);
+      return [{ k: c.strike, y: q.mid - p.mid, w: 1 / (spread * spread) }];
+    })
+    .sort((a, b) => Math.abs(a.k - spot) - Math.abs(b.k - spot))
+    .slice(0, 10);
+  if (pairs.length < 3) return fallback("Fewer than 3 quoted call/put pairs within ±10% of spot.");
+  let sw = 0;
+  let sk = 0;
+  let sy = 0;
+  for (const { k, y, w } of pairs) {
+    sw += w;
+    sk += w * k;
+    sy += w * y;
+  }
+  const kBar = sk / sw;
+  const yBar = sy / sw;
+  let sxx = 0;
+  let sxy = 0;
+  for (const { k, y, w } of pairs) {
+    sxx += w * (k - kBar) ** 2;
+    sxy += w * (k - kBar) * (y - yBar);
+  }
+  if (!(sxx > 0)) return fallback("Call/put pairs share one strike.");
+  const lowDf = Math.exp(-0.15 * timeYears);
+  const highDf = Math.exp(0.05 * timeYears);
+  const fitted = -sxy / sxx;
+  let discount = fitted;
+  let note: string | null = null;
+  if (!(fitted >= lowDf && fitted <= highDf)) {
+    discount = Math.min(highDf, Math.max(lowDf, Number.isFinite(fitted) ? fitted : 1));
+    note = `Parity slope gave DF ${Number.isFinite(fitted) ? fitted.toFixed(4) : "—"}; clamped to ${discount.toFixed(4)}.`;
+  }
+  // At the chosen DF the intercept is re-read through the weighted centre of the pairs.
+  const forward = kBar + yBar / discount;
+  if (!(forward > 0) || Math.abs(forward / spot - 1) > 0.25)
+    return fallback("Parity forward was more than 25% from spot.");
+  return { forward, discount, pairs: pairs.length, source: "parity", note };
 }
 
 export interface IvSmileOiPoint {
@@ -103,6 +315,8 @@ export type SmileFitMode = "observed" | "raw_svi";
 export interface SviSample {
   strike: number;
   ivPercent: number;
+  /** IV(ask) − IV(bid), percentage points. Present on every point → the fit is spread-weighted. */
+  spreadPct?: number;
 }
 export interface RawSviParameters {
   a: number;
@@ -121,10 +335,13 @@ export interface RawSviFit {
   maxStrike: number | null;
   referencePrice: number;
   timeYears: number;
+  /** True when residuals were scaled by each quote's bid→ask IV width. */
+  weighted?: boolean;
 }
 export interface SviFitResponse {
   model: "raw_svi";
-  coordinate: "log(K/S)";
+  coordinate: "log(K/S)" | "log(K/F)";
+  weighted?: Partial<Record<"call" | "put" | "otm", boolean>>;
   objective: "soft_l1_total_variance";
   series: Partial<Record<"call" | "put" | "otm", RawSviFit>>;
 }
@@ -170,22 +387,22 @@ export function selectSmileTenors(
   return result;
 }
 
-export function smileSamples(points: IvSmilePoint[], side: SmileSide, spot: number) {
+/** `reference` splits OTM puts from OTM calls: the parity forward when known, else spot. */
+export function smileSamples(points: IvSmilePoint[], side: SmileSide, reference: number) {
   const names: ("call" | "put" | "otm")[] = side === "both" ? ["call", "put"] : [side];
   return names.map((name) => ({
     name,
     points: points.flatMap((point): SviSample[] => {
-      const value =
-        name === "otm"
-          ? spot > 0
-            ? point.strike < spot
-              ? point.putIV
-              : point.callIV
-            : null
-          : name === "call"
-            ? point.callIV
-            : point.putIV;
-      return value == null ? [] : [{ strike: point.strike, ivPercent: value }];
+      const useCall = name === "otm" ? point.strike >= reference : name === "call";
+      if (name === "otm" && !(reference > 0)) return [];
+      const value = useCall ? point.callIV : point.putIV;
+      if (value == null) return [];
+      const spread = useCall ? point.callSpread : point.putSpread;
+      return [
+        spread != null && Number.isFinite(spread)
+          ? { strike: point.strike, ivPercent: value, spreadPct: spread }
+          : { strike: point.strike, ivPercent: value },
+      ];
     }),
   }));
 }
@@ -259,20 +476,38 @@ export function chooseSmileExpiry(expirations: string[], today?: string): string
   )[0]?.expiry;
 }
 
-/** Union of strikes preserves put-only quotes and explicit gaps in either side. */
+/**
+ * Union of strikes preserves put-only quotes and explicit gaps in either side.
+ * With `pricing.source === "mid"` the IV is solved here from the quoted mid (Black-76 on the
+ * parity forward) and each point carries its bid→ask IV width; unquoted contracts are dropped
+ * because there is no price to solve. Otherwise Yahoo's own IV is used as before.
+ */
 export function buildIvSmile(
   chain: Pick<IvSmileChain, "calls" | "puts" | "spot">,
   rangePercent = 25,
-  quotedOnly = true
+  quotedOnly = true,
+  pricing?: SmilePricing
 ) {
+  const solve =
+    pricing?.source === "mid" &&
+    pricing.forward > 0 &&
+    pricing.discount > 0 &&
+    pricing.timeYears > 0
+      ? pricing
+      : null;
+  const tree =
+    pricing?.source === "crr"
+      ? new Map(pricing.contracts.map((c) => [`${c.side}:${c.strike}`, c]))
+      : null;
   const rows = new Map<number, IvSmilePoint>();
   let excluded = 0;
   for (const [side, options] of [
     ["callIV", chain.calls],
     ["putIV", chain.puts],
   ] as const) {
+    const isCall = side === "callIV";
     for (const option of options) {
-      const { strike, impliedVolatility: iv, bid, ask } = option;
+      const { strike, impliedVolatility: iv } = option;
       if (!Number.isFinite(strike) || strike <= 0) continue;
       if (
         rangePercent > 0 &&
@@ -283,15 +518,38 @@ export function buildIvSmile(
         continue;
       const row = rows.get(strike) ?? { strike, callIV: null, putIV: null };
       rows.set(strike, row);
-      const quoted =
-        typeof bid === "number" &&
-        Number.isFinite(bid) &&
-        bid > 0 &&
-        typeof ask === "number" &&
-        Number.isFinite(ask) &&
-        ask >= bid;
+      const quote = quoteOf(option);
+      if (tree) {
+        const priced = tree.get(`${isCall ? "call" : "put"}:${strike}`);
+        if (!priced || priced.ivMid == null || !Number.isFinite(priced.ivMid)) {
+          excluded++;
+          continue;
+        }
+        const ivBid = priced.ivBid ?? 0;
+        row[side] = priced.ivMid * 100;
+        const spread = priced.ivAsk != null ? priced.ivAsk - ivBid : 2 * (priced.ivMid - ivBid);
+        row[isCall ? "callSpread" : "putSpread"] = Math.max(spread, 0) * 100;
+        continue;
+      }
+      if (solve) {
+        const { forward, discount, timeYears } = solve;
+        const solved = quote
+          ? blackIv(quote.mid / discount, forward, strike, timeYears, isCall)
+          : null;
+        if (!quote || solved == null) {
+          excluded++;
+          continue;
+        }
+        const ivBid = blackIv(quote.bid / discount, forward, strike, timeYears, isCall) ?? 0;
+        const ivAsk = blackIv(quote.ask / discount, forward, strike, timeYears, isCall);
+        row[side] = solved * 100;
+        // An ask beyond the bound has no IV: the width is unknown, call it at least 2× the half to mid.
+        const spread = ivAsk != null ? ivAsk - ivBid : 2 * (solved - ivBid);
+        row[isCall ? "callSpread" : "putSpread"] = Math.max(spread, 0) * 100;
+        continue;
+      }
       // The backend rounds Yahoo's 1e-5 IV floor to zero. Never plot it as 0%.
-      if (!Number.isFinite(iv) || iv <= 0.0001 || (quotedOnly && !quoted)) {
+      if (!Number.isFinite(iv) || iv <= 0.0001 || (quotedOnly && !quote)) {
         excluded++;
         continue;
       }
@@ -302,10 +560,18 @@ export function buildIvSmile(
   const callCount = points.filter((p) => p.callIV != null).length;
   const putCount = points.filter((p) => p.putIV != null).length;
   const strikeCount = points.filter((p) => p.callIV != null || p.putIV != null).length;
-  return { points, callCount, putCount, strikeCount, excluded, sufficient: strikeCount >= 3 };
+  return {
+    points,
+    callCount,
+    putCount,
+    strikeCount,
+    excluded,
+    sufficient: strikeCount >= 3,
+    model: (tree ? "crr" : solve ? "b76" : "yahoo") as "crr" | "b76" | "yahoo",
+  };
 }
 
-/** Spot-delta approximation with zero carry; the chain has no forward or dividend yield. */
+/** Zero-carry delta; pass the parity forward as `spot` and it is the Black-76 forward delta. */
 function normalCdf(value: number): number {
   const x = Math.abs(value);
   const t = 1 / (1 + 0.2316419 * x);

@@ -1659,11 +1659,30 @@ function GreeksView({
 export function OptionsTab({
   symbol,
   colors,
-}: { symbol: string; colors: typeof bloombergColors.dark }) {
-  const [selectedExpiry, setSelectedExpiry] = useState<string | undefined>(undefined);
+  expiry: expiryProp,
+  onExpiryChange,
+  allExpiries = false,
+  refetchMs = false,
+}: {
+  symbol: string;
+  colors: typeof bloombergColors.dark;
+  /** Controlled expiry (OPT keeps it in step with the IV smile); omitted = own state. */
+  expiry?: string;
+  onExpiryChange?: (expiry: string) => void;
+  /** Show every expiry pill instead of the first 12 (OPT has the width). */
+  allExpiries?: boolean;
+  /** Re-read the chain on this interval (OPT, US session only). */
+  refetchMs?: number | false;
+}) {
+  const [ownExpiry, setOwnExpiry] = useState<string | undefined>(undefined);
+  const selectedExpiry = expiryProp ?? ownExpiry;
+  const setSelectedExpiry = (value: string) => {
+    setOwnExpiry(value);
+    onExpiryChange?.(value);
+  };
   const [subView, setSubView] = useState<SubView>("chain");
 
-  const query = useOptions(symbol, selectedExpiry);
+  const query = useOptions(symbol, selectedExpiry, refetchMs);
   const data = query.data as
     | {
         spot: number;
@@ -1683,7 +1702,7 @@ export function OptionsTab({
 
   // Set expiry once data arrives
   useEffect(() => {
-    if (data?.expiry && !selectedExpiry) setSelectedExpiry(data.expiry);
+    if (data?.expiry && !selectedExpiry) setOwnExpiry(data.expiry);
   }, [data?.expiry, selectedExpiry]);
 
   const strategies = useMemo(
@@ -1773,7 +1792,7 @@ export function OptionsTab({
         <span className="text-[9px] font-bold tracking-wider mr-1" style={sec}>
           EXPIRY:
         </span>
-        {data.expirations.slice(0, 12).map((exp) => (
+        {(allExpiries ? data.expirations : data.expirations.slice(0, 12)).map((exp) => (
           <button
             aria-pressed={selectedExpiry === exp}
             key={exp}
@@ -1789,7 +1808,7 @@ export function OptionsTab({
             {exp}
           </button>
         ))}
-        {data.expirations.length > 12 && (
+        {!allExpiries && data.expirations.length > 12 && (
           <span className="text-[9px]" style={sec}>
             +{data.expirations.length - 12} more
           </span>

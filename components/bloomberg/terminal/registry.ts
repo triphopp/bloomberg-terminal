@@ -345,6 +345,18 @@ const VIEWS: CommandDef[] = [
       return { kind: "navigate", view: "heatmap" };
     },
   },
+  {
+    // Not "OPT": bare OPT must stay a stock lookup (Opthea trades as OPT).
+    name: "OPTIONS",
+    group: "nav",
+    args: [{ name: "symbol", type: "symbol", optional: true }],
+    description:
+      "Options analysis — IV smile, term structure, expected move, chain, strategies: options(INTC). Shift+O opens it on the chart symbol",
+    handler: (args, ctx) => {
+      ctx.openOptions(sym(args, 0));
+      return { kind: "navigate", view: "options" };
+    },
+  },
 ];
 
 const ANALYSIS: CommandDef[] = [

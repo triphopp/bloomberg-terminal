@@ -29,6 +29,7 @@ import {
   heatmapMetricAtom,
   isDarkModeAtom,
   isGlobalSearchOpenAtom,
+  optionsSymbolAtom,
   showYTDAtom,
   stockSearchSymbolAtom,
   tickerEnabledAtom,
@@ -394,6 +395,7 @@ export function GlobalSearch() {
   const setChartType = useSetAtom(chartTypeAtom);
   const setStockSymbol = useSetAtom(stockSearchSymbolAtom);
   const setHeatmapMarket = useSetAtom(heatmapMarketAtom);
+  const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
   const setHeatmapMetric = useSetAtom(heatmapMetricAtom);
   const setTickerEnabled = useSetAtom(tickerEnabledAtom);
   const setShowYTD = useSetAtom(showYTDAtom);
@@ -447,6 +449,11 @@ export function GlobalSearch() {
       if (metric) setHeatmapMetric(metric);
       // biome-ignore lint/suspicious/noExplicitAny: "heatmap" is a valid view atom value
       setCurrentView("heatmap" as any);
+    },
+    openOptions: (symbol) => {
+      if (symbol) setOptionsSymbol(symbol.toUpperCase());
+      // biome-ignore lint/suspicious/noExplicitAny: "options" is a valid view atom value
+      setCurrentView("options" as any);
     },
     invalidate: (ks) => {
       for (const k of ks) queryClient.invalidateQueries({ queryKey: [k] });

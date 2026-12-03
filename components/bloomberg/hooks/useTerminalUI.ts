@@ -46,6 +46,10 @@ export function useTerminalUI() {
     setCurrentView("fund");
   }, [setCurrentView]);
 
+  const handleOptionsView = useCallback(() => {
+    setCurrentView("options");
+  }, [setCurrentView]);
+
   // Other UI handlers
   const handleCancelClick = useCallback(() => {
     console.log("Cancel clicked");
@@ -93,6 +97,7 @@ export function useTerminalUI() {
     handleBondView,
     handleCalendarView,
     handleFundView,
+    handleOptionsView,
     handleCancelClick,
     handleNewClick,
     handleBlancClick,

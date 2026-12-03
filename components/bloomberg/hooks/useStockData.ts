@@ -196,7 +196,12 @@ async function optionsFetch(path: string, params: Record<string, string> = {}) {
   return res.json();
 }
 
-export function useOptions(symbol: string | null, expiry?: string) {
+/** `refetchMs`: re-read on that interval (OPT, US session only); default none. */
+export function useOptions(
+  symbol: string | null,
+  expiry?: string,
+  refetchMs: number | false = false
+) {
   return useQuery({
     queryKey: ["options", "chain", symbol, expiry ?? "default"],
     queryFn: () => {
@@ -206,16 +211,22 @@ export function useOptions(symbol: string | null, expiry?: string) {
     },
     enabled: !!symbol,
     staleTime: 5 * 60_000,
+    refetchInterval: refetchMs,
     retry: QUERY_RETRY_ONCE,
   });
 }
 
-export function useOptionsSurface(symbol: string | null, enabled = false) {
+export function useOptionsSurface(
+  symbol: string | null,
+  enabled = false,
+  refetchMs: number | false = false
+) {
   return useQuery({
     queryKey: ["options", "surface", symbol],
     queryFn: () => optionsFetch("options/surface", { symbol: symbol as string }),
     enabled: !!symbol && enabled,
     staleTime: 10 * 60_000,
+    refetchInterval: refetchMs,
     retry: QUERY_RETRY_ONCE,
   });
 }

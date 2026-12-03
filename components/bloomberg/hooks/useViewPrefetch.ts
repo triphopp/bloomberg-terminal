@@ -24,6 +24,9 @@ const prefetchLoaders: Record<string, () => void> = {
   fund: () => {
     import("../views/fund");
   },
+  options: () => {
+    import("../views/options");
+  },
 };
 
 export function useViewPrefetch() {

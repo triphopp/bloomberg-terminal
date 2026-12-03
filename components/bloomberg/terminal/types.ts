@@ -73,6 +73,8 @@ export interface TerminalCtx {
   setChartScalingUnit: (unit: string) => void;
   /** Open the HMAP view; omitted market/metric keep the last ones. market: US, TH, JP… metric: d1 w52 d50 d200 */
   openHeatmap: (market?: string, metric?: string) => void;
+  /** Open the OPT view; an omitted symbol keeps the one it had. */
+  openOptions: (symbol?: string) => void;
   invalidate: (keys: string[]) => void;
   close: () => void;
 }

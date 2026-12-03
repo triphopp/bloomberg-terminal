@@ -1,10 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
 import { Loader2, Maximize2, X } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
-import { structureModeRequestAtom } from "../atoms";
+import { currentViewAtom, optionsSymbolAtom, structureModeRequestAtom } from "../atoms";
 import { useDepth } from "../hooks/useDepth";
 import { useIvSmile } from "../hooks/useIvSmile";
 import { checkApplies } from "../hooks/usePrebuyCheck";
@@ -780,6 +780,13 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
   const isDepth = mode === "depth";
   const isCheck = mode === "check";
   const smile = useIvSmile(symbol, isSmile);
+  // IV's full view is the OPT page (Shift+O), not the overlay: it has the room.
+  const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
+  const setCurrentView = useSetAtom(currentViewAtom);
+  const openOptionsView = () => {
+    if (symbol) setOptionsSymbol(symbol.toUpperCase());
+    setCurrentView("options");
+  };
   const depth = useDepth(symbol, isDepth);
 
   useEffect(() => {
@@ -910,8 +917,9 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
           <button
             type="button"
             className="ml-1 p-0.5 hover:opacity-70"
-            title="Expand (full view)"
-            onClick={() => setExpanded(true)}
+            title={isSmile ? "Open in OPT — options analysis (Shift+O)" : "Expand (full view)"}
+            aria-label={isSmile ? "Open in OPT options view" : "Expand STRUCTURE panel"}
+            onClick={() => (isSmile ? openOptionsView() : setExpanded(true))}
           >
             <Maximize2 className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
           </button>
