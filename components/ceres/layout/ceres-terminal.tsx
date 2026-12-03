@@ -44,6 +44,7 @@ import { TerminalHeader } from "../layout/terminal-header";
 import type { NavItem } from "../layout/terminal-header";
 import { TerminalLayout } from "../layout/terminal-layout";
 import {
+  FUND_VIEW_ENABLED,
   LAST_VIEW_KEY,
   initialView,
   restorableView,
@@ -291,7 +292,9 @@ function CeresTerminal() {
         onClick: openOptionsView,
       },
     ] satisfies Omit<NavItem, "shortcut">[]
-  ).map((item, i) => ({ ...item, shortcut: String(i + 1) }));
+  )
+    .filter((item) => FUND_VIEW_ENABLED || item.id !== "fund")
+    .map((item, i) => ({ ...item, shortcut: String(i + 1) }));
   const viewKeyShortcuts = navItems.map(({ shortcut, onClick, description }) => ({
     key: shortcut,
     action: onClick,

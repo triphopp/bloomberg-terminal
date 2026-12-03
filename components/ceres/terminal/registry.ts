@@ -1,3 +1,4 @@
+import { FUND_VIEW_ENABLED } from "../layout/view-navigation";
 import {
   ArgValue,
   type CommandDef,
@@ -187,15 +188,20 @@ const NAV: CommandDef[] = [
       return { kind: "navigate", view: "calendar" };
     },
   },
-  {
-    name: "FUND",
-    group: "nav",
-    description: "Go to the Fund (the pooled book, kept apart from Portfolio)",
-    handler: (_, ctx) => {
-      ctx.setView("fund");
-      return { kind: "navigate", view: "fund" };
-    },
-  },
+  // FUND is hidden while FUND_VIEW_ENABLED is false (layout/view-navigation.ts).
+  ...(FUND_VIEW_ENABLED
+    ? [
+        {
+          name: "FUND",
+          group: "nav",
+          description: "Go to the Fund (the pooled book, kept apart from Portfolio)",
+          handler: (_, ctx) => {
+            ctx.setView("fund");
+            return { kind: "navigate", view: "fund" };
+          },
+        } satisfies CommandDef,
+      ]
+    : []),
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
