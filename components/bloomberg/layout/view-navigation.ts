@@ -30,6 +30,24 @@ export function viewFromSearch(search: string): TerminalView | null {
   return value && views.has(value as TerminalView) ? (value as TerminalView) : null;
 }
 
+/** The last view on screen, so a bare `/` (the launcher, a restart) reopens it. */
+export const LAST_VIEW_KEY = "bloomberg_last_view";
+
+/**
+ * A view worth reopening by itself. The equity page is left out: it shows the
+ * symbol it was handed, and a restart hands it none.
+ */
+export function restorableView(value: string | null | undefined): TerminalView | null {
+  return value && value !== "stock" && views.has(value as TerminalView)
+    ? (value as TerminalView)
+    : null;
+}
+
+/** The URL's `?view=` wins; without one, the stored last view; else MKT. */
+export function initialView(search: string, stored: string | null | undefined): TerminalView {
+  return viewFromSearch(search) ?? restorableView(stored) ?? "market";
+}
+
 export function viewHref(view: TerminalView): string {
   return `/?view=${view}`;
 }

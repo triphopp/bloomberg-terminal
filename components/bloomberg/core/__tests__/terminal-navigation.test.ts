@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { viewFromSearch, viewHref } from "../../layout/view-navigation.ts";
+import { initialView, viewFromSearch, viewHref } from "../../layout/view-navigation.ts";
 import { shortcutKeyMatches } from "../shortcut-key-match.ts";
 
 test("physical number and letter shortcuts survive a Thai keyboard layout", () => {
@@ -25,4 +25,13 @@ test("view URLs restore valid views and reject unknown values", () => {
   assert.equal(viewFromSearch("?view=heatmap"), "heatmap");
   assert.equal(viewFromSearch("?view=calendar"), "calendar");
   assert.equal(viewFromSearch("?view=unknown"), null);
+});
+
+test("a bare URL reopens the last view; the URL wins; the equity page is not reopened", () => {
+  assert.equal(initialView("", "options"), "options");
+  assert.equal(initialView("?view=bonds", "options"), "bonds");
+  assert.equal(initialView("", null), "market");
+  assert.equal(initialView("", "unknown"), "market");
+  assert.equal(initialView("", "stock"), "market");
+  assert.equal(initialView("?view=stock", "options"), "stock");
 });
