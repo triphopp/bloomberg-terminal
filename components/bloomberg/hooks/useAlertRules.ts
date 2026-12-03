@@ -72,6 +72,10 @@ export interface AlertEvent {
   notify: NotifyChannel[];
   notifiedAt: string | null;
   notifyError: string | null;
+  /** This event's place among the same (rule, symbol)'s events of the last
+   *  30 days, 1-based. TRADE GUARD / MARGIN pop only for the first few
+   *  (lib/guard-inbox.ts). Missing from an older backend. */
+  seq?: number | null;
 }
 
 const RULES_KEY = ["alert-rules"] as const;
