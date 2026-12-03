@@ -39,7 +39,7 @@ _SESSION = requests.Session()
 _SESSION.headers.update({
     # Plain "app contact-email" — EDGAR 403s browser-style agents and anything
     # carrying a parenthesised comment.
-    "User-Agent": "BloombergTerminal/1.0 admin@localhost.com",
+    "User-Agent": "ceres/1.0 admin@localhost.com",
     "Accept-Encoding": "gzip, deflate",
 })
 _TIMEOUT = 25

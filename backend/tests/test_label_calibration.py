@@ -4,7 +4,7 @@ Label quality gate (memory/plans/alert-rule-engine.md §8.5.6).
 A label that fires on almost every bar isn't a signal, it's noise with a
 name. A label that almost never fires either has a bug in its formula or a
 threshold that doesn't generalize across symbols. This runs every phase-3
-label (components/bloomberg/chart/indicators/alertLabels.ts) against a
+label (components/ceres/chart/indicators/alertLabels.ts) against a
 reference basket and checks its base rate lands in a sane range.
 
 Scope note: the plan calls for "100 symbols x 5 years" of REAL history. This
@@ -17,7 +17,7 @@ yfinance download later needs no change to the gate logic below, only to
 `_make_basket`.
 
 Each label's AST here is a hand-transcribed copy of its TypeScript build()
-output (components/bloomberg/chart/indicators/alertLabels.ts) for the
+output (components/ceres/chart/indicators/alertLabels.ts) for the
 label's default calibration — there's no live TS<->Python bridge, so this
 IS a synchronization point: if a build() changes, this file's copy must
 change with it. lib/alerts/__tests__/labels.test.ts's "wiring matches

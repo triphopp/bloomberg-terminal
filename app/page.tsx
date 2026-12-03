@@ -2,8 +2,9 @@
 
 import { Provider } from "jotai";
 import dynamic from "next/dynamic";
-import { BootScreen } from "../components/bloomberg/core/boot-screen";
-import { QueryClientProvider } from "../components/bloomberg/providers/query-client-provider";
+import { BootScreen } from "../components/ceres/core/boot-screen";
+import { QueryClientProvider } from "../components/ceres/providers/query-client-provider";
+import { StorageHandoff } from "./storage-handoff";
 
 /**
  * The terminal renders client-side only.
@@ -17,19 +18,19 @@ import { QueryClientProvider } from "../components/bloomberg/providers/query-cli
  * Query after mount. Skipping SSR removes that whole class of mismatch instead
  * of patching each panel.
  */
-const BloombergTerminal = dynamic(
-  () => import("@/components/bloomberg/layout/bloomberg-terminal"),
-  {
-    ssr: false,
-    loading: () => <BootScreen />,
-  }
-);
+const CeresTerminal = dynamic(() => import("@/components/ceres/layout/ceres-terminal"), {
+  ssr: false,
+  loading: () => <BootScreen />,
+});
 
 export default function Home() {
   return (
     <Provider>
       <QueryClientProvider>
-        <BloombergTerminal />
+        {/* Saved settings move from the old host first (lib/storage-handoff.ts). */}
+        <StorageHandoff fallback={<BootScreen />}>
+          <CeresTerminal />
+        </StorageHandoff>
       </QueryClientProvider>
     </Provider>
   );

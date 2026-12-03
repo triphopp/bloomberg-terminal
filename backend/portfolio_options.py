@@ -175,7 +175,7 @@ def _mark_for(row: Mapping[str, object], quote: Optional[dict], spot: Optional[f
         # A thin contract's last trade can be days old: 2.35 against a 4.60 /
         # 9.40 book. Outside the book it is not a price anyone would deal at
         # now, so the mid stands in. Mirrors `optionMark` in
-        # components/bloomberg/views/portfolio/option-live.ts.
+        # components/ceres/views/portfolio/option-live.ts.
         if last > 0 and (not two_sided or bid <= last <= ask):
             return last, "last"
         if two_sided:

@@ -1,4 +1,4 @@
-import { marketData as fallbackData } from "@/components/bloomberg/lib/marketData";
+import { marketData as fallbackData } from "@/components/ceres/lib/marketData";
 import { etagJson } from "@/lib/etag";
 import { NextResponse } from "next/server";
 

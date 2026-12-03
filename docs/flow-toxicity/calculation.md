@@ -2,7 +2,7 @@
 
 เอกสารนี้อธิบายนิยามทางคณิตศาสตร์ของ indicator พร้อมการพิสูจน์เอกลักษณ์ที่ใช้รองรับการตีความใน [interpretation.md](interpretation.md)
 
-Implementation: [`components/bloomberg/chart/indicators/flow-toxicity.ts`](../../components/bloomberg/chart/indicators/flow-toxicity.ts)
+Implementation: [`components/ceres/chart/indicators/flow-toxicity.ts`](../../components/ceres/chart/indicators/flow-toxicity.ts)
 
 ---
 
@@ -43,7 +43,7 @@ $$flow_i = 2 \cdot buyFrac_i - 1 = \frac{2 \cdot close_i - hi_i - lo_i}{hi_i - l
 
 ตรวจสอบเชิงตัวเลขแล้ว: บนแท่งที่ไม่ gap ค่าต่างจากสูตรเดิม = `0.000e+0` (400 แท่ง)
 
-ผลคือยังคง consistent กับ classifier ของ Volume Profile delta mode ([`volume-profile.ts:148-154`](../../components/bloomberg/chart/indicators/volume-profile.ts)) ในทุกกรณีที่ไม่ใช่ gap
+ผลคือยังคง consistent กับ classifier ของ Volume Profile delta mode ([`volume-profile.ts:148-154`](../../components/ceres/chart/indicators/volume-profile.ts)) ในทุกกรณีที่ไม่ใช่ gap
 
 ---
 

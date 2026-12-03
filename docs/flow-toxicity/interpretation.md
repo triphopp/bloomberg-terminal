@@ -1,7 +1,7 @@
 # Flow Toxicity — การตีความ
 
-**ระบบ:** Bloomberg Terminal — Chart Pane Indicator
-**Source:** [`components/bloomberg/chart/indicators/flow-toxicity.ts`](../../components/bloomberg/chart/indicators/flow-toxicity.ts)
+**ระบบ:** ceres — Chart Pane Indicator
+**Source:** [`components/ceres/chart/indicators/flow-toxicity.ts`](../../components/ceres/chart/indicators/flow-toxicity.ts)
 
 ---
 

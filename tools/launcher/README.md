@@ -1,4 +1,4 @@
-# BloombergTerminal.exe — Windows launcher
+# ceres.exe — Windows launcher
 
 A small native launcher (C / Win32) that starts the whole stack silently and
 keeps it in the system tray. Written so the terminal can be registered as a
@@ -16,7 +16,7 @@ Windows start-up item without two `cmd` windows popping up on every login.
   No orphaned servers.
 - Redirects each server's stdout/stderr to `logs\backend.log` / `logs\frontend.log`.
 - Polls `http://127.0.0.1:9317/health` once a second; on the first `200` it
-  shows a tray balloon and opens `http://bloomberg.localhost:9318`.
+  shows a tray balloon and opens `http://ceres.localhost:9318`.
 - If a port is **already being served**, it attaches to that server instead of
   spawning a child that would only die with `EADDRINUSE`.
 - **Self-heals:** if a server exits, the launcher waits 5s and starts it again,
@@ -31,11 +31,11 @@ Windows start-up item without two `cmd` windows popping up on every login.
 
 | Item | Effect |
 |------|--------|
-| Open Terminal | opens `http://bloomberg.localhost:9318` (also: double-click the icon) |
+| Open Terminal | opens `http://ceres.localhost:9318` (also: double-click the icon) |
 | Backend API docs | opens `http://localhost:9317/docs` |
 | Restart servers | kills both children and starts them again |
 | Open logs folder | opens `logs\` |
-| Run at Windows start-up | toggles `HKCU\...\Run\BloombergTerminal` |
+| Run at Windows start-up | toggles `HKCU\...\Run\ceres` |
 | Quit | stops the servers and exits |
 
 ## Build
@@ -47,18 +47,18 @@ tools\launcher\build.bat
 Needs a **64-bit MinGW-w64** toolchain (`gcc` + `windres`) — the build script
 looks in `C:\Strawberry\c\bin`, `C:\msys64\ucrt64\bin`, `C:\msys64\mingw64\bin`,
 `C:\mingw64\bin`, then `PATH`. Plain 32-bit MinGW will **not** work: it has no
-`-municode`. Output goes to the repo root as `BloombergTerminal.exe`
+`-municode`. Output goes to the repo root as `ceres.exe`
 (gitignored — build it locally).
 
 `start.bat` in the repo root builds the exe automatically the first time, and
 falls back to `scripts\win\start.ps1` if no compiler is available.
 
-## Why `bloomberg.localhost`
+## Why `ceres.localhost`
 
 Browsers resolve any `*.localhost` name to the loopback address themselves
 (RFC 6761), so the pretty URL costs nothing: no hosts-file entry, no
 certificate, no administrator rights. A `.dev` name cannot work the same way —
-`.dev` is on Chrome's preloaded HSTS list, so `http://bloomberg.dev` is
+`.dev` is on Chrome's preloaded HSTS list, so `http://ceres.dev` is
 rewritten to `https://` before it ever reaches the dev server and fails. Use
 `--host` to point the launcher at some other name if you do set one up.
 
@@ -84,17 +84,17 @@ only an explicit `--prod` turns it off. After a UI change or a `git pull`, run
 the RUNNING OLD CODE strip exists only in `next dev`.
 
 **One frontend, two modes (2026-11-26).** To fix a UI bug, switch the running
-frontend to dev instead of starting a second one: `BloombergTerminal.exe --mode dev`
+frontend to dev instead of starting a second one: `ceres.exe --mode dev`
 (or the tray). The user and an agent then look at the same server on the same
 port, with hot reload. When done: `npm run build`, then
-`BloombergTerminal.exe --mode prod`. Measured: dev → 4 s, prod → 3 s, the
+`ceres.exe --mode prod`. Measured: dev → 4 s, prod → 3 s, the
 backend keeps its process. The frontend runs in a job object of its own, so a
 switch kills its whole tree (`start-server.js` holds the port and the memory, and
 dies with the job, not with its parent). A switch is not written into the
 start-up entry — the next log-on starts as the command line says.
 | `--backend-port N` | backend port (default 9317) |
 | `--frontend-port N` | frontend port (default 9318) |
-| `--host NAME` | host name to open (default `bloomberg.localhost`) |
+| `--host NAME` | host name to open (default `ceres.localhost`) |
 | `--root PATH` | repository root — only needed for a copy of the exe that lives outside it |
 | `--install-startup` | register in `HKCU\...\Run` and exit |
 | `--uninstall-startup` | remove that entry and exit |
@@ -148,7 +148,7 @@ a coding bug:
 A backend older than this feature has no `/api/dev/status`; the strip says so
 ("started before this check existed") — use tray → **Restart servers** once.
 
-A rebuilt exe cannot be copied over the running one: `BloombergTerminal.exe --stop`,
+A rebuilt exe cannot be copied over the running one: `ceres.exe --stop`,
 copy, start it again (servers are down for ~20s).
 
 ## Starting it automatically
@@ -184,7 +184,8 @@ built the frontend command against the wrong directory and node answered
 `Cannot find module ...\Startup\node_modules\next\dist\bin\next`.
 
 That now degrades gracefully. Whenever the launcher does find the repo it
-records the path in `HKCU\Software\BloombergTerminal\Root`, and a copy that
+records the path in `HKCU\Software\ceres\Root` (a launcher from before the rename wrote
+`HKCU\Software\BloombergTerminal\Root`, still read), and a copy that
 cannot find one of its own falls back to that. So a stray copy works — as long
 as the launcher has been run from the repo at least once. Failing everything, it
 says so in a dialog instead of starting half a stack, and `--root` sets the path

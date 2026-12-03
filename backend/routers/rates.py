@@ -31,7 +31,7 @@ from routers.global_yields import _fred_fetch
 router = APIRouter()
 _cache = TTLCache(ttl=3600, maxsize=8)
 
-_UA = "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"
+_UA = "Mozilla/5.0 (compatible; ceres/1.0)"
 
 # ── US: FRED daily constant-maturity Treasury rates ───────────────────────────
 

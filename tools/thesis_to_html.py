@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-thesis_to_html.py — Convert Obsidian investment thesis .md → Bloomberg-themed HTML
+thesis_to_html.py — Convert Obsidian investment thesis .md → ceres-themed HTML
 
 Usage:
     python tools/thesis_to_html.py
@@ -35,7 +35,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
 <style>
-/* ── Bloomberg Dark Theme ───────────────────────────────── */
+/* ── ceres dark theme ───────────────────────────────── */
 :root {{
   --bg:           #0a0a0f;
   --surface:      #11111a;
@@ -667,7 +667,7 @@ def convert_thesis(md_path: Path, output_path: Path) -> None:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Convert investment thesis .md files to Bloomberg-themed HTML",
+        description="Convert investment thesis .md files to ceres-themed HTML",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )

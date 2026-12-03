@@ -1,5 +1,5 @@
 /*
- * Bloomberg Terminal — Windows launcher
+ * ceres — Windows launcher
  *
  * A silent (no console window) launcher that starts the FastAPI backend and the
  * Next.js frontend as hidden child processes, waits for the backend /health
@@ -26,7 +26,7 @@
  *                       whole network can open it, e.g. a phone on the Wi-Fi)
  *   --backend-port N    backend port (default 9317)
  *   --frontend-port N   frontend port (default 9318)
- *   --host NAME         host name to open (default bloomberg.localhost)
+ *   --host NAME         host name to open (default ceres.localhost)
  *   --root PATH         repository root (only needed if the exe lives outside it)
  *   --install-startup   register in HKCU\...\Run and exit
  *   --uninstall-startup remove the HKCU\...\Run entry and exit
@@ -52,14 +52,20 @@
 
 #include "resource.h"
 
-#define APP_NAME        L"Bloomberg Terminal"
+#define APP_NAME        L"ceres"
+/* Until the rename to ceres (2026-12-03) this was BloombergTerminal.exe. The mutex and the window
+ * class keep that name on purpose: a launcher built before the rename (an old
+ * BloombergTerminal.exe a log-on task still points at) must see this one as
+ * already running, and --stop / --restart / --mode must reach either. */
 #define MUTEX_NAME      L"Local\\BloombergTerminalLauncher"
 #define WNDCLASS_NAME   L"BloombergTerminalLauncherWnd"
 #define RUNKEY_PATH     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-#define RUNKEY_VALUE    L"BloombergTerminal"
+#define RUNKEY_VALUE    L"ceres"
+#define RUNKEY_LEGACY   L"BloombergTerminal"    /* moved to RUNKEY_VALUE on start */
 /* Remembers where the repo is, so a copy of the exe parked somewhere with no
  * package.json above it (the Start-up folder, a Desktop copy) still works. */
-#define ROOTKEY_PATH    L"Software\\BloombergTerminal"
+#define ROOTKEY_PATH    L"Software\\ceres"
+#define ROOTKEY_LEGACY  L"Software\\BloombergTerminal"  /* read when ROOTKEY_PATH is empty */
 #define ROOTKEY_VALUE   L"Root"
 
 /* ── configuration resolved at start-up ─────────────────────────────────── */
@@ -72,7 +78,7 @@ static int     g_frontendPort = 9318;
  * by the browser itself (RFC 6761), so this needs no hosts-file entry and no
  * certificate — unlike a `.dev` name, which Chrome's preloaded HSTS list
  * forces onto HTTPS and would therefore refuse to load over plain HTTP. */
-static wchar_t g_host[64]     = L"bloomberg.localhost";
+static wchar_t g_host[64]     = L"ceres.localhost";
 static BOOL    g_openBrowser  = TRUE;
 /* Backend auto-reload is ON by default. Without it uvicorn keeps the modules
  * it imported at start, so every Python edit is silently absent until someone
@@ -167,7 +173,8 @@ static void rememberRoot(const wchar_t *dir)
 static BOOL recallRoot(wchar_t *out, DWORD cch)
 {
     HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, ROOTKEY_PATH, 0, KEY_READ, &k) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, ROOTKEY_PATH, 0, KEY_READ, &k) != ERROR_SUCCESS &&
+        RegOpenKeyExW(HKEY_CURRENT_USER, ROOTKEY_LEGACY, 0, KEY_READ, &k) != ERROR_SUCCESS)
         return FALSE;
     DWORD bytes = cch * sizeof(wchar_t), type = 0;
     LONG rc = RegQueryValueExW(k, ROOTKEY_VALUE, NULL, &type, (BYTE *)out, &bytes);
@@ -332,7 +339,7 @@ static BOOL portOpen(int port)
 static BOOL checkHealth(void)
 {
     BOOL ok = FALSE;
-    HINTERNET s = WinHttpOpen(L"BloombergLauncher/1.0",
+    HINTERNET s = WinHttpOpen(L"ceres-launcher/1.0",
                               WINHTTP_ACCESS_TYPE_NO_PROXY,
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return FALSE;
@@ -419,8 +426,39 @@ static void startupUninstall(void)
     HKEY k;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, RUNKEY_PATH, 0, KEY_WRITE, &k) == ERROR_SUCCESS) {
         RegDeleteValueW(k, RUNKEY_VALUE);
+        RegDeleteValueW(k, RUNKEY_LEGACY);
         RegCloseKey(k);
     }
+}
+
+/* A start-up entry written before the rename is named RUNKEY_LEGACY and starts
+ * BloombergTerminal.exe. Move it to RUNKEY_VALUE pointing at this exe, keeping
+ * the flags it was written with (--prod, ports ...). Only the quoted exe path
+ * at the front is replaced. Nothing is written when there is no old entry. */
+static void startupMigrateLegacy(void)
+{
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, RUNKEY_PATH, 0, KEY_READ | KEY_WRITE, &k) != ERROR_SUCCESS)
+        return;
+    wchar_t old[MAX_PATH + 400];
+    DWORD bytes = sizeof(old) - sizeof(wchar_t), type = 0;
+    if (RegQueryValueExW(k, RUNKEY_LEGACY, NULL, &type, (BYTE *)old, &bytes) == ERROR_SUCCESS &&
+        type == REG_SZ) {
+        old[bytes / sizeof(wchar_t)] = 0;
+        const wchar_t *flags = L"";
+        if (old[0] == L'"') {
+            const wchar_t *close = wcschr(old + 1, L'"');
+            if (close) flags = close + 1;
+        }
+        wchar_t exe[MAX_PATH], value[MAX_PATH + 420];
+        GetModuleFileNameW(NULL, exe, MAX_PATH);
+        _snwprintf(value, ARRAYSIZE(value), L"\"%s\"%s", exe, flags);
+        value[ARRAYSIZE(value) - 1] = 0;
+        if (RegSetValueExW(k, RUNKEY_VALUE, 0, REG_SZ, (const BYTE *)value,
+                           (DWORD)((wcslen(value) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS)
+            RegDeleteValueW(k, RUNKEY_LEGACY);
+    }
+    RegCloseKey(k);
 }
 
 /* ── process management ─────────────────────────────────────────────────── */
@@ -868,7 +906,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
 
     if (doInstall) {
         MessageBoxW(NULL, startupInstall()
-                    ? L"Bloomberg Terminal will now start with Windows."
+                    ? L"ceres will now start with Windows."
                     : L"Could not write the start-up registry entry.",
                     APP_NAME, MB_OK | MB_ICONINFORMATION);
         return 0;
@@ -916,11 +954,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
 
     if (!resolveRoot()) {
         MessageBoxW(NULL,
-            L"Could not find the Bloomberg Terminal repository.\n\n"
+            L"Could not find the ceres repository.\n\n"
             L"This copy of the launcher is not inside the project folder, and no "
             L"previous run recorded where the project is.\n\n"
             L"Start it once from the repository itself, or pass the path:\n\n"
-            L"    BloombergTerminal.exe --root \"D:\\path\\to\\repo\"\n\n"
+            L"    ceres.exe --root \"D:\\path\\to\\repo\"\n\n"
             L"To launch at log-on, use the tray menu's \"Run at Windows start-up\" "
             L"rather than copying the exe into the Start-up folder.",
             APP_NAME, MB_OK | MB_ICONERROR);
@@ -928,6 +966,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
     }
     _snwprintf(g_logDir, MAX_PATH, L"%s\\logs", g_root);
     CreateDirectoryW(g_logDir, NULL);
+    startupMigrateLegacy();
 
     /* Job object — children die with us, no orphaned servers. */
     g_job   = newKillJob();

@@ -33,7 +33,7 @@ from . import Observation, SeriesMeta, register
 
 HOME = "https://www.dramexchange.com/"
 JSON_URL = "https://www.dramexchange.com/Home/HomePrice"
-UA = "bloomberg-terminal/1.0 (personal research dashboard; daily single fetch)"
+UA = "ceres/1.0 (personal research dashboard; daily single fetch)"
 TIMEOUT = 25
 
 GROUP = "memory"

@@ -1,13 +1,13 @@
 "use client";
 
 /** Copy to app/chart-line-check/page.tsx temporarily for visual QA. */
-import { ModularChart } from "@/components/bloomberg/chart/ModularChart";
-import type { ChartIndicator, OhlcvBar } from "@/components/bloomberg/chart/types";
-import { extendedHoursPriceLine } from "@/components/bloomberg/core/market-session";
-import { bloombergColors } from "@/components/bloomberg/lib/theme-config";
+import { ModularChart } from "@/components/ceres/chart/ModularChart";
+import type { ChartIndicator, OhlcvBar } from "@/components/ceres/chart/types";
+import { extendedHoursPriceLine } from "@/components/ceres/core/market-session";
+import { ceresColors } from "@/components/ceres/lib/theme-config";
 import { useState } from "react";
 
-const colors = bloombergColors.dark;
+const colors = ceresColors.dark;
 const indicators: ChartIndicator[] = [];
 const bars: OhlcvBar[] = Array.from({ length: 30 }, (_, index) => {
   const close = 100 + Math.sin(index / 3) * 2 + index / 10;

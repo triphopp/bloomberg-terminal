@@ -7,7 +7,7 @@ triggers bump `table_versions.seq`; the heartbeat carries the versions and the
 frontend refetches only what moved (`hooks/useChangeFeed.ts`).
 
 Triggers, not a Python hook: every writer goes through SQLite — routers, sync
-apply, `bloomberg-terminal` MCP (its own process), scripts — so none can be
+apply, `ceres` MCP (its own process), scripts — so none can be
 missed.
 
 Postgres (plans/central-db-cloud-primary.md): the same table + plpgsql
@@ -23,7 +23,7 @@ import re
 from db import get_db
 
 # Tables the frontend refreshes on change (keep in sync with CHANGE_KEYS in
-# components/bloomberg/hooks/useChangeFeed.ts).
+# components/ceres/hooks/useChangeFeed.ts).
 WATCHED: tuple[str, ...] = ("chart_drawings",)
 
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*$")

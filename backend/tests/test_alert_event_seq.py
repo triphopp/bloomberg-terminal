@@ -1,6 +1,6 @@
 """`seq` on GET /api/alerts/events — a TRADE GUARD condition's place among its
 own recent events. The client pops a condition only for its first three and
-lists the rest in PORT → RISK (components/bloomberg/lib/guard-inbox.ts), so a
+lists the rest in PORT → RISK (components/ceres/lib/guard-inbox.ts), so a
 wrong count either nags again or hides a new problem."""
 import sqlite3
 from contextlib import contextmanager

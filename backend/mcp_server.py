@@ -1,5 +1,5 @@
 """
-Bloomberg Terminal MCP server — lets an agent work on investment theses with you.
+ceres MCP server — lets an agent work on investment theses with you.
 
 Transport: stdio. Talks to the running backend over HTTP (PYTHON_API_URL, default
 http://localhost:9317) rather than opening portfolio.db itself, so every write
@@ -49,7 +49,7 @@ THESES = f"{API}/api/v2/theses"
 MAX_CHARS = 40_000
 
 mcp = MCPServer(
-    name="bloomberg-terminal",
+    name="ceres",
     instructions=(
         "Investment-thesis workspace shared with the user. The DB is the source of "
         "truth; the user sees every change in PORT → TOOLS → THESES. "
@@ -201,7 +201,7 @@ def _call(method: str, url: str, *, params: Optional[dict] = None,
     except requests.RequestException as exc:
         raise BackendError(
             f"Backend unreachable at {API} ({exc.__class__.__name__}). "
-            "Is the Bloomberg Terminal backend running?"
+            "Is the ceres backend running?"
         ) from exc
     if not r.ok:
         try:

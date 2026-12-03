@@ -1,8 +1,8 @@
 @echo off
-:: Build the Bloomberg Terminal launcher.
+:: Build the ceres launcher.
 :: Requires a 64-bit MinGW-w64 toolchain (gcc + windres). Strawberry Perl ships
 :: one at C:\Strawberry\c\bin. Plain 32-bit MinGW does NOT work (no -municode).
-:: Output: <repo root>\BloombergTerminal.exe
+:: Output: <repo root>\ceres.exe
 setlocal
 cd /d "%~dp0"
 
@@ -30,11 +30,11 @@ echo  Toolchain: %GCC%
 echo  [1/2] Compiling resources...
 "%WINDRES%" app.rc -O coff -o app.res || exit /b 1
 
-echo  [2/2] Linking BloombergTerminal.exe...
-"%GCC%" -O2 -municode -mwindows -Wall -o "..\..\BloombergTerminal.exe" launcher.c app.res ^
+echo  [2/2] Linking ceres.exe...
+"%GCC%" -O2 -municode -mwindows -Wall -o "..\..\ceres.exe" launcher.c app.res ^
     -lshell32 -lwinhttp -ladvapi32 -luser32 -lgdi32 -lws2_32 || exit /b 1
 
 del app.res >nul 2>&1
 echo.
-echo  Built: %~dp0..\..\BloombergTerminal.exe
+echo  Built: %~dp0..\..\ceres.exe
 endlocal

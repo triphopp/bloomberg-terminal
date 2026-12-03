@@ -1,6 +1,6 @@
 # Fat Tail Event — Gap Analysis Report
 **Date:** 2026-06-06 (เหตุการณ์เมื่อวาน 2026-06-05)  
-**Scope:** ระบบ Bloomberg Terminal ทั้งหมด — 26 routers, 9 views, alert system  
+**Scope:** ระบบ ceres ทั้งหมด — 26 routers, 9 views, alert system  
 **ผู้ตรวจสอบ:** Claude Sonnet 4.6 (automated full-system audit)
 
 ---
@@ -211,5 +211,5 @@ Fat tail ที่เกิดเมื่อวานเป็น reminder ว�
 
 ---
 
-*Report generated: 2026-06-06 | Bloomberg Terminal System Audit v1.0*  
+*Report generated: 2026-06-06 | ceres System Audit v1.0*  
 *Routers reviewed: risk, regime, crisis, macro, stoploss, alerts, fear_greed, analytics, allocation, sector*

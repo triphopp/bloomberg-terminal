@@ -36,7 +36,7 @@ _DISK_TTL = 4 * 3600  # 4 hours default (most data is daily)
 _DISK_TTL_SLOW = 7 * 86400  # 7 days for annual/quarterly data
 
 _SESSION = requests.Session()
-_SESSION.headers.update({"User-Agent": "BloombergTerminal/1.0"})
+_SESSION.headers.update({"User-Agent": "ceres/1.0"})
 _TIMEOUT = DEFAULT_HTTP_TIMEOUT
 
 

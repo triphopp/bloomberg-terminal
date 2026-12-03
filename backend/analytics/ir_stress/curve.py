@@ -21,7 +21,7 @@ from cache import TTLCache
 from config import FRED_API_KEY
 
 _cache = TTLCache(ttl=3600, maxsize=16)
-_UA = "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"
+_UA = "Mozilla/5.0 (compatible; ceres/1.0)"
 _FRED = "https://api.stlouisfed.org/fred/series/observations"
 
 # Constant-maturity Treasury, the same 11 tenors the MARKET MONITOR board shows.

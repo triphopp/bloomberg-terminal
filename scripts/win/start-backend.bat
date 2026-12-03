@@ -1,5 +1,5 @@
 @echo off
-title Bloomberg Backend :9317
+title ceres backend :9317
 cd /d "%~dp0..\..ackend"
 
 :: Load .env file if it exists

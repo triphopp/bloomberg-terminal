@@ -1,4 +1,4 @@
-# Bloomberg Terminal — Claude Instructions
+# ceres — Claude Instructions
 
 > **Start every session by reading [`memory/project_summary.md`](memory/project_summary.md)**
 > It contains the full picture: features, architecture, all key files, env vars, run commands, and known issues.
@@ -18,10 +18,10 @@ cd backend
 python dev_server.py --port 9317     # uvicorn --reload, minus its 10-20 s stall on Windows
 
 # Frontend (Terminal 2)
-npm run dev   # → http://bloomberg.localhost:9318 (or localhost:9318)
+npm run dev   # → http://ceres.localhost:9318 (or localhost:9318)
 ```
 
-**Windows one-click / start-up:** `BloombergTerminal.exe` (repo root) — native tray
+**Windows one-click / start-up:** `ceres.exe` (repo root) — native tray
 launcher, starts both servers hidden, logs to `logs\`, kills them on quit.
 Build with `tools\launcher\build.bat`; `start.bat` builds it on first run.
 Details + flags: `tools/launcher/README.md`. Auto-start at log-on:
@@ -30,9 +30,9 @@ launcher if it dies) or the tray's "Run at Windows start-up" (`HKCU\...\Run`) �
 never a copy of the exe in `shell:startup`. The launcher also restarts a dead
 backend/frontend by itself (3 tries, budget resets when healthy). **Frontend = `next start` by default** (2026-11-26):
 when `.next\BUILD_ID` exists, else `next dev` with a tray notice; `--dev` forces dev (~1.2 GB vs ~110 MB) — after a UI
-edit or a pull, `npm run build` + tray Restart servers. **Fixing a UI bug (agents too): `BloombergTerminal.exe --mode dev`**
+edit or a pull, `npm run build` + tray Restart servers. **Fixing a UI bug (agents too): `ceres.exe --mode dev`**
 — the same frontend on the same port switches to hot reload, so the user and the agent see one server (do not start a
-second `next dev`); finish with `npm run build` then `BloombergTerminal.exe --mode prod` (exit 0 = answering again).
+second `next dev`); finish with `npm run build` then `ceres.exe --mode prod` (exit 0 = answering again).
 **Backend auto-reloads
 by default** (`--no-reload` to opt out) through `backend/dev_server.py`, not `uvicorn --reload`: on Windows uvicorn swaps
 its worker with a console Ctrl-C that reaches a windowless process 10–20 s late (and, before `--timeout-graceful-shutdown`,
@@ -43,15 +43,30 @@ before debugging a "missing" route or field (`GET /api/dev/status`). Icons (exe 
 มาจาก `npm run icons` (`scripts/gen-icons.mjs`) แหล่งเดียว. Per-server debug windows live in
 `scripts\win\`.
 
+## Name — ceres, always lowercase (2026-12-03)
+
+The app is **ceres** — written lowercase everywhere it shows (title, boot screen, docs, launcher), never
+"Ceres" or CSS-uppercased. It was "Bloomberg Terminal" until 2026-12-03; what still carries the old name does so
+on purpose: the `bloomberg_*` localStorage keys (renaming them drops every saved setting), the launcher's mutex /
+window class (an old `BloombergTerminal.exe` must still see a running `ceres.exe`), the label inside the Webull
+shared-token key (`webull_client._shared_key` — changing it locks every machine out of the token on the Drive),
+and the legacy fallbacks (app-data folder `BloombergTerminal` is used while no `ceres` one exists —
+`ask_sessions.app_data_root()`; the old Run-key value, root key and log-on task are migrated by the launcher /
+`install-startup-task.ps1`). `bloomberg.localhost` stays an accepted host (CORS, `next.config.mjs`): a page opened
+there posts its localStorage to `/api/storage-handoff` and moves to `ceres.localhost`, which copies in what it lacks
+(`lib/storage-handoff.ts`, `app/storage-handoff.tsx`) — a browser keeps storage per origin, so a host change
+without it looks like every setting was lost. Genuine third-party mentions (Bloomberg news, paid data) stay.
+Icons come from `assets/brand/ceres-emblem.png` (`npm run icons`).
+
 ## Ports
 
 Backend **9317**, frontend **9318** (off the crowded 3000/8000 pair). The UI opens at
-`http://bloomberg.localhost:9318` — browsers map `*.localhost` to loopback themselves, so it
+`http://ceres.localhost:9318` — browsers map `*.localhost` to loopback themselves, so it
 needs no hosts entry or cert (a `.dev` name would be forced to HTTPS by Chrome's HSTS preload). Changing them
 touches three places and nothing else:
 1. `.env.local` → `PYTHON_API_URL`
 2. `backend/.env` → `CORS_ORIGINS`
-3. whatever starts the servers — `BloombergTerminal.exe --backend-port N --frontend-port N`,
+3. whatever starts the servers — `ceres.exe --backend-port N --frontend-port N`,
    or `BACKEND_PORT` / `FRONTEND_PORT` for the `dev:all` / `dev:no-ollama` npm scripts.
 
 Every `app/api/**` proxy imports `PYTHON_API` from `lib/constants.ts` — never
@@ -112,13 +127,13 @@ be negative-cached, or "empty = expired" re-fires them on every request.
 - Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
 - **Which accounts a request is about is decided in `backend/account_scope.py` and nowhere else** (2026-10-13): `account_id` empty / `all` = the personal book (accounts with no `fund_id`), `fund:<id>` = one fund's accounts, anything else = that account. Never write `account_id != "all"` or skip the WHERE clause for "all" — use `account_scope.where()` / `and_where()` / `accounts_where()` / `matcher()`. A fund's money must never be summed into the personal book. `tests/test_account_scope_rule.py` fails on a hand-written test (a stored label is marked `# scope-ok: <reason>`); a new endpoint that takes `account_id` goes into `PROBES` of `tests/test_fund_isolation.py`. Plan: `memory/plans/fund-book.md`
 - Backend is modular: `main.py` (app init) + `config.py` + `db.py` + `routers/*.py`
-- State lives in Jotai atoms (`components/bloomberg/atoms/index.ts`) + React Query for server data
+- State lives in Jotai atoms (`components/ceres/atoms/index.ts`) + React Query for server data
 - Native `<select>` menus must use the app-wide popup palette in `styles/globals.css` (`color-scheme` plus explicit `<option>` foreground/background, with light/forced-colors variants). Do not style only the closed select with light text on a transparent background: Windows can render its popup with a light system background. Verify new selectors in DCF/IV-style panels on Windows and Mac when available.
 - Scrollbars are black and thin app-wide (2026-10-23): `:root { scrollbar-color: #333 #000 }` in `styles/globals.css` (light theme `body.light`). Windows draws a native scrollbar white otherwise. Do not patch scroll boxes one by one, never set a light `scrollbarColor`, and do not override `color-scheme` to light on a container.
 
 ## ASK — one chat module (2026-10-06)
 
-All chat-with-the-model code is `components/bloomberg/ask/` (public API in `index.ts`). `<AskDock />` in the shell
+All chat-with-the-model code is `components/ceres/ask/` (public API in `index.ts`). `<AskDock />` in the shell
 gives **every** view the drawer (header icon / `c`) — a new view needs no code. Optional, one line each:
 `useAskContext({ symbols, note })` (what the page shows; the view name is sent automatically) ·
 `<AskBar />` + `<AskColumn />` (conversation as a column of the view, as NEWS does; `useAskColumnShown()` to make room).
@@ -164,7 +179,7 @@ browser could book a trade with a plain form. A new route is covered automatical
 - K/M/B suffixes only on chart **axis ticks** (`fmtAxis`) — never on a value a person reads as a price or amount.
 - Never `toLocaleString()` bare on a quantity (stops at 3 dp) or `maximumFractionDigits: 0` / `toFixed(0|1)` on a price.
 - New price display → use the helper; don't write another local `fmtPrice`.
-- Typed number fields (PORT ENTRY / CASH / SELL / RECONCILE) → `views/portfolio/ui/NumInput.tsx`, not `<input type="number">`: shows `1,234,567.89` while typing, hands the form `1234567.89`, never rounds (logic in `components/bloomberg/lib/number-input.ts`). No minus unless `allowNegative`.
+- Typed number fields (PORT ENTRY / CASH / SELL / RECONCILE) → `views/portfolio/ui/NumInput.tsx`, not `<input type="number">`: shows `1,234,567.89` while typing, hands the form `1234567.89`, never rounds (logic in `components/ceres/lib/number-input.ts`). No minus unless `allowNegative`.
 
 ## Rust kernels — `backend/native/bt_native` (2026-12-02)
 
@@ -220,7 +235,7 @@ dodge it.
 ## Chart indicators — performance rules (2026-09-26)
 
 `compute()` runs on every live tick over the whole loaded history. Rules are in the header of
-`components/bloomberg/chart/indicators/index.ts` and enforced by `chart/__tests__/indicator-rules.test.ts`
+`components/ceres/chart/indicators/index.ts` and enforced by `chart/__tests__/indicator-rules.test.ts`
 (part of `npm run test:chart`): window statistics go through `chart/rolling.ts` (never re-slice / re-sort /
 re-loop the last k bars per bar), no `Math.max(...arr)`, no `shift()` in loops, expensive fits cached on
 closed-bar content (not array identity). Exceptions need `// perf-ok: <reason>`. Same rules for
@@ -342,7 +357,7 @@ lets a macro release or a company date answer an open question — the event is 
 `question_queue`. A macro event is linked to a question only, never inferred onto a thesis.
 `pytest tests/test_calendar_feed.py` · `npm run test:views`.
 
-**Google Calendar (2026-10-11)** — CAL → GOOGLE pushes the same events, one way, into a "Bloomberg Terminal" calendar in
+**Google Calendar (2026-10-11)** — CAL → GOOGLE pushes the same events, one way, into a "ceres" calendar in
 the user's Google account (`backend/gcal_sync.py`, `routers/gcal.py`, `/api/gcal/*`). Still no table: the Google event id
 is a hash of the CAL id and a body hash rides in `extendedProperties.private`, so a pass writes only what changed and
 deletes only events of ours. Nothing comes back from Google — an edit made there is overwritten; never add a write path
@@ -408,7 +423,7 @@ The same file is served over MCP (`get_fundamental_spec` tool · `fundamental_an
 ### Add a new frontend view
 1. `atoms/index.ts` — add string literal to view atom union
 2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/bloomberg-terminal.tsx` — add `{currentView === "X" && <XView />}` block
+3. `layout/ceres-terminal.tsx` — add `{currentView === "X" && <XView />}` block
 4. `layout/terminal-header.tsx` — add nav button
 5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
 
@@ -490,7 +505,7 @@ async def get_x():
 | `5` (button beside PORT) | FUND  | `views/fund/` | The pooled fund ("กงสี"), a book of its own (2026-10-13, `memory/plans/fund-book.md`): nothing of it is ever summed into PORT. Blue band = which book is on screen. Pages MEMBERS (capital and its share = what results are shared by; units and their share beside it as the comparison) · DEPOSITS (who / how much / when → units at that day's value per unit; PREVIEW before saving; a mistake is reversed, never edited; **a bank transfer slip can be attached** — read on this machine by `slip_ocr`, shown beside the picture to be checked, kept in `fund_slips` + `backend/evidence/fund-slips/` (never committed, not synced); one slip backs one deposit, `backend/fund_slips.py`) · HOLDINGS · TRADES (PORT's tabs with scope `fund:<id>`) · ENTRY (PORT's form limited to the fund's accounts, stocks / ETF only) · SETUP (the fund's broker accounts, split rule, what is not set yet). `/api/v2/fund/*` (`routers/fund.py`, `backend/fund.py`). Every write that names an account carries `book`; the server refuses a fund trade typed from PORT and the reverse (`backend/book_guard.py`, 409 `wrong_book` / `cross_book`). ANALYTICS · RISK = PORT's own tabs given the fund's scope (2026-10-13): every figure is the fund's alone; margin is not shown for a fund. **A tab that means "the whole book" tests `isBookScope(accountId)` (`views/portfolio/helpers.ts`), never `accountId === "all"`** — a fund's scope is `fund:<id>` and would be taken for a single account. The band's THB / USD switch changes what is shown, not the fund's currency. No distributions, withdrawals or policy yet; the background alerts (TRADE GUARD / MARGIN / CAL) still walk the personal book only. Command `FUND` |
 | `Shift+O` / `8` (last nav button) | OPT | `views/options/` | Options analysis of one underlying (2026-12-02), the room the 350px STRUCTURE → IV panel lacks. Top: **IV SMILE** (the same `useIvSmile` model + `IvSmilePanel`, full size — compare tenors, SVI, OI, 25Δ, CRR/B76/YF) │ (draggable bar — `split-divider.tsx`, ←/→ Home/End, double-click = 60%, `bloomberg_opt_split`) │ **TERM STRUCTURE · EXPECTED MOVE** (`/api/options/{symbol}/surface`, first 10 expiries → per expiry ATM IV, 90% put / 110% call IV, skew, ±1σ = spot·ATM·√(days/365) and its range; CONTANGO / BACKWARDATION / FLAT; pure logic `lib/options-term.ts`, tested). Bottom: the stock page's options workbench (`OptionsTab`: CHAIN · STRATEGIES · BUILDER · GREEKS · VOL SURFACE). **One expiry drives all three** (`OptionsTab` takes a controlled `expiry`). Symbol = `optionsSymbolAtom` (localStorage `bloomberg_opt_symbol`); Shift+O / the nav button hand it the MKT chart symbol (`mktChartSymbolAtom`, the one STRUCTURE follows) or the stock page's symbol; the ↗ button of STRUCTURE → IV opens it too; command `options(SYM)` (not `OPT` — a ticker). **Two-sided quotes only by default** (the smile's QUOTED / ALL IV switch rules the term panel too): outside US hours Yahoo zeroes bid/ask/OI and leaves placeholder IVs (calls 0, puts 50%) — the page says the market is shut instead of drawing them. **GEX · DEALER Γ** (2026-12-02, tab beside TERM): gamma exposure of expiries ≤ 7/30/60 days — net and gross $ per 1% move, by strike, profile over spot ±15%, zero-gamma, call / put walls, by expiry (`/api/options/{symbol}/gex`, engine `backend/analytics/gex.py`). **The sign is an assumption** (dealers long calls / short puts — OI does not say who holds what); the panel states it and shows gross beside net. **Yahoo shows OI only in US hours** → `backend/option_oi.py` keeps the last session's chain (OI, IV, quotes, ≤ 60 DTE, ±35% strikes) in `backend/cache/options_oi/<SYM>.json` (a cache file, never a table — thousands of rows a day, not for the op-log), refreshed on read at most hourly in session and by a background loop for symbols that have a file (`OI_SNAPSHOT_INTERVAL`, default 1200 s, 0 = off; `OI_SNAPSHOT_SYMBOLS`). Never read OI off a chain fetched outside US hours. In the first minutes of the session Yahoo has OI but almost no bid / ask (09:44 ET: SPY 3 of 3,098 quoted) — a capture under 50% quoted is retaken every 5 min, not hourly, and the panel says THIN QUOTES. **Not on the quote stream:** while the US regular session is open OPT re-reads the chains / CRR IV every 5 min and the term surface every 10 (= the backend cache of each; `lib/options-live.ts`), shut it reads once and waits for ↻ — the header says `● AUTO 5M` or `MARKET SHUT · NO AUTO` and how old the data is. Header SPOT = the live quote (`useStockQuote`, stream + poll), never the chain's `spot` (minutes old — SNDK 92.11 vs 89.82 live, 2026-12-02); `CHAIN @ x` beside it when the chain was read ≥0.1% away, and ±1σ = ATM·√(days/365) × live SPOT. **TAPE · HEDGE CHECK** (2026-12-03, third tab; chip in the GEX header): does the stock's recorded Webull tape show the hedging the GEX sign assumes — next-bar flow on the last move, long- vs short-gamma days, 20 days a group before any verdict (`views/options/tape-panel.tsx`, `lib/tape-check.ts`, `/api/tape/*`, recorder shared on the Drive). Context for how a move may behave — never a direction or a trade. ASK: `get_page_data("options", chain / term / sd-bands / gex / tape)` |
 
-**MARKET MONITOR board** (MKT right panel; ex-TICK DATA, renamed 2026-11-26 — it is a cross-asset snapshot polled every 60 s, not tick data; code keeps the `tick*` names, `/api/tick-custom` and the `bloomberg_tickdata_*` localStorage keys so saved boards survive): 7 built-in collapsible sections — AMERICAS · EMEA · ASIA PACIFIC (`/api/market-data`, 6 incl. KOSPI) · RATES·US (11 UST tenors, FRED daily) · RATES·JP (15 JGB tenors, MOF CSV) · VOLATILITY (20 VIX-family incl. MOVE, `/api/volatility`, sub-grouped S&P TERM / VOL OF VOL / EQUITY / GLOBAL / COMMOD·RATES) · FX (`/api/fx`) — **plus the user's own sections** (2026-10-07): ✎ in the header = EDIT — add a section, put any quoted symbol in it (`/api/tick-custom`), rename / reorder / delete, and HIDE / SHOW any built-in row or section. All of that is `components/bloomberg/lib/tick-board.ts` (pure, tested) + `localStorage["bloomberg_tickdata_custom"]`, per browser; a never-edited board shows MY LIST = IXG. **A new built-in row goes in `backend/config.py`; never hard-code a user's symbol into the board.** Collapse state in `localStorage["bloomberg_tickdata_sections"]`. ▲/▼ tally counts indices + FX only — a green VIX is a bad day, and a rising yield is a falling bond, so neither belongs in it. แถบบนสุดของ board = `UsMarketClock` (นาฬิกา ET + phase PRE/OPEN/AFTER/CLOSED + timeline + นับถอยหลัง). **ตลาดสหรัฐไม่มีพักกลางวัน** — เทรดต่อเนื่อง 09:30–16:00 ET (ที่พักเที่ยงคือ SET 12:30–14:30, TSE 11:30–12:30, HKEX 12:00–13:00). Logic อยู่ใน `components/bloomberg/lib/us-market-session.ts` (pure, test ได้) — วันหยุด NYSE + half-day 13:00 ET hardcode ถึงปี 2027 เท่านั้น เกินนั้น widget ขึ้นเตือนตัวเอง. Yield rows show bp, not %chg, and only 4 tenors (`^IRX ^FVX ^TNX ^TYX`) can drive the chart.
+**MARKET MONITOR board** (MKT right panel; ex-TICK DATA, renamed 2026-11-26 — it is a cross-asset snapshot polled every 60 s, not tick data; code keeps the `tick*` names, `/api/tick-custom` and the `bloomberg_tickdata_*` localStorage keys so saved boards survive): 7 built-in collapsible sections — AMERICAS · EMEA · ASIA PACIFIC (`/api/market-data`, 6 incl. KOSPI) · RATES·US (11 UST tenors, FRED daily) · RATES·JP (15 JGB tenors, MOF CSV) · VOLATILITY (20 VIX-family incl. MOVE, `/api/volatility`, sub-grouped S&P TERM / VOL OF VOL / EQUITY / GLOBAL / COMMOD·RATES) · FX (`/api/fx`) — **plus the user's own sections** (2026-10-07): ✎ in the header = EDIT — add a section, put any quoted symbol in it (`/api/tick-custom`), rename / reorder / delete, and HIDE / SHOW any built-in row or section. All of that is `components/ceres/lib/tick-board.ts` (pure, tested) + `localStorage["bloomberg_tickdata_custom"]`, per browser; a never-edited board shows MY LIST = IXG. **A new built-in row goes in `backend/config.py`; never hard-code a user's symbol into the board.** Collapse state in `localStorage["bloomberg_tickdata_sections"]`. ▲/▼ tally counts indices + FX only — a green VIX is a bad day, and a rising yield is a falling bond, so neither belongs in it. แถบบนสุดของ board = `UsMarketClock` (นาฬิกา ET + phase PRE/OPEN/AFTER/CLOSED + timeline + นับถอยหลัง). **ตลาดสหรัฐไม่มีพักกลางวัน** — เทรดต่อเนื่อง 09:30–16:00 ET (ที่พักเที่ยงคือ SET 12:30–14:30, TSE 11:30–12:30, HKEX 12:00–13:00). Logic อยู่ใน `components/ceres/lib/us-market-session.ts` (pure, test ได้) — วันหยุด NYSE + half-day 13:00 ET hardcode ถึงปี 2027 เท่านั้น เกินนั้น widget ขึ้นเตือนตัวเอง. Yield rows show bp, not %chg, and only 4 tenors (`^IRX ^FVX ^TNX ^TYX`) can drive the chart.
 
 **PAPER + ANALYTICS → BACKTEST removed 2026-10-02** — tabs `Paper*Tab.tsx`, `BacktestTab.tsx` and proxies `app/api/paper/*`, `app/api/v2/portfolio/backtest/*` deleted. **Backend `paper_trading.py` + `backtest_v2.py` stay** (no UI consumer; `margin.py` still imports paper valuation). MGN ribbon skips paper accounts.  
 **GMOV `3` removed 2026-09-25** — replaced by HMAP (above). `views/market-movers-view.tsx` deleted; its global-indices table lives on in MKT MARKET MONITOR. **Backend `/api/heatmap*` endpoints + `app/api/heatmap/*` proxies stay** (no UI consumer now).  

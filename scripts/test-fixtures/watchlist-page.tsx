@@ -1,5 +1,5 @@
 "use client";
-import { PinnedAssets } from "@/components/bloomberg/views/pinned-assets";
+import { PinnedAssets } from "@/components/ceres/views/pinned-assets";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Provider } from "jotai";
 // Browser-only fixture: copy to app/watchlist-check/page.tsx temporarily; remove after testing.

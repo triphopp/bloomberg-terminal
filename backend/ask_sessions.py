@@ -87,14 +87,30 @@ def _setting(name: str) -> str:
     return (value or "").strip().strip("'\"").strip()
 
 
-def local_dir() -> Path:
-    """This machine's own folder for the app's data — per user, outside any repository."""
+def _app_data_base() -> tuple[Path, str, str]:
+    """(per-user data folder of the OS, the app's folder name, its name before the rename)."""
     if sys.platform == "win32":
-        base = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        return base / "BloombergTerminal" / SUBDIR
+        return Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local"), "ceres", "BloombergTerminal"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "BloombergTerminal" / SUBDIR
-    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "bloomberg-terminal" / SUBDIR
+        return Path.home() / "Library" / "Application Support", "ceres", "BloombergTerminal"
+    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share"), "ceres", "bloomberg-terminal"
+
+
+def app_data_root() -> Path:
+    """This machine's own folder for the app's data — per user, outside any repository.
+
+    The app was "Bloomberg Terminal" until 2026-12-03 and kept its data in a folder of that
+    name (conversations, figures, the Webull and Google tokens). A machine that has that
+    folder and no ``ceres`` one keeps using it: nothing is moved, nothing is lost.
+    """
+    base, name, legacy = _app_data_base()
+    new, old = base / name, base / legacy
+    return old if old.is_dir() and not new.exists() else new
+
+
+def local_dir() -> Path:
+    """This machine's own folder for saved conversations."""
+    return app_data_root() / SUBDIR
 
 
 def drive_dir() -> Path | None:

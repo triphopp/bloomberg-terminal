@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "bt-native"
 version = "0.1.0"
-description = "Rust kernels for the Bloomberg Terminal backend"
+description = "Rust kernels for the ceres backend"
 requires-python = ">=3.9"
 dependencies = ["numpy"]
 

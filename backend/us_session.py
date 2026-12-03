@@ -17,7 +17,7 @@ The rule:
 Weekday exchange holidays are not modelled, on purpose: a reading on one is
 dated that day on every machine alike (no conflict, one extra point of an
 unchanged chain), while a holiday table here would be another calendar to keep
-in step with the frontend's (components/bloomberg/lib/us-market-session.ts).
+in step with the frontend's (components/ceres/lib/us-market-session.ts).
 """
 from __future__ import annotations
 

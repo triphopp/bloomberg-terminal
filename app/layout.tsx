@@ -22,16 +22,18 @@ const readMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Bloomberg Terminal",
-  description: "Next.js Minimal Trader Terminal",
+  title: "ceres",
+  description: "ceres — a personal markets terminal",
 };
 
 function AppSkeleton() {
   return (
     <div className="flex items-center justify-center h-screen" style={{ background: "#000" }}>
       <div className="flex flex-col items-center gap-4">
+        {/* The brand is always lowercase "ceres" — never uppercase it in CSS. */}
+        <img src="/icon.png" alt="" width={56} height={56} />
         <span className="text-sm font-bold font-mono tracking-[0.3em]" style={{ color: "#ff9900" }}>
-          BLOOMBERG
+          ceres
         </span>
         <div className="flex gap-1">
           {[...Array(12)].map((_, i) => (

@@ -1,18 +1,21 @@
 /**
- * Generate every app icon from one drawing.
+ * Generate every app icon from one picture: the ceres emblem.
  *
- * The launcher exe and the browser tab share a single design so the terminal
- * looks like one product wherever it shows up: an amber candlestick chart on
- * the terminal's near-black background.
+ * The launcher exe and the browser tab share a single design so the app looks
+ * like one product wherever it shows up: the white emblem
+ * (`assets/brand/ceres-emblem.png`, transparent, square) on the app's
+ * near-black background, corners rounded.
  *
- *   node scripts/gen-icons.mjs
+ *   node scripts/gen-icons.mjs        (npm run icons)
  *
  * Outputs:
  *   tools/launcher/app.ico   16/32/48/256 - exe + tray icon
  *   app/favicon.ico          16/32/48     - browser tab (Next App Router picks
  *                                           this up automatically)
- *   app/icon.png             512          - high-dpi / PWA
+ *   app/icon.png             512          - high-dpi / PWA, boot screen
  *   app/apple-icon.png       180          - iOS home screen
+ *
+ * Scaling uses sharp, which Next installs with itself (no dependency of ours).
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -21,90 +24,70 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const EMBLEM = join(ROOT, "assets/brand/ceres-emblem.png");
 
-const BG = [10, 10, 10]; // terminal black
-const FG = [255, 153, 0]; // bloomberg amber
+const BG = [10, 10, 10]; // the app's near-black
+const CORNER = 4 / 32; // corner radius as a fraction of the icon
+/** Share of the icon the emblem fills; small sizes get more so the head stays legible. */
+const fillFor = (size) => (size <= 16 ? 1 : size <= 48 ? 0.94 : 0.86);
 
-/** Candles on a 32x32 design grid: [x, width, low, high, wickLow, wickHigh]. */
-const CANDLES = [
-  [6, 4, 6, 16, 3, 19],
-  [13, 4, 10, 26, 7, 29],
-  [20, 4, 4, 20, 1, 23],
-  [26, 4, 8, 14, 5, 17],
-];
-const GRID = 32;
-const CORNER = 4 / GRID; // corner radius as a fraction of the icon
+let sharp;
+try {
+  sharp = (await import("sharp")).default;
+} catch {
+  console.error("sharp is missing - run `npm install` (it comes with next).");
+  process.exit(1);
+}
 
-/**
- * Render the icon at `size` px. Returns RGBA rows, top row first.
- * Drawn at 4x and box-filtered down so the small sizes stay legible.
- */
-function render(size) {
+/** Render the icon at `size` px. Returns RGBA rows, top row first. */
+async function render(size) {
+  const inner = Math.max(1, Math.round(size * fillFor(size)));
+  const off = Math.floor((size - inner) / 2);
+  const emblem = await sharp(EMBLEM)
+    .resize(inner, inner, {
+      kernel: "lanczos3",
+      fit: "contain",
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    })
+    .ensureAlpha()
+    .raw()
+    .toBuffer();
+
+  // Coverage of the rounded square, 4x4 supersampled so the corners stay smooth.
   const SS = 4;
-  const n = size * SS;
-  const s = n / GRID; // design units -> supersampled px
-  const hi = new Uint8Array(n * n * 4);
-
-  const r = CORNER * n;
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const cx = Math.min(x, n - 1 - x);
-      const cy = Math.min(y, n - 1 - y);
-      // Rounded corners: outside the corner arc stays transparent.
-      if (cx < r && cy < r && (r - cx) ** 2 + (r - cy) ** 2 > r * r) continue;
-      const i = (y * n + x) * 4;
-      hi[i] = BG[0];
-      hi[i + 1] = BG[1];
-      hi[i + 2] = BG[2];
-      hi[i + 3] = 255;
-    }
-  }
-
-  const fill = (x0, x1, y0, y1) => {
-    for (let y = Math.max(0, Math.round(y0)); y < Math.min(n, Math.round(y1)); y++) {
-      for (let x = Math.max(0, Math.round(x0)); x < Math.min(n, Math.round(x1)); x++) {
-        const i = (y * n + x) * 4;
-        if (hi[i + 3] === 0) continue; // never paint outside the rounded corner
-        hi[i] = FG[0];
-        hi[i + 1] = FG[1];
-        hi[i + 2] = FG[2];
+  const r = CORNER * size;
+  const cover = (x, y) => {
+    let hit = 0;
+    for (let dy = 0; dy < SS; dy++) {
+      for (let dx = 0; dx < SS; dx++) {
+        const px = x + (dx + 0.5) / SS;
+        const py = y + (dy + 0.5) / SS;
+        const cx = Math.min(px, size - px);
+        const cy = Math.min(py, size - py);
+        if (!(cx < r && cy < r && (r - cx) ** 2 + (r - cy) ** 2 > r * r)) hit++;
       }
     }
+    return hit / (SS * SS);
   };
 
-  for (const [bx, bw, lo, high, wlo, whi] of CANDLES) {
-    // y is measured from the bottom in the design grid, so flip it.
-    fill(bx * s, (bx + bw) * s, (GRID - high) * s, (GRID - lo) * s);
-    const wickW = Math.max(1, Math.round(s));
-    const wickX = (bx + bw / 2) * s - wickW / 2;
-    fill(wickX, wickX + wickW, (GRID - whi) * s, (GRID - wlo) * s);
-  }
-
-  // Box filter SSxSS -> 1px.
   const out = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let r2 = 0;
-      let g = 0;
-      let b = 0;
-      let a = 0;
-      for (let dy = 0; dy < SS; dy++) {
-        for (let dx = 0; dx < SS; dx++) {
-          const i = ((y * SS + dy) * n + (x * SS + dx)) * 4;
-          const al = hi[i + 3];
-          r2 += hi[i] * al;
-          g += hi[i + 1] * al;
-          b += hi[i + 2] * al;
-          a += al;
-        }
-      }
       const o = (y * size + x) * 4;
-      if (a > 0) {
-        out[o] = Math.round(r2 / a);
-        out[o + 1] = Math.round(g / a);
-        out[o + 2] = Math.round(b / a);
+      const a = cover(x, y);
+      if (a === 0) continue;
+      let rgb = BG;
+      const ex = x - off;
+      const ey = y - off;
+      if (ex >= 0 && ey >= 0 && ex < inner && ey < inner) {
+        const i = (ey * inner + ex) * 4;
+        const ea = emblem[i + 3] / 255; // emblem over the background
+        rgb = [0, 1, 2].map((k) => emblem[i + k] * ea + BG[k] * (1 - ea));
       }
-      out[o + 3] = Math.round(a / (SS * SS));
+      out[o] = Math.round(rgb[0]);
+      out[o + 1] = Math.round(rgb[1]);
+      out[o + 2] = Math.round(rgb[2]);
+      out[o + 3] = Math.round(a * 255);
     }
   }
   return out;
@@ -186,8 +169,10 @@ function dib(size, rgba) {
   return Buffer.concat([hdr, px, mask]);
 }
 
-function ico(sizes) {
-  const images = sizes.map((s) => (s >= 256 ? png(s, render(s)) : dib(s, render(s))));
+async function ico(sizes) {
+  const images = await Promise.all(
+    sizes.map(async (s) => (s >= 256 ? png(s, await render(s)) : dib(s, await render(s))))
+  );
   const dir = Buffer.alloc(6);
   dir.writeUInt16LE(1, 2);
   dir.writeUInt16LE(sizes.length, 4);
@@ -211,10 +196,10 @@ function ico(sizes) {
 /* ── write ────────────────────────────────────────────────────────────── */
 
 const targets = [
-  ["tools/launcher/app.ico", ico([16, 32, 48, 256])],
-  ["app/favicon.ico", ico([16, 32, 48])],
-  ["app/icon.png", png(512, render(512))],
-  ["app/apple-icon.png", png(180, render(180))],
+  ["tools/launcher/app.ico", await ico([16, 32, 48, 256])],
+  ["app/favicon.ico", await ico([16, 32, 48])],
+  ["app/icon.png", png(512, await render(512))],
+  ["app/apple-icon.png", png(180, await render(180))],
 ];
 
 for (const [rel, buf] of targets) {

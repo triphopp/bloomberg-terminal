@@ -29,7 +29,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+import ask_sessions
 from actor import capture_actor, current_actor
 from sync import config as sync_config
 
@@ -58,12 +58,7 @@ _DATA_URL = re.compile(r"^data:image/[a-z+.-]+;base64,(.*)$", re.S)
 # ── Where ────────────────────────────────────────────────────────────────────
 
 def _local_dir() -> Path:
-    if sys.platform == "win32":
-        base = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        return base / "BloombergTerminal" / SUBDIR
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "BloombergTerminal" / SUBDIR
-    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "bloomberg-terminal" / SUBDIR
+    return ask_sessions.app_data_root() / SUBDIR
 
 
 def _inside_repo(path: Path) -> bool:

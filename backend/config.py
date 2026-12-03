@@ -309,7 +309,9 @@ YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 # ── CORS ───────────────────────────────────────────────────────────────────────
 CORS_ORIGINS = os.getenv(
     "CORS_ORIGINS",
-    "http://bloomberg.localhost:9318,http://localhost:9318,http://127.0.0.1:9318",
+    # bloomberg.localhost = the app's host before the rename to ceres (2026-12-03): old
+    # bookmarks still land and hand their saved settings over (app/storage-handoff.tsx).
+    "http://ceres.localhost:9318,http://bloomberg.localhost:9318,http://localhost:9318,http://127.0.0.1:9318",
 ).split(",")
 
 # ── Claude API ─────────────────────────────────────────────────────────────────

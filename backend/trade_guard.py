@@ -938,7 +938,7 @@ def transitions(
         for code in sorted(fire):
             events.append({
                 "code": code, "symbol": r.get("symbol"), "key": key,
-                # Labelled on the client (components/bloomberg/alerts/guard-alert.ts).
+                # Labelled on the client (components/ceres/alerts/guard-alert.ts).
                 "snapshot": {"price": r.get("price"), "stop": r.get("stop"),
                              "return_pct": r.get("return_pct"),
                              "to_stop_pct": r.get("to_stop_pct"),

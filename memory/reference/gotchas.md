@@ -11,7 +11,7 @@
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| After Restart the frontend is up but `:9317` refuses; `logs/backend.log` has no new start-up lines; no python child under `BloombergTerminal.exe` | `IDM_RESTART` ran `TerminateProcess` + closed the job, then `startServers()` → `portOpen(9317)` **immediately**. Termination is asynchronous: the dev_server worker still held the port, so the launcher marked the backend *external*, spawned nothing, and nothing watches an external server | `launcher.c`: `stopServers()` waits for each process + `TerminateJobObject` until the job is empty; Restart waits ≤ 8 s for the ports; the timer takes over an external server whose port closes. `BloombergTerminal.exe --restart` triggers the same path from a shell (tested 4× in a row). Any "check port then decide" after a kill must wait for the kill first |
+| After Restart the frontend is up but `:9317` refuses; `logs/backend.log` has no new start-up lines; no python child under `ceres.exe` | `IDM_RESTART` ran `TerminateProcess` + closed the job, then `startServers()` → `portOpen(9317)` **immediately**. Termination is asynchronous: the dev_server worker still held the port, so the launcher marked the backend *external*, spawned nothing, and nothing watches an external server | `launcher.c`: `stopServers()` waits for each process + `TerminateJobObject` until the job is empty; Restart waits ≤ 8 s for the ports; the timer takes over an external server whose port closes. `ceres.exe --restart` triggers the same path from a shell (tested 4× in a row). Any "check port then decide" after a kill must wait for the kill first |
 
 ### CAL: a FRED release (GDP…) missing, or only 8 of the FRED data the app reads had dates (fixed 2026-11-25)
 
@@ -382,17 +382,17 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | "I need to change..." | File | Location hint |
 |----------------------|------|---------------|
 | Polymarket signal enrichment (status/direction/delta) | `backend/routers/polymarket.py` | `_classify_signal()` + `_get_24h_delta()` |
-| Portfolio column persistence | `components/bloomberg/views/portfolio/tabs/OpenPositionsTab.tsx` | `useState` initializer + `useEffect([showCols])` |
-| MACRO tab list | `components/bloomberg/views/macro-view.tsx` | line ~55: `MacroTab` type + tab array |
+| Portfolio column persistence | `components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx` | `useState` initializer + `useEffect([showCols])` |
+| MACRO tab list | `components/ceres/views/macro-view.tsx` | line ~55: `MacroTab` type + tab array |
 | SIGNALS tab content (rotation + sector) | `views/rotation-tab.tsx`, `views/sector-tab.tsx` | imported in macro-view.tsx |
-| Portfolio tab list | `components/bloomberg/views/portfolio/index.tsx` | `tabList` array, lines 27–35 |
-| Polymarket NEWS column | `components/bloomberg/views/news-view.tsx` | `PolymarketColumn` component |
-| View routing (which component renders) | `components/bloomberg/layout/bloomberg-terminal.tsx` | switch/conditional blocks |
-| Nav buttons | `components/bloomberg/layout/terminal-header.tsx` | button array |
-| Keyboard shortcuts | `components/bloomberg/layout/terminal-layout.tsx` | `handleKeyDown` |
-| Global search | `components/bloomberg/core/global-search.tsx` | — |
-| Jotai atoms | `components/bloomberg/atoms/index.ts` | all atom definitions |
-| React Query hooks | `components/bloomberg/hooks/` | `useMarketData.ts`, `useStockData.ts`, etc. |
+| Portfolio tab list | `components/ceres/views/portfolio/index.tsx` | `tabList` array, lines 27–35 |
+| Polymarket NEWS column | `components/ceres/views/news-view.tsx` | `PolymarketColumn` component |
+| View routing (which component renders) | `components/ceres/layout/ceres-terminal.tsx` | switch/conditional blocks |
+| Nav buttons | `components/ceres/layout/terminal-header.tsx` | button array |
+| Keyboard shortcuts | `components/ceres/layout/terminal-layout.tsx` | `handleKeyDown` |
+| Global search | `components/ceres/core/global-search.tsx` | — |
+| Jotai atoms | `components/ceres/atoms/index.ts` | all atom definitions |
+| React Query hooks | `components/ceres/hooks/` | `useMarketData.ts`, `useStockData.ts`, etc. |
 | Backend env vars | `backend/config.py` | all constants loaded here |
 | SQLite schema | `backend/db.py` | `init_db()` function |
 | Options Greeks math | `backend/greeks.py` | `compute_greeks()`, `_gc_correction()` |
@@ -616,11 +616,11 @@ Only reproduces with `uvicorn --reload`, and only reliably when `next dev` is ru
 
 **Symptom:** every EDGAR request returns 403 with an HTML page titled "SEC.gov | Your Request Originates from an Undeclared Automated Tool", so `feedparser`/`json` parsing silently yields zero entries.
 
-**Root cause:** EDGAR rejects browser-style agents AND any User-Agent containing a parenthesised comment. `Mozilla/5.0 (compatible; BloombergTerminal/1.0)` → 403; `BloombergTerminal/1.0 (local research; admin@localhost)` → 403 as well.
+**Root cause:** EDGAR rejects browser-style agents AND any User-Agent containing a parenthesised comment. `Mozilla/5.0 (compatible; ceres/1.0)` → 403; `ceres/1.0 (local research; admin@localhost)` → 403 as well.
 
 **Fix:** plain `"<App>/<version> <contact-email>"` with no parentheses, plus `Accept-Encoding: gzip, deflate`:
 ```python
-{"User-Agent": "BloombergTerminal/1.0 admin@localhost.com", "Accept-Encoding": "gzip, deflate"}
+{"User-Agent": "ceres/1.0 admin@localhost.com", "Accept-Encoding": "gzip, deflate"}
 ```
 Used by `routers/news_watchlist.py` (`_SEC_UA`) and `routers/company_filings.py`. Stay under 10 req/s.
 
@@ -680,7 +680,7 @@ CAPM `RET` เปลี่ยนไปใช้ **XIRR** แล้ว (กระ
 
 **Symptom:** panel ที่ไม่เกี่ยวกันหายไปทั้งแถบ + console `TypeError: events.filter is not a function` หลัง `502 (Bad Gateway)`
 
-**Cause:** `useAlertEvents` ([useAlertRules.ts:166](../../components/bloomberg/hooks/useAlertRules.ts)) ใช้ `.then(r => r.json())` โดยไม่เช็ค `r.ok`. Next proxy ตอบ `{ "error": "..." }` เมื่อ backend timeout → React Query เก็บ **object** เป็น success data → `query.data ?? []` ไม่ช่วย (object เป็น truthy) → `events.filter(...)` throw ที่ระดับ layout ซึ่งไม่มี error boundary
+**Cause:** `useAlertEvents` ([useAlertRules.ts:166](../../components/ceres/hooks/useAlertRules.ts)) ใช้ `.then(r => r.json())` โดยไม่เช็ค `r.ok`. Next proxy ตอบ `{ "error": "..." }` เมื่อ backend timeout → React Query เก็บ **object** เป็น success data → `query.data ?? []` ไม่ช่วย (object เป็น truthy) → `events.filter(...)` throw ที่ระดับ layout ซึ่งไม่มี error boundary
 
 **Pattern ที่ต้องระวังทั่วโปรเจกต์:** ทุก `queryFn` ที่เขียน `.then((r) => r.json())` แล้วผู้เรียกคาดว่าได้ array — `?? []` กันได้แค่ `undefined` ไม่ได้กัน error object. ต้อง `if (!res.ok) throw` + `Array.isArray(data) ? data : []`
 
@@ -997,7 +997,7 @@ pattern ใน CLAUDE.md (`useState(() => loadDefaults())`) ถูกต้อ�
 อาการ: overlay ชี้ไป element ที่ conditional ตาม state นั้น เช่น `{isRot && <div/>}`
 (`sector-regime-heatmap.tsx:803`) หรือค่า inline style ไม่ตรง (`height:509` vs `height:"220px"`)
 
-**แก้ที่ราก:** `app/page.tsx` โหลด `BloombergTerminal` ด้วย `dynamic(..., { ssr: false })`
+**แก้ที่ราก:** `app/page.tsx` โหลด `CeresTerminal` ด้วย `dynamic(..., { ssr: false })`
 ทั้ง terminal เป็น client-only อยู่แล้ว (ข้อมูลมาจาก React Query หลัง mount) SSR ไม่ได้อะไรเลย
 ผลพลอยได้: hydration mismatch จาก browser extension (Dark Reader ฉีด `--darkreader-inline-*`) หายไปด้วย
 
@@ -1144,7 +1144,7 @@ panel แบบ dropdown (`absolute`) เลี่ยงกับดักนี
 
 ## `next/dynamic` ไม่มี timeout — chunk ที่ไม่มาถึง = ค้างที่ loading ตลอดกาล (2026-09-10)
 
-**อาการ:** เปิด `http://bloomberg.localhost:9318/` แล้วค้างที่หน้าดำคำว่า BLOOMBERG
+**อาการ:** เปิด `http://ceres.localhost:9318/` แล้วค้างที่หน้าดำคำว่า BLOOMBERG (ตั้งแต่ 2026-12-03 = ceres)
 ต้องกด refresh เองจึงจะเข้าเทอร์มินัลได้
 
 **สาเหตุ:** `app/page.tsx` โหลด terminal ด้วย `dynamic(..., { ssr: false })`
@@ -1152,7 +1152,7 @@ panel แบบ dropdown (`absolute`) เลี่ยงกับดักนี
 หลัง rebuild เปลี่ยน hash, request ค้าง) `next/dynamic` ไม่มี timeout ให้ตั้ง —
 มันจะโชว์ `loading` fallback ไปเรื่อยๆ ไม่มี error boundary ไหนจับได้ เพราะไม่มี error
 
-**Fix:** fallback ต้องเฝ้าตัวเอง — `components/bloomberg/core/boot-screen.tsx`
+**Fix:** fallback ต้องเฝ้าตัวเอง — `components/ceres/core/boot-screen.tsx`
 นับเวลา, ยังไม่ mount ภายใน 12s → `location.reload()` หนึ่งครั้ง (แทน refresh ที่คนกดเอง),
 กัน loop ด้วย `sessionStorage["bloomberg_boot_retry_at"]` ในกรอบ 60s → รอบสองโชว์ปุ่ม RETRY
 และดัก `window.error` ที่เป็น `ChunkLoadError` เพื่อ reload ทันที
@@ -1164,7 +1164,7 @@ panel แบบ dropdown (`absolute`) เลี่ยงกับดักนี
 
 **Fix ชั้นสอง:** inline `<script>` ใน `app/layout.tsx` → `app/boot-watchdog.tsx`
 รันจาก HTML ตรงๆ ไม่พึ่ง chunk ใดเลย → 12s ถ้า `window.__BT_MOUNTED__` ยังไม่ถูกเซ็ต
-(เซ็ตใน `bloomberg-terminal.tsx` useEffect) → reload หนึ่งครั้ง, รอบสองโชว์แถบแดง
+(เซ็ตใน `ceres-terminal.tsx` useEffect) → reload หนึ่งครั้ง, รอบสองโชว์แถบแดง
 `#boot-stalled` แทนการ reload ซ้ำ
 
 **เบาะแสเพิ่ม (2026-09-10):** พิมพ์ URL ในช่อง address bar → ค้าง / เปิดผ่าน shortcut → ไม่ค้าง
@@ -1423,7 +1423,7 @@ IV/greeks/spot ณ อดีต **rebuild ไม่ได้** เพราะ p
 | ratio เทียบข้าม symbol ไม่ได้ | z-score | variance ต่างกัน → threshold เดียวหมายถึงคนละเรื่อง |
 | MAD = 0 (ค่าซ้ำเกินครึ่ง) | fallback เป็น σ แล้วถ้ายัง 0 → คืน null | float error ทิ้ง σ ไว้ ~1e-16 → หารแล้ว z ระเบิดเป็น 1e15 (`MIN_SIGMA` 1e-6) |
 
-**ที่อยู่:** `components/bloomberg/lib/volume-stats.ts` (frontend) + `backend/alerts/operands._vol_z_series`
+**ที่อยู่:** `components/ceres/lib/volume-stats.ts` (frontend) + `backend/alerts/operands._vol_z_series`
 (daily bars, mirror กันเป๊ะ — มี pinned vector ใน `tests/test_alerts_operands.py` กันไม่ให้ drift)
 
 ---
@@ -1527,7 +1527,7 @@ Regression test: `backend/tests/test_sync_surrogate_id.py` (5 เคส)
 **อาการ:** console ยิง `Maximum update depth exceeded` ~50-67 ครั้งทุกครั้งที่เปิดแท็บ NEWS
 (React หยุดเองที่ depth 50 จึงไม่ค้าง แต่กลบ error จริงทั้งหมดใน console)
 
-**สาเหตุ:** `components/bloomberg/views/news/watchlist-tab.tsx:269-286`
+**สาเหตุ:** `components/ceres/views/news/watchlist-tab.tsx:269-286`
 
 ```tsx
 const sectors = data?.sectors ?? [];   // data ยังไม่มา → [] ใหม่ทุก render
@@ -1667,7 +1667,7 @@ Option มีสองตัว: `% PORT` จาก premium MV (short lot = ล�
 2. **error ต้อง raise `ToolError`** (`mcp.server.mcpserver.exceptions`) — exception ชนิดอื่น SDK ซ่อนข้อความ agent เห็นแค่ "Error executing tool X". `BackendError` จึง subclass `ToolError`.
 3. **Actor ต้องตั้งใน async dependency** — `_capture_actor` ใน `routers/theses.py` เป็น `async def` เพื่อ set ContextVar ใน request task แล้วถูก copy เข้า threadpool ที่ sync route รัน. ถ้าเปลี่ยนเป็น `def` จะรันใน thread แยก และ `_log_event` อ่านได้ "user" ทุกครั้ง. Test: `test_actor_header_is_stamped_on_events`.
 
-4. **macOS: `ENOENT: python` (2026-09-29)** — `.mcp.json` สั่ง `python` (ใช้ได้บน Windows) แต่บน Mac `python` เป็นแค่ zsh alias ซึ่ง process ที่ spawn MCP มองไม่เห็น และ `/usr/bin/python3` (3.9 ของ Apple) ไม่มี `requests`/`mcp`. อย่าแก้ `.mcp.json` (แชร์กับ Windows) — override เฉพาะเครื่องด้วย local scope: `claude mcp add bloomberg-terminal -s local -e PYTHON_API_URL=http://localhost:9317 -e MCP_AGENT_NAME=claude -- /usr/local/bin/python3 backend/mcp_server.py` แล้วเช็ก `claude mcp get bloomberg-terminal` → Connected.
+4. **macOS: `ENOENT: python` (2026-09-29)** — `.mcp.json` สั่ง `python` (ใช้ได้บน Windows) แต่บน Mac `python` เป็นแค่ zsh alias ซึ่ง process ที่ spawn MCP มองไม่เห็น และ `/usr/bin/python3` (3.9 ของ Apple) ไม่มี `requests`/`mcp`. อย่าแก้ `.mcp.json` (แชร์กับ Windows) — override เฉพาะเครื่องด้วย local scope: `claude mcp add ceres -s local -e PYTHON_API_URL=http://localhost:9317 -e MCP_AGENT_NAME=claude -- /usr/local/bin/python3 backend/mcp_server.py` แล้วเช็ก `claude mcp get bloomberg-terminal` → Connected.
 
 MCP ต้องให้ backend รันอยู่ (HTTP client) — ไม่เปิด `portfolio.db` เอง เพื่อให้ validation / event log / sync triggers เหมือน UI ทุกอย่าง.
 
@@ -1856,7 +1856,7 @@ z ของ **ระดับ** จึงตอบว่า "sector นี้ใ
 - Yahoo chart API `meta.currentTradingPeriod` มีแค่ 3 ช่วง — `pre` (04:00–09:30),
   `regular` (09:30–16:00), `post` (16:00–20:00) ไม่มี period ที่สี่
 - `marketState` ช่วง 20:00–04:00 = `PREPRE`/`POSTPOST`/`CLOSED` ซึ่งโค้ดตีเป็น "CLOSED"
-  อยู่แล้วใน `components/bloomberg/core/market-session.tsx` — ถูกต้องตามข้อมูลที่มี
+  อยู่แล้วใน `components/ceres/core/market-session.tsx` — ถูกต้องตามข้อมูลที่มี
 
 การซื้อขาย overnight จริง (Blue Ocean ATS, 24X) เดินผ่าน venue ที่ Yahoo ไม่ได้ feed
 ถ้าอยากได้ต้องต่อ provider อื่น (Polygon/Databento/broker API) = แหล่งข้อมูลใหม่ ไม่ใช่การแก้ view
@@ -2401,7 +2401,7 @@ inside the click task. Also WHAT-IF SIM re-rendered both Recharts charts on ever
 (click task 110 ms → 1 ms, no long task); `ScenarioChart` / `SummaryTable` are `memo` (keystroke ~40 → ~20 ms dev).
 **Rule:** a "jump to view X, tab Y" request must be read in the target's `useState` initializer, never applied by a
 mount effect; a view swap triggered from a click should go through `startTransition`.
-**Follow-up same day — MKT:** entering MKT was a 313 ms click task (dev). Now `bloomberg-terminal.tsx` renders the view
+**Follow-up same day — MKT:** entering MKT was a 313 ms click task (dev). Now `ceres-terminal.tsx` renders the view
 from `useDeferredValue(currentView)` with a memoised element → every nav path (links, keys, search, ribbons) swaps
 views as interruptible background work (click task 13 ms, no long task). Also: `AlertPickerDialog` mounts only while
 open (it was mounted closed in every watchlist row via `SymbolContextMenu` / `AlertBellCell`, ~30 ms of each MKT
@@ -2440,7 +2440,7 @@ FX_CONVERT legs from Dime's statement (LEDGER → FX CONVERT) before closing a p
 ## Thai ticker typed without `.BK` → empty chart / "no data" (2026-09-30)
 Search found `CPALL.BK`, but every path that uses the **typed** text instead of a picked result (MKT SYMBOL `<GO>`,
 global-search Enter before results load, terminal `compare(CPALL, PTT)` / bare lookup) sent `CPALL` to Yahoo, which has
-no such symbol. Fix: run typed input through `resolveSymbol()` (`components/bloomberg/lib/resolve-symbol.ts` →
+no such symbol. Fix: run typed input through `resolveSymbol()` (`components/ceres/lib/resolve-symbol.ts` →
 `/api/stock/resolve`). The terminal executor resolves symbol args for `group: "analysis"` commands only — HEATMAP takes
 market codes (TH, US) and metrics that must never become `TH.BK`. New input box that accepts a ticker → resolve it too.
 
@@ -2509,8 +2509,8 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - **ETF / future / index symbols were asked of Yahoo `.info` again every 10 minutes** (no sector → "Unclassified" → treated as a failed lookup): ~0.6 s on each such request. A quoteType that never has a sector is now final (`_NO_SECTOR_TYPES`) and remembered for 7 days.
 - **Polymarket pool**: the caller that found the 10-min pool expired downloaded all 13 MB itself (~1 s). Now served stale (≤ 30 min) while a thread refreshes. Signals compute 200–320 ms → ~110 ms: the search text is lower-cased once per pool (`_HAY`), and the 16 SQLite writes go to one writer thread after the answer.
 - **Per-ticker ladder (`/api/polymarket/stock/{sym}`) 3.5 s → 0.5 s**: `/public-search` already returns each event with its markets and prices; the per-event `/events?slug=` calls (7 for MSFT, one after another through a 2-worker pool) fetched the same Cloudflare snapshot again.
-- **ASK streaming re-rendered the whole NEWS view per token** (the conversation state lives in `NewsView`). Events are applied in one state update per 50 ms (`useNewsAsk`), tabs and the Polymarket column are `memo`'d in `views/news/index.tsx`, rows and finished answers are `memo`'d. **2026-10-06:** state moved out of `NewsView` into `components/bloomberg/ask/store.ts`; the column holds `useAsk()` itself, so a hosting view does not re-render per token at all (`useAskConversation`).
-- **ASK must not be copied into a view.** It had two mounts (NEWS column, quick drawer) with state in `useState` per mount and `currentView !== "news"` checks in the shell and header. Now one module, `components/bloomberg/ask`: the shell's `<AskDock />` serves every view; a view that wants a column mounts `<AskBar />` + `<AskColumn />`; a view that wants the model to know what is on screen calls `useAskContext()`. Never test the view name to decide where ASK shows — `AskColumn` registers itself as host.
+- **ASK streaming re-rendered the whole NEWS view per token** (the conversation state lives in `NewsView`). Events are applied in one state update per 50 ms (`useNewsAsk`), tabs and the Polymarket column are `memo`'d in `views/news/index.tsx`, rows and finished answers are `memo`'d. **2026-10-06:** state moved out of `NewsView` into `components/ceres/ask/store.ts`; the column holds `useAsk()` itself, so a hosting view does not re-render per token at all (`useAskConversation`).
+- **ASK must not be copied into a view.** It had two mounts (NEWS column, quick drawer) with state in `useState` per mount and `currentView !== "news"` checks in the shell and header. Now one module, `components/ceres/ask`: the shell's `<AskDock />` serves every view; a view that wants a column mounts `<AskBar />` + `<AskColumn />`; a view that wants the model to know what is on screen calls `useAskContext()`. Never test the view name to decide where ASK shows — `AskColumn` registers itself as host.
 - **Benchmarking trap**: a script that calls `http://localhost:9317` from Python or PowerShell on Windows pays ~2 s per request (tries `::1` first; uvicorn listens on 127.0.0.1 only) — it made every endpoint look 2 s slow. Use `127.0.0.1`. Node's fetch (the Next proxies) is not affected (~100 ms first call, then keep-alive).
 - **Every backend `.py` edit takes the backend down while a browser tab is open** (the `--reload` hang above, 2026-09-26): the old worker waits for the SSE stream to close and stops accepting. After editing, stop the old `spawn_main` child at once; do not leave edits sitting between tool calls.
 
@@ -2557,13 +2557,13 @@ deletes. The old folder stops changing once every machine has pulled and every M
 hand then. The local `research/graphs/`, the `graphs` table and `/api/v2/graphs` keep their names.
 - **`npm install <pkg>` on this machine replaced a pnpm-installed `node_modules` and took the UI down (2026-10-06).** `node_modules` had been installed with pnpm (symlinks into `node_modules/.pnpm`, Next 16.3.3) although the repo tracks `package-lock.json` and has no `pnpm-lock.yaml`. `npm install katex` rewrote every top-level package as an npm copy from the lockfile (Next 16.2.9) while `next dev` 16.3.3 was still running from `.pnpm` → every page 500, `Module not found: next/dist/server/app-render/module-loading/instrument-module-getter`. Fix: restart the frontend (kill the `next dev` process; the launcher starts it again) so it runs from `node_modules/next`. Before adding a dependency, look at `node_modules/.modules.yaml` / `.pnpm` to see which manager owns the tree, and expect to restart the frontend after. Leftover `node_modules/.pnpm` is unused now.
 - **Biome is 1.9.4 (`package.json`, `biome.json` schema) — it has no range suppressions.** `// biome-ignore-start` / `-end` are Biome 2 syntax and fail with `failed to parse category "-start"`. One `// biome-ignore` per node, or move the repeated `key={i}` into one wrapper component (`Block` in `ask/ask-answer.tsx`). A bare `npx biome` with no local install fetches the latest major and passes code the pinned version rejects.
-- **Backend `--reload` can hang on "Waiting for connections to close" (seen 2026-10-06).** After an edit, the old uvicorn worker waits for open connections (the quote SSE stream, an ASK answer in flight) and never exits; the port still listens but every request times out, including `/api/dev/status`, and `logs\backend.log` keeps printing scheduler lines. Check: the last `Reloading...` in the log is followed by `Shutting down` with no `Application startup complete`. One-off fix: kill the worker (the python child of the `uvicorn --reload` process) — the reloader starts a new one. **Permanent fix (same day): `--timeout-graceful-shutdown 3` on every command that starts the backend** — `tools/launcher/launcher.c` (exe rebuilt), `package.json` `dev:all` / `dev:no-ollama` / `dev:backend`, `scripts/bloomberg.ps1` / `.sh`, `scripts/win/start-backend.bat` / `start.ps1`. Cause, from uvicorn's `Server.shutdown`: it waits for open connections with `timeout=config.timeout_graceful_shutdown`, default None = forever, and the quote SSE stream never ends by itself. With the flag the log shows `Cancel N running task(s), timeout graceful shutdown exceeded` and the worker restarts. Verified with a stream held open: 6 reloads in a row came back unaided, 13–25 s each (the wait is mostly before the old worker stops answering — not looked into). A backend started by hand without the flag hangs as before.
+- **Backend `--reload` can hang on "Waiting for connections to close" (seen 2026-10-06).** After an edit, the old uvicorn worker waits for open connections (the quote SSE stream, an ASK answer in flight) and never exits; the port still listens but every request times out, including `/api/dev/status`, and `logs\backend.log` keeps printing scheduler lines. Check: the last `Reloading...` in the log is followed by `Shutting down` with no `Application startup complete`. One-off fix: kill the worker (the python child of the `uvicorn --reload` process) — the reloader starts a new one. **Permanent fix (same day): `--timeout-graceful-shutdown 3` on every command that starts the backend** — `tools/launcher/launcher.c` (exe rebuilt), `package.json` `dev:all` / `dev:no-ollama` / `dev:backend`, `scripts/ceres.ps1` / `.sh`, `scripts/win/start-backend.bat` / `start.ps1`. Cause, from uvicorn's `Server.shutdown`: it waits for open connections with `timeout=config.timeout_graceful_shutdown`, default None = forever, and the quote SSE stream never ends by itself. With the flag the log shows `Cancel N running task(s), timeout graceful shutdown exceeded` and the worker restarts. Verified with a stream held open: 6 reloads in a row came back unaided, 13–25 s each (the wait is mostly before the old worker stops answering — not looked into). A backend started by hand without the flag hangs as before.
 - **ASK follow-up after STOP sent two user turns in a row (2026-10-06).** History was built by dropping only the failed *answer*; its question stayed, so the next request had `user, user`. Pairs are now dropped whole (`ask/history.ts`) and the backend re-checks (`_history`). Same day: an earlier answer over 20,000 chars made **every** later question fail with 422 (`Turn.content` max_length) — now cut, not refused.
 - **A Next proxy that forwards `await req.text()` with its own `Content-Type: application/json` is open to any web page (2026-10-06).** A cross-site form / `no-cors` fetch may send text/plain without a preflight; the proxy relabels it as JSON and the backend, which would have rejected text/plain, accepts it. On `/api/news/ask/key` that meant another site could set the API key or the custom base URL — i.e. where every later question is sent. Fixed for the ASK POST routes with `lib/ask-proxy.ts` `crossSiteReason`. Same day, for every other write route: `proxy.ts` holds all non-GET requests to `/api/**` to the origin check (`lib/request-origin.ts`) — 62+ route files were open the same way (`reports/ask-lan-trust-risk-report.md`).
 - **An agent that reads private data and can open any URL can be made to leak (2026-10-06).** News text and web pages are read by the model; one of them saying "open https://x/?d=<what you know>" is enough. ASK answers this in `routers/news_ai.py`: after a private tool runs, `read_page` takes only links it was handed. Keep that property when adding a tool: a new tool that returns the user's data goes in `_PRIVATE_TOOLS`; a new tool that fetches an address the model supplies needs the same check. A tool that returns **text the model wrote earlier** (saved conversations: `search_sessions`, `read_session`) is both private and unvouched — list it in `_UNVOUCHED_TOOLS` too, or links an old answer copied from a hostile page become openable.
-- **`uvicorn --reload` on Windows under the launcher: the new code answers 10–20 s after a save (2026-10-06).** Not the watcher — the change is seen in 0.3 s. uvicorn then sends the worker `CTRL_C_EVENT` and waits; a process created with `CREATE_NO_WINDOW` and output redirected gets it late (worker logged "Shutting down" at 10.6 s and 16.2 s; a toy app started the same way never reloaded within 40 s). Fix: `backend/dev_server.py` — uvicorn's reloader with `restart()` terminating the worker. Measured after: 5.6–6.2 s on this backend (its start-up), 0.6 s on the toy app, no request refused. Every Windows starter uses it (`launcher.c`, `scripts/bloomberg.ps1`, `scripts/win/start*.`); macOS / Linux keep `uvicorn --reload` (SIGTERM is prompt). Two traps met on the way: an absolute `reload_excludes` entry for a folder that does not exist raises `Non-relative patterns are unsupported`; and `Path.cwd()` can be the 8.3 short path while the watcher reports long ones, so excludes silently stop matching — `dev_server.py` uses `Path.cwd().resolve()`.
+- **`uvicorn --reload` on Windows under the launcher: the new code answers 10–20 s after a save (2026-10-06).** Not the watcher — the change is seen in 0.3 s. uvicorn then sends the worker `CTRL_C_EVENT` and waits; a process created with `CREATE_NO_WINDOW` and output redirected gets it late (worker logged "Shutting down" at 10.6 s and 16.2 s; a toy app started the same way never reloaded within 40 s). Fix: `backend/dev_server.py` — uvicorn's reloader with `restart()` terminating the worker. Measured after: 5.6–6.2 s on this backend (its start-up), 0.6 s on the toy app, no request refused. Every Windows starter uses it (`launcher.c`, `scripts/ceres.ps1`, `scripts/win/start*.`); macOS / Linux keep `uvicorn --reload` (SIGTERM is prompt). Two traps met on the way: an absolute `reload_excludes` entry for a folder that does not exist raises `Non-relative patterns are unsupported`; and `Path.cwd()` can be the 8.3 short path while the watcher reports long ones, so excludes silently stop matching — `dev_server.py` uses `Path.cwd().resolve()`.
 - **A `proxy.ts` (Next 16 middleware) makes Next buffer request bodies, 10 MB by default (2026-10-06).** `proxy.ts` now exists (the write guard). A body over 10 MB to any `/api/**` route is cut at the limit with a warning in `logs\frontend.log` (`experimental.proxyClientMaxBodySize` raises it). Nothing in the app sends that much today — the largest are slip images in PORT → IMPORT. Cost of the guard: 2–4 ms per `/api` request in dev.
-- **The frontend listens on every interface on purpose** (`next.config.mjs` allows the LAN address so a phone can open the terminal). Anyone who can reach port 9318 can read and write everything — the backend sees the Next proxy as a local caller, so "this machine only" checks in the backend do not apply to them. `BloombergTerminal.exe --local-only` binds `127.0.0.1` instead.
+- **The frontend listens on every interface on purpose** (`next.config.mjs` allows the LAN address so a phone can open the terminal). Anyone who can reach port 9318 can read and write everything — the backend sees the Next proxy as a local caller, so "this machine only" checks in the backend do not apply to them. `ceres.exe --local-only` binds `127.0.0.1` instead.
 - **A dev rebuild wiped the stored ASK conversation (2026-10-06).** Fast Refresh re-creates module atoms empty; the persistence effect saw "0 messages" and removed the sessionStorage key, so the next reload had nothing to restore. Rule for anything that mirrors state into storage: **an empty state is not an instruction to delete** — only the user's action is (`clear()` removes it explicitly; the effect skips an empty conversation). Same reasoning in the file store: delete moves files to `_deleted/`, and saving an unchanged conversation does not rewrite it.
 
 ## A US-market fact filed under the machine's local date (found 2026-10-06)
@@ -2788,7 +2788,7 @@ reports a delay and React Query retries something that cannot succeed. Test:
 
 **Also measured the same day (`GET /api/dev/memory`, after visiting all 8 views):** all TTLCaches together = 6 MB (largest `routers/cycle.py` 2.5 MB); live DataFrames 6 MB; resident ~400 MB is imported libraries (~2,500 modules). A byte limit on caches is not worth it until `/api/dev/memory` says otherwise.
 
-**And:** `next dev` holds 1.2–1.5 GB on this app; `next start` ~110 MB. The launcher that held it had been started at log-on (parent `explorer.exe`) with `--no-browser` only, although the Run key and the scheduled task both pass `--prod` — where that command line came from was not found. **Fixed in the launcher the same day:** `next start` is the default whenever `.next\BUILD_ID` exists (`--dev` to opt out; no build → `next dev` + tray notice), so a start with no flags no longer costs a gigabyte. Check the command line (`Get-CimInstance Win32_Process`) and the tray menu's "Frontend:" line before blaming the code. To debug the UI, switch the running frontend with `BloombergTerminal.exe --mode dev` (back: `npm run build` + `--mode prod`) — one server for the user and the agent, not a second `next dev` beside a stale build.
+**And:** `next dev` holds 1.2–1.5 GB on this app; `next start` ~110 MB. The launcher that held it had been started at log-on (parent `explorer.exe`) with `--no-browser` only, although the Run key and the scheduled task both pass `--prod` — where that command line came from was not found. **Fixed in the launcher the same day:** `next start` is the default whenever `.next\BUILD_ID` exists (`--dev` to opt out; no build → `next dev` + tray notice), so a start with no flags no longer costs a gigabyte. Check the command line (`Get-CimInstance Win32_Process`) and the tray menu's "Frontend:" line before blaming the code. To debug the UI, switch the running frontend with `ceres.exe --mode dev` (back: `npm run build` + `--mode prod`) — one server for the user and the agent, not a second `next dev` beside a stale build.
 
 ## Chart indicator lines start a month in, fill only after a scroll (2026-12-01)
 
@@ -2894,3 +2894,16 @@ reports a delay and React Query retries something that cannot succeed. Test:
 **Rule:** every series added to a `ModularChart` gets its data through `setSeriesData(series, data, seriesGroup)` — a bare `series.setData` puts the bug back and blinds the group. Re-test when lightweight-charts is upgraded: 3,600 random setData sequences threw 84 times without the workaround, 0 with it.
 
 **Finding the stack next time:** the browser's errors, with the full call stack, are in `.next/dev/logs/next-development.log`.
+
+## Changing the host the app is opened at looks like every setting was lost (2026-12-03, rename to ceres)
+
+**Symptom:** after a move from `bloomberg.localhost` to `ceres.localhost`, column sets, chart windows, the MARKET MONITOR
+board and pinned assets are back to defaults.
+**Cause:** localStorage belongs to one origin (scheme + host + port). A new host is a new, empty store, even on the same
+server and port. An iframe cannot fetch it either: two `*.localhost` names are different sites, so the browser
+partitions a third-party frame's storage.
+**Fix:** the old host hands its storage over through the app's own server — `app/storage-handoff.tsx` posts it to
+`/api/storage-handoff` and moves to the new host with a one-time ticket; the new host copies in only keys it lacks and
+marks `ceres_storage_handoff`. Opening the new host first bounces once through the old one.
+**Rule:** never change the host (or port) the launcher opens without the same hand-over, and never rename `bloomberg_*`
+keys — the same loss, from the inside.

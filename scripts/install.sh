@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# install.sh — Install bloomberg command globally on Linux / macOS
+# install.sh — Install ceres command globally on Linux / macOS
 # Run once: bash scripts/install.sh
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-SCRIPT_SRC="$SCRIPT_DIR/bloomberg.sh"
+SCRIPT_SRC="$SCRIPT_DIR/ceres.sh"
 
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 
-echo -e "${CYAN}Bloomberg Terminal — Global Install${NC}"
+echo -e "${CYAN}ceres — Global Install${NC}"
 echo    "────────────────────────────────────"
 
 # ── Detect OS ─────────────────────────────────────────────────────────────────
@@ -27,7 +27,14 @@ else
     mkdir -p "$INSTALL_DIR"
 fi
 
-SYMLINK_PATH="$INSTALL_DIR/bloomberg"
+SYMLINK_PATH="$INSTALL_DIR/ceres"
+# The command was `bloomberg` before the rename to ceres (2026-12-03): drop
+# that link when it points into this repo (its target is gone).
+LEGACY_LINK="$INSTALL_DIR/bloomberg"
+if [[ -L "$LEGACY_LINK" && "$(readlink "$LEGACY_LINK")" == "$SCRIPT_DIR/"* ]]; then
+    rm "$LEGACY_LINK"
+    echo -e "  ${GREEN}[OK]${NC} Removed the old bloomberg command"
+fi
 
 # ── Make script executable ────────────────────────────────────────────────────
 chmod +x "$SCRIPT_SRC"
@@ -49,7 +56,7 @@ add_to_path() {
         echo -e "  ${GREEN}[OK]${NC} $INSTALL_DIR already in PATH ($profile_file)"
     else
         echo "" >> "$profile_file"
-        echo "# bloomberg-terminal" >> "$profile_file"
+        echo "# ceres" >> "$profile_file"
         echo "$path_line" >> "$profile_file"
         echo -e "  ${YELLOW}[..]${NC} Added PATH to $profile_file"
     fi
@@ -70,13 +77,13 @@ RC_FILE="$HOME/.zshrc"
 [[ "$OS" != "Darwin" ]] && RC_FILE="$HOME/.bashrc"
 
 ENVBLOCK='
-# Bloomberg Terminal env vars
+# ceres env vars
 export CLIPPINGS_DIR="${CLIPPINGS_DIR:-$HOME/obsidian/Clippings}"
 export THESES_DIR="${THESES_DIR:-$HOME/obsidian/wiki/theses}"
 export SOURCES_DIR="${SOURCES_DIR:-$HOME/obsidian/wiki/sources}"
 export OLLAMA_URL="${OLLAMA_URL:-http://localhost:11434}"'
 
-if ! grep -q "Bloomberg Terminal env vars" "$RC_FILE" 2>/dev/null; then
+if ! grep -q "ceres env vars" "$RC_FILE" 2>/dev/null; then
     echo "$ENVBLOCK" >> "$RC_FILE"
     echo -e "  ${YELLOW}[..]${NC} Added env vars to $RC_FILE (edit paths if needed)"
 else
@@ -90,12 +97,12 @@ echo -e "  ${GREEN}[OK]${NC} Logs dir: $PROJECT_ROOT/logs"
 echo ""
 echo -e "  ${GREEN}Installation complete!${NC}"
 echo -e "  Reload shell: ${CYAN}source $RC_FILE${NC}"
-echo -e "  Then run:     ${CYAN}bloomberg start${NC}"
+echo -e "  Then run:     ${CYAN}ceres start${NC}"
 echo ""
 echo    "  Available commands:"
-echo    "    bloomberg start    — start in background"
-echo    "    bloomberg stop     — stop all"
-echo    "    bloomberg status   — check status"
-echo    "    bloomberg logs     — view logs"
-echo    "    bloomberg restart  — restart"
-echo    "    bloomberg open     — open browser"
+echo    "    ceres start    — start in background"
+echo    "    ceres stop     — stop all"
+echo    "    ceres status   — check status"
+echo    "    ceres logs     — view logs"
+echo    "    ceres restart  — restart"
+echo    "    ceres open     — open browser"

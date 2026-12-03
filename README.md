@@ -1,6 +1,6 @@
-# Bloomberg Terminal
+# ceres
 
-A personal Bloomberg-style financial terminal for local use: cross-asset market data, a
+ceres is a personal financial terminal for local use: cross-asset market data, a
 keyboard-driven chart workstation, bond/credit and tail-risk monitors, a portfolio book with
 accounting checks, an investment-research workspace (theses, open questions, tracked numbers,
 Zettelkasten) — and **ASK**, a chat panel on every view that answers from the terminal's own live
@@ -10,7 +10,7 @@ data. One dark UI backed by a Python data service.
 > the app's own page, but anyone who can reach the frontend port can read and write everything.
 > Do not expose it to the internet; on a network that is not yours start it with `--local-only`.
 
-![Bloomberg Terminal](README.png)
+![ceres](README.png)
 
 ---
 
@@ -120,12 +120,12 @@ cp .env.local.example .env.local
 
 | How | Command |
 |-----|---------|
-| Windows tray launcher | `BloombergTerminal.exe` in the repo root (build with `tools\launcher\build.bat`; `start.bat` builds it on first run) |
+| Windows tray launcher | `ceres.exe` in the repo root (build with `tools\launcher\build.bat`; `start.bat` builds it on first run) |
 | Everything, one command | `npm run dev:all` (backend + frontend + Ollama) or `npm run dev:no-ollama` |
 | Two terminals (Windows) | `cd backend && python dev_server.py --port 9317` and `npm run dev` |
 | Two terminals (macOS/Linux) | `cd backend && python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3` and `npm run dev` |
 
-The UI opens at **http://bloomberg.localhost:9318** (or `localhost:9318`). The backend listens on
+The UI opens at **http://ceres.localhost:9318** (or `localhost:9318`). The backend listens on
 **9317**. The launcher starts both servers hidden, writes `logs\backend.log` / `logs\frontend.log`,
 restarts a crashed server and auto-reloads the backend through `backend/dev_server.py` (a saved
 `.py` file is live in ~6 s; `--no-reload` to opt out). `--local-only` (or `npm run dev:local`) binds
@@ -175,10 +175,10 @@ beats the default in code, so a port or key migration can silently not apply on 
 ## Project structure
 
 ```
-bloomberg-terminal/
+ceres/
 ├── app/api/                  Next.js proxy routes → Python backend (never call Yahoo from here)
 ├── proxy.ts                  Next 16 middleware: refuses cross-site writes to /api/**
-├── components/bloomberg/
+├── components/ceres/
 │   ├── ask/                  ASK — the only chat code (drawer, column, history, model panel)
 │   ├── atoms/                Jotai state
 │   ├── chart/ · chartkit/    chart engine, indicators, event rail, floating chart windows

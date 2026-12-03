@@ -1,4 +1,4 @@
-# Register (or remove) the Bloomberg Terminal launcher as a Windows log-on task.
+# Register (or remove) the ceres launcher as a Windows log-on task.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\win\install-startup-task.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\win\install-startup-task.ps1 -Uninstall
@@ -23,17 +23,30 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$TaskName = "BloombergTerminal"
+$TaskName   = "ceres"
+# The task's name before the rename to ceres (2026-12-03). Installing or
+# uninstalling removes it too, so one log-on does not start two launchers.
+$LegacyTask = "BloombergTerminal"
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$Exe      = Join-Path $RepoRoot "BloombergTerminal.exe"
+$Exe      = Join-Path $RepoRoot "ceres.exe"
 
 function Get-Task {
     Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 }
 
+function Remove-LegacyTask {
+    if (Get-ScheduledTask -TaskName $LegacyTask -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $LegacyTask -Confirm:$false
+        Write-Host "Removed the old '$LegacyTask' log-on task." -ForegroundColor Green
+    }
+}
+
 # -- Status --------------------------------------------------------------------
 if ($Status) {
     $task = Get-Task
+    if (Get-ScheduledTask -TaskName $LegacyTask -ErrorAction SilentlyContinue) {
+        Write-Host "The old '$LegacyTask' task is still registered -- re-run this script to replace it." -ForegroundColor Yellow
+    }
     if (-not $task) {
         Write-Host "Not registered." -ForegroundColor Yellow
         exit 0
@@ -49,6 +62,7 @@ if ($Status) {
 
 # -- Uninstall -----------------------------------------------------------------
 if ($Uninstall) {
+    Remove-LegacyTask
     if (Get-Task) {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
         Write-Host "Removed the '$TaskName' log-on task." -ForegroundColor Green
@@ -91,6 +105,7 @@ $settings = New-ScheduledTaskSettingsSet `
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" `
     -LogonType Interactive -RunLevel Limited
 
+Remove-LegacyTask
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Settings $settings -Principal $principal -Force | Out-Null
 
@@ -100,4 +115,4 @@ Write-Host "  When   : at log-on, ${DelaySeconds}s delay, restarted up to 3x if 
 Write-Host ""
 Write-Host "The Run-key entry is a separate mechanism -- if you enabled the tray's" -ForegroundColor DarkGray
 Write-Host "'Run at Windows start-up' too, remove one of them so it does not start twice:" -ForegroundColor DarkGray
-Write-Host "  BloombergTerminal.exe --uninstall-startup" -ForegroundColor DarkGray
+Write-Host "  ceres.exe --uninstall-startup" -ForegroundColor DarkGray

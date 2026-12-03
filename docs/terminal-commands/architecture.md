@@ -39,7 +39,7 @@ Input string
 ## Files
 
 ```
-components/bloomberg/terminal/
+components/ceres/terminal/
 ├── types.ts        Token, AstNode, CommandDef, CommandResult, TerminalCtx
 ├── lexer.ts        tokenize() — string → Token[]
 ├── parser.ts       parse()    — Token[] → AstNode

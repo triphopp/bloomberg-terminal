@@ -31,7 +31,7 @@ well the trend line fits, which is the thing ADX proxies for. Measured on real
 data the two only correlate ≈0.4-0.6, so this is a choice about which
 representation of the axis to keep, not a claim that ADX is a duplicate — see
 REJECTED_DOC. `vol_z` uses the same median/MAD-on-ln(V) construction as
-`components/bloomberg/lib/volume-stats.ts` and `alerts/operands._vol_z_series`,
+`components/ceres/lib/volume-stats.ts` and `alerts/operands._vol_z_series`,
 so "abnormal volume" means one thing across the whole terminal.
 """
 from __future__ import annotations

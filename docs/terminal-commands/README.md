@@ -1,6 +1,6 @@
 # Terminal Command System — Overview
 
-Bloomberg-style command language สำหรับ Bloomberg Terminal  
+command language สำหรับ ceres  
 เปิดด้วย `/` หรือ `Ctrl+K` จากทุก view
 
 ---
@@ -127,7 +127,7 @@ zscore(GLD, 2y)
 ## ไฟล์ Implementation
 
 ```
-components/bloomberg/terminal/
+components/ceres/terminal/
 ├── types.ts        — Token, AstNode, CommandResult, TerminalCtx
 ├── lexer.ts        — tokenizer
 ├── parser.ts       — tokens → AST

@@ -1,4 +1,4 @@
-# Bloomberg Terminal — Memory Index
+# ceres — Memory Index
 
 > **Navigation map only — no content here** (memory/AGENTS.md). Last rewritten 2026-09-26; refreshed 2026-10-06 (PRs #87–#94); audited against the repo 2026-10-09 (PRs up to #118 — counts, links, missing rows).
 
@@ -44,7 +44,7 @@ memory/
 1. อย่า fetch Yahoo จาก Next.js — ผ่าน Python backend เสมอ; proxy ทุกตัว import `PYTHON_API` จาก `lib/constants.ts`
 2. อย่า reintroduce `@upstash/redis` · `yahoo-finance2` · top-level scheduler singleton
 3. Endpoint ใหม่ → `backend/routers/` → `app.include_router()` ใน `main.py` → proxy `app/api/…` → อัปเดต `reference/api-endpoints.md`
-4. View ใหม่ → atom → `useTerminalUI.ts` → `bloomberg-terminal.tsx` (+ `viewHref`) → nav item
+4. View ใหม่ → atom → `useTerminalUI.ts` → `ceres-terminal.tsx` (+ `viewHref`) → nav item
 5. ห้าม rename Jotai atom values · cache file names · env var names; ห้ามเปลี่ยน response shape โดยไม่อัปเดต `data-shapes.md`
 6. Fetch ใหม่ใช้ `requests`/yfinance (ถูก log ใน `logs/upstream.jsonl`) + negative-cache เมื่อ fail
 7. แก้ข้อมูลเงินใน DB → สำรองก่อน (`backend/backups/`), ใส่ `_audit_context` reason, ไม่แก้ `trades` ตรงๆ ถ้ามี endpoint/script
@@ -58,9 +58,9 @@ memory/
 |------|--------|
 | [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |
 | [Fund Book — กองทุนกงสี](plans/fund-book.md) | 📋 planned 2026-10-13 — pooled fund apart from the personal book (same DB, `fund_id` + scope `fund:<id>`), members / deposits with units / manual distributions, view FUND `7`; Step 0 = account-scope refactor first; 10 points open with the user |
-| [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "Bloomberg Terminal" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |
+| [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "ceres" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |
 | [Unified calendar](plans/completed/unified-calendar.md) | ✅ done 2026-10-08 — the CAL view (`7`): macro, company, thesis and book dates on one grid (`calendar_feed.py`, no new table), reminders `cal:<KIND>` → thesis; found on the way: [start-up sweep acks TRADE GUARD / MARGIN alerts](reports/alert-orphan-sweep-risk-report.md) |
-| [ASK — chat on every view](../components/bloomberg/ask/index.ts) | ✅ merged 2026-10-06 (PRs #90, #91) — providers, read-only tools, HISTORY files on Drive / app-data with pin · trash · restore, resumed-conversation dating, `search_sessions` / `read_session`; [LAN trust report](reports/ask-lan-trust-risk-report.md) |
+| [ASK — chat on every view](../components/ceres/ask/index.ts) | ✅ merged 2026-10-06 (PRs #90, #91) — providers, read-only tools, HISTORY files on Drive / app-data with pin · trash · restore, resumed-conversation dating, `search_sessions` / `read_session`; [LAN trust report](reports/ask-lan-trust-risk-report.md) |
 | [IV snapshot session date](reports/iv-snapshot-sync-conflicts-risk-report.md) | ✅ fixed 2026-10-06 (PR #93) — `us_session.py`; 61 sync conflicts resolved; re-dating old rows still open |
 | Same-origin write guard · backend `dev_server.py` reload | ✅ merged 2026-10-06 (PRs #89, #87) |
 | [NEWS performance](sessions/2026-10-05-news-performance.md) | ✅ done 2026-10-05, merged PR #88 — watchlist news as stored pulls per (symbol, source) with partial answers, fast RSS parser, Polymarket pool refresh behind callers, ladder 3.5 s → 0.5 s, ASK render batching; found on the way: [`test_db_pool` on Windows](reports/db-pool-test-windows-unlink-risk-report.md) |
@@ -101,7 +101,7 @@ memory/
 | [Pane Height Persistence Fix](plans/pane-height-persistence-fix.md) | 📋 planned (🔴 bug) |
 | [CIRST](plans/corporate-ir-stress-testing.md) · [CIRST harness](plans/cirst-validation-harness.md) · [RATE STRESS tab](plans/cirst-stock-rate-tab.md) | 📋 planned / partial |
 | [Port Redesign](plans/port-redesign.md) · [System Audit 2026-07](plans/system-audit-2026-07/README.md) · [Refactor backlog](plans/refactor-backlog.md) | 🔄 open items |
-| [Bloomberg CLI + MCP](plans/bloomberg-cli-mcp.md) | 🔄 MCP server done, CLI not built |
+| [ceres CLI + MCP](plans/bloomberg-cli-mcp.md) | 🔄 MCP server done, CLI not built |
 | [Stock analysis nested tab shortcuts](plans/stock-analysis-tab-shortcuts.md) · [Data Source Contract](plans/data-source-contract.md) · [Scaling](plans/scaling/README.md) · [Infra](plans/infra/production-infrastructure.md) | 📋 planned |
 | [Data Lab](plans/data-lab/README.md) (13 files, 2026-05-24) · [Yield Curve Interpretation](plans/yield-curve-interpretation-workflow.md) (2026-05-20 — written for `macro-view.tsx` / `credit-view.tsx`, both deleted since; the curve now lives in BOND + TAIL) | 📋 planned, never started — indexed 2026-10-09 |
 
@@ -235,7 +235,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **Options in Portfolio** (premium MV เข้า NAV + delta notional ถ่วง allocation; `portfolio_options.py` เป็น single source; schema exit_price/currency/multiplier; greeks spot bug fix 🔴) ✅ done 2026-09-09 | `plans/completed/options-in-portfolio.md` |
 | **Port Redesign** (symbol resolver at-write, sub_portfolios table, currency module, ปิด F06) 🔄 | `plans/port-redesign.md` |
 | **Multi-Currency Sub-Portfolio** (instrument ccy authoritative, per-trade rollup, hybrid historical/live FX, ECON attribution) ✅ done 2026-07-14 | `plans/completed/multi-currency-portfolio.md` |
-| **Bloomberg CLI + MCP Server** (plan said 13 MCP tools; the server now has 75 — see "Agent access"; CLI still not built) | `plans/bloomberg-cli-mcp.md` |
+| **ceres CLI + MCP Server** (plan said 13 MCP tools; the server now has 75 — see "Agent access"; CLI still not built) | `plans/bloomberg-cli-mcp.md` |
 | **Portfolio Risk Management System** (VaR/CVaR/Greeks/Stress, RiskTab, Action Log) | `plans/portfolio-risk-system.md` |
 | **RISK OVERVIEW redesign + WHAT-IF SIM** (STOP SIM → ทำ vs ไม่ทำ บนหุ้นจริง, รวมเข้า OVERVIEW, ตัดส่วนซ้ำ) ✅ done 2026-09-29 | `plans/completed/risk-overview-whatif-sim.md` |
 | **Corporate IR Stress Testing (CIRST)** (bottom-up firm-level rate shock: EaR → Merton PD → ΔWACC/ΔEV, ES/Euler, IR-Stress Score) 📋 planned | `plans/corporate-ir-stress-testing.md` |
@@ -283,7 +283,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | Technical debt ที่ค้างอยู่ | `plans/refactor-backlog.md` |
 | Load optimization steps ที่ค้าง | `plans/infra/load-optimization.md` |
 | View consolidation (ลบ GVOL/EQTY, reassign keys) (ทำเสร็จแล้ว) | `plans/completed/view-consolidation.md` |
-| UI Design System shared primitives | `plans/ui-design-system.md` + `components/bloomberg/core/ui-primitives.tsx` |
+| UI Design System shared primitives | `plans/ui-design-system.md` + `components/ceres/core/ui-primitives.tsx` |
 | 7 views — MKT · NEWS · BOND · PORT · TAIL · CAL · HMAP + stock view + MARKET MONITOR board + ASK drawer (`c`) | `project_summary.md` → "Frontend Views" (also `CLAUDE.md` → Views) |
 | session X ทำอะไร / ไฟล์ไหนเปลี่ยน | `sessions/INDEX.md` |
 | **OPTIONS Greeks math derivation + bug log** | `reports/options-greeks-math-report.md` |

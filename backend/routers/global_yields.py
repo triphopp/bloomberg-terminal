@@ -57,7 +57,7 @@ _FRED_SERIES: dict[str, dict[str, str]] = {
 # Countries included in the 90-day / 12-month comparison chart
 _SERIES_COUNTRIES = {"US", "JP", "DE", "GB"}
 
-_UA = "Mozilla/5.0 (compatible; BloombergTerminal/1.0)"
+_UA = "Mozilla/5.0 (compatible; ceres/1.0)"
 
 
 # ── FRED fetch helpers ────────────────────────────────────────────────────────

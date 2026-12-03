@@ -2,7 +2,7 @@
 name = "bt_native"
 version = "0.1.0"
 edition = "2021"
-description = "Rust kernels for the Bloomberg Terminal backend (see README.md)"
+description = "Rust kernels for the ceres backend (see README.md)"
 publish = false
 
 [lib]

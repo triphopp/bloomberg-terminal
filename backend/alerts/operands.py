@@ -3,9 +3,9 @@ Alert Rule Engine — indicator series for IndicatorOperand resolution.
 
 Phase-2/3 subset (rsi, ema, macd histogram, rvol, bollinger family) — the
 set that memory/plans/alert-rule-engine.md §12 phase 3 wires alert labels up
-to (components/bloomberg/chart/indicators/alertLabels.ts). RSI/EMA/MACD/RVOL
+to (components/ceres/chart/indicators/alertLabels.ts). RSI/EMA/MACD/RVOL
 math mirrors routers/watchlist_signals.py exactly; the Bollinger math mirrors
-components/bloomberg/chart/indicators/{bollinger,bollinger-b,bollinger-width}.ts
+components/ceres/chart/indicators/{bollinger,bollinger-b,bollinger-width}.ts
 (population std — divide by `period`, not `period - 1` — same as the
 frontend's manual variance calc) so a label's reading matches what the chart
 already shows for the same symbol.
@@ -76,7 +76,7 @@ def _rvol_series(volume: pd.Series, lookback: int) -> np.ndarray:
 
 def _vol_z_series(volume: pd.Series, lookback: int) -> np.ndarray:
     """Robust log-volume z-score — mirrors volumeZ() in
-    components/bloomberg/lib/volume-stats.ts for DAILY bars.
+    components/ceres/lib/volume-stats.ts for DAILY bars.
 
     z = (ln V - median(ln V_prior)) / (1.4826 * MAD(ln V_prior))
 

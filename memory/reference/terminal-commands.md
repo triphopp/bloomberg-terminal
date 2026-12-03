@@ -9,8 +9,8 @@
 
 | Command | Action |
 |---------|--------|
-| `ALERT ON` | Show Bloomberg ticker crawl (bottom strip) |
-| `ALERT OFF` | Hide Bloomberg ticker crawl |
+| `ALERT ON` | Show the ticker crawl (bottom strip) |
+| `ALERT OFF` | Hide the ticker crawl |
 | `ALERT CLEAR` | Clear all regime change alert events |
 
 ---
@@ -96,9 +96,9 @@ Ticker polls `/api/ticker` every 60s. Disable via `ALERT OFF` command or persist
 
 | File | Role |
 |------|------|
-| `components/bloomberg/core/global-search.tsx` | Command detection + execution |
-| `components/bloomberg/layout/alert-ticker.tsx` | Ticker crawl rendering |
-| `components/bloomberg/atoms/index.ts` | `tickerEnabledAtom` |
+| `components/ceres/core/global-search.tsx` | Command detection + execution |
+| `components/ceres/layout/alert-ticker.tsx` | Ticker crawl rendering |
+| `components/ceres/atoms/index.ts` | `tickerEnabledAtom` |
 | `backend/routers/ticker.py` | `GET /api/ticker` — indices + FX + commodities + alerts |
 | `backend/routers/alerts.py` | `GET /api/alerts`, `DELETE /api/alerts/regime/clear` |
 | `backend/db.py` | `regime_alerts` table (from_label, to_label, expires_at) |

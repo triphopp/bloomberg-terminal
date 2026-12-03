@@ -2,7 +2,7 @@
 
 **เวอร์ชัน:** 2.0  
 **วันที่ปรับปรุง:** 2026-06-04  
-**ระบบ:** Bloomberg Terminal — Sector Regime Panel (MKT View)
+**ระบบ:** ceres — Sector Regime Panel (MKT View)
 
 ---
 

@@ -86,11 +86,11 @@ _poly_cache = TTLCache(ttl=900, maxsize=200)      # symbol → polymarket matche
 _poly_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="wl-poly")
 _poly_inflight: dict[str, Future] = {}
 
-_UA = {"User-Agent": "Mozilla/5.0 (compatible; BloombergTerminal/1.0; +news)"}
+_UA = {"User-Agent": "Mozilla/5.0 (compatible; ceres/1.0; +news)"}
 # EDGAR 403s generic browser agents. It wants "<app> <contact-email>" — plain, no
 # parentheses (a bracketed comment in the UA string is enough to get blocked).
 _SEC_UA = {
-    "User-Agent": "BloombergTerminal/1.0 admin@localhost.com",
+    "User-Agent": "ceres/1.0 admin@localhost.com",
     "Accept-Encoding": "gzip, deflate",
     "Host": "www.sec.gov",
 }

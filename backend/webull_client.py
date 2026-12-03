@@ -355,6 +355,9 @@ def _shared_file() -> Path | None:
 
 def _shared_key() -> bytes:
     # From the app secret: every machine has it, Drive never does — no second secret to carry.
+    # The label keeps the app's name from before the rename to ceres (2026-12-03): it is
+    # part of the key, and changing it would make every machine unable to read the token
+    # already on the Drive. Never rename it.
     return hmac.new(config.WEBULL_APP_SECRET.encode("utf-8"),
                     f"bloomberg-terminal|webull-shared-token|v1|{_tag()}".encode("utf-8"),
                     hashlib.sha256).digest()

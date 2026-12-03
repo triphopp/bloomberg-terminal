@@ -376,7 +376,7 @@ Step 2 (~Xm) — ...
 | สิ่งที่นับ | นับจาก (รันจาก repo root) | เลขนี้ปรากฏที่ |
 |-----------|---------------------------|----------------|
 | Routers | `grep -c "include_router" backend/main.py` | `project_summary.md` (Stack + Backend Architecture) · `INDEX.md` · `reference/architecture.md` · `CLAUDE.md` (Memory files) · `README.md` |
-| Views | union ของ `currentViewAtom` ใน `components/bloomberg/atoms/index.ts` (ลบ `stock` = ไม่มีปุ่ม nav) | `project_summary.md` · `INDEX.md` · `reference/architecture.md` · `reference/frontend-structure.md` · `CLAUDE.md` (Views) · `README.md` |
+| Views | union ของ `currentViewAtom` ใน `components/ceres/atoms/index.ts` (ลบ `stock` = ไม่มีปุ่ม nav) | `project_summary.md` · `INDEX.md` · `reference/architecture.md` · `reference/frontend-structure.md` · `CLAUDE.md` (Views) · `README.md` |
 | MCP tools | `grep -c "@mcp.tool" backend/mcp_server.py` | `project_summary.md` → "Agent access" · `INDEX.md` · `docs/mcp-server.md` · `CLAUDE.md` |
 | ASK tools | `grep -cE '^\s*"name": "' backend/routers/news_ai.py` | `project_summary.md` (router `news_ai.py` + "Agent access") |
 | DB tables | `SELECT type, COUNT(*) FROM sqlite_master GROUP BY type` บน `backend/portfolio.db` (เปิดแบบ read-only) | `project_summary.md` → "SQLite Database Schema" · `INDEX.md` |

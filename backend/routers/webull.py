@@ -71,7 +71,7 @@ _TICKS_PATH = "/market-data/stocks/ticks/list"
 _CATEGORIES = ("US_STOCK", "US_ETF")
 # US tickers only: AAPL · BRK.B · BF-B. An index (^DJI), a future (ES=F), FX
 # (JPY=X), crypto (BTC-USD) or a foreign listing (PTT.BK, VOD.L) is not in this
-# feed. Mirrors `isDepthSymbol` in components/bloomberg/lib/depth-book.ts.
+# feed. Mirrors `isDepthSymbol` in components/ceres/lib/depth-book.ts.
 _SYMBOL = re.compile(r"^[A-Z]{1,5}(?:[.\-][ABC])?$")
 
 _cache = TTLCache(ttl=1, maxsize=64)
