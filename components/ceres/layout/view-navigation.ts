@@ -25,6 +25,15 @@ const views = new Set<TerminalView>([
   "options",
 ]);
 
+/**
+ * FUND is hidden until the pooled fund is in use (2026-12-03): no header button,
+ * no number key, no `FUND` command, and a `?view=fund` link or a remembered last
+ * view of it opens MKT. Its code, routes and data stay as they are — set this to
+ * true to bring the view back.
+ */
+export const FUND_VIEW_ENABLED = false;
+if (!FUND_VIEW_ENABLED) views.delete("fund");
+
 export function viewFromSearch(search: string): TerminalView | null {
   const value = new URLSearchParams(search).get("view");
   return value && views.has(value as TerminalView) ? (value as TerminalView) : null;

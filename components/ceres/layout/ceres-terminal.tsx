@@ -44,6 +44,7 @@ import { TerminalHeader } from "../layout/terminal-header";
 import type { NavItem } from "../layout/terminal-header";
 import { TerminalLayout } from "../layout/terminal-layout";
 import {
+  FUND_VIEW_ENABLED,
   LAST_VIEW_KEY,
   initialView,
   restorableView,
@@ -254,6 +255,14 @@ function CeresTerminal() {
         href: viewHref("bonds"),
         onClick: handleBondView,
       },
+      // After BOND (2026-12-03): the markets first, then the books.
+      {
+        id: "options",
+        label: "OPT",
+        description: "Options analysis (IV smile · term · chain · strategies)",
+        href: viewHref("options"),
+        onClick: openOptionsView,
+      },
       {
         id: "portfolio",
         label: "PORT",
@@ -283,15 +292,10 @@ function CeresTerminal() {
         href: viewHref("calendar"),
         onClick: handleCalendarView,
       },
-      {
-        id: "options",
-        label: "OPT",
-        description: "Options analysis (IV smile · term · chain · strategies)",
-        href: viewHref("options"),
-        onClick: openOptionsView,
-      },
     ] satisfies Omit<NavItem, "shortcut">[]
-  ).map((item, i) => ({ ...item, shortcut: String(i + 1) }));
+  )
+    .filter((item) => FUND_VIEW_ENABLED || item.id !== "fund")
+    .map((item, i) => ({ ...item, shortcut: String(i + 1) }));
   const viewKeyShortcuts = navItems.map(({ shortcut, onClick, description }) => ({
     key: shortcut,
     action: onClick,
