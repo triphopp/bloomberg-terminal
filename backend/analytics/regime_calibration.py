@@ -308,7 +308,7 @@ def train_mrs_model(triggered_by: str = "manual") -> dict:
     Ref: Hamilton (1989) Econometrica; Ang & Bekaert (2002) RFS
     """
     try:
-        from hmmlearn.hmm import GaussianHMM
+        from hmmlearn.hmm import GaussianHMM  # noqa: F401 — the twin; missing → fail early
         import pandas as pd
         import yfinance as yf
     except ImportError as e:
@@ -344,14 +344,10 @@ def train_mrs_model(triggered_by: str = "manual") -> dict:
     scores_arr = np.array(scores, dtype=float).reshape(-1, 1)
 
     # Train HMM
-    model = GaussianHMM(
-        n_components=N_STATES,
-        covariance_type="full",
-        n_iter=500,
-        random_state=42,
-        tol=1e-4,
-    )
-    model.fit(scores_arr)
+    from analytics import gaussian_hmm
+
+    # = GaussianHMM(..., "full", n_iter=500, tol=1e-4, random_state=42).fit(), EM in Rust when built.
+    model = gaussian_hmm.fit(scores_arr, N_STATES, "full", n_iter=500, tol=1e-4, random_state=42)
 
     # Sort states ascending by mean (state 0 = DIVERGENT, state 3 = CRISIS)
     order = np.argsort(model.means_.flatten())
@@ -449,11 +445,13 @@ def walk_forward_validate(
       Nystrup et al. (2017) Quantitative Finance 17(10):1545-1558
     """
     try:
-        from hmmlearn.hmm import GaussianHMM
+        from hmmlearn.hmm import GaussianHMM  # noqa: F401 — the twin; missing → fail early
         import pandas as pd
         import yfinance as yf
     except ImportError as e:
         raise RuntimeError(f"Missing dependency: {e}. Run: pip install hmmlearn yfinance")
+
+    from analytics import gaussian_hmm
 
     WINDOW = 63
 
@@ -499,14 +497,8 @@ def walk_forward_validate(
     for idx, (test_start, test_end) in enumerate(fold_boundaries):
         train_scores = scores_arr[:test_start]
         try:
-            model = GaussianHMM(
-                n_components=4,
-                covariance_type="full",
-                n_iter=500,
-                random_state=42,
-                tol=1e-4,
-            )
-            model.fit(train_scores.reshape(-1, 1))
+            model = gaussian_hmm.fit(train_scores.reshape(-1, 1), 4, "full",
+                                     n_iter=500, tol=1e-4, random_state=42)
 
             order = np.argsort(model.means_.flatten())
             means = model.means_.flatten()[order]

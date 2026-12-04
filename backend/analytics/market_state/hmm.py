@@ -108,17 +108,12 @@ def fit(values: np.ndarray, features: list[str], n_states: int = DEFAULT_N_STATE
     `random_state` is pinned: EM finds a local optimum and an unpinned seed would
     mean the same symbol showed different regimes on two consecutive page loads.
     """
-    from hmmlearn.hmm import GaussianHMM
+    from analytics import gaussian_hmm
 
     X, mu, sd = standardize(values)
-    model = GaussianHMM(
-        n_components=n_states,
-        covariance_type="full",
-        n_iter=500,
-        tol=1e-4,
-        random_state=seed,
-    )
-    model.fit(X)
+    # = GaussianHMM(n_states, "full", n_iter=500, tol=1e-4, random_state=seed).fit(X),
+    # with the EM iterations in Rust when bt_native is built.
+    model = gaussian_hmm.fit(X, n_states, "full", n_iter=500, tol=1e-4, random_state=seed)
 
     order, keys = _assign_names(model, features, n_states)
     return FittedModel(
@@ -211,36 +206,12 @@ def filtered_posterior(fm: FittedModel, values: np.ndarray) -> np.ndarray:
     One scaled forward pass. Causal by construction: the recursion at t has seen
     nothing after t, which is the whole point — see the module docstring.
     """
+    from analytics import gaussian_hmm
+
     X = (values - fm.mu) / fm.sd
     log_b = _log_emission(fm, X)
-    T = len(X)
-    K = fm.n_states
-    alpha = np.zeros((T, K))
-
-    log_start = np.log(np.maximum(fm.model.startprob_, 1e-300))
-    trans = fm.model.transmat_
-
-    # Work in a scaled (normalised) forward recursion rather than logs: each row
-    # is normalised to sum to 1, which is exactly the filtered posterior and
-    # keeps the arithmetic in a range where nothing underflows.
-    first = log_start + log_b[0]
-    first -= first.max()
-    a = np.exp(first)
-    alpha[0] = a / a.sum()
-
-    for t in range(1, T):
-        pred = alpha[t - 1] @ trans
-        lb = log_b[t] - log_b[t].max()
-        a = pred * np.exp(lb)
-        total = a.sum()
-        if total <= 0 or not np.isfinite(total):
-            # Every state assigns this bar essentially zero density (a gap, a
-            # split artefact). Carry the prediction forward rather than emitting
-            # NaN and poisoning everything after it.
-            alpha[t] = pred / pred.sum()
-            continue
-        alpha[t] = a / total
-
+    # The recursion runs in bt_native.hmm when built (twin: gaussian_hmm._filtered_numpy).
+    alpha = gaussian_hmm.forward_filter(log_b, fm.model.startprob_, fm.model.transmat_)
     return alpha[:, fm.order]
 
 

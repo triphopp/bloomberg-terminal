@@ -192,7 +192,9 @@ same RMSE — its twin is scipy `least_squares`, held on cost ≤ scipy's, not b
 Webull prints (side, else the tick rule — a recursion) + time bars behind `analytics/tape_flow.py` (the dealer-hedging test,
 `/api/tape/*`; prints kept by `backend/tape_store.py` in `backend/cache/tape/`, a cache file per day, never a table; shared with the
 other machine through `<SYNC_DIR>/tape/` by `backend/tape_drive.py` — ONE machine records (lease file), pieces every 60 s,
-one file per day after the close; never append to a file on the Drive, never let two machines pull Webull for it). Kernel table and how to add one: `backend/native/bt_native/README.md`.
+one file per day after the close; never append to a file on the Drive, never let two machines pull Webull for it); `bt_native.paths` = the
+filtered-historical-simulation path loop behind `port_mc.py` (PORT → RISK → MONTE CARLO) and `bear_paths.py` (ขาลง) — draws stay
+numpy (`port_mc._block_picks`), the kernel walks them (loop ~7×, endpoints 2–5×), twin `port_mc._fhs_numpy`, prices bit-equal; `bt_native.hmm` = the Gaussian-HMM Baum–Welch behind `analytics/gaussian_hmm.py` — **every HMM fit goes through `gaussian_hmm.fit`, never `GaussianHMM(...).fit` directly** (market state + walk-forward, regime_v2, regime calibration, TAIL DCC v3; hmmlearn's `_init` first, so fits equal hmmlearn's to ~1e-12, which stays the twin; walk-forward 31 → 3.7 s live). 2-D arrays into a kernel must be C-ordered (`as_slice()` reads a Fortran array transposed — pandas `.to_numpy()` gives one). Kernel table and how to add one: `backend/native/bt_native/README.md`.
 
 - **Optional on every machine.** Python loads a kernel only through `backend/native_ext.py`
   (`load_logged("iv", 2)` → submodule, or None + the reason). Not installed, another `KERNEL_VERSION`, or built from

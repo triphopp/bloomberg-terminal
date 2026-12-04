@@ -47,16 +47,22 @@ result (batch means) is that sampling error and matched the seed test.
 Speed: the state is (paths, assets) and the loop runs over days, so memory is
 O(paths × assets + paths × kept days) — never (paths, days, assets). Max
 drawdown is a running peak; only ≤ MAX_POINTS days are kept for the fan chart;
-paths run in fixed blocks on ≤ 4 threads (numpy releases the GIL), each block
-with its own seeded stream, so the result is identical on any machine.
-20,000 paths × 63 days × 16 holdings ≈ 0.07 s (0.09 s on one thread); 50,000 ×
-252 ≈ 0.55 s. The price history download is the slow part — the caller caches it.
+paths run in fixed blocks, each with its own seeded stream, so the result is
+identical on any machine. The random part (which historical day each path
+draws on each day, `_block_picks`) is numpy; the path loop is `fhs_paths`:
+the Rust kernel `bt_native.paths` when built (src/paths.rs — one pass per path
+and day with that path's state in cache, paths over threads, GIL released),
+else the numpy twin `_fhs_numpy` (≤ 4 threads over blocks; ~12 passes over
+the (paths, assets) arrays per day). Same draws, same prices bit for bit; the
+NAV sum differs in the last bits (BLAS vs a plain sum — tests/test_paths_native.py).
+bear_paths.py runs its paths through the same engine.
+The price history download is the slow part — the caller caches it.
 
 Not modelled: trades and stops (WHAT-IF does that), option gamma (options enter
 as delta-equivalent exposure), interest on cash, and any single day worse than
 the window holds after it is re-scaled to today's volatility.
 
-Pure numpy; routers/risk.py GET /risk/monte-carlo does the I/O.
+numpy (+ the optional Rust path loop); routers/risk.py GET /risk/monte-carlo does the I/O.
 """
 from __future__ import annotations
 
@@ -65,6 +71,12 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 import numpy as np
+
+from native_ext import load_logged
+
+#: Version of the `paths` kernel calls this module makes (native/bt_native/src/paths.rs).
+PATHS_KERNEL_VERSION = 1
+_native, NATIVE_STATUS = load_logged("paths", PATHS_KERNEL_VERSION)
 
 ALPHA, BETA = 0.06, 0.92      # shock half-life ≈ 34 trading days
 S2_CAP = 16.0                 # simulated σ never above 4× the holding's long-run σ
@@ -76,7 +88,8 @@ LOSS_STEPS = (0, 5, 10, 20, 30)
 DD_STEPS = (10, 20, 30)
 MIN_OVERLAP = 30              # shared days needed to tie a new listing to its market
 BLOCK = 2_500                 # paths per thread job
-MAX_THREADS = 4               # more than 4 was slower here (memory-bound)
+MAX_THREADS = 4               # numpy twin: more than 4 was slower here (memory-bound)
+PICKS_PER_CALL = 2_000_000    # Rust engine: drawn days held at once (16 MB of int64)
 
 
 def garch_filter(R: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -155,6 +168,86 @@ def _risk_numbers(fin: np.ndarray) -> dict[str, float]:
     }
 
 
+def engine() -> str:
+    """Which code runs the path loop: "rust" (bt_native.paths) or "numpy"."""
+    return "rust" if _native is not None else "numpy"
+
+
+def _fhs_numpy(
+    Z: np.ndarray, picks: np.ndarray, s2_0: np.ndarray, om: np.ndarray, cap: np.ndarray,
+    w: np.ndarray, rest: float, shift: float, alpha: float, beta: float, alpha_first: bool,
+    slot: np.ndarray, nav: np.ndarray, growth: np.ndarray, mdd: np.ndarray,
+) -> None:
+    """The numpy twin of bt_native.paths.fhs — see `fhs_paths`. Writes the outputs."""
+    n, H = picks.shape
+    m = Z.shape[1]
+    nav[:, 0] = 1.0
+    price = np.ones((n, m))                  # P_t / P_0
+    s2 = np.tile(s2_0, (n, 1))
+    z = np.empty((n, m))
+    g = np.empty((n, m))
+    ret = np.empty((n, m))
+    peak = np.ones(n)
+    low = np.zeros(n)
+    for t in range(1, H + 1):
+        np.take(Z, picks[:, t - 1], axis=0, out=z)
+        np.sqrt(s2, out=ret)
+        ret *= z
+        ret += shift
+        np.maximum(ret, 0.01, out=ret)       # a price does not go below zero
+        price *= ret
+        if alpha_first:                      # α·z·z — bear_paths' order of operations
+            np.multiply(z, alpha, out=g)
+            g *= z
+        else:                                # z·z·α
+            np.multiply(z, z, out=g)
+            g *= alpha
+        g += beta
+        s2 *= g
+        s2 += om
+        np.minimum(s2, cap, out=s2)
+        v = price @ w + rest
+        np.maximum(peak, v, out=peak)
+        np.minimum(low, v / peak - 1, out=low)
+        k = int(slot[t - 1])
+        if k:
+            nav[:, k] = v
+    np.subtract(price, 1.0, out=growth)
+    mdd[:] = low
+
+
+def fhs_paths(
+    Z: np.ndarray, picks: np.ndarray, s2_0: np.ndarray, om: np.ndarray, cap: np.ndarray,
+    w: np.ndarray, rest: float, slot: np.ndarray, nav: np.ndarray, growth: np.ndarray, mdd: np.ndarray,
+    *, shift: float = 1.0, alpha_first: bool = False,
+) -> None:
+    """Walk paths through the filtered historical simulation, writing the outputs.
+
+    Z (T, m) residual days · picks (n, H) int64 row of Z each path draws on day t
+    s2_0 / om / cap (m,) start variance, ω, variance cap · w (m,) weight in NAV,
+    rest = 1 − Σw · shift = 1 + daily drift · slot (H,) int64: column of `nav`
+    that day t+1 is written to, 0 = not kept.
+    Out (rows of the caller's arrays, C-contiguous): nav (n, K+1) — column 0
+    set to 1 — the NAV index; growth (n, m) = P_H/P_0 − 1; mdd (n,) max drawdown
+    (a negative fraction). alpha_first picks the order α·z·z (bear_paths) vs
+    z·z·α (here), so each caller keeps its own last bits.
+    """
+    if _native is not None:
+        _native.fhs(Z, picks, s2_0, om, cap, w, float(rest), float(shift), ALPHA, BETA,
+                    bool(alpha_first), slot, nav, growth, mdd)
+    else:
+        _fhs_numpy(Z, picks, s2_0, om, cap, w, float(rest), float(shift), ALPHA, BETA,
+                   bool(alpha_first), slot, nav, growth, mdd)
+
+
+def _block_picks(job: tuple[np.random.SeedSequence, int], H: int, T: int, out: np.ndarray) -> np.ndarray:
+    """Fill `out` (n, H) with the days one block draws — its own stream, one call per day."""
+    rng, n = np.random.default_rng(job[0]), job[1]
+    for t in range(H):
+        out[:, t] = rng.integers(0, T, size=n)
+    return out
+
+
 def simulate(
     exposure: np.ndarray,
     nav0: float,
@@ -189,59 +282,51 @@ def simulate(
     days = list(range(step, H + 1, step))
     if days[-1] != H:
         days.append(H)
-    slot = {d: k + 1 for k, d in enumerate(days)}
+    slot = np.zeros(H, dtype=np.int64)
+    for k, d in enumerate(days):
+        slot[d - 1] = k + 1
 
     om = (1 - ALPHA - BETA) * np.asarray(lr_var, dtype=float)
     cap = S2_CAP * np.asarray(lr_var, dtype=float)
-    s2_0 = np.minimum(np.asarray(s2_start, dtype=float), cap)
+    s2_0 = np.ascontiguousarray(np.minimum(np.asarray(s2_start, dtype=float), cap))
     w = exposure / nav0
     rest = 1.0 - w.sum()                       # cash and anything not simulated
 
-    def block(job: tuple[np.random.SeedSequence, int]):
-        """`n` paths → (NAV index at day 0 + the kept days, P_H/P_0 − 1, max drawdown)."""
-        rng, n = np.random.default_rng(job[0]), job[1]
-        nav = np.empty((n, len(days) + 1))
-        nav[:, 0] = 1.0
-        price = np.ones((n, m))                  # P_t / P_0
-        s2 = np.tile(s2_0, (n, 1))
-        z = np.empty((n, m))
-        ret = np.empty((n, m))
-        peak = np.ones(n)
-        mdd = np.zeros(n)
-        for t in range(1, H + 1):
-            np.take(Z, rng.integers(0, T, size=n), axis=0, out=z)
-            np.sqrt(s2, out=ret)
-            ret *= z
-            ret += 1.0 + drift_daily
-            np.maximum(ret, 0.01, out=ret)       # a price does not go below zero
-            price *= ret
-            np.multiply(z, z, out=z)             # z² — the residual is not needed again
-            z *= ALPHA
-            z += BETA
-            s2 *= z
-            s2 += om
-            np.minimum(s2, cap, out=s2)
-            v = price @ w + rest
-            np.maximum(peak, v, out=peak)
-            np.minimum(mdd, v / peak - 1, out=mdd)
-            k = slot.get(t)
-            if k:
-                nav[:, k] = v
-        return nav, price - 1, mdd
+    nav = np.empty((N, len(days) + 1))
+    growth = np.empty((N, m))                  # P_H/P_0 − 1
+    mdd = np.empty(N)
 
     # Fixed-size blocks, each with its own seeded stream: the answer does not
-    # depend on how many threads ran them. numpy releases the GIL in the loop.
+    # depend on how many threads ran them. A block's draws are ≤ BLOCK × H
+    # integers, so memory stays O(paths × (assets + kept days)).
     sizes = [min(BLOCK, N - a) for a in range(0, N, BLOCK)]
+    starts = [sum(sizes[:i]) for i in range(len(sizes))]
     jobs = list(zip(np.random.SeedSequence(seed).spawn(len(sizes)), sizes))
-    workers = min(len(jobs), MAX_THREADS, os.cpu_count() or 1)
-    if workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            parts = list(pool.map(block, jobs))
+
+    def run(ids: range) -> None:
+        """Blocks `ids` (consecutive) in one engine call."""
+        a, b = starts[ids[0]], starts[ids[-1]] + sizes[ids[-1]]
+        picks = np.empty((b - a, H), dtype=np.int64)
+        for i in ids:
+            _block_picks(jobs[i], H, T, picks[starts[i] - a:starts[i] - a + sizes[i]])
+        fhs_paths(Z, picks, s2_0, om, cap, w, rest, slot, nav[a:b], growth[a:b], mdd[a:b],
+                  shift=1.0 + drift_daily)
+
+    if _native is not None:
+        # The kernel threads over paths itself: as many blocks per call as keep
+        # the draws ≤ PICKS_PER_CALL integers (20,000 × 63 days = one call).
+        per = max(1, PICKS_PER_CALL // max(BLOCK * H, 1))
+        for g in range(0, len(jobs), per):
+            run(range(g, min(g + per, len(jobs))))
     else:
-        parts = [block(j) for j in jobs]
-    nav = np.concatenate([x[0] for x in parts])
-    growth = np.concatenate([x[1] for x in parts])       # (N, m)
-    mdd = np.concatenate([x[2] for x in parts])
+        # The numpy twin threads over blocks (numpy releases the GIL in the loop).
+        workers = min(len(jobs), MAX_THREADS, os.cpu_count() or 1)
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(lambda i: run(range(i, i + 1)), range(len(jobs))))
+        else:
+            for i in range(len(jobs)):
+                run(range(i, i + 1))
 
     fin = nav[:, -1] - 1
     q = np.percentile(fin, [1, 5, 25, 50, 75, 95, 99]) * 100
@@ -262,14 +347,18 @@ def simulate(
         lo, hi = lo - 0.5, hi + 0.5
     counts, edges = np.histogram(np.clip(fin * 100, lo, hi), bins=40, range=(lo, hi))
     idx = nav * 100
-    bands = np.percentile(idx, BANDS, axis=0)   # one call: 5 separate ones cost 3× the loop's share
+    sample = idx[:SAMPLE_PATHS].round(2).tolist()
+    # One call (5 separate ones cost 3× the loop's share), partitioning `idx` in
+    # place — it is ours and read above already, so numpy skips another N × days copy.
+    bands = np.percentile(idx, BANDS, axis=0, overwrite_input=True)
 
     return {
+        "engine": engine(),
         "horizon": H,
         "n_paths": N,
         "days": [0] + days,
         "bands": {f"p{p}": bands[i].round(3).tolist() for i, p in enumerate(BANDS)},
-        "sample_paths": idx[:SAMPLE_PATHS].round(2).tolist(),
+        "sample_paths": sample,
         "final": {
             "mean": round(float(fin.mean()) * 100, 3),
             **{f"p{p}": round(float(v), 3) for p, v in zip((1, 5, 25, 50, 75, 95, 99), q)},

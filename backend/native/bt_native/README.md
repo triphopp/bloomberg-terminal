@@ -15,6 +15,8 @@ builds its 61 × N profile as a matrix of temporaries; the kernel needs none
 | `gex` | `src/gex.rs` | `analytics/gex.py` — Black–Scholes gamma per contract + net-gamma profile over 61 spots (threads over the grid, GIL released) | `_gamma_numpy`, `_net_profile_numpy` | `tests/test_gex_native.py` |
 | `svi` | `src/svi.rs` | `analytics/svi.py` — raw SVI fit, soft-L1 on total variance in a box: projected Levenberg–Marquardt (IRLS weights, analytic Jacobian, Nielsen damping, a step that crosses a bound pins that variable and re-solves the rest), 18 starts, GIL released | scipy `least_squares` (`_minimise_scipy`, 6 starts) | `tests/test_svi_native.py` |
 | `tape` | `src/tape.rs` | `analytics/tape_flow.py` — sign each recorded print (Webull side, else the tick rule: a zero tick keeps the last sign — a recursion) and sum it into time bars (OHLC, volume, buy/sell by side and by tick rule, unsigned, count), one pass, GIL released | `_bars_numpy` (`np.maximum.accumulate` carries the tick) | `tests/test_tape_native.py` (bit-equal columns) |
+| `hmm` | `src/hmm.rs` | `analytics/gaussian_hmm.py` — every Gaussian-HMM fit (market state + walk-forward validation, regime_v2, regime calibration, TAIL DCC v3): Baum–Welch iterations after hmmlearn's own `_init`, full / diag, scaled forward-backward with ξ and the Gaussian sums folded into the backward pass (O(T·K) memory), GIL released; `filter` = the market-state filtered posterior recursion | hmmlearn `GaussianHMM.fit` itself; `_filtered_numpy` | `tests/test_hmm_native.py` (one EM step to 1e-10, whole fits same iterations / LL / Viterbi path, walk-forward JSON identical) |
+| `paths` | `src/paths.rs` | `port_mc.py` (PORT → RISK → MONTE CARLO) and `bear_paths.py` (ขาลง) — filtered-historical-simulation path loop: each path walks its days with its holdings' price, GARCH variance, NAV peak and drawdown in cache (one pass per day instead of numpy's ~12 over a paths × holdings array), paths over threads, GIL released, outputs written into the caller's arrays. The draws (`picks`) stay numpy, so both engines walk the same days | `port_mc._fhs_numpy` | `tests/test_paths_native.py` (prices bit-equal; NAV ~1e-15 — a plain sum vs BLAS) |
 
 `svi` is an iterative optimiser, so its twin is not bit-equal: the test holds the
 kernel to a cost **no higher** than scipy's on the same problem and, where the
@@ -24,9 +26,16 @@ array: time O(starts · iterations · n), extra space O(1).
 
 Optional on every machine: without the build the twins run (IV CRR: ~17–22×
 slower on a whole chain; GEX profile 12–45× slower, same numbers; SVI 30–400×
-slower, same RMSE on real chains; tape bars: the twin, same bits).
-`GET /api/options/{symbol}/american-iv`, `/gex` and each `POST /api/options/smile-fit`
-series say which ran (`engine`).
+slower, same RMSE on real chains; tape bars: the twin, same bits; paths: the loop ~7×,
+the whole Monte Carlo 2–4× and bear-paths 3–5× slower — numpy percentiles are the rest; hmm: EM
+10–20× slower per iteration, market-state walk-forward ~5–8× slower).
+`GET /api/options/{symbol}/american-iv`, `/gex`, each `POST /api/options/smile-fit`
+series, `/risk/monte-carlo` / `/risk/bear-paths` and `/api/market-state/{symbol}/validation`
+(`method.engine`) say which ran (`engine`).
+
+2-D arrays must be C-ordered: rust-numpy's `as_slice()` also accepts a Fortran-ordered
+array and would read it transposed (pandas `.to_numpy()` gives one). Kernels refuse it;
+the Python callers pass `np.ascontiguousarray`.
 
 ## Build / install (each machine, into the Python that runs the backend)
 
