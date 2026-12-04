@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { useOptions } from "../hooks/useStockData";
+import { atmIvSigma } from "../lib/options-units";
 import type { ceresColors } from "../lib/theme-config";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -38,6 +39,7 @@ type ChainData = {
   expirations: string[];
   calls: OptionRow[];
   puts: OptionRow[];
+  /** ATM IV, a fraction (0.28 = 28%); 0 = none. */
   ivCurrent: number;
 };
 
@@ -1365,8 +1367,8 @@ export function StrategyBuilder({
   const farQuery = useOptions(needFar ? symbol : null, farExpiry || undefined);
   const farChain = farQuery.data as ChainData | undefined;
 
-  // IV for probability model (decimal, e.g. 0.30)
-  const ivAnnual = chainData.ivCurrent > 0 ? chainData.ivCurrent / 100 : 0.3;
+  // IV for probability model (decimal, e.g. 0.30) — `ivCurrent` already is one.
+  const ivAnnual = atmIvSigma(chainData.ivCurrent, 0.3);
 
   // Ranking computation
   const rankings = useMemo(() => {
