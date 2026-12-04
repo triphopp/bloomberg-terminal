@@ -403,15 +403,22 @@ Three kinds of number, and conflating them is how a payoff screen misleads:
 | | what it is | rests on |
 |---|---|---|
 | `curve[].expiry`, `breakevens`, `max_profit`, `max_loss` | **arithmetic** | nothing — `max(S−K,0)` and a subtraction |
-| `curve[].t0`, `current.pnl_today` | **model** | Black-Scholes at today's IV (via `greeks.py`) |
+| `curve[].t0`, `current.pnl_today` | **model** | per leg, `pricing[i].model`: `crr_american` (US stock / ETF — CRR tree, discrete dividends, short rate, residual yield q, control variate DF·Black-76 + EEP; at the American IV of its mid a leg is worth its mid) or `black_scholes` (index `^` legs, European; or a leg whose market inputs failed — named in `pricing_notes`) |
 | `pop` | **model estimate** | + lognormal terminal price, IV held constant, risk-neutral drift |
-| `curve[].sim`, `current.pnl_sim`, `scenario.grid` | **model (scenario)** | Black-Scholes at `today + days_forward` with every leg's IV `+ iv_shift` (floored at 1 vol pt) |
+| `curve[].sim`, `current.pnl_sim`, `scenario.grid` | **model (scenario)** | the same model at `today + days_forward` (dividends gone ex by then dropped) with every leg's IV `+ iv_shift` (floored at 1 vol pt) |
 
 ```
 payoff(S) = Σ legs [ (intrinsic(S) − entry_price) × qty × multiplier ] − Σ fees
 ```
 
 `quantity` is SIGNED — shorts come out right with no branch, which is exactly why the sign is kept.
+
+**Pricing (2026-12-03).** `t0_model` = `crr_american` | `black_scholes` | `mixed`; `engine` = `rust` | `numpy`;
+`pricing[]` one per leg `{model, rate, q, dividends[{t_years, amount}], steps, iv_source}` — `iv_source`
+`override` (the leg's `iv`) · `crr_american` (`/american-iv` `ivMid` of that contract, cached 5 min) ·
+`yahoo` (no two-sided quote, e.g. market shut — the tree then prices at Yahoo's IV and the T+0 point at
+spot is not the mark) · `null`; `pricing_notes[]` = why a leg fell back to Black-Scholes. A call with no
+dividend and q ≤ 0 is Black-Scholes to 1e-10 (the tree adds no premium).
 
 **Scenario (2026-09-28).** `sim` only appears on curve points when `scenario.active` (`days_forward > 0` or `iv_shift ≠ 0`). `days_forward` is clamped to `max_dte_days`. `scenario.horizons` = TODAY, the chosen date, and one `EXP +ND` column per distinct expiry (a calendar has a different shape at each). A leg already expired at a horizon is priced at intrinsic and needs no IV; a `null` cell means a leg still alive there has none. Breakeven, max P/L and POP stay on the expiry line and live IV — a scenario never changes them.
 

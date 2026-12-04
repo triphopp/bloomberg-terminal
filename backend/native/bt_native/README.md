@@ -11,7 +11,7 @@ builds its 61 × N profile as a matrix of temporaries; the kernel needs none
 
 | Kernel | Source | Used by | numpy twin | Equivalence test |
 |---|---|---|---|---|
-| `iv` | `src/iv.rs` | `analytics/american_iv.py` — CRR American tree (threads, GIL released) + Black-76 IV bisection | `_crr_numpy`, `_black76_iv_numpy` | `tests/test_american_iv_native.py` |
+| `iv` | `src/iv.rs` | `analytics/american_iv.py` — CRR American tree (threads, GIL released) + Black-76 IV bisection; `crr_american_european_rows` (v3) = a spot per row, the payoff T+0 curve in one call (`analytics/option_payoff.py`) | `_crr_numpy`, `_crr_rows_numpy`, `_black76_iv_numpy` | `tests/test_american_iv_native.py`, `tests/test_option_payoff_american.py` |
 | `gex` | `src/gex.rs` | `analytics/gex.py` — Black–Scholes gamma per contract + net-gamma profile over 61 spots (threads over the grid, GIL released) | `_gamma_numpy`, `_net_profile_numpy` | `tests/test_gex_native.py` |
 | `svi` | `src/svi.rs` | `analytics/svi.py` — raw SVI fit, soft-L1 on total variance in a box: projected Levenberg–Marquardt (IRLS weights, analytic Jacobian, Nielsen damping, a step that crosses a bound pins that variable and re-solves the rest), 18 starts, GIL released | scipy `least_squares` (`_minimise_scipy`, 6 starts) | `tests/test_svi_native.py` |
 | `tape` | `src/tape.rs` | `analytics/tape_flow.py` — sign each recorded print (Webull side, else the tick rule: a zero tick keeps the last sign — a recursion) and sum it into time bars (OHLC, volume, buy/sell by side and by tick rule, unsigned, count), one pass, GIL released | `_bars_numpy` (`np.maximum.accumulate` carries the tick) | `tests/test_tape_native.py` (bit-equal columns) |

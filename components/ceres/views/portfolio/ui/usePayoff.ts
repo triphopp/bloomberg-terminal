@@ -7,11 +7,12 @@ import type { PayoffResult } from "./PayoffChart";
 // and no chance of disagreeing with the backend because there is no model to
 // disagree about.
 //
-// The T+0 line and POP are Black-Scholes at live implied vol. Those live in
-// `analytics/option_payoff.py` and are fetched debounced. Re-implementing
-// Black-Scholes here to make them instant would put option pricing in two
-// languages and let the chart drift away from the greeks in the positions
-// table — the cost of a second copy is much higher than 400ms.
+// The T+0 line and POP are models (T+0: CRR American with dividends for a
+// stock / ETF option, Black-Scholes for an index option; POP: lognormal). Those
+// live in `analytics/option_payoff.py` and are fetched debounced. Re-implementing
+// them here to make them instant would put option pricing in two languages and
+// let the chart drift away from the backend — a second copy costs much more
+// than 400ms.
 
 export interface PayoffLeg {
   underlying: string;
@@ -136,7 +137,7 @@ export const STREAM_REPRICE = 0.005;
 /**
  * A backend result moved to a newer spot: the marker, the if-expired-now P&L
  * and the breakeven distances are arithmetic and follow it; `pnl_today` and
- * POP are Black-Scholes and stay at the backend's spot until it prices again.
+ * POP are models and stay at the backend's spot until it prices again.
  */
 export function withSpot(r: PayoffResult, legs: PayoffLeg[], spot: number): PayoffResult {
   if (!(spot > 0) || spot === r.spot) return r;

@@ -39,7 +39,7 @@ from scipy.special import ndtr
 from native_ext import load_logged
 
 #: Version of the `iv` kernel calls this module makes (native/bt_native/src/iv.rs).
-IV_KERNEL_VERSION = 2
+IV_KERNEL_VERSION = 3
 _native, NATIVE_STATUS = load_logged("iv", IV_KERNEL_VERSION)
 
 DEFAULT_STEPS = 150
@@ -196,6 +196,81 @@ def _crr_numpy(market: Market, q: float, strike: np.ndarray, is_call: np.ndarray
         eu = disc * (p * eu[:, 1:] + (1 - p) * eu[:, :-1])
         am = np.maximum(am, omega * (share(level) - k))
     return am[:, 0], eu[:, 0]
+
+
+# ── many spots at once: a payoff curve ───────────────────────────────────────
+
+def crr_rows(market: Market, q: float, s_star, strike, is_call, sigma,
+             steps: int = DEFAULT_STEPS):
+    """(american, european) where every row has its own `s_star`.
+
+    `market` gives the time grid, rate and dividends (its spot is not used);
+    `s_star` is each row's share price net of the PV of those dividends. One
+    backward induction for the lot — Rust when installed, else numpy.
+    """
+    s_star = np.asarray(s_star, dtype=float)
+    strike = np.asarray(strike, dtype=float)
+    is_call = np.asarray(is_call, dtype=bool)
+    sigma = np.clip(np.asarray(sigma, dtype=float), SIGMA_LO, SIGMA_HI)
+    pv = pv_dividends_by_level(market, steps)
+    if _native is not None:
+        return _native.crr_american_european_rows(
+            np.ascontiguousarray(s_star), market.rate, q, market.time_years, steps, pv,
+            np.ascontiguousarray(strike), np.ascontiguousarray(is_call),
+            np.ascontiguousarray(sigma))
+    return _crr_rows_numpy(market, q, s_star, strike, is_call, sigma, steps, pv)
+
+
+def _crr_rows_numpy(market: Market, q: float, s_star: np.ndarray, strike: np.ndarray,
+                    is_call: np.ndarray, sigma: np.ndarray, steps: int, pv: np.ndarray):
+    """The numpy twin of `crr_american_european_rows`: `_crr_numpy` with a spot per row."""
+    dt = market.time_years / steps
+    step_vol = (sigma * math.sqrt(dt))[:, None]
+    u = np.exp(step_vol)
+    d = 1.0 / u
+    growth = math.exp((market.rate - q) * dt)
+    p = np.clip((growth - d) / (u - d), 0.0, 1.0)
+    disc = math.exp(-market.rate * dt)
+    omega = np.where(is_call, 1.0, -1.0)[:, None]
+    k = strike[:, None]
+    log_s = np.log(s_star)[:, None]
+
+    def share(level: int) -> np.ndarray:
+        j = np.arange(level + 1)[None, :]
+        return np.exp(log_s + step_vol * (2 * j - level)) + pv[level]
+
+    terminal = np.maximum(omega * (share(steps) - k), 0.0)
+    am = terminal
+    eu = terminal.copy()
+    for level in range(steps - 1, -1, -1):
+        am = disc * (p * am[:, 1:] + (1 - p) * am[:, :-1])
+        eu = disc * (p * eu[:, 1:] + (1 - p) * eu[:, :-1])
+        am = np.maximum(am, omega * (share(level) - k))
+    return am[:, 0], eu[:, 0]
+
+
+def american_price_rows(market: Market, q: float, spots, strike, is_call, sigma,
+                        steps: int = DEFAULT_STEPS) -> np.ndarray:
+    """American price per row, each at its own spot: the control-variate price
+    `solve_iv` inverts — DF * Black-76(forward) + EEP of the tree.
+
+    So a contract priced at the IV `solve_iv` gave it returns its own mid, and a
+    call that is never worth exercising early (no dividend and q <= 0: EEP = 0
+    on the tree) is exactly Black-Scholes. A spot at or below the PV of the dividends
+    (no share left once they are paid) is floored at a millionth of the spot.
+    """
+    spots = np.asarray(spots, dtype=float)
+    strike = np.asarray(strike, dtype=float)
+    is_call = np.asarray(is_call, dtype=bool)
+    sigma = np.clip(np.asarray(sigma, dtype=float), SIGMA_LO, SIGMA_HI)
+    if not spots.size:
+        return np.zeros(0)
+    pvd = market.pv_dividends(0.0)
+    s_star = np.maximum(spots - pvd, spots * 1e-6)
+    t = market.time_years
+    fwd = s_star * math.exp((market.rate - q) * t)
+    am, eu = crr_rows(market, q, s_star, strike, is_call, sigma, steps)
+    return market.discount() * black76(fwd, strike, t, sigma, is_call) + np.maximum(am - eu, 0.0)
 
 
 def solve_iv(market: Market, q: float, strike, is_call, price,
