@@ -43,9 +43,8 @@ from routers.questions import (
     QuestionIn, _evidence_problem, _in, _is_date, _latest, _norm, _open_conflicts, _uid,
     _user_only, _zettel_brief, _zettel_briefs,
 )
-# The stamp comes from theses, not questions: "the newest verdict stands" is
-# decided by created_at, and questions._now_sync drops the seconds (see
-# memory/reports/now-sync-missing-seconds-risk-report.md).
+# The stamp comes from theses: "the newest verdict stands" is decided by
+# created_at (questions._now_sync dropped the seconds until 2026-12-04).
 from routers.theses import _log_event, _now_sync
 from sync.config import device_id
 

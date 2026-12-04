@@ -60,8 +60,12 @@ def _now_sync() -> str:
     The merge compares these as plain strings, so an ISO 'T' stamp inserted here
     would out-rank every later trigger-written update. Same reasoning as
     routers/theses._now_sync.
+
+    `%S.%f`, not `%f`: SQLite's `%f` is `SS.SSS`, Python's is microseconds only.
+    Until 2026-12-04 this wrote `04:36:503` (minute : millis, no seconds), so a
+    later row could sort before an earlier one within the same minute.
     """
-    return datetime.utcnow().strftime("%Y-%m-%d %H:%M:%f")[:-3]
+    return datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
 
 def _clamp_1_5(v: Optional[int]) -> Optional[int]:
