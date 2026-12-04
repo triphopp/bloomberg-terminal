@@ -62,8 +62,10 @@ def _uid() -> str:
 
 
 def _now_sync() -> str:
-    """Same stamp format the sync triggers write — see routers/zettel._now_sync."""
-    return datetime.utcnow().strftime("%Y-%m-%d %H:%M:%f")[:-3]
+    """Same stamp format the sync triggers write (`YYYY-MM-DD HH:MM:SS.mmm`) —
+    see routers/zettel._now_sync. "The newest row stands" (answers, forecasts,
+    readings) is decided by this stamp, so it must carry the seconds."""
+    return datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
 
 def _norm(t: str) -> str:
