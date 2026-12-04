@@ -17,6 +17,7 @@ import {
   YAxis,
 } from "recharts";
 import { useOptions, useOptionsSurface } from "../hooks/useStockData";
+import { atmIvPct, atmIvSigma } from "../lib/options-units";
 import type { ceresColors } from "../lib/theme-config";
 import { StrategyBuilder } from "./strategy-builder";
 
@@ -416,8 +417,12 @@ function bsVega(S: number, K: number, T: number, r: number, sig: number): number
   return (S * normPDF(bsD1(S, K, T, r, sig)) * Math.sqrt(T)) / 100;
 }
 
-function buildGreeks(strat: Strategy, spot: number, T: number, iv: number, r = 0.05) {
-  const sig = Math.max(0.01, iv / 100);
+/** σ for the Greeks when the chain has no ATM IV. */
+const FALLBACK_SIGMA = 0.3;
+
+/** `sigma` is a fraction (0.28 = 28%) — the chain's `ivCurrent` unit. */
+function buildGreeks(strat: Strategy, spot: number, T: number, sigma: number, r = 0.05) {
+  const sig = Math.max(0.01, sigma);
   const nPts = 60;
   const lo = spot * 0.7;
   const hi = spot * 1.3;
@@ -685,6 +690,7 @@ function StrategiesView({
   strategies: Strategy[];
   spot: number;
   expiry: string;
+  /** The chain's ATM IV, a fraction (0.28 = 28%); 0 = none. */
   ivCurrent: number;
   colors: typeof ceresColors.dark;
 }) {
@@ -697,9 +703,10 @@ function StrategiesView({
   const strat = strategies.find((s) => s.id === selected) ?? visible[0];
 
   const payoff = useMemo(() => (strat ? buildPayoff(strat, spot) : []), [strat, spot]);
+  const sigma = atmIvSigma(ivCurrent, FALLBACK_SIGMA);
   const greeks = useMemo(
-    () => (strat ? buildGreeks(strat, spot, T, ivCurrent) : []),
-    [strat, spot, T, ivCurrent]
+    () => (strat ? buildGreeks(strat, spot, T, sigma) : []),
+    [strat, spot, T, sigma]
   );
 
   const outlooks: OutlookFilter[] = ["ALL", "BULLISH", "BEARISH", "NEUTRAL", "VOLATILE", "INCOME"];
@@ -1519,6 +1526,7 @@ function GreeksView({
   strategies: Strategy[];
   spot: number;
   expiry: string;
+  /** The chain's ATM IV, a fraction (0.28 = 28%); 0 = none. */
   ivCurrent: number;
   colors: typeof ceresColors.dark;
 }) {
@@ -1527,7 +1535,7 @@ function GreeksView({
 
   const T = daysToExpiry(expiry) / 365;
   const strat = strategies.find((s) => s.id === gs) ?? strategies[0];
-  const gData = strat ? buildGreeks(strat, spot, T, ivCurrent) : [];
+  const gData = strat ? buildGreeks(strat, spot, T, atmIvSigma(ivCurrent, FALLBACK_SIGMA)) : [];
 
   const panel = { backgroundColor: colors.surface, borderColor: colors.border };
   const sec = { color: colors.textSecondary };
@@ -1646,7 +1654,8 @@ function GreeksView({
             ))}
           </div>
           <p className="text-[9px] mt-1" style={sec}>
-            T = {daysToExpiry(expiry).toFixed(0)} days · IV = {ivCurrent.toFixed(1)}% · r = 5%
+            T = {daysToExpiry(expiry).toFixed(0)} days · IV ={" "}
+            {atmIvPct(ivCurrent)?.toFixed(1) ?? `— (${FALLBACK_SIGMA * 100} assumed)`}% · r = 5%
           </p>
         </div>
       )}
@@ -1751,7 +1760,14 @@ export function OptionsTab({
       {/* Summary stats */}
       <div className="flex flex-wrap gap-2">
         <StatCard label="SPOT" value={`$${data.spot.toFixed(2)}`} colors={colors} />
-        <StatCard label="ATM IV" value={`${data.ivCurrent.toFixed(1)}%`} colors={colors} />
+        <StatCard
+          label="ATM IV"
+          value={(() => {
+            const pct = atmIvPct(data.ivCurrent);
+            return pct == null ? "—" : `${pct.toFixed(1)}%`;
+          })()}
+          colors={colors}
+        />
         <StatCard
           label="P/C RATIO"
           value={data.pcRatio.toFixed(2)}
