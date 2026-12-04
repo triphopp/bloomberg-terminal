@@ -57,6 +57,7 @@ async function fetchAmericanIv(symbol: string, expiry: string, signal: AbortSign
 }
 
 /** Index options (Yahoo `^` symbols) are European: Black-76 on the parity forward, no tree. */
+const LS_ZONES = "bloomberg_smile_zones";
 export const isEuropeanOptionSymbol = (symbol: string | null) => !!symbol?.startsWith("^");
 
 /**
@@ -77,6 +78,23 @@ export function useIvSmile(
   const [fitMode, setFitMode] = useState<SmileFitMode>("observed");
   const [showPoints, setShowPoints] = useState(true);
   const [showOi, setShowOi] = useState(false);
+  // ITM / ATM / OTM / DEEP bands behind the smile; on unless switched off (per browser).
+  const [showZones, setShowZonesState] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return localStorage.getItem(LS_ZONES) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setShowZones = (on: boolean) => {
+    setShowZonesState(on);
+    try {
+      localStorage.setItem(LS_ZONES, on ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
   const [oiSelection, setOiSelection] = useState<{ symbol: string; expiry: string } | null>(null);
   const [side, setSide] = useState<SmileSide>("both");
   const [compare, setCompare] = useState(false);
@@ -245,6 +263,8 @@ export function useIvSmile(
     setShowPoints,
     showOi,
     setShowOi,
+    showZones,
+    setShowZones,
     oiExpiry:
       oiSelection?.symbol === symbol && slices.some((s) => s.expiry === oiSelection.expiry)
         ? oiSelection.expiry

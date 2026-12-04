@@ -6,6 +6,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -14,13 +15,19 @@ import {
 } from "recharts";
 import { isEuropeanOptionSymbol, type useIvSmile } from "../hooks/useIvSmile";
 import {
+  MONEYNESS_LABEL,
+  type MoneynessZone,
   SMILE_TENOR_MONTHS,
   type SmileFitMode,
   type SmileSide,
   buildIvSmileOi,
   expiryDays,
+  moneynessZ,
+  moneynessZones,
+  putZone,
   smilePlotRows,
   smileWingMetrics,
+  zoneOfZ,
 } from "../lib/iv-smile";
 import { fmtPriceStd } from "../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
@@ -30,6 +37,12 @@ export interface IvSmilePanelProps {
   model: ReturnType<typeof useIvSmile>;
   colors: typeof ceresColors.dark;
   compact?: boolean;
+  /**
+   * The underlying's live price (quote stream + poll). When given, the S line and the
+   * moneyness bands follow it; the IV points stay where the chain put them (read at
+   * the chain's own, older price).
+   */
+  liveSpot?: number | null;
 }
 
 const TENOR_COLORS = ["#4CC9F0", "#FFB347", "#DC88EF", "#62D9A2", "#929BFF"];
@@ -43,10 +56,22 @@ const tenorColor = (months: number[], index: number) =>
 const WING_TITLE =
   "Observed, filtered quotes. 25Δ uses Black-76 forward delta on the model forward (IV CRR / B76) or zero-carry spot delta (IV YF), with linear interpolation between OTM strikes; no extrapolation. SKEW = C25Δ − P25Δ. CURV = (C25Δ + P25Δ)/2 − ATM IV. Values are IV percentage points; — means the required quotes are unavailable.";
 
+const ZONES_TITLE =
+  "Moneyness bands, call's view (a put reads the mirror: C ITM = P OTM). A strike is placed by z = ln(K/F) ÷ (ATM IV·√T) — how many one-standard-deviation moves to expiry it sits from the forward: |z| ≤ 0.25 ATM (call Δ ≈ 0.40–0.60), 0.25–1 ITM / OTM, beyond 1 DEEP (call Δ past ≈ 0.84 / 0.16). Scaled by the expiry's own ATM IV and days, so a weekly and a one-year smile read alike. MULTI: bands follow the first expiry.";
+
+/** Band shading: ATM lit, DEEP darkest so the far wings read as such. */
+const ZONE_FILL: Record<MoneynessZone, { fill: string; opacity: number }> = {
+  deep_itm: { fill: "#ffffff", opacity: 0.05 },
+  itm: { fill: "#ffffff", opacity: 0.018 },
+  atm: { fill: "#FF9800", opacity: 0.08 },
+  otm: { fill: "#ffffff", opacity: 0.018 },
+  deep_otm: { fill: "#ffffff", opacity: 0.05 },
+};
+
 const IV_SOURCE_TITLE =
   "IV from each contract's bid/ask mid with the market's model. CRR (stocks, ETFs — American): Cox-Ross-Rubinstein tree with discrete dividends, the US short rate and a residual yield that puts call and put IV together at the money, as Cboe / OptionMetrics / ORATS quote them; contracts priced almost only by early exercise show no IV. B76 (index options — European): Black-76 on the forward read from put-call parity. Unquoted contracts are dropped; Raw SVI is weighted by each quote's bid→ask IV width. YF: Yahoo's own impliedVolatility (its price, rate and dividend choices are not published).";
 
-export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelProps) {
+export function IvSmilePanel({ model, colors, compact = false, liveSpot }: IvSmilePanelProps) {
   const {
     symbol,
     expiry,
@@ -148,10 +173,55 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
     firstParity?.source === "parity" && firstSlice && firstSlice.timeYears > 0
       ? -Math.log(firstParity.discount) / firstSlice.timeYears
       : null;
+  // S line: the live price when the page has one, else the chain's.
+  const lineSpot = liveSpot != null && Number.isFinite(liveSpot) && liveSpot > 0 ? liveSpot : spot;
+  const spotIsLive = lineSpot != null && lineSpot !== spot;
   const spotVisible =
-    spot != null &&
-    spot >= (plotRows[0]?.strike ?? Number.POSITIVE_INFINITY) &&
-    spot <= (plotRows.at(-1)?.strike ?? Number.NEGATIVE_INFINITY);
+    lineSpot != null &&
+    lineSpot >= (plotRows[0]?.strike ?? Number.POSITIVE_INFINITY) &&
+    lineSpot <= (plotRows.at(-1)?.strike ?? Number.NEGATIVE_INFINITY);
+  // Moneyness bands (ITM / ATM / OTM / DEEP), placed by the first expiry's forward,
+  // ATM IV and time — z = ln(K/F)/(σ√T), see `moneynessZones`.
+  const zoneIndex = model.slices.findIndex((s) => s.data);
+  const zoneSlice = zoneIndex >= 0 ? model.slices[zoneIndex] : null;
+  const zoneAtm = zoneIndex >= 0 ? (wingMetrics[zoneIndex]?.values.atm ?? null) : null;
+  // The forward moves with the price: carry the chain's F to the live price (same rate,
+  // dividends and time), so the ATM band stays centred where S now is.
+  const zoneForward =
+    (zoneSlice?.reference ?? 0) *
+    (spotIsLive && lineSpot != null && spot != null && spot > 0 ? lineSpot / spot : 1);
+  const zoneT = zoneSlice?.timeYears ?? 0;
+  const zones =
+    model.showZones && plotRows.length > 1
+      ? moneynessZones(
+          zoneForward,
+          zoneAtm,
+          zoneT,
+          plotRows[0]?.strike ?? 0,
+          plotRows.at(-1)?.strike ?? 0
+        )
+      : [];
+  // Which side(s) the band labels speak for: a call's ITM is a put's OTM.
+  const zoneSides: ("call" | "put")[] =
+    side === "call" ? ["call"] : side === "put" ? ["put"] : ["call", "put"];
+  const zoneText = (callZone: MoneynessZone, short: boolean) =>
+    zoneSides.map((s) => {
+      const z = s === "put" ? putZone(callZone) : callZone;
+      const label = short ? MONEYNESS_LABEL[z].replace("DEEP ", "D·") : MONEYNESS_LABEL[z];
+      return {
+        side: s,
+        text: zoneSides.length > 1 ? `${s === "call" ? "C" : "P"} ${label}` : label,
+      };
+    });
+  const zoneHint = (strike: number) => {
+    const z = moneynessZ(strike, zoneForward, zoneAtm, zoneT);
+    if (z == null) return "";
+    const callZone = zones.length ? zoneOfZ(z) : null;
+    if (!callZone) return "";
+    return ` · ${zoneText(callZone, false)
+      .map((t) => t.text)
+      .join(" / ")} (${z >= 0 ? "+" : ""}${z.toFixed(2)}σ)`;
+  };
   return (
     <div
       className="h-full flex flex-col overflow-y-auto overflow-x-hidden font-mono"
@@ -314,6 +384,17 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
         >
           OI {model.showOi ? "ON" : "OFF"}
         </button>
+        <button
+          type="button"
+          aria-label="Show moneyness bands"
+          aria-pressed={model.showZones}
+          title={ZONES_TITLE}
+          className="px-1 py-0.5"
+          style={{ ...control, color: model.showZones ? colors.text : colors.textSecondary }}
+          onClick={() => model.setShowZones(!model.showZones)}
+        >
+          {model.showZones ? "ITM/OTM" : "ITM/OTM OFF"}
+        </button>
       </div>
       {model.showOi && (
         <div
@@ -443,14 +524,111 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
                   }}
                 />
               )}
+              {zones.map(({ zone, x1, x2 }) => (
+                <ReferenceArea
+                  key={zone}
+                  yAxisId="iv"
+                  x1={x1}
+                  x2={x2}
+                  ifOverflow="hidden"
+                  fill={ZONE_FILL[zone].fill}
+                  fillOpacity={ZONE_FILL[zone].opacity}
+                  stroke="none"
+                  label={(props: {
+                    viewBox?: { x: number; y: number; width: number; height: number };
+                  }) => {
+                    const vb = props.viewBox;
+                    if (!vb || !(vb.width > 0)) return <g />;
+                    const lineH = fontSize + 2;
+                    const charW = fontSize * 0.62;
+                    const longest = (t: { text: string }[]) =>
+                      Math.max(...t.map((x) => x.text.length));
+                    // ATM is ATM for both sides: one line.
+                    const one = (t: ReturnType<typeof zoneText>) =>
+                      zone === "atm" ? [{ side: "call" as const, text: "ATM" }] : t;
+                    const full = one(zoneText(zone, false));
+                    const short = one(zoneText(zone, true));
+                    const bottom = vb.y + vb.height - 4;
+                    const fill = (side: "call" | "put", n: number) =>
+                      zone === "atm"
+                        ? "#FF9800"
+                        : n > 1
+                          ? side === "call"
+                            ? TENOR_COLORS[0]
+                            : TENOR_COLORS[1]
+                          : colors.textSecondary;
+                    const flat =
+                      longest(full) * charW + 4 <= vb.width
+                        ? full
+                        : longest(short) * charW + 2 <= vb.width
+                          ? short
+                          : null;
+                    if (flat)
+                      return (
+                        <g pointerEvents="none">
+                          {flat.map((l, i) => (
+                            <text
+                              key={l.side}
+                              x={vb.x + vb.width / 2}
+                              y={bottom - (flat.length - 1 - i) * lineH}
+                              textAnchor="middle"
+                              fontSize={fontSize}
+                              fill={fill(l.side, flat.length)}
+                              fillOpacity={0.85}
+                            >
+                              {l.text}
+                            </text>
+                          ))}
+                        </g>
+                      );
+                    // A narrow band (a short expiry, a wide strike range): read bottom-up.
+                    const tall = [full, short].find(
+                      (t) => t.length * lineH <= vb.width && longest(t) * charW + 8 <= vb.height
+                    );
+                    if (!tall) return <g />;
+                    return (
+                      <g pointerEvents="none">
+                        {tall.map((l, i) => {
+                          const x = vb.x + vb.width / 2 + (i - (tall.length - 1) / 2) * lineH;
+                          return (
+                            <text
+                              key={l.side}
+                              x={x}
+                              y={bottom}
+                              transform={`rotate(-90 ${x} ${bottom})`}
+                              textAnchor="start"
+                              dominantBaseline="central"
+                              fontSize={fontSize}
+                              fill={fill(l.side, tall.length)}
+                              fillOpacity={0.85}
+                            >
+                              {l.text}
+                            </text>
+                          );
+                        })}
+                      </g>
+                    );
+                  }}
+                />
+              ))}
+              {zones.slice(1).map(({ zone, x1 }) => (
+                <ReferenceLine
+                  key={`edge_${zone}`}
+                  yAxisId="iv"
+                  x={x1}
+                  stroke="#3a4048"
+                  strokeDasharray="1 3"
+                  ifOverflow="hidden"
+                />
+              ))}
               {spotVisible && (
                 <ReferenceLine
                   yAxisId="iv"
-                  x={spot ?? undefined}
-                  stroke="#9BA8B3"
+                  x={lineSpot ?? undefined}
+                  stroke={spotIsLive ? "#E0E0E0" : "#9BA8B3"}
                   strokeDasharray="3 3"
                   label={{
-                    value: "S",
+                    value: spotIsLive ? `S ${fmtPriceStd(lineSpot ?? 0)}` : "S",
                     position: "insideTopRight",
                     fill: colors.textSecondary,
                     fontSize,
@@ -460,7 +638,7 @@ export function IvSmilePanel({ model, colors, compact = false }: IvSmilePanelPro
               <Tooltip
                 contentStyle={{ background: "#10151a", borderColor: colors.border, fontSize: 10 }}
                 labelFormatter={(value) =>
-                  `K = ${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                  `K = ${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}${zoneHint(Number(value))}`
                 }
                 formatter={(value: number, name: string, item) => [
                   item.dataKey === "callOI" || item.dataKey === "putOI"

@@ -647,3 +647,91 @@ export function smileWingMetrics(points: IvSmilePoint[], spot: number, timeYears
     curvature: call25 != null && put25 != null && atm != null ? (call25 + put25) / 2 - atm : null,
   };
 }
+
+/**
+ * Moneyness bands of a smile, from the call's side. A strike is placed by its
+ * standardised log-moneyness z = ln(K/F) / (σ_ATM·√T) — how many expected moves
+ * (one standard deviation to expiry) it sits from the forward:
+ *   |z| ≤ 0.25 ATM (call Δ ≈ 0.40–0.60) · 0.25–1 ITM / OTM · > 1 DEEP (call Δ beyond ≈ 0.84 / 0.16).
+ * Scaled by the expiry's own ATM IV and time, so a weekly and a one-year smile
+ * read alike. A put is the mirror: a call's ITM side is the put's OTM side.
+ */
+export type MoneynessZone = "deep_itm" | "itm" | "atm" | "otm" | "deep_otm";
+export const MONEYNESS_ATM_Z = 0.25;
+export const MONEYNESS_DEEP_Z = 1;
+const ZONE_ORDER: readonly MoneynessZone[] = ["deep_itm", "itm", "atm", "otm", "deep_otm"];
+const PUT_MIRROR: Record<MoneynessZone, MoneynessZone> = {
+  deep_itm: "deep_otm",
+  itm: "otm",
+  atm: "atm",
+  otm: "itm",
+  deep_otm: "deep_itm",
+};
+export const MONEYNESS_LABEL: Record<MoneynessZone, string> = {
+  deep_itm: "DEEP ITM",
+  itm: "ITM",
+  atm: "ATM",
+  otm: "OTM",
+  deep_otm: "DEEP OTM",
+};
+
+export const putZone = (callZone: MoneynessZone): MoneynessZone => PUT_MIRROR[callZone];
+
+/** σ√T in log units, or null when the inputs cannot place a strike. */
+function zoneScale(forward: number, atmIvPct: number | null, timeYears: number): number | null {
+  if (!(forward > 0) || atmIvPct == null || !(atmIvPct > 0) || !(timeYears > 0)) return null;
+  const s = (atmIvPct / 100) * Math.sqrt(timeYears);
+  return Number.isFinite(s) && s > 0 ? s : null;
+}
+
+/** Standardised log-moneyness of one strike, or null. */
+export function moneynessZ(
+  strike: number,
+  forward: number,
+  atmIvPct: number | null,
+  timeYears: number
+): number | null {
+  const s = zoneScale(forward, atmIvPct, timeYears);
+  if (s == null || !(strike > 0)) return null;
+  return Math.log(strike / forward) / s;
+}
+
+/** The call-side zone of a standardised moneyness (higher strike = further OTM for a call). */
+export function zoneOfZ(z: number): MoneynessZone {
+  if (z < -MONEYNESS_DEEP_Z) return "deep_itm";
+  if (z < -MONEYNESS_ATM_Z) return "itm";
+  if (z <= MONEYNESS_ATM_Z) return "atm";
+  if (z <= MONEYNESS_DEEP_Z) return "otm";
+  return "deep_otm";
+}
+
+/**
+ * The bands that fall inside the strike range [kMin, kMax], clipped to it, left
+ * to right (call DEEP ITM first). Empty when ATM IV or time is missing.
+ */
+export function moneynessZones(
+  forward: number,
+  atmIvPct: number | null,
+  timeYears: number,
+  kMin: number,
+  kMax: number
+): { zone: MoneynessZone; x1: number; x2: number }[] {
+  const s = zoneScale(forward, atmIvPct, timeYears);
+  if (s == null || !(kMax > kMin)) return [];
+  const at = (z: number) => forward * Math.exp(z * s);
+  const edges = [
+    Number.NEGATIVE_INFINITY,
+    at(-MONEYNESS_DEEP_Z),
+    at(-MONEYNESS_ATM_Z),
+    at(MONEYNESS_ATM_Z),
+    at(MONEYNESS_DEEP_Z),
+    Number.POSITIVE_INFINITY,
+  ];
+  const out: { zone: MoneynessZone; x1: number; x2: number }[] = [];
+  ZONE_ORDER.forEach((zone, i) => {
+    const x1 = Math.max(kMin, edges[i]);
+    const x2 = Math.min(kMax, edges[i + 1]);
+    if (x2 > x1) out.push({ zone, x1, x2 });
+  });
+  return out;
+}
