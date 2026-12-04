@@ -749,12 +749,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
 
-            /* Bring it back. The delay keeps a crash-on-start from spinning. */
+            /* Bring it back. The delay keeps a crash-on-start from spinning.
+             * Empty the job first: the process we watch is only the top of the
+             * tree. When it dies, what it started (the uvicorn worker, its pool
+             * workers, next's start-server.js) keeps running - holding memory,
+             * and sometimes the port, so the new server would just fail to bind
+             * while the old one went on answering /health. */
             if (g_backendDiedAt && now - g_backendDiedAt >= RESTART_DELAY_MS) {
                 if (g_backendRestarts < MAX_RESTARTS) {
                     g_backendRestarts++;
                     notify(APP_NAME, L"Backend stopped - restarting it.");
                     g_healthTicks = 0;
+                    emptyJob(&g_job);
+                    waitPortFree(g_backendPort, 3000);
                     startBackend();
                 } else if (!g_gaveUp) {
                     g_gaveUp = TRUE;
@@ -768,6 +775,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (g_frontendRestarts < MAX_RESTARTS) {
                     g_frontendRestarts++;
                     notify(APP_NAME, L"Frontend stopped - restarting it.");
+                    emptyJob(&g_feJob);
+                    waitPortFree(g_frontendPort, 3000);
                     startFrontend();
                 } else if (!g_gaveUp) {
                     g_gaveUp = TRUE;

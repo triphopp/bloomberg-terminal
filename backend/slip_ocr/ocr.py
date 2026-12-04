@@ -116,7 +116,11 @@ def load_image(data: bytes):
 def _get_pool() -> ProcessPoolExecutor:
     global _pool
     if _pool is None:
-        _pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+        # exit_with_parent: the OCR worker (~1 GB with a model loaded) must not
+        # outlive a backend worker that a reload terminated — see cpu_pool.
+        from cpu_pool import exit_with_parent
+        _pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+                                    initializer=exit_with_parent)
     return _pool
 
 
