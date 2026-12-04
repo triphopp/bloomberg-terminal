@@ -153,7 +153,7 @@ def _build_features():
 def train_v2_model(triggered_by: str = "manual") -> dict:
     """Fit the 6-feature HMM on full history and persist model + scaler meta."""
     try:
-        from hmmlearn.hmm import GaussianHMM
+        from hmmlearn.hmm import GaussianHMM  # noqa: F401 — the twin; missing → fail early
     except ImportError as e:
         raise RuntimeError(f"Missing dependency: {e}. Run: pip install hmmlearn")
 
@@ -165,9 +165,10 @@ def train_v2_model(triggered_by: str = "manual") -> dict:
     sd = f.values.std(axis=0)
     X = (f.values - mu) / sd
 
-    model = GaussianHMM(n_components=N_STATES, covariance_type="full",
-                        n_iter=500, random_state=42, tol=1e-4)
-    model.fit(X)
+    from analytics import gaussian_hmm
+
+    # = GaussianHMM(..., "full", n_iter=500, tol=1e-4, random_state=42).fit(X), EM in Rust when built.
+    model = gaussian_hmm.fit(X, N_STATES, "full", n_iter=500, tol=1e-4, random_state=42)
 
     # Risk ordering by the rvol dimension (col 1): 0 = calmest, 3 = crisis
     order = np.argsort(model.means_[:, 1])

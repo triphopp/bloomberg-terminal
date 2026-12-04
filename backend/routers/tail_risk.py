@@ -433,7 +433,7 @@ def _compute_dcc_v1_signal(ret: pd.DataFrame, lambda_: float = 0.94) -> str:
 def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
     """HMM 2-regime signal (v3). Returns NORMAL when hmmlearn is absent."""
     try:
-        from hmmlearn.hmm import GaussianHMM
+        from hmmlearn.hmm import GaussianHMM  # noqa: F401 — the twin; missing → fail early
 
         warnings.filterwarnings("ignore")
     except ImportError:
@@ -462,8 +462,12 @@ def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
         # NORMAL then SPIKE minutes apart on identical data) and the ticker
         # alert flapped with it. The model spec is unchanged — only the draw
         # is now reproducible.
-        model = GaussianHMM(n_components=2, covariance_type="diag", n_iter=100, random_state=42)
-        model.fit(arr[:is_len].reshape(-1, 1))
+        # = GaussianHMM(2, "diag", n_iter=100, random_state=42).fit() (tol is hmmlearn's
+        # default 1e-2), EM in Rust when bt_native is built.
+        from analytics import gaussian_hmm
+
+        model = gaussian_hmm.fit(arr[:is_len].reshape(-1, 1), 2, "diag",
+                                 n_iter=100, tol=1e-2, random_state=42)
         crisis_state = int(np.argmax(model.means_.flatten()))
         pred_obs = arr[-corr_window:].reshape(-1, 1)
         states = model.predict(pred_obs)

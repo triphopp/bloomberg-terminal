@@ -1356,6 +1356,7 @@ DIAGNOSTICS tab prints both so the choice can be argued with.
   "status": "ok",
   "method": { "refits": 25, "failed_fits": 0, "step": 126, "embargo": 21, "min_train": 500,
               "labelled_bars": 3093, "total_bars": 3614, "n_states": 4, "min_state_bars": 100,
+              "engine": "rust",   // EM in bt_native.hmm ("numpy" = hmmlearn) — same fits (2026-12-03)
               "overlap_note": "...raw Welch t is inflated by roughly √horizon...",
               "note": "...a residual input overlap remains inside that embargo..." },
   "forward_returns": [ { "state": "turbulent", "label": "TURBULENT", "horizon": 10, "n": 666,
@@ -1930,9 +1931,9 @@ Same as the stop simulator above, with `disciplined` = **DO** (the trades, then 
 2026-10-02: request `market: "sd"|"random"`; response `market`. Per scenario: `diff_value {p10,p50,p90}` (THB, per-path DO − DON'T), `p_do_better` (%); `random` scenario: `k: null, random: true, market_move_range {factor: [p10,p50,p90]}`. Per rule add `p_loss`, `p_loss_gt_5`. REBALANCE trims arrive in the UI as picks with code `REBAL`.
 
 ## Monte Carlo (`GET /api/v2/portfolio/risk/monte-carlo`, 2026-10-02)
-Every `*_pct` is % of NAV (loss lines are POSITIVE = a loss); `bands` / `sample_paths` are a NAV index (100 = today) aligned to `days` (≤ 127 kept days: every day up to 126, every 2nd for 252). TS: `McData` / `McHolding` in `views/portfolio/ui/MonteCarloPanel.tsx`.
+Every `*_pct` is % of NAV (loss lines are POSITIVE = a loss); `bands` / `sample_paths` are a NAV index (100 = today) aligned to `days` (≤ 127 kept days: every day up to 126, every 2nd for 252). TS: `McData` / `McHolding` in `views/portfolio/ui/MonteCarloPanel.tsx`. `engine` (2026-12-03) = `"rust"` (`bt_native.paths`) or `"numpy"` — which ran the path loop (bear-paths carries it too); the TS types do not read it.
 ```json
-{ "model": "FHS", "account_id": "all", "base_currency": "THB", "horizon": 63, "n_paths": 20000,
+{ "model": "FHS", "engine": "rust", "account_id": "all", "base_currency": "THB", "horizon": 63, "n_paths": 20000,
   "vol": "current", "drift_annual_pct": 0.0, "nav": 2170379.15, "cash": 6485.85, "option_delta_value": 0.0,
   "window_days": 750, "window_from": "2023-11-13", "as_of": "2026-09-30", "elapsed_ms": 75.0,
   "days": [0, 1, 2, "…", 63],
@@ -1980,7 +1981,7 @@ Rows keyed by SYMBOL (allocation-detail folds accounts); `trades` is symbol-leve
 
 ## Down-tilted paths (`GET /api/v2/portfolio/risk/bear-paths`, 2026-10-07)
 ```json
-{ "p_down": 0.6, "n_paths": 10000, "model": "FHS, down-tilted", "vol": "current",
+{ "p_down": 0.6, "n_paths": 10000, "model": "FHS, down-tilted", "engine": "rust", "vol": "current",
   "account_id": "all", "base_currency": "THB", "nav": 2144015.58, "cash": 6472.92,
   "window_days": 750, "window_from": "2023-11-17", "as_of": "2026-10-06",
   "down_days_in_window": 399, "up_days_in_window": 351, "avg_down_day_pct": -1.08, "avg_up_day_pct": 1.23,

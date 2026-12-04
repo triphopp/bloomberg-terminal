@@ -11,6 +11,8 @@
 //!   gex — Black–Scholes gamma + net-gamma profile over spot (analytics/gex.py)
 //!   svi — raw SVI slice fit, projected LM on the soft-L1 cost (analytics/svi.py)
 //!   tape — sign recorded prints (quote side, else tick rule) + time bars (analytics/tape_flow.py)
+//!   paths — filtered-historical-simulation path loop (port_mc.py MONTE CARLO, bear_paths.py)
+//!   hmm — Gaussian-HMM Baum–Welch, full / diag covariance (analytics/gaussian_hmm.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -18,7 +20,9 @@
 use pyo3::prelude::*;
 
 mod gex;
+mod hmm;
 mod iv;
+mod paths;
 mod svi;
 mod tape;
 
@@ -38,5 +42,11 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let tape_mod = PyModule::new(py, "tape")?;
     tape::register(&tape_mod)?;
     m.add_submodule(&tape_mod)?;
+    let paths_mod = PyModule::new(py, "paths")?;
+    paths::register(&paths_mod)?;
+    m.add_submodule(&paths_mod)?;
+    let hmm_mod = PyModule::new(py, "hmm")?;
+    hmm::register(&hmm_mod)?;
+    m.add_submodule(&hmm_mod)?;
     Ok(())
 }

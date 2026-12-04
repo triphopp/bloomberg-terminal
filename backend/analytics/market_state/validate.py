@@ -33,8 +33,13 @@ audit. Numbers that do not separate should retire the label, not be stared at.
 """
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pandas as pd
+
+from analytics import gaussian_hmm
 
 from . import hmm, strategy
 from .features import build_features
@@ -57,6 +62,9 @@ DEFAULT_STEP = 126
 # Hard ceiling on refits per request, so a 20-year symbol cannot turn one HTTP
 # call into a two-minute fit loop.
 MAX_REFITS = 40
+
+# Refits run side by side in this many threads (see walk_forward).
+REFIT_WORKERS = min(4, os.cpu_count() or 1)  # k-means (sklearn) gains little past 4
 
 HORIZONS = (5, 10, 21)
 
@@ -129,10 +137,11 @@ def walk_forward(
     refits = 0
     failures = 0
 
-    for start in starts:
+    def refit(start: int):
+        """One refit and the labels of its block; None = skipped, False = failed."""
         train_end = start - EMBARGO
         if train_end < MIN_TRAIN:
-            continue
+            return None
         try:
             fm = hmm.fit(values[:train_end], fs.used, n_states=n_states, seed=seed)
             stop = min(start + step, n)
@@ -142,12 +151,26 @@ def walk_forward(
             # already in — which is most of what the label is.
             post = hmm.filtered_posterior(fm, values[:stop])
             labels = hmm.hard_labels(post)
-            for i in range(start, stop):
-                oos_key[i] = fm.keys[labels[i]]
-            refits += 1
+            return start, stop, [fm.keys[labels[i]] for i in range(start, stop)]
         except Exception:
+            return False
+
+    # Refits are independent (each seeded, each over its own prefix), so they
+    # run side by side: the EM and the filter release the GIL in bt_native.hmm,
+    # k-means in sklearn. Results are placed by block, so the order they finish
+    # in changes nothing.
+    workers = max(1, min(REFIT_WORKERS, len(starts)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(refit, starts))
+    for res in results:
+        if res is None:
+            continue
+        if res is False:
             failures += 1
             continue
+        start, stop, keys = res
+        oos_key[start:stop] = keys
+        refits += 1
 
     labelled = np.array([k is not None for k in oos_key])
     if labelled.sum() < 100:
@@ -259,6 +282,8 @@ def walk_forward(
             "total_bars": int(n),
             "n_states": n_states,
             "min_state_bars": MIN_STATE_BARS,
+            # Which code ran the EM: "rust" (bt_native.hmm) or "numpy" (hmmlearn) — same fits.
+            "engine": gaussian_hmm.engine(),
             "overlap_note": (
                 "Forward windows overlap, so the raw Welch t is inflated by roughly √horizon. "
                 "`t_adj` divides it out; the verdict uses `t_adj` and ignores states with fewer "

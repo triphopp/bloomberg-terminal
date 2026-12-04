@@ -31,7 +31,9 @@ condition) so the cost of the tilt reads directly.
 Not modelled: stops and trades (the book is held as is), option gamma (options
 are delta-equivalent exposure), a day worse than the window holds.
 
-Pure numpy; routers/risk.py GET /risk/bear-paths does the I/O.
+The draws (which day, which are down days) are numpy; the path loop is
+port_mc.fhs_paths — the Rust kernel bt_native.paths when built, else its numpy
+twin. routers/risk.py GET /risk/bear-paths does the I/O.
 """
 from __future__ import annotations
 
@@ -39,7 +41,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from port_mc import ALPHA, BETA, S2_CAP
+from port_mc import ALPHA, BETA, S2_CAP, engine, fhs_paths
 
 HORIZONS = (3, 5, 7, 21, 42)          # trading days; 42 ≈ 2 months
 LOSS_STEPS = (5, 10, 20)              # "worse than −x% of NAV"
@@ -78,30 +80,26 @@ def _run(
         is_down = None
     else:
         k = _down_counts(rng, n, H, p_down)
-        order = rng.random((n, H)).argsort(axis=1).argsort(axis=1)
+        # Rank of each day's draw in its path (the inverse of one argsort — the
+        # same ranks argsort(argsort) gives, at half the sorting).
+        by = rng.random((n, H)).argsort(axis=1)
+        order = np.empty_like(by)
+        np.put_along_axis(order, by, np.broadcast_to(np.arange(H), by.shape), axis=1)
         is_down = order < k[:, None]           # (n, H): which days of each path are down days
-    nav = np.empty((n, H + 1))
-    nav[:, 0] = 1.0
-    price = np.ones((n, m))
-    s2 = np.tile(s2_0, (n, 1))
-    peak = np.ones(n)
-    mdd = np.zeros(n)
-    for t in range(1, H + 1):
+    picks = np.empty((n, H), dtype=np.int64)
+    for t in range(H):                         # same calls, same order as the old day loop
         if is_down is None:
-            pick = rng.integers(0, T, size=n)
+            picks[:, t] = rng.integers(0, T, size=n)
         else:
             d = down_idx[rng.integers(0, len(down_idx), size=n)]
             u = up_idx[rng.integers(0, len(up_idx), size=n)]
-            pick = np.where(is_down[:, t - 1], d, u)
-        z = Z[pick]
-        ret = np.maximum(1.0 + np.sqrt(s2) * z, 0.01)
-        price *= ret
-        s2 = np.minimum(om + s2 * (ALPHA * z * z + BETA), cap)
-        v = price @ w + rest
-        np.maximum(peak, v, out=peak)
-        np.minimum(mdd, v / peak - 1, out=mdd)
-        nav[:, t] = v
-    return nav, price - 1, mdd
+            picks[:, t] = np.where(is_down[:, t], d, u)
+    nav = np.empty((n, H + 1))
+    growth = np.empty((n, m))
+    mdd = np.empty(n)
+    fhs_paths(Z, picks, s2_0, om, cap, w, rest, np.arange(1, H + 1, dtype=np.int64),
+              nav, growth, mdd, shift=1.0, alpha_first=True)
+    return nav, growth, mdd
 
 
 def _summary(fin: np.ndarray, mdd: np.ndarray, nav0: float) -> dict[str, Any]:
@@ -171,8 +169,9 @@ def simulate(
                             for j in top if contrib[j] < 0]}
         rows.append(row)
         if H == max(horizons):
-            idx = np.percentile(nav * 100, (5, 50, 95), axis=0)
-            b_idx = np.percentile(b_nav * 100, (5, 50, 95), axis=0)
+            # The scaled copies are ours: partition them in place, no second copy.
+            idx = np.percentile(nav * 100, (5, 50, 95), axis=0, overwrite_input=True)
+            b_idx = np.percentile(b_nav * 100, (5, 50, 95), axis=0, overwrite_input=True)
             fan = {"days": list(range(H + 1)),
                    "p5": idx[0].round(2).tolist(), "p50": idx[1].round(2).tolist(),
                    "p95": idx[2].round(2).tolist(),
@@ -180,6 +179,7 @@ def simulate(
                    "sample_paths": (nav[:12] * 100).round(2).tolist()}
 
     return {
+        "engine": engine(),
         "p_down": p_down,
         "n_paths": int(n_paths),
         "down_days_in_window": int(len(down_idx)),
