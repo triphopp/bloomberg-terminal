@@ -4,7 +4,8 @@
  * OPT — options analysis for one underlying (Shift+O, nav key 8, `options(SYM)`).
  *
  * The STRUCTURE → IV panel on MKT is a 350px glance; this is the room for it:
- *   top    IV SMILE (the same model and panel, full size) │ TERM · MOVE / GEX / TAPE · HEDGE CHECK
+ *   top    IV SMILE (the same model and panel, full size) │ TERM · MOVE / GEX / 0DTE · 30–45D /
+ *          TAPE · HEDGE CHECK
  *   bottom the options workbench (CHAIN · STRATEGIES · BUILDER · GREEKS · VOL SURFACE)
  * One expiry drives all three: picking it in any of them moves the others.
  *
@@ -34,14 +35,15 @@ import {
 import { ceresColors } from "../../lib/theme-config";
 import { IvSmilePanel } from "../iv-smile-panel";
 import { OptionsTab } from "../options-tab";
+import { DtePanel } from "./dte-panel";
 import { GexPanel } from "./gex-panel";
 import { SPLIT_V, SplitDivider, useSplitShare } from "./split-divider";
 import { TapePanel } from "./tape-panel";
 import { TermPanel, useTermStructure } from "./term-panel";
 
 const ACCENT = "#FF9800";
-type RightPane = "term" | "gex" | "tape";
-const RIGHT_PANES: readonly RightPane[] = ["term", "gex", "tape"];
+type RightPane = "term" | "gex" | "dte" | "tape";
+const RIGHT_PANES: readonly RightPane[] = ["term", "gex", "dte", "tape"];
 const LS_RIGHT = "bloomberg_opt_right";
 const LIVE_COLOR = "#4CAF50";
 
@@ -259,6 +261,7 @@ export function OptionsView() {
                   [
                     ["term", "TERM · MOVE"],
                     ["gex", "GEX · DEALER Γ"],
+                    ["dte", "0DTE · 30–45D"],
                     ["tape", "TAPE · HEDGE CHECK"],
                   ] as const
                 ).map(([id, label]) => (
@@ -276,6 +279,8 @@ export function OptionsView() {
               <div className="flex-1 min-h-0">
                 {right === "gex" ? (
                   <GexPanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
+                ) : right === "dte" ? (
+                  <DtePanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
                 ) : right === "tape" ? (
                   <TapePanel symbol={symbol} colors={colors} />
                 ) : (

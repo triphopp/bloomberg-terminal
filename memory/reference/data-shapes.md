@@ -230,7 +230,30 @@ Illustrative values; `calls`/`puts` rows do not include Greeks. Backend `clean_d
 - `quotedShare` = share of kept contracts with bid and ask at capture (`null` when none kept); under 0.5 the backend retakes it every 5 min and the first note says so
 - `available:false` → only `{symbol, available, reason}` (no snapshot yet and the US market is shut)
 
-## Tape hedge test (`GET /api/tape/{sym}/hedge-test?bar=60&days=60&flow=all`)
+## DTE groups (`GET /api/options/{sym}/dte-buckets`, 2026-12-04)
+```json
+{ "symbol": "SPY", "available": true, "spot": 739.9, "snapshotSpot": 740.1, "oiAsOf": "2026-12-03",
+  "capturedAt": "2026-12-03 17:02:11", "quotedShare": 0.86, "live": true, "convention": "Dealers assumed LONG calls …",
+  "units": "USD of underlying per 1% move; IV as fractions", "rate": { "continuous": 0.042, "source": "…", "asOf": "…" },
+  "engine": "rust", "allGross": 3.5e10, "allGrossVolume": 1.4e11, "allMaxDte": 60,
+  "buckets": [{ "id": "0-1", "label": "0–1 DTE", "minDte": 0, "maxDte": 1, "listed": true, "expired": false,
+    "expiries": [{ "expiry": "2026-12-04", "dte": 1, "days": 1.1, "atmIv": 0.152, "call25": 0.118, "put25": 0.125,
+                   "skew25": -0.007, "move": 6.15, "movePct": 0.0083, "oi": 1.2e6, "volume": 8.0e5, "contracts": 300, "quoted": 290 }],
+    "oi": { "net": 9.4e8, "gross": 1.39e10, "callGex": 8.2e9, "putGex": -7.3e9, "share": 0.36, "zeroGamma": 737.5,
+            "callWall": 740.0, "putWall": 740.0, "contracts": 600, "ivFilled": 4, "skippedOi": 0,
+            "profile": [{ "spot": 628.9, "netGex": -1.0e7 }] },
+    "volume": { "gross": 1.38e11, "callGamma": 7.0e10, "putGamma": 6.8e10, "share": 0.98, "callWall": 740.0,
+                "putWall": 739.0, "contracts": 600, "ivFilled": 4, "skippedOi": 0 } },
+    { "id": "30-45", "…": "…" }],
+  "notes": ["0DTE contracts are mostly opened and closed within the day …", "…"] }
+```
+- IVs, `skew25` (C25Δ − P25Δ), `movePct`, `share` are **fractions**; money = USD per 1% move like `/gex`
+- `dte` = calendar days from `oiAsOf`; `days` = time to 16:00 ET on the expiry now; `listed:false` = no expiry in the range (weekly-only names Mon–Wed) — not a zero
+- `volume` = today's traded contracts in place of OI: **gross only** (no `net` / `zeroGamma` / `profile` — volume is not a position); `share` vs `allGrossVolume`
+- `share` (OI) = group gross ÷ `allGross` (every expiry ≤ 60 DTE); the two groups do not add to 1
+- the tape recorder copies `{net, gross, share, volGross, volShare, expiries}` per group into each day's GEX reading as `buckets` (since 2026-12-04)
+
+## Tape hedge test (`GET /api/tape/{sym}/hedge-test?bar=60&days=60&flow=all&gex=all`)
 ```json
 { "symbol": "SPY", "barSeconds": 60, "flow": "all", "engine": "rust", "daysStored": 24, "daysUsed": 24,
   "groups": { "long":  { "b": -0.0021, "seB": 0.0004, "tB": -5.2, "c": 0.21, "seC": 0.01, "bars": 4600, "days": 12 },
@@ -244,6 +267,7 @@ Illustrative values; `calls`/`puts` rows do not include Greeks. Backend `clean_d
   "model": "f[k+1] = a_day + b·r[k] + c·f[k] + e — …", "reading": "Under the GEX convention …", "asOf": "…" }
 ```
 - `b` = change in next-bar flow imbalance per 1 bp of the last bar's move; group = sign of the day's **first** GEX reading (`net` > 0 long)
+- `gex=0-1|30-45` (echoed as `gexBy`) = group by that expiry group's net instead (the first reading carrying it with an expiry listed); days without one → `unknown`
 - a group fit is `null` with fewer than ~3 usable bars; `enough` needs `minDays` days in both long and short
 - `hedgeSharesPer1Pct` = GEX net ÷ spot (shares the convention says dealers trade per 1%); `hedgeShareOfVolume` = its size vs the day's recorded volume
 - bars count only stretches with no hole (`coveredShare`); `quoteSidedShare` = share of volume Webull sided (the rest by tick rule)

@@ -649,57 +649,19 @@ def options_gex(symbol: str,
     when no session has been captured yet for this symbol."""
     import option_oi
     from analytics import gex as gex_engine
-    from routers.risk import _risk_free
 
     symbol = symbol.upper()
     notes: list[str] = []
-    snap = option_oi.load(symbol)
-    if option_oi.market_open() and (refresh or option_oi.needs_capture(snap)):
-        try:
-            snap = option_oi.capture(symbol)
-        except option_oi.NoOpenInterest:
-            notes.append("Yahoo returned open interest 0 on every contract just now.")
-        except LookupError as exc:
-            if not snap:
-                raise HTTPException(status_code=404, detail=str(exc))
-            notes.append(f"Fresh capture failed ({exc}); last snapshot shown.")
-        except UpstreamRateLimited:
-            if not snap:
-                raise
-            notes.append("Yahoo rate-limited the fresh capture; last snapshot shown.")
+    snap = _oi_snapshot(symbol, refresh, notes)
     if not snap:
-        return {
-            "symbol": symbol,
-            "available": False,
-            "reason": (
-                "No open-interest snapshot yet. Yahoo reports open interest only while the US "
-                "market is open (09:30–16:00 ET); it is captured the first time GEX is opened "
-                "then, and kept for the hours the market is shut."
-            ),
-        }
+        return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
 
     key = f"{symbol}:{max_dte}:{snap.get('capturedAt')}"
     cached = _gex_cache.get(key)
     if cached is not None:
         return cached
 
-    spot = float(snap.get("spot") or 0)
-    try:
-        info = market_data.get_ticker(symbol).info or {}
-        live_spot = float(info.get("regularMarketPrice") or info.get("currentPrice") or 0)
-        if live_spot > 0:
-            spot = live_spot
-    except Exception:  # noqa: BLE001 — the snapshot's own spot stands in
-        notes.append("Current price unavailable; the snapshot's spot is used.")
-    if spot <= 0:
-        raise HTTPException(status_code=422, detail=f"No spot price for {symbol}.")
-
-    try:
-        rate_info = _risk_free("USD")
-    except Exception:  # noqa: BLE001
-        rate_info = {"rate": 0.0425, "source": "static fallback 4.25%", "as_of": None}
-        notes.append("Short rate unavailable; 4.25% assumed.")
-    rate = option_inputs.continuous_rate(rate_info)
+    spot, rate, rate_info = _spot_and_rate(symbol, snap, notes)
 
     session = date.fromisoformat(snap["sessionDate"])
     contracts = []
@@ -713,13 +675,7 @@ def options_gex(symbol: str,
             t=option_inputs.time_to_expiry(c["expiry"]),
         ))
     result = gex_engine.compute(contracts, spot, rate, 0.0)
-    share = option_oi.quoted_share(snap)
-    if share is not None and share < option_oi.THIN_QUOTES:
-        n = len(snap.get("contracts", []))
-        notes.insert(0, f"Only {round(share * n):,} of {n:,} contracts had a two-sided quote when this was "
-                        "captured — Yahoo fills quotes over the first minutes of the session, so the IVs "
-                        f"come from a few strikes. Retaken every {option_oi.THIN_REFRESH_S // 60} min until "
-                        f"{option_oi.THIN_QUOTES:.0%} are quoted.")
+    _thin_quotes_note(snap, notes)
     if result["ivFilled"]:
         notes.append(f"{result['ivFilled']} contracts without a two-sided quote took the IV of "
                      "the quoted strikes around them.")
@@ -735,7 +691,7 @@ def options_gex(symbol: str,
         "snapshotSpot": snap.get("spot"),
         "oiAsOf": snap["sessionDate"],
         "capturedAt": snap["capturedAt"],
-        "quotedShare": share,
+        "quotedShare": option_oi.quoted_share(snap),
         "live": option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
         "maxDte": max_dte,
         "expiriesCaptured": snap.get("expiries", []),
@@ -747,6 +703,125 @@ def options_gex(symbol: str,
     }
     _gex_cache.set(key, out)
     return out
+
+
+_NO_OI_SNAPSHOT = (
+    "No open-interest snapshot yet. Yahoo reports open interest only while the US "
+    "market is open (09:30–16:00 ET); it is captured the first time GEX is opened "
+    "then, and kept for the hours the market is shut."
+)
+
+
+def _oi_snapshot(symbol: str, refresh: bool, notes: list[str]) -> dict | None:
+    """The last OI snapshot (option_oi.py), retaken first when the session is open
+    and it is due (or `refresh`). None when none was ever captured."""
+    import option_oi
+
+    snap = option_oi.load(symbol)
+    if option_oi.market_open() and (refresh or option_oi.needs_capture(snap)):
+        try:
+            snap = option_oi.capture(symbol)
+        except option_oi.NoOpenInterest:
+            notes.append("Yahoo returned open interest 0 on every contract just now.")
+        except LookupError as exc:
+            if not snap:
+                raise HTTPException(status_code=404, detail=str(exc))
+            notes.append(f"Fresh capture failed ({exc}); last snapshot shown.")
+        except UpstreamRateLimited:
+            if not snap:
+                raise
+            notes.append("Yahoo rate-limited the fresh capture; last snapshot shown.")
+    return snap or None
+
+
+def _spot_and_rate(symbol: str, snap: dict, notes: list[str]) -> tuple[float, float, dict]:
+    """Current price (the snapshot's when Yahoo has none) and the continuous short rate."""
+    from routers.risk import _risk_free
+
+    spot = float(snap.get("spot") or 0)
+    try:
+        info = market_data.get_ticker(symbol).info or {}
+        live_spot = float(info.get("regularMarketPrice") or info.get("currentPrice") or 0)
+        if live_spot > 0:
+            spot = live_spot
+    except Exception:  # noqa: BLE001 — the snapshot's own spot stands in
+        notes.append("Current price unavailable; the snapshot's spot is used.")
+    if spot <= 0:
+        raise HTTPException(status_code=422, detail=f"No spot price for {symbol}.")
+    try:
+        rate_info = _risk_free("USD")
+    except Exception:  # noqa: BLE001
+        rate_info = {"rate": 0.0425, "source": "static fallback 4.25%", "as_of": None}
+        notes.append("Short rate unavailable; 4.25% assumed.")
+    return spot, option_inputs.continuous_rate(rate_info), rate_info
+
+
+def _thin_quotes_note(snap: dict, notes: list[str]) -> None:
+    import option_oi
+
+    share = option_oi.quoted_share(snap)
+    if share is not None and share < option_oi.THIN_QUOTES:
+        n = len(snap.get("contracts", []))
+        notes.insert(0, f"Only {round(share * n):,} of {n:,} contracts had a two-sided quote when this was "
+                        "captured — Yahoo fills quotes over the first minutes of the session, so the IVs "
+                        f"come from a few strikes. Retaken every {option_oi.THIN_REFRESH_S // 60} min until "
+                        f"{option_oi.THIN_QUOTES:.0%} are quoted.")
+
+
+@router.get("/api/options/{symbol}/dte-buckets")
+def options_dte_buckets(symbol: str, refresh: bool = Query(False)):
+    """0–1 DTE against 30–45 DTE from the last OI snapshot (analytics/dte_buckets.py):
+    GEX by open interest and by today's volume, its share of every expiry ≤ 60 days,
+    and the IV of each expiry (ATM, 25Δ skew, ±1σ)."""
+    import option_oi
+    from analytics import dte_buckets
+    from analytics import gex as gex_engine
+
+    symbol = symbol.upper()
+    notes: list[str] = []
+    snap = _oi_snapshot(symbol, refresh, notes)
+    if not snap:
+        return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
+
+    key = f"dte:{symbol}:{snap.get('capturedAt')}"
+    cached = _gex_cache.get(key)
+    if cached is not None:
+        return cached
+
+    spot, rate, rate_info = _spot_and_rate(symbol, snap, notes)
+    result = dte_buckets.build(snap, spot, rate, option_inputs.time_to_expiry)
+    _thin_quotes_note(snap, notes)
+    for b in result["buckets"]:
+        if not b["listed"]:
+            notes.append(f"{symbol} lists no expiry {b['minDte']}–{b['maxDte']} days from the "
+                         f"session of {snap['sessionDate']}.")
+        elif b["expired"]:
+            notes.append(f"The {b['label']} expiries of {snap['sessionDate']} have expired; the next "
+                         "OI capture (US session) reads the new ones.")
+    notes.append("0DTE contracts are mostly opened and closed within the day and never reach open "
+                 "interest (struck overnight), so OI understates them; the VOLUME rows use the session's "
+                 "traded contracts instead — unsigned and partial until the close.")
+    notes.append("Dividend yield taken as 0; Black-Scholes gamma and delta, each contract at its own IV.")
+
+    out = {
+        "symbol": symbol,
+        "available": True,
+        "spot": spot,
+        "snapshotSpot": snap.get("spot"),
+        "oiAsOf": snap["sessionDate"],
+        "capturedAt": snap["capturedAt"],
+        "quotedShare": option_oi.quoted_share(snap),
+        "live": option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
+        "convention": GEX_CONVENTION,
+        "units": "USD of underlying per 1% move; IV as fractions",
+        "rate": {"continuous": rate, "source": rate_info.get("source"), "asOf": rate_info.get("as_of")},
+        "engine": gex_engine.engine(),
+        **result,
+        "notes": notes,
+    }
+    _gex_cache.set(key, out)
+    return out
+
 
 
 # ── IV snapshots + SD bands ───────────────────────────────────────────────────

@@ -162,6 +162,12 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                 "OPT GEX: gamma exposure of expiries within 60 days, USD of underlying per 1% move — net (under the "
                 "stated convention dealers long calls / short puts, which OI cannot confirm) and gross, zero-gamma "
                 "spot, call / put walls, the largest strikes by net gamma, by expiry; OI as of the last US session"),
+        "dte": ("/api/options/{symbol}/dte-buckets", {},
+                "OPT 0DTE · 30-45D: 0-1 DTE against 30-45 DTE expiries from the last OI snapshot — GEX by open "
+                "interest (net under the dealers-long-calls convention, gross, share of every expiry within 60 "
+                "days, zero-gamma, walls) and gamma traded today by volume (gross only — volume is not a "
+                "position); per expiry ATM IV, 25-delta call / put IV, skew (call - put) and the +-1 sigma move. "
+                "IVs and shares are fractions; money in USD of underlying per 1% move"),
         "tape": ("/api/tape/{symbol}/hedge-test", {},
                  "OPT TAPE · HEDGE CHECK: does the stock's recorded Webull tape show the hedging the GEX sign "
                  "assumes — next-bar order flow on the last move (b) on long- vs short-gamma days, short − long "
@@ -426,6 +432,19 @@ def _gex(data: Any, points: int) -> Any:
     return out
 
 
+def _dte(data: Any, points: int) -> Any:
+    """DTE groups → every figure, each profile thinned to every 5th point."""
+    if not isinstance(data, dict) or not data.get("available"):
+        return data
+    out = dict(data)
+    out["buckets"] = [
+        {**b, "oi": {**b["oi"], "profile": (b["oi"].get("profile") or [])[::5]}}
+        for b in data.get("buckets") or []
+    ]
+    out["_note"] = "profile = net GEX (OI) if spot moved, every 5th of 61 points over spot ±15%"
+    return out
+
+
 def _tape(data: Any, points: int) -> Any:
     """Hedge test → the fit, the verdict inputs, the `points` newest days."""
     if not isinstance(data, dict) or "groups" not in data:
@@ -524,6 +543,7 @@ _SHAPES: dict[tuple[str, str], Shape] = {
     ("options", "chain"): _options,
     ("options", "term"): _surface,
     ("options", "gex"): _gex,
+    ("options", "dte"): _dte,
     ("options", "tape"): _tape,
     ("news", "watchlist"): _articles,
     ("news", "feed"): _articles,

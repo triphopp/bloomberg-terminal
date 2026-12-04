@@ -5,7 +5,7 @@
   GET /api/tape/{symbol}/days                stored sessions: prints, holes, coverage, GEX readings
   GET /api/tape/{symbol}/bars?date=&bar=60   one session in bars: OHLC, volume, buy/sell by
                                              Webull side and by tick rule, unsigned, covered
-  GET /api/tape/{symbol}/hedge-test?bar=60&days=60&flow=all
+  GET /api/tape/{symbol}/hedge-test?bar=60&days=60&flow=all&gex=all|0-1|30-45
                                              does next-bar order flow lean on the last move
                                              differently on long- vs short-gamma days
 """
@@ -67,11 +67,12 @@ def tape_bars(symbol: str, date: str = Query(...), bar: int = Query(60, ge=5, le
 @router.get("/api/tape/{symbol}/hedge-test")
 def tape_hedge_test(symbol: str, bar: int = Query(60, ge=5, le=1800),
                     days: int = Query(60, ge=1, le=250),
-                    flow: str = Query("all", pattern="^(all|quote)$")):
+                    flow: str = Query("all", pattern="^(all|quote)$"),
+                    gex: str = Query("all", pattern="^(all|0-1|30-45)$")):
     sym = _symbol(symbol)
     if (tape_flow.SESSION_MINUTES * 60) % bar:
         raise HTTPException(422, {"message": "bar must divide the 390-minute session", "code": "bad_bar"})
     if not tape_store.days(sym):
         raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
                                              "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
-    return tape_flow.hedge_test(sym, bar_s=bar, max_days=days, kind=flow)
+    return tape_flow.hedge_test(sym, bar_s=bar, max_days=days, kind=flow, gex_by=gex)

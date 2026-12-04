@@ -410,7 +410,20 @@ class Recorder:
         out = options_gex(symbol, max_dte=60, refresh=False)
         if not out.get("available") or out.get("oiAsOf") != day:
             return
+        # The same capture split by expiry group (0–1 DTE, 30–45 DTE) — the hedge test
+        # can then group days by either one's sign (analytics/dte_buckets.py).
+        buckets = None
+        try:
+            from analytics import dte_buckets
+            from routers.options import options_dte_buckets
+
+            dte = options_dte_buckets(symbol, refresh=False)
+            if dte.get("available") and dte.get("capturedAt") == out.get("capturedAt"):
+                buckets = dte_buckets.bucket_nets(dte)
+        except Exception as exc:  # noqa: BLE001 — the ≤60-day reading stands without it
+            logger.info("tape gex buckets %s: %s", symbol, exc)
         add_gex_reading(symbol, day, {
+            "buckets": buckets,
             "capturedAt": out.get("capturedAt"), "readAt": now.isoformat(timespec="seconds"),
             "spot": out.get("spot"), "net": out.get("net"), "gross": out.get("gross"),
             "callGex": out.get("callGex"), "putGex": out.get("putGex"),
