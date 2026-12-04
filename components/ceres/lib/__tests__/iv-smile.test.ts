@@ -8,14 +8,18 @@ import {
   buildIvSmileOi,
   chooseSmileExpiry,
   expiryDays,
+  moneynessZ,
+  moneynessZones,
   normCdf,
   parityForward,
+  putZone,
   selectSmileTenors,
   smilePlotRows,
   smileSamples,
   smileTenorDate,
   smileWingMetrics,
   sviIvAtStrike,
+  zoneOfZ,
 } from "../iv-smile.ts";
 
 const quote = (strike: number, impliedVolatility = 0.25, bid = 1, ask = 2) => ({
@@ -504,4 +508,52 @@ test("OTM split and spread pass through to SVI samples at the reference", () => 
   ]);
   const [yahoo] = smileSamples([{ strike: 99, callIV: 50, putIV: 51 }], "call", 100);
   assert.deepEqual(yahoo.points, [{ strike: 99, ivPercent: 50 }]);
+});
+
+test("moneyness bands sit at z = ±0.25 / ±1 expected moves from the forward", () => {
+  // F 100, ATM IV 40%, T 0.25y → σ√T = 0.2
+  const zones = moneynessZones(100, 40, 0.25, 50, 200);
+  assert.deepEqual(
+    zones.map((z) => z.zone),
+    ["deep_itm", "itm", "atm", "otm", "deep_otm"]
+  );
+  assert.equal(zones[0].x1, 50);
+  assert.equal(zones.at(-1)?.x2, 200);
+  const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  close(zones[1].x1, 100 * Math.exp(-0.2));
+  close(zones[2].x1, 100 * Math.exp(-0.05));
+  close(zones[3].x1, 100 * Math.exp(0.05));
+  close(zones[4].x1, 100 * Math.exp(0.2));
+  // contiguous
+  for (let i = 1; i < zones.length; i++) assert.equal(zones[i].x1, zones[i - 1].x2);
+});
+
+test("moneyness bands are clipped to the strike range and dropped outside it", () => {
+  const zones = moneynessZones(100, 40, 0.25, 98, 110);
+  assert.deepEqual(
+    zones.map((z) => z.zone),
+    ["atm", "otm"]
+  );
+  assert.equal(zones[0].x1, 98);
+  assert.equal(zones[1].x2, 110);
+});
+
+test("moneyness bands need ATM IV, time and a forward", () => {
+  assert.deepEqual(moneynessZones(100, null, 0.25, 50, 200), []);
+  assert.deepEqual(moneynessZones(100, 40, 0, 50, 200), []);
+  assert.deepEqual(moneynessZones(0, 40, 0.25, 50, 200), []);
+  assert.deepEqual(moneynessZones(100, 40, 0.25, 120, 120), []);
+  assert.equal(moneynessZ(100, 100, null, 0.25), null);
+});
+
+test("zone of a strike: call view, put is the mirror", () => {
+  const z = (k: number) => moneynessZ(k, 100, 40, 0.25) ?? Number.NaN;
+  assert.equal(zoneOfZ(z(100)), "atm");
+  assert.equal(zoneOfZ(z(70)), "deep_itm");
+  assert.equal(zoneOfZ(z(90)), "itm");
+  assert.equal(zoneOfZ(z(110)), "otm");
+  assert.equal(zoneOfZ(z(140)), "deep_otm");
+  assert.equal(putZone("deep_itm"), "deep_otm");
+  assert.equal(putZone("itm"), "otm");
+  assert.equal(putZone("atm"), "atm");
 });

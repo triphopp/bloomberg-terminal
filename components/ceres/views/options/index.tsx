@@ -244,7 +244,7 @@ export function OptionsView() {
             style={{ height: "48%", minHeight: 320, borderColor: colors.border }}
           >
             <div className="min-w-0 shrink-0" style={{ width: `${split}%` }}>
-              <IvSmilePanel model={smile} colors={colors} />
+              <IvSmilePanel model={smile} colors={colors} liveSpot={livePx} />
             </div>
             <SplitDivider share={split} onChange={setSplit} rowRef={topRow} colors={colors} />
             <div className="flex-1 min-w-0 flex flex-col">
