@@ -1,3 +1,4 @@
+import asyncio
 import json
 import hashlib
 import math
@@ -29,7 +30,7 @@ from analytics.sd_bands import (
     sd_band,
 )
 from cache import TTLCache
-from analytics.option_payoff import build_payoff
+from analytics.option_payoff import LegPricing, build_payoff
 from db import audit_reason, get_db, occ_symbol
 from portfolio_options import _chain_rows, match_realized
 from greeks import compute_greeks, estimate_moments
@@ -140,14 +141,89 @@ class PayoffIn(BaseModel):
     moves: Optional[list[float]] = None  # underlying % moves for the scenario grid
 
 
+def _payoff_market(symbol: str, expiry: str) -> tuple[Optional[LegPricing], dict, Optional[str]]:
+    """The market inputs the American IV of this expiry was solved with, as a
+    LegPricing, plus {(side, strike): American mid IV}. Reuses the cached
+    `/american-iv` answer, so the T+0 line prices a leg exactly as its IV was
+    solved and a quoted leg comes back at its mid.
+
+    (None, {}, note) for an index option (European: Black-Scholes) or when the
+    inputs cannot be had — the leg then falls back to Black-Scholes, and says so.
+    """
+    if option_inputs.is_european(symbol):
+        return None, {}, None
+    try:
+        # Called as a function, not a route: pass every Query default by hand.
+        res = american_iv(symbol, expiry, steps=american_iv_engine.DEFAULT_STEPS)
+    except HTTPException as exc:
+        return None, {}, f"{symbol} {expiry}: {exc.detail} Black-Scholes used."
+    except Exception as exc:  # noqa: BLE001 — the payoff still draws on Black-Scholes
+        return None, {}, f"{symbol} {expiry}: market inputs unavailable ({type(exc).__name__}); Black-Scholes used."
+    if res.get("expiry") != expiry:
+        return None, {}, f"{symbol} {expiry}: expiry not listed; Black-Scholes used."
+    market = option_inputs.build_market(float(res["spot"]), float(res["rate"]["continuous"]),
+                                        expiry, res.get("dividends") or [])
+    pricing = LegPricing(
+        model="crr_american",
+        rate=market.rate,
+        q=float(res.get("residualYield") or 0.0),
+        time_years=market.time_years,
+        dividends=tuple((d.t, d.amount) for d in market.divs_before_expiry()),
+        steps=int(res.get("steps") or american_iv_engine.DEFAULT_STEPS),
+    )
+    ivs = {
+        (c["side"], round(float(c["strike"]), 4)): c["ivMid"]
+        for c in res.get("contracts", []) if c.get("ivMid")
+    }
+    return pricing, ivs, None
+
+
+def _payoff_inputs(legs: list[PayoffLeg]):
+    """Per leg: (iv, iv_source, LegPricing | None), plus notes. Blocking (chain,
+    dividends, rate) — run off the event loop."""
+    markets: dict[tuple[str, str], tuple[Optional[LegPricing], dict, Optional[str]]] = {}
+    ivs: list[Optional[float]] = []
+    sources: list[Optional[str]] = []
+    pricing: list[Optional[LegPricing]] = []
+    for leg in legs:
+        symbol, expiry = leg.underlying.strip().upper(), str(leg.expiry)[:10]
+        if (symbol, expiry) not in markets:
+            markets[(symbol, expiry)] = _payoff_market(symbol, expiry)
+        pm, american_ivs, _ = markets[(symbol, expiry)]
+        pricing.append(pm)
+        key = (leg.option_type.lower(), round(float(leg.strike), 4))
+        if leg.iv is not None and leg.iv > 0:
+            ivs.append(float(leg.iv))
+            sources.append("override")
+            continue
+        # The tree prices at the IV the tree solved; Yahoo's IV is the fallback
+        # when the contract has no two-sided quote (e.g. the market is shut).
+        if pm is not None and american_ivs.get(key):
+            ivs.append(float(american_ivs[key]))
+            sources.append("crr_american")
+            continue
+        row = _chain_rows(symbol, expiry).get(key)
+        iv = row.get("iv") if row else None
+        try:
+            ivs.append(float(iv) if iv and float(iv) > 0 else None)
+            sources.append("yahoo" if ivs[-1] else None)
+        except (TypeError, ValueError):
+            ivs.append(None)
+            sources.append(None)
+    notes = sorted({note for _, _, note in markets.values() if note})
+    return ivs, sources, pricing, notes
+
+
 @router.post("/api/options/payoff")
 async def compute_payoff(body: PayoffIn):
     """Payoff geometry for a set of legs — hypothetical or already held.
 
-    Implied vol is pulled from each leg's own chain row. A leg whose contract is
-    not quoted comes back with no IV, which drops the T+0 line and POP for the
-    whole set: drawing them from the legs that happen to be quoted would be a
-    different position than the one on screen.
+    A US stock / ETF leg is priced on the CRR American tree with the dividends,
+    short rate and residual yield its expiry's American IV was solved with, at
+    that American IV (Yahoo's IV when the contract is not two-sided quoted). An
+    index leg is European: Black-Scholes. A leg with no IV at all drops the T+0
+    line and POP for the whole set: drawing them from the legs that happen to be
+    quoted would be a different position than the one on screen.
     """
     if not body.legs:
         raise HTTPException(400, "at least one leg is required")
@@ -157,19 +233,7 @@ async def compute_payoff(body: PayoffIn):
         raise HTTPException(422, f"No spot price for {body.legs[0].underlying}")
 
     legs = [leg.model_dump() for leg in body.legs]
-    ivs: list[Optional[float]] = []
-    for leg in body.legs:
-        if leg.iv is not None and leg.iv > 0:
-            ivs.append(float(leg.iv))
-            continue
-        row = _chain_rows(leg.underlying.strip().upper(), str(leg.expiry)[:10]).get(
-            (leg.option_type.lower(), round(float(leg.strike), 4))
-        )
-        iv = row.get("iv") if row else None
-        try:
-            ivs.append(float(iv) if iv and float(iv) > 0 else None)
-        except (TypeError, ValueError):
-            ivs.append(None)
+    ivs, iv_sources, pricing, notes = await asyncio.to_thread(_payoff_inputs, body.legs)
 
     result = build_payoff(
         legs, float(spot), ivs,
@@ -178,7 +242,12 @@ async def compute_payoff(body: PayoffIn):
         days_forward=max(0.0, float(body.days_forward or 0)),
         iv_shift=max(-1.0, min(float(body.iv_shift or 0), 2.0)),
         moves=[m for m in (body.moves or []) if -95 <= m <= 500][:25] or None,
+        pricing=pricing,
     )
+    for row, src in zip(result.get("pricing", []), iv_sources):
+        row["iv_source"] = src
+    result["pricing_notes"] = notes
+    result["engine"] = american_iv_engine.engine()
     result["currency"] = "USD"
     result["underlyings"] = sorted({leg.underlying.strip().upper() for leg in body.legs})
     return result

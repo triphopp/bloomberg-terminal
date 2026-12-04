@@ -107,7 +107,7 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
   exposure weighting. Batches one `option_chain()` per (underlying, expiry) and one spot per
   underlying. `portfolio_v2.py` imports it — never the reverse of `routers/options.py` (that would
   cycle through the provider + scheduler imports)
-- `backend/analytics/option_payoff.py` — payoff geometry (2026-09-10): expiry curve, breakevens by sign-change + bisection, max profit/loss from the tail slope, T+0 curve through `greeks.py`'s Black-Scholes, and POP by integrating a lognormal over the profitable ranges. Black-Scholes is NOT duplicated in TypeScript — the browser computes only the expiry line, which is arithmetic
+- `backend/analytics/option_payoff.py` — payoff geometry (2026-09-10): expiry curve, breakevens by sign-change + bisection, max profit/loss from the tail slope, T+0 curve (since 2026-12-03: CRR American per leg via `american_iv.american_price_rows` — every spot of the curve in ONE tree call per leg, Rust `crr_american_european_rows`; Black-Scholes, vectorised, for index legs; 401 points × 4 legs + scenario + grid ≈ 35 ms vs ~150 ms for the old per-point BS loop of the T+0 line alone), and POP by integrating a lognormal over the profitable ranges. Black-Scholes is NOT duplicated in TypeScript — the browser computes only the expiry line, which is arithmetic
 - **Option sync** — all five option tables are in `sync/config.py::SYNC_TABLES`, listed in FK
   order (`option_contracts` → `option_trades` → `option_trade_greeks` /
   `option_trade_matches` / `option_greeks_snapshots`) because `restore._upsert` walks the list

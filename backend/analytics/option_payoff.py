@@ -6,9 +6,14 @@ main way a payoff screen misleads:
 * **Payoff at expiry** is ARITHMETIC. `max(S−K,0)` and a subtraction — no model,
   no volatility, no assumptions. It is exact, and it is what breakeven, max
   profit and max loss are defined on.
-* **Value today (T+0)** is a MODEL. Black-Scholes at the current implied vol,
-  priced through `greeks.py` so the curve and the greeks in the positions table
-  can never come from two different formulas.
+* **Value today (T+0)** is a MODEL. A leg with a `LegPricing` of model
+  `crr_american` (US single stocks / ETFs — what the router builds) is priced
+  the way its IV was solved (`analytics/american_iv.py`): CRR American tree with
+  discrete dividends, the short rate and the residual yield, control variate
+  (DF·Black-76 + early-exercise premium). At the American IV of its mid it is
+  worth its mid. A leg without one (index options, which are European, or a
+  call with no market inputs) is Black-Scholes at `r`, as `greeks.py` prices it.
+  Every spot of a curve goes to the tree in one call per leg.
 * **Probability of profit** is a MODEL ESTIMATE resting on more assumptions
   still: lognormal terminal price, today's IV held constant, risk-neutral drift.
   It is not a forecast and must never be presented as one.
@@ -21,12 +26,43 @@ without a branch, which is precisely why it is worth keeping the sign.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Iterable, Mapping, Optional, Sequence
 
-from greeks import _RISK_FREE_RATE, _bs_price, _days_to_expiry
+import numpy as np
+
+from analytics import american_iv
+from greeks import _RISK_FREE_RATE, _days_to_expiry
 
 # Below this the numbers are noise rather than signal.
 _EPS = 1e-9
+
+
+@dataclass(frozen=True)
+class LegPricing:
+    """How one leg is valued before its expiry.
+
+    `model` "crr_american": the tree, with `rate` (continuous), residual yield
+    `q`, `dividends` = ((years from now to the ex-date, cash per share), ...) and
+    `time_years` to the leg's expiry instant. "black_scholes": closed form at
+    `rate`, no dividends. `steps` should match the steps the leg's IV was
+    solved on, so that a leg priced at its own IV comes back at its mid.
+    """
+    model: str = "black_scholes"
+    rate: float = _RISK_FREE_RATE
+    q: float = 0.0
+    time_years: Optional[float] = None
+    dividends: tuple[tuple[float, float], ...] = ()
+    steps: int = american_iv.DEFAULT_STEPS
+
+    def describe(self) -> dict:
+        return {
+            "model": self.model,
+            "rate": round(self.rate, 6),
+            "q": round(self.q, 6),
+            "dividends": [{"t_years": round(t, 6), "amount": a} for t, a in self.dividends],
+            "steps": self.steps if self.model == "crr_american" else None,
+        }
 
 
 def _f(v, default: float = 0.0) -> float:
@@ -58,43 +94,113 @@ def payoff_at_expiry(legs: Sequence[Mapping], spot: float) -> float:
     return total
 
 
-def value_at(
+def payoffs_at_expiry(legs: Sequence[Mapping], spots) -> np.ndarray:
+    """`payoff_at_expiry` at every spot in one numpy pass."""
+    spots = np.atleast_1d(np.asarray(spots, dtype=float))
+    total = np.zeros(spots.shape)
+    for leg in legs:
+        k = _f(leg.get("strike"))
+        is_call = str(leg.get("option_type", "call")).lower() == "call"
+        intr = np.maximum(spots - k, 0.0) if is_call else np.maximum(k - spots, 0.0)
+        total += (intr - _f(leg.get("entry_price"))) * _leg_size(leg)
+        total -= _f(leg.get("fees"))
+    return total
+
+
+def _black_scholes(spots: np.ndarray, strike: float, T: float, r: float, sigma: float,
+                   is_call: bool) -> np.ndarray:
+    """Black-Scholes over many spots: DF·Black-76 on the forward S·e^{rT}."""
+    fwd = spots * math.exp(r * T)
+    return math.exp(-r * T) * american_iv.black76(fwd, strike, T, sigma, is_call)
+
+
+def _leg_prices(
+    leg: Mapping,
+    spots: np.ndarray,
+    iv: Optional[float],
+    pricing: Optional[LegPricing],
+    horizon: float,
+    iv_shift: float,
+    r: float,
+) -> Optional[np.ndarray]:
+    """One leg's price per share at every spot, `horizon` years from now."""
+    expiry = str(leg.get("expiry") or "")[:10]
+    strike = _f(leg.get("strike"))
+    opt = str(leg.get("option_type", "call")).lower()
+    is_call = opt == "call"
+    calendar_t = _days_to_expiry(expiry)
+    full_t = pricing.time_years if pricing and pricing.time_years is not None else calendar_t
+    T = full_t - horizon
+    # A horizon on or past the leg's expiry date (the grid's EXP column) is the
+    # payoff, even when the expiry instant is a few hours later the same day.
+    if T <= _EPS or (horizon > 0 and horizon >= calendar_t - _EPS):
+        return np.maximum(spots - strike, 0.0) if is_call else np.maximum(strike - spots, 0.0)
+    if iv is None or _f(iv) <= 0:
+        return None
+    # A vol shift can push a low-vol leg through zero; floor it at one vol point
+    # rather than pricing a negative variance.
+    sigma = max(_f(iv) + _f(iv_shift), 0.01)
+    if pricing is None or pricing.model != "crr_american" or strike <= 0:
+        rate = pricing.rate if pricing else r
+        return _black_scholes(spots, strike, T, rate, sigma, is_call)
+    # The share at the horizon has already paid the dividends going ex before it.
+    market = american_iv.Market(
+        spot=float(spots.max()), rate=pricing.rate, time_years=T,
+        dividends=[american_iv.Dividend(t - horizon, a) for t, a in pricing.dividends if t > horizon],
+    )
+    n = spots.size
+    return american_iv.american_price_rows(
+        market, pricing.q, spots, np.full(n, strike), np.full(n, is_call), np.full(n, sigma),
+        pricing.steps,
+    )
+
+
+def values_at(
     legs: Sequence[Mapping],
-    spot: float,
+    spots,
     ivs: Sequence[Optional[float]],
     *,
+    pricing: Optional[Sequence[Optional[LegPricing]]] = None,
     days_forward: float = 0.0,
     iv_shift: float = 0.0,
     r: float = _RISK_FREE_RATE,
-) -> Optional[float]:
-    """Mark-to-model P&L if the underlying were at `spot` `days_forward` days
-    from now, with every leg's implied vol moved by `iv_shift` (absolute, 0.05
-    = +5 vol points).
+) -> Optional[np.ndarray]:
+    """Mark-to-model P&L at every spot in `spots`, `days_forward` days from now,
+    with every leg's implied vol moved by `iv_shift` (absolute, 0.05 = +5 vol
+    points). Each leg is priced once for all spots (one tree call for a CRR leg).
 
     Returns None when a leg still alive at that horizon lacks an implied vol —
     a partial curve drawn from the legs that happen to have one would be a
     different position than the one on screen. A leg that has expired by the
     horizon needs no vol: it is worth exactly its intrinsic value.
     """
+    spots = np.atleast_1d(np.asarray(spots, dtype=float))
     horizon = max(_f(days_forward), 0.0) / 365.0
-    total = 0.0
-    for leg, iv in zip(legs, ivs):
-        expiry = str(leg.get("expiry") or "")[:10]
-        T = _days_to_expiry(expiry) - horizon
-        strike = _f(leg.get("strike"))
-        opt = str(leg.get("option_type", "call")).lower()
-        if T <= _EPS:
-            price = intrinsic(opt, strike, spot)
-        else:
-            if iv is None or _f(iv) <= 0:
-                return None
-            # A vol shift can push a low-vol leg through zero; floor it at one
-            # vol point rather than pricing a negative variance.
-            sigma = max(_f(iv) + _f(iv_shift), 0.01)
-            price = _bs_price(spot, strike, T, r, sigma, opt)
+    total = np.zeros(spots.shape)
+    for i, (leg, iv) in enumerate(zip(legs, ivs)):
+        pm = pricing[i] if pricing is not None and i < len(pricing) else None
+        price = _leg_prices(leg, spots, iv, pm, horizon, iv_shift, r)
+        if price is None:
+            return None
         total += (price - _f(leg.get("entry_price"))) * _leg_size(leg)
         total -= _f(leg.get("fees"))
     return total
+
+
+def value_at(
+    legs: Sequence[Mapping],
+    spot: float,
+    ivs: Sequence[Optional[float]],
+    *,
+    pricing: Optional[Sequence[Optional[LegPricing]]] = None,
+    days_forward: float = 0.0,
+    iv_shift: float = 0.0,
+    r: float = _RISK_FREE_RATE,
+) -> Optional[float]:
+    """`values_at` at one spot."""
+    out = values_at(legs, [spot], ivs, pricing=pricing, days_forward=days_forward,
+                    iv_shift=iv_shift, r=r)
+    return None if out is None else float(out[0])
 
 
 def value_today(
@@ -102,9 +208,10 @@ def value_today(
     spot: float,
     ivs: Sequence[Optional[float]],
     r: float = _RISK_FREE_RATE,
+    pricing: Optional[Sequence[Optional[LegPricing]]] = None,
 ) -> Optional[float]:
     """Mark-to-model P&L if the underlying were at `spot` RIGHT NOW."""
-    return value_at(legs, spot, ivs, r=r)
+    return value_at(legs, spot, ivs, pricing=pricing, r=r)
 
 
 # ── scenario grid ───────────────────────────────────────────────────────────
@@ -143,19 +250,24 @@ def scenario_grid(
     moves: Sequence[float] = DEFAULT_MOVES,
     iv_shift: float = 0.0,
     r: float = _RISK_FREE_RATE,
+    pricing: Optional[Sequence[Optional[LegPricing]]] = None,
 ) -> list[dict]:
     """P&L for each (underlying move, horizon) pair. `None` where a live leg has no IV."""
-    rows = []
-    for m in sorted({round(_f(x), 4) for x in moves}):
-        s = spot * (1 + m / 100.0)
-        if s <= 0:
-            continue
-        vals = []
-        for h in horizons:
-            v = value_at(legs, s, ivs, days_forward=h["days"], iv_shift=iv_shift, r=r)
-            vals.append(None if v is None else round(v, 2))
-        rows.append({"move_pct": m, "price": round(s, 4), "values": vals})
-    return rows
+    moves = [m for m in sorted({round(_f(x), 4) for x in moves}) if spot * (1 + m / 100.0) > 0]
+    prices = np.array([spot * (1 + m / 100.0) for m in moves])
+    columns = [
+        values_at(legs, prices, ivs, pricing=pricing, days_forward=h["days"], iv_shift=iv_shift, r=r)
+        if prices.size else None
+        for h in horizons
+    ]
+    return [
+        {
+            "move_pct": m,
+            "price": round(float(prices[i]), 4),
+            "values": [None if col is None else round(float(col[i]), 2) for col in columns],
+        }
+        for i, m in enumerate(moves)
+    ]
 
 
 # ── shape of the payoff at the extremes ─────────────────────────────────────
@@ -226,11 +338,12 @@ def find_breakevens(legs: Sequence[Mapping], lo: float, hi: float, steps: int = 
         return []
     out: list[float] = []
     step = (hi - lo) / steps
+    scan = payoffs_at_expiry(legs, [lo + i * step for i in range(steps + 1)])
     prev_s = lo
-    prev_v = payoff_at_expiry(legs, prev_s)
+    prev_v = float(scan[0])
     for i in range(1, steps + 1):
         s = lo + i * step
-        v = payoff_at_expiry(legs, s)
+        v = float(scan[i])
         if abs(v) < _EPS:
             out.append(s)
         elif prev_v * v < 0:
@@ -313,6 +426,7 @@ def build_payoff(
     days_forward: float = 0.0,
     iv_shift: float = 0.0,
     moves: Optional[Sequence[float]] = None,
+    pricing: Optional[Sequence[Optional[LegPricing]]] = None,
 ) -> dict:
     """Curve plus every headline number, in the legs' own currency.
 
@@ -338,18 +452,25 @@ def build_payoff(
     has_sim = days_forward > 0 or abs(iv_shift) > _EPS
 
     step = (hi - lo) / max(points - 1, 1)
+    # The drawn spots plus the live one: every model line in one call per leg.
+    grid = np.array([lo + i * step for i in range(points)] + [spot])
+    t0_all = values_at(legs, grid, ivs, pricing=pricing, r=r)
+    sim_all = (
+        values_at(legs, grid, ivs, pricing=pricing, days_forward=days_forward,
+                  iv_shift=iv_shift, r=r)
+        if has_sim else None
+    )
+    expiry_all = payoffs_at_expiry(legs, grid)
     curve = []
     for i in range(points):
-        s = lo + i * step
-        t0 = value_today(legs, s, ivs, r)
+        s = float(grid[i])
         point = {
             "s": round(s, 4),
-            "expiry": round(payoff_at_expiry(legs, s), 2),
-            "t0": None if t0 is None else round(t0, 2),
+            "expiry": round(float(expiry_all[i]), 2),
+            "t0": None if t0_all is None else round(float(t0_all[i]), 2),
         }
         if has_sim:
-            sim = value_at(legs, s, ivs, days_forward=days_forward, iv_shift=iv_shift, r=r)
-            point["sim"] = None if sim is None else round(sim, 2)
+            point["sim"] = None if sim_all is None else round(float(sim_all[i]), 2)
         curve.append(point)
 
     # Search wider than the drawn window: a breakeven can sit outside it.
@@ -366,12 +487,14 @@ def build_payoff(
         if usable and sum(w for _, w in usable) > 0 else None
     )
 
-    now_t0 = value_today(legs, spot, ivs, r)
+    now_t0 = None if t0_all is None else float(t0_all[-1])
     horizons = scenario_horizons(legs, days_forward)
-    sim_now = (
-        value_at(legs, spot, ivs, days_forward=days_forward, iv_shift=iv_shift, r=r)
-        if has_sim else None
-    )
+    sim_now = None if sim_all is None else float(sim_all[-1])
+    models = [
+        (pricing[i] if pricing is not None and i < len(pricing) and pricing[i] else LegPricing(rate=r))
+        for i in range(len(legs))
+    ]
+    any_tree = any(m.model == "crr_american" for m in models)
     return {
         "spot": round(spot, 4),
         "range": {"min": round(lo, 4), "max": round(hi, 4)},
@@ -397,9 +520,14 @@ def build_payoff(
             "grid": scenario_grid(
                 legs, spot, ivs,
                 horizons=horizons, moves=moves if moves else DEFAULT_MOVES,
-                iv_shift=iv_shift, r=r,
+                iv_shift=iv_shift, r=r, pricing=pricing,
             ),
         },
+        "pricing": [m.describe() for m in models],
+        "t0_model": (
+            "crr_american" if all(m.model == "crr_american" for m in models)
+            else "mixed" if any_tree else "black_scholes"
+        ),
         "ivs": [None if not iv else round(_f(iv), 6) for iv in ivs],
         "iv_used": round(sigma, 6) if sigma else None,
         "legs_missing_iv": [
@@ -407,10 +535,13 @@ def build_payoff(
             if not iv and _days_to_expiry(str(legs[i].get("expiry") or "")[:10]) > 0
         ],
         "model_note": (
-            "The expiry line is arithmetic. The T+0 line is Black-Scholes at the current implied "
-            "vol, and POP additionally assumes a lognormal terminal price with that vol held "
-            "constant and a risk-neutral drift — a rough ordering device, not odds. The "
-            "scenario line and grid reprice every leg with Black-Scholes at the chosen date "
-            "and shifted vol; breakeven, max profit/loss and POP stay on expiry and live IV."
+            "The expiry line is arithmetic. The T+0 line, the scenario line and the grid price "
+            "each leg with the model in `pricing`: CRR American with discrete dividends, the "
+            "short rate and the residual yield for a US stock or ETF option (early exercise "
+            "included), Black-Scholes for an index option or a leg without market inputs — "
+            "each at its implied vol held constant (shifted by the scenario). POP additionally "
+            "assumes a lognormal terminal price with that vol and a risk-neutral drift — a rough "
+            "ordering device, not odds. Breakeven, max profit/loss and POP stay on expiry and "
+            "live IV."
         ),
     }

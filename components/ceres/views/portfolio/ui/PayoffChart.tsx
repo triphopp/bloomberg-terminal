@@ -16,8 +16,11 @@ import { type Colors, fmt, fmtAmt, fmtAxis, pnlColor } from "../helpers";
 //   EXPIRY (solid)  — arithmetic. max(S−K,0) and a subtraction. No model, no
 //                     volatility, no assumptions. Breakeven, max profit and max
 //                     loss are all defined on this line.
-//   TODAY  (dashed) — Black-Scholes at the current implied vol. A model, and
-//                     the reason a position can be far from its expiry payoff
+//   TODAY  (dashed) — what the position would fetch if the underlying were at
+//                     that price NOW, implied vol held. A model: CRR American
+//                     (dividends, early exercise) for a stock / ETF option,
+//                     Black-Scholes for an index option (European) — `t0_model`.
+//                     The reason a position can be far from its expiry payoff
 //                     while there is still time on the clock.
 //
 // POP rests on more assumptions still, so it is labelled rather than featured.
@@ -42,7 +45,29 @@ export interface PayoffResult {
   iv_used: number | null;
   legs_missing_iv: number[];
   model_note?: string;
+  /** Which model drew the T+0 line: every leg on the tree, none, or some. */
+  t0_model?: "crr_american" | "black_scholes" | "mixed";
+  /** Per leg: model, and where its IV came from (crr_american = solved from the mid). */
+  pricing?: { model: string; iv_source?: "override" | "crr_american" | "yahoo" | null }[];
+  pricing_notes?: string[];
   error?: string;
+}
+
+const T0_LABEL: Record<NonNullable<PayoffResult["t0_model"]>, string> = {
+  crr_american: "CRR American at live IV, dividends + early exercise",
+  black_scholes: "Black-Scholes at live IV",
+  mixed: "CRR American / Black-Scholes for index legs, live IV",
+};
+
+/** "IV from Yahoo" when any leg could not use the American IV of its mid. */
+function ivSourceNote(data: PayoffResult): string | null {
+  const yahoo = (data.pricing ?? []).filter(
+    (p) => p.model === "crr_american" && p.iv_source === "yahoo"
+  ).length;
+  if (!yahoo) return null;
+  return yahoo === (data.pricing ?? []).length
+    ? "IV from Yahoo — no two-sided quote to solve the American IV"
+    : `${yahoo} leg${yahoo > 1 ? "s" : ""} on Yahoo IV — no two-sided quote`;
 }
 
 const money = (v: number | null | undefined) =>
@@ -239,11 +264,24 @@ export function PayoffChart({
           ▬ at expiry <span style={{ color: colors.textSecondary }}>(arithmetic)</span>
         </span>
         {hasT0 ? (
-          <span style={{ color: "#38bdf8" }}>
+          <span style={{ color: "#38bdf8" }} title={data.model_note}>
             ▬ ▬ today{" "}
-            <span style={{ color: colors.textSecondary }}>(Black-Scholes at live IV)</span>
+            <span style={{ color: colors.textSecondary }}>
+              ({T0_LABEL[data.t0_model ?? "black_scholes"]})
+            </span>
           </span>
-        ) : (
+        ) : null}
+        {hasT0 && ivSourceNote(data) ? (
+          <span style={{ color: colors.textSecondary }}>{ivSourceNote(data)}</span>
+        ) : null}
+        {hasT0 && data.pricing_notes?.length ? (
+          <span style={{ color: "#f59e0b" }} title={data.pricing_notes.join("\n")}>
+            {data.pricing_notes.length === 1
+              ? data.pricing_notes[0]
+              : `${data.pricing_notes.length} legs fell back to Black-Scholes`}
+          </span>
+        ) : null}
+        {hasT0 ? null : (
           <span style={{ color: "#f59e0b" }}>
             no implied vol for {data.legs_missing_iv.length > 1 ? "some legs" : "this contract"} —
             the "today" line and POP need one, so only the expiry payoff is shown
