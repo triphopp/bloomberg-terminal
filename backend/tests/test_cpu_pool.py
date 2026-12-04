@@ -49,6 +49,40 @@ def test_broken_pool_is_rebuilt_and_the_job_runs_inline(monkeypatch):
     assert cpu_pool._pool is None  # dropped: the next call builds a fresh pool
 
 
+_PARENT = """
+import os, sys, time
+sys.path.insert(0, ".")
+import cpu_pool
+print(cpu_pool.run(os.getpid), flush=True)
+time.sleep(60)
+"""
+
+
+def test_worker_exits_when_its_parent_is_killed():
+    """A reload terminates the backend worker; its pool worker must not stay behind
+    (on Windows it did, forever — one ~180 MB orphan per reload)."""
+    if cpu_pool.WORKERS == 0:
+        pytest.skip("pool disabled by CPU_POOL_WORKERS=0")
+    import subprocess
+    import time
+
+    psutil = pytest.importorskip("psutil")
+    parent = subprocess.Popen([sys.executable, "-c", _PARENT], stdout=subprocess.PIPE, text=True,
+                              cwd=Path(__file__).resolve().parents[1])
+    try:
+        child = int(parent.stdout.readline())
+    finally:
+        parent.kill()   # TerminateProcess on Windows, as dev_server's reload does
+        parent.wait()
+    deadline = time.monotonic() + 15
+    while psutil.pid_exists(child) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    alive = psutil.pid_exists(child)
+    if alive:
+        psutil.Process(child).kill()
+    assert not alive, "pool worker outlived its parent"
+
+
 def test_fetch_acm_parses_through_the_pool(monkeypatch):
     import routers.bonds as bonds
 

@@ -28,6 +28,18 @@ import sys
 from pathlib import Path
 
 
+def _children(pid: int | None) -> list:
+    """Every live descendant of `pid` (psutil.Process objects); empty without
+    psutil — then only cpu_pool.exit_with_parent cleans up after a reload."""
+    if pid is None:
+        return []
+    try:
+        import psutil
+        return psutil.Process(pid).children(recursive=True)
+    except Exception:
+        return []
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=9317)
@@ -44,8 +56,18 @@ def main() -> None:
         def restart(self) -> None:
             if sys.platform != "win32":
                 return super().restart()
+            # Windows kills the worker alone: whatever it started (cpu_pool and
+            # slip_ocr pool workers, ~180 MB to ~1 GB each) is left running.
+            # Those pools also exit with their parent (cpu_pool.exit_with_parent);
+            # this takes any other child of the old worker down with it.
+            children = _children(self.process.pid)
             self.process.terminate()
             self.process.join()
+            for child in children:
+                try:
+                    child.kill()
+                except Exception:
+                    pass
             self.process = get_subprocess(config=self.config, target=self.target, sockets=self.sockets)
             self.process.start()
 

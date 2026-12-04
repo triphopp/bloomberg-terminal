@@ -23,6 +23,10 @@ Windows start-up item without two `cmd` windows popping up on every login.
   up to 3 times; the budget resets once the stack answers `/health`. Only then
   does it give up and say so. Quitting from the tray is not a crash — the
   watchdog is cleared before the children are killed.
+  Before a restart the dead server's whole job is emptied (2026-12-04): the
+  launcher only watches the top process, and when that one dies what it
+  started (uvicorn worker, pool workers, `start-server.js`) kept running —
+  holding memory, and sometimes still answering on the port.
 - If a server exits on its own, a tray balloon says so and points at its log.
 - **Single instance:** launching a second copy just opens the browser (not with
   `--no-browser`, so a duplicate start-up entry stays quiet).
@@ -122,7 +126,9 @@ The launcher runs the backend with auto-reload by default (the log-on task and
 the Run key included — they pass no reload flag), through
 `backend\dev_server.py`. Saving any backend `.py` restarts the worker; the new
 code answers about 6 s later, which is the app's own start-up. `tests\` and
-`scripts\` are excluded.
+`scripts\` are excluded. A reload kills the old worker's children too, and
+every process-pool worker exits with its parent (`cpu_pool.exit_with_parent`) —
+before 2026-12-04 each reload left up to two ~180 MB pool workers behind.
 
 Why not `uvicorn --reload` (2026-10-06): on Windows uvicorn swaps its worker by
 sending it `CTRL_C_EVENT` and waiting. A process started as the launcher starts

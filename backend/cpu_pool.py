@@ -15,6 +15,12 @@ imports the task's module on first use.
 
 Degrades, never fails worse than inline: a broken pool is rebuilt and the job
 runs inline once; `CPU_POOL_WORKERS=0` turns the pool off (tests, debugging).
+
+Every pool worker leaves with the process that started it (`exit_with_parent`).
+On Windows a killed process takes none of its children with it, and an idle
+ProcessPoolExecutor worker holds both ends of its own call queue, so it never
+sees EOF: it waited forever. Every backend reload (dev_server terminates the
+worker) left up to two of them behind, ~180 MB each (2026-12-04).
 """
 
 from __future__ import annotations
@@ -35,6 +41,21 @@ _pool: ProcessPoolExecutor | None = None
 _lock = threading.Lock()
 
 
+def exit_with_parent() -> None:
+    """Pool initializer: end this worker as soon as its parent process ends,
+    however the parent ended (killed included). Any spawned ProcessPoolExecutor
+    in the backend passes this as `initializer` — slip_ocr does too."""
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def wait() -> None:
+        parent.join()   # waits on the parent's process handle / sentinel
+        os._exit(0)
+
+    threading.Thread(target=wait, name="exit-with-parent", daemon=True).start()
+
+
 def _get_pool() -> ProcessPoolExecutor:
     global _pool
     with _lock:
@@ -42,6 +63,7 @@ def _get_pool() -> ProcessPoolExecutor:
             _pool = ProcessPoolExecutor(
                 max_workers=WORKERS,
                 mp_context=multiprocessing.get_context("spawn"),
+                initializer=exit_with_parent,
             )
         return _pool
 

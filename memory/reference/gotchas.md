@@ -2907,3 +2907,44 @@ partitions a third-party frame's storage.
 marks `ceres_storage_handoff`. Opening the new host first bounces once through the old one.
 **Rule:** never change the host (or port) the launcher opens without the same hand-over, and never rename `bloomberg_*`
 keys — the same loss, from the inside.
+
+## Memory creeps up while editing backend code — orphaned pool workers (fixed 2026-12-04)
+
+**Symptom:** `python … spawn_main(parent_pid=N) --multiprocessing-fork` processes whose parent N no longer exists,
+~180 MB each (the slip-OCR worker ~1 GB), more of them the more backend saves / restarts there have been. Freed only by
+tray Quit / Restart servers.
+**Cause:** on Windows `TerminateProcess` kills one process, never its children. `dev_server.py` terminates the uvicorn
+worker on every reload, and the launcher's watchdog only sees the top process die. An idle `ProcessPoolExecutor` worker
+holds both ends of its own call queue, so it never gets EOF and waits forever.
+**Fix:** `cpu_pool.exit_with_parent` as the pool `initializer` (waits on `multiprocessing.parent_process()`, then
+`os._exit`); `dev_server` kills the old worker's descendants (psutil, optional); the launcher empties the job before a
+watchdog restart. Test: `tests/test_cpu_pool.py::test_worker_exits_when_its_parent_is_killed`.
+**Rule:** every `ProcessPoolExecutor` / `multiprocessing` child started by the backend passes
+`initializer=cpu_pool.exit_with_parent` (or watches its parent itself).
+
+## "Network dropped" now and then on the Windows machine — UDP ports exhausted (open, 2026-12-04)
+
+**Symptom:** System log `Tcpip` 4266, "A request to allocate an ephemeral port number from the global UDP port space has
+failed due to all such ports being in use" — 73 times 2026-06-16 → 2026-12-03, every 1–4 days. While it lasts, DNS
+lookups (and anything else that needs a new UDP port) fail, so every app looks offline for a moment.
+**Known so far:** a burst, not a slow leak (seen 1.4 h after a boot); mostly Thai evening (09–11 ET), weekends too, so
+not tied to the US session; the backend logged no DNS/network failure at 9 of the last 10. **Probably not this app**
+(checked 2026-12-04): no UDP in our code; DNS goes through the Windows DNS Client (curl_cffi's libcurl has no c-ares;
+it has HTTP/3 but no QUIC socket was seen); 15 heavy requests at once → our python/node held 0 UDP sockets, the DNS Client
+≤ 6, the whole machine ≤ 48 of 16,384; 2 of 31 events since 2026-09-24 came while the backend logged nothing. Parsec is
+out as the first cause too (its log starts 2026-10-07; the events started by 2026-06-16). Suspects left: HNS / Hyper-V NAT
+(WSL, Cowork VM, Codex sandbox — NAT ports do not show as sockets), Chrome QUIC / WebRTC, another app.
+**Catching it:** `scripts/win/udp-watch.ps1` counts UDP sockets per process every 2 s (no admin) and writes
+`logs/udp-watch.jsonl`; at the next 4266 it writes an `exhausted` line with the window's peak and its owners. Look there
+first: `Select-String logs\udp-watch.jsonl -Pattern '"alert"|"exhausted"'`. A low total at `exhausted` = the ports are
+held by Hyper-V / NAT, not by a process's sockets.
+**Stopgap (admin, the user's call):** a wider dynamic range, e.g. `netsh int ipv4 set dynamicport udp start=20000 num=45536`
+(and `ipv6`) — about 2.8× the room; it delays the failure, it does not fix the cause.
+
+## Bug: OPT workbench showed ATM IV "0.1%" and ran its Greeks at a 1% σ — chain IV is a fraction (fixed 2026-12-04)
+
+`GET /api/options/{symbol}` returns `ivCurrent` / `ivCall` / `ivPut` / `ivMid` as fractions, like Yahoo's
+`impliedVolatility` and `/american-iv`'s `ivMid`. The OPT / stock-page workbench read `ivCurrent` as a percent: the ATM IV
+card showed SPY 14.4% as "0.1%", and the STRATEGIES / GREEKS Greeks ran at the 1% σ floor (`buildGreeks` divided by 100
+again); the BUILDER's probability σ was 0.0014. Fix: read them through `components/ceres/lib/options-units.ts`
+(`atmIvPct` for display, `atmIvSigma` for a model) — `lib/__tests__/options-units.test.ts`. Never `/ 100` a chain IV.
