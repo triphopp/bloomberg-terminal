@@ -227,19 +227,35 @@ def ols_fe(groups: list[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> dict | No
             "c": float(beta[1]), "seC": float(se[1]), "bars": int(n), "days": len(ys)}
 
 
-def _gex_of(meta: dict) -> dict | None:
-    """The day's first GEX reading — the OI the session opened with."""
+#: Which GEX groups the days: every expiry ≤ 60 days, or one expiry group
+#: (analytics/dte_buckets.py — recorded per reading since 2026-12-04).
+GEX_BY = ("all", "0-1", "30-45")
+
+
+def _gex_of(meta: dict, by: str = "all") -> dict | None:
+    """The day's first GEX reading — the OI the session opened with. With `by` an
+    expiry group, the first reading that carries that group with an expiry listed
+    (net, gross, the reading's spot); None when the day has none."""
     readings = [g for g in meta.get("gex") or [] if g.get("net") is not None]
-    return readings[0] if readings else None
+    if by == "all":
+        return readings[0] if readings else None
+    for g in readings:
+        b = (g.get("buckets") or {}).get(by)
+        if b and b.get("expiries") and b.get("net") is not None:
+            return {"net": b["net"], "gross": b.get("gross"), "spot": g.get("spot")}
+    return None
 
 
-def hedge_test(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -> dict:
+def hedge_test(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
+               gex_by: str = "all") -> dict:
+    if gex_by not in GEX_BY:
+        raise ValueError(f"gex_by must be one of {GEX_BY}")
     stored = tape_store.days(symbol)[-max_days:]
     per_day, by_group = [], {"long": [], "short": [], "unknown": []}
     for day in stored:
         db = day_bars(symbol, day, bar_s)
         rows = day_rows(db, kind)
-        gex = _gex_of(db.meta)
+        gex = _gex_of(db.meta, gex_by)
         group = "unknown" if gex is None else ("long" if gex["net"] > 0 else "short")
         by_group[group].append(rows)
         y, r, _ = rows
@@ -272,7 +288,7 @@ def hedge_test(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "al
         diff = {"shortMinusLong": d, "se": se, "t": d / se if se > 0 else None}
     enough = bool(long_fit and short_fit and long_fit["days"] >= MIN_DAYS and short_fit["days"] >= MIN_DAYS)
     return {
-        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "engine": engine(),
+        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "gexBy": gex_by, "engine": engine(),
         "daysStored": len(tape_store.days(symbol)), "daysUsed": len(stored),
         "groups": {"long": long_fit, "short": short_fit, "unknown": ols_fe(by_group["unknown"]),
                    "all": ols_fe(by_group["long"] + by_group["short"] + by_group["unknown"])},
@@ -286,6 +302,9 @@ def hedge_test(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "al
             "convention's sign does not show in this stock's tape. Momentum, stops and leveraged-ETF "
             "rebalancing lean like short gamma; mean-reverting market making like long gamma; index "
             "products hedge in futures. Context for how moves may behave — never a direction or a trade."
-        ),
+        ) + ("" if gex_by == "all" else (
+            f" Days are grouped by the sign of the {gex_by} DTE expiries' GEX alone (OI at the open); a day "
+            "with none of them listed, or recorded before groups were kept (2026-12-04), counts as unknown."
+        )),
         "asOf": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

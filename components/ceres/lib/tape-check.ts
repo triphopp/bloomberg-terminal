@@ -44,6 +44,8 @@ export interface HedgeTest {
   symbol: string;
   barSeconds: number;
   flow: "all" | "quote";
+  /** Which GEX sorted the days: every expiry ≤ 60 days, or one expiry group. */
+  gexBy?: "all" | "0-1" | "30-45";
   engine: string;
   daysStored: number;
   daysUsed: number;

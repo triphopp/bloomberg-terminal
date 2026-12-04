@@ -58,6 +58,23 @@ const FLOW_CHOICES = [
 ] as const;
 const LS_BAR = "bloomberg_opt_tape_bar";
 const LS_FLOW = "bloomberg_opt_tape_flow";
+const LS_GEX = "bloomberg_opt_tape_gex";
+/** Which GEX sorts the days into long / short gamma: every expiry ≤ 60 days, or one group. */
+export type TapeGexBy = "all" | "0-1" | "30-45";
+const GEX_CHOICES = [
+  ["all", "≤60D"],
+  ["0-1", "0–1D"],
+  ["30-45", "30–45D"],
+] as const;
+
+/** Store the group the hedge check sorts days by (read when TAPE opens — OPT → 0DTE uses it). */
+export function setTapeGexBy(by: TapeGexBy) {
+  try {
+    localStorage.setItem(LS_GEX, by);
+  } catch {
+    /* ignore */
+  }
+}
 const INT = numberFormat(0, 0);
 
 export const VERDICT_COLOR: Record<VerdictKind, string | null> = {
@@ -87,11 +104,16 @@ export function useTapeStatus(enabled = true) {
 }
 
 /** null = nothing stored for the symbol yet (the proxy turns the backend's 404 into {empty}). */
-export function useHedgeTest(symbol: string | null, bar = 60, flow: "all" | "quote" = "all") {
+export function useHedgeTest(
+  symbol: string | null,
+  bar = 60,
+  flow: "all" | "quote" = "all",
+  gex: TapeGexBy = "all"
+) {
   return useQuery<HedgeTest | null, Error>({
-    queryKey: ["tape", "hedge-test", symbol, bar, flow],
+    queryKey: ["tape", "hedge-test", symbol, bar, flow, gex],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow });
+      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex });
       const res = await fetch(`/api/tape/hedge-test?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Hedge test failed (${res.status})`);
@@ -169,17 +191,21 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
   const [flow, setFlow] = useState<"all" | "quote">(() =>
     stored(LS_FLOW, ["all", "quote"] as const, "all")
   );
+  const [gexBy, setGexBy] = useState<TapeGexBy>(() =>
+    stored(LS_GEX, ["all", "0-1", "30-45"] as const, "all")
+  );
   useEffect(() => {
     try {
       localStorage.setItem(LS_BAR, String(bar));
       localStorage.setItem(LS_FLOW, flow);
+      localStorage.setItem(LS_GEX, gexBy);
     } catch {
       /* ignore */
     }
-  }, [bar, flow]);
+  }, [bar, flow, gexBy]);
 
   const status = useTapeStatus();
-  const q = useHedgeTest(symbol, bar, flow);
+  const q = useHedgeTest(symbol, bar, flow, gexBy);
   const test = q.data ?? null;
   const v = verdict(test);
   const n = groupDays(test);
@@ -216,7 +242,26 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
           TAPE · HEDGE CHECK
         </span>
         <span style={{ color: VERDICT_COLOR[v.kind] ?? colors.textSecondary }}>{v.chip}</span>
-        <span className="ml-auto" />
+        <span className="ml-auto" style={sec}>
+          GEX
+        </span>
+        {GEX_CHOICES.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={gexBy === id}
+            onClick={() => setGexBy(id)}
+            style={{ color: gexBy === id ? ACCENT : colors.textSecondary }}
+            title={
+              id === "all"
+                ? "Days sorted into long / short gamma by the GEX of every expiry within 60 days"
+                : `Days sorted by the GEX of the ${label} expiries alone (kept per day since 2026-12-04; a day with none listed counts as unknown)`
+            }
+          >
+            {label}
+          </button>
+        ))}
+        <span style={sec}>·</span>
         {BAR_CHOICES.map(([s, label]) => (
           <button
             key={s}
@@ -298,7 +343,13 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
             <Progress label="LONG Γ" n={n.long} of={test.minDays} color={POS} colors={colors} />
             <Progress label="SHORT Γ" n={n.short} of={test.minDays} color={NEG} colors={colors} />
             {n.unknown > 0 && (
-              <div style={sec}>{n.unknown} day(s) without a GEX reading — in neither group.</div>
+              <div style={sec}>
+                {n.unknown} day(s) without a{" "}
+                {gexBy === "all"
+                  ? "GEX reading"
+                  : `${gexBy} DTE reading (none listed that day, or recorded before 2026-12-04)`}{" "}
+                — in neither group.
+              </div>
             )}
             <div className="flex flex-wrap gap-x-4 gap-y-0.5 pt-0.5 tabular-nums">
               <span>
