@@ -35,7 +35,7 @@ import { ceresColors } from "../../lib/theme-config";
 import { IvSmilePanel } from "../iv-smile-panel";
 import { OptionsTab } from "../options-tab";
 import { GexPanel } from "./gex-panel";
-import { SplitDivider, useSplitShare } from "./split-divider";
+import { SPLIT_V, SplitDivider, useSplitShare } from "./split-divider";
 import { TapePanel } from "./tape-panel";
 import { TermPanel, useTermStructure } from "./term-panel";
 
@@ -65,6 +65,9 @@ export function OptionsView() {
   // Smile │ right panel split, draggable (split-divider.tsx).
   const [split, setSplit] = useSplitShare();
   const topRow = useRef<HTMLDivElement>(null);
+  // Top row ─ workbench split, draggable the same way (horizontal bar).
+  const [vsplit, setVsplit] = useSplitShare(SPLIT_V);
+  const body = useRef<HTMLDivElement>(null);
 
   // Right-hand panel: TERM, GEX or TAPE. GEX is fetched only while shown — in US
   // hours its first read takes up to a dozen expiries from Yahoo.
@@ -236,12 +239,12 @@ export function OptionsView() {
           Type an underlying above (e.g. SPY, INTC).
         </div>
       ) : (
-        <>
+        <div ref={body} className="flex-1 min-h-0 flex flex-col">
           {/* ── Top: smile │ term structure ─────────────────────────────────── */}
           <div
             ref={topRow}
-            className="flex shrink-0 border-b"
-            style={{ height: "48%", minHeight: 320, borderColor: colors.border }}
+            className="flex shrink-0"
+            style={{ height: `${vsplit}%`, minHeight: 160 }}
           >
             <div className="min-w-0 shrink-0" style={{ width: `${split}%` }}>
               <IvSmilePanel model={smile} colors={colors} liveSpot={livePx} />
@@ -288,6 +291,15 @@ export function OptionsView() {
             </div>
           </div>
 
+          <SplitDivider
+            orientation="horizontal"
+            share={vsplit}
+            onChange={setVsplit}
+            rowRef={body}
+            colors={colors}
+            label="Resize the top panels and the options workbench below"
+          />
+
           {/* ── Bottom: workbench ───────────────────────────────────────────── */}
           <div
             className="flex-1 min-h-0 overflow-y-auto px-3 py-2"
@@ -303,7 +315,7 @@ export function OptionsView() {
               refetchMs={chainMs}
             />
           </div>
-        </>
+        </div>
       )}
     </div>
   );
