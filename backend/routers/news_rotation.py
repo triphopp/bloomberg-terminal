@@ -15,7 +15,7 @@ A headline is kept only when it names the group (`_relevant`): a sector word,
 the ETF, or for TH a member — Yahoo's ETF feed and the searches also return
 other markets' sector wraps (ASX, TSX …) and quote pages, which are dropped.
 
-Tone is `headline_tone.tone_of`, the word list the WATCHLIST tab uses too:
+Tone is `tone_models.label` (the active model, `lm-moves` = `headline_tone`), as on WATCHLIST:
 POS / NEG / NEU per title, counted per group. It reads words, not meaning — a
 context line beside price, never a signal, and the response says so (`method`).
 
@@ -39,8 +39,9 @@ from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Query
 
+import news_archive
 import sector_membership as sm
-from headline_tone import tone_of
+import tone_models
 from routers import news_watchlist, rotation
 from routers.news_watchlist import _rss_items, _src_yahoo_ticker
 
@@ -163,6 +164,8 @@ def _pull(key: str, market: str, row: dict) -> None:
             items.extend(fetch())
         except Exception as exc:  # one dead source must not drop the other
             errors.append(f"{label}: {exc}")
+            news_archive.record_pull(origin="rotation", symbol=row["id"], market=market,
+                                     via=label, ok=False, error=news_archive.error_label(exc))
     matcher = _matcher(market, row)
     seen: set[str] = set()
     kept: list[dict] = []
@@ -179,8 +182,16 @@ def _pull(key: str, market: str, row: dict) -> None:
             "url": it["url"],
             "source": it["source"],
             "published_at": it.get("published_at") or "",
-            "tone": tone_of(it["title"]),
+            "tone": tone_models.label(it["title"], row["id"]),
         })
+    # Kept as seen, for building / replacing the tone model (news_archive.py). A US
+    # group's id is its ETF, so it is priced; a TH group id is not a ticker. Every
+    # query failed → the failures are already recorded, not an empty success.
+    if items or not errors:
+        news_archive.record_and_cover(
+            kept, origin="rotation", symbol=row["id"], market=market, via="rotation",
+            relevance="group", px_symbol=row["id"] if market == "US" else None,
+        )
     now = time.time()
     with _lock:
         prev = _store.get(key)
@@ -317,6 +328,7 @@ def rotation_news(
                   "downgrade …), counted per group — it reads words, not meaning. CONFIRMS / DIVERGES "
                   f"compares it with the ROT quadrant when ≥{_MIN_FOR_READ} headlines carry a tone. "
                   "Context beside price, not a signal.",
+        "tone_model": tone_models.active().model_id(),
     }
 
 
@@ -433,7 +445,7 @@ def rotation_member_news(
     for m, sym in zip(members, syms):
         items = [{
             "title": a["title"], "url": a["url"], "source": a.get("source"),
-            "published_at": a.get("published_at") or "", "tone": tone_of(a["title"]),
+            "published_at": a.get("published_at") or "", "tone": tone_models.label(a["title"], sym),
         } for a in _member_articles(articles, sym, m.get("name") or "")]
         tone = _tone(items)
         out.append({
@@ -463,4 +475,5 @@ def rotation_member_news(
                   "= sum(weight × member net) / sum(weight) over members with news; breadth counts "
                   "members. A member's quadrant is its own vs the benchmark. Context beside price, "
                   "not a signal.",
+        "tone_model": tone_models.active().model_id(),
     }

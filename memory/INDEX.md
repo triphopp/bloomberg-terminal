@@ -4,7 +4,7 @@
 
 ## Start here
 
-1. [`project_summary.md`](project_summary.md) — how to run, tests, stack, env vars, 78 routers, DB schema (107 tables), 7 views + ASK, **agent access** (77 MCP tools · 27 ASK tools · REST), known issues, plan list
+1. [`project_summary.md`](project_summary.md) — how to run, tests, stack, env vars, 79 routers, DB schema (107 tables), 7 views + ASK, **agent access** (77 MCP tools · 27 ASK tools · REST), known issues, plan list
 2. [`AGENTS.md`](AGENTS.md) — writing rules for every file in `memory/` (read before writing)
 3. [`reference/gotchas.md`](reference/gotchas.md) — read before investigating a bug
 4. `sessions/INDEX.md` — what recent sessions changed (machine-local)
@@ -56,6 +56,7 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [News tone archive](plans/news-tone-archive.md) | 🔄 started 2026-12-04 — NEWS headlines (watchlist + ROT) + price when seen + coverage kept as jsonl.gz pieces under `<SYNC_DIR>/news-tone/`, joined per day; base for developing the sentiment model (scores per model, labels, eval = phase 2) |
 | [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |
 | [Fund Book — กองทุนกงสี](plans/fund-book.md) | 📋 planned 2026-10-13 — pooled fund apart from the personal book (same DB, `fund_id` + scope `fund:<id>`), members / deposits with units / manual distributions, view FUND `7`; Step 0 = account-scope refactor first; 10 points open with the user |
 | [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "ceres" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |
@@ -182,7 +183,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | ต้องการ | ไฟล์ |
 |---------|------|
 | **Agent ตัวอื่นเรียกอะไรได้บ้าง** — MCP 77 tools (แบ่งกลุ่ม + เขียนได้/อ่านอย่างเดียว), ASK 27 tools, REST, คำสั่งนับซ้ำ | `project_summary.md` → "Agent access" · setup + guard rails `../docs/mcp-server.md` |
-| **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 78 routers, 107 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
+| **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 79 routers, 107 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
 | **CAL** — ปฏิทินรวม, ไม่มีตารางของตัวเอง, เพิ่มแหล่งวันที่ใหม่ที่ไหน | `../CLAUDE.md` → "Calendar" · `reference/architecture.md` → Calendar |
 | **MKT DEPTH / Webull** — token, stream, TIME & SALES, VOL BY PRICE, วันหมดอายุ | `../CLAUDE.md` → Views `1` · `reference/api-endpoints.md` → Webull · `project_summary.md` → `WEBULL_*` |
 | **Open questions · Tracked numbers · Anti-thesis** — วิธีทำ + กฎที่ server บังคับ | `reference/question-research.md` · `reference/thesis-tracking.md` · `reference/anti-thesis.md` |
