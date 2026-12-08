@@ -188,3 +188,51 @@ def test_portfolio_crowding_skips_unpriced_positions():
         [{"symbol": "BTC-USD", "market": "CRYPTO", "volume": 0.001, "market_value_base": None},
          {"symbol": "GC=F", "market": "US", "volume": 1, "market_value_base": 100}], [], [])
     assert [r["key"] for r in out["rows"]] == ["GOLD"] and out["unpriced"] == ["BTC-USD"]
+
+
+# ── read cache ────────────────────────────────────────────────────────────────
+
+def _tff_row(date: str, lev_long: str) -> dict:
+    return {"report_date_as_yyyy_mm_dd": f"{date}T00:00:00.000", "open_interest_all": "1000",
+            "lev_money_positions_long": lev_long, "lev_money_positions_short": "400"}
+
+
+def test_reads_are_cached_until_a_report_is_stored(tmp_path, monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("PORTFOLIO_DB", str(tmp_path / "cot.db"))
+    import config
+    importlib.reload(config)
+    import db
+    importlib.reload(db)
+    db.init_cot_schema()
+    c = importlib.reload(cot)
+    try:
+        code = next(k for k, m in c.CONTRACTS.items() if m["ds"] == "TFF")
+        c._store("TFF", code, [_tff_row("2026-09-08", "100"), _tff_row("2026-09-15", "150")])
+        first = c._load(code, 10)
+        assert [r["date"] for r in first] == ["2026-09-15", "2026-09-08"]
+
+        reads = []
+        real = c._load_db
+        monkeypatch.setattr(c, "_load_db", lambda *a: reads.append(a) or real(*a))
+        assert c._load(code, 10) == first and reads == []          # served from the cache
+        assert c.build_snapshot(10) == c.build_snapshot(10)
+        reads.clear()
+
+        # CFTC revises the newest week: REPLACE keeps its rowid, the write counter moves
+        c._store("TFF", code, [_tff_row("2026-09-15", "175")])
+        assert c._load(code, 10)[0]["groups"]["lev"]["long"] == 175 and len(reads) == 1
+
+        # another process appends a week: MAX(rowid) moves
+        with db.get_db() as conn:
+            conn.execute("INSERT INTO cot_reports (dataset, code, report_date, oi, fetched_at)"
+                         " VALUES ('TFF', ?, '2026-09-22', 1000, 'x')",
+                         (code,))
+        assert c._load(code, 10)[0]["date"] == "2026-09-22"
+        assert c._latest_dates()[code] == "2026-09-22"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)
+        importlib.reload(db)
+        importlib.reload(cot)

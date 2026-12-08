@@ -91,6 +91,14 @@ _pool: list[tuple[tuple, sqlite3.Connection]] = []
 _pool_lock = _threading.Lock()
 
 
+# DB_PATH as given -> its resolved path. Path.resolve() costs 125-160 µs on
+# Windows (a final-path syscall plus Python-side work, holding the GIL for
+# most of it), paid on every get_db() — 4x the rest of a checkout. The stat
+# below stays per call: it is what notices the file being replaced (a restore
+# gives a new inode / birth time), which the resolved name alone never would.
+_resolved_paths: dict[str, str] = {}
+
+
 def _pool_key() -> tuple:
     target = Path(DB_PATH)
     try:
@@ -98,7 +106,11 @@ def _pool_key() -> tuple:
     except OSError:
         return (str(target), None)
     born = getattr(st, "st_birthtime_ns", None) or getattr(st, "st_birthtime", None) or st.st_ctime_ns
-    return (str(target.resolve()), st.st_dev, st.st_ino, born)
+    raw = str(target)
+    resolved = _resolved_paths.get(raw)
+    if resolved is None:
+        resolved = _resolved_paths[raw] = str(target.resolve())
+    return (resolved, st.st_dev, st.st_ino, born)
 
 
 def _acquire() -> tuple[sqlite3.Connection, Optional[tuple]]:
