@@ -24,7 +24,7 @@
 | **Set up a machine** | `bash scripts/setup.sh` | tools, pip (`.venv/` on macOS/Linux), npm, Rust kernels, env files, API keys (hidden input → `backend/.env`); every step skips itself when done; `--check` / `--keys` / `--help` (2026-12-02) |
 | Two terminals | `cd backend && python dev_server.py --port 9317` (Windows; elsewhere `python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3`) + `npm run dev` | |
 
-- Ports: backend **9317**, frontend **9318**, UI at `http://ceres.localhost:9318`. Changing them touches `.env.local` (`PYTHON_API_URL`), `backend/.env` (`CORS_ORIGINS`) and whatever starts the servers — see `CLAUDE.md` → Ports.
+- Ports: backend **9317**, frontend **9318**, live-quote sidecar **9319** (optional, `backend/native/ceres_stream`), UI at `http://ceres.localhost:9318`. Changing them touches `.env.local` (`PYTHON_API_URL`), `backend/.env` (`CORS_ORIGINS`) and whatever starts the servers — see `CLAUDE.md` → Ports.
 - **Dev status strip** (2026-09-25): in `next dev` the top of the page says RUNNING OLD CODE (+ RESTART) or BACKEND DOWN. `GET /api/dev/status` = files changed since the backend started; `POST /api/dev/restart` asks the supervisor to restart (`backend/dev_status.py`, `routers/dev.py`, `core/backend-status-banner.tsx`).
 - **`backend/dev_server.py`** (2026-10-06): how the backend is started with auto-reload on Windows (`python dev_server.py --port 9317`) — uvicorn's reloader with the worker terminated instead of sent a Ctrl-C that arrives 10–20 s late. `npm run dev:local` / `ceres.exe --local-only` = frontend on `127.0.0.1` only. `proxy.ts` = same-origin guard on every write to `/api/**`.
 - **env-doctor**: `npm run doctor` / `doctor:fix` / `doctor:ci` — gitignored env files drift between machines; runs as `predev` and from `.husky/post-merge` / `post-checkout`.
@@ -129,6 +129,7 @@ BT_BACKEND_RELOAD / BT_SUPERVISOR — set by the launcher (dev status + restart)
 ### Next.js (`.env.local`)
 ```
 PYTHON_API_URL=http://localhost:9317   — imported ONLY via lib/constants.ts (PYTHON_API)
+STREAM_API_URL=http://localhost:9319   — live-quote sidecar ceres-stream (lib/constants.ts STREAM_API); `off` = backend only; /api/stream/* fall back to PYTHON_API; ceres.exe sets it itself
 DEV_ORIGINS=                           — optional, comma-separated extra host names the terminal is opened by (tunnel, VPN): next.config.mjs serves dev assets to them AND proxy.ts accepts writes from them (lib/request-origin.ts, 2026-10-06). Local names and IPs need no entry
 ```
 
@@ -641,6 +642,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 
 Rule (memory/AGENTS.md §6b): a new plan adds a `- [ ]` line here; a finished plan becomes `- [x] … done YYYY-MM-DD` only with a Completion Evidence section.
 
+- [ ] **Rust stream sidecar** — `ceres-stream` (Rust, port 9319) แทน Python quote hub สำหรับ SSE live quotes: process แยก อยู่รอดตอน backend reload; Python hub เป็น fallback; Yahoo ก่อน Webull ทีหลัง; started 2026-12-08 (`plans/rust-stream-sidecar.md`)
 - [ ] **News tone archive** — เก็บหัวข่าวที่ NEWS ดึงได้ (watchlist + ROT) + ราคาตอนเห็นข่าว + coverage ลง `<SYNC_DIR>/news-tone/` เป็นชิ้น jsonl.gz ต่อเครื่อง รวมรายวัน — ฐานสำหรับพัฒนา / เปลี่ยนโมเดล sentiment (scores ต่อรุ่น, labels, eval ใน phase 2); started 2026-12-04 (`plans/news-tone-archive.md`)
 - [ ] **Dealer sign inference** — A flow-signed dealer inventory (`?sign=flow`, done) · B power Monte Carlo of the tape test (Rust `bt_native.hedgesim`, `/api/tape/*/hedge-power`, OPT → TAPE → POWER, done) · C Bayes posterior per day (`/api/tape/*/dealer-posterior`, TAPE → DEALER SIGN, done); waiting on data (`plans/dealer-sign-inference.md`)
 - [ ] **Dealer hedge tape test** — เก็บ Webull time & sales รายวัน (`tape_store.py`) → ทดสอบว่า flow หลังราคาขยับเอียงต่างกันในวัน GEX บวก/ลบไหม (`analytics/tape_flow.py`, Rust `bt_native.tape`, `/api/tape/*`); backend เสร็จ 2026-12-03 เหลือ UI ใน OPT → GEX, ASK section, รอข้อมูล ≥20 วันต่อกลุ่ม (`plans/dealer-hedge-tape.md`)

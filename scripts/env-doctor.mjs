@@ -13,6 +13,7 @@
  *   · keys the template has and the local file lacks
  *   · keys the local file has that the template does not know about
  *   · ports that disagree with package.json / lib/constants.ts / backend/config.py
+ *     (backend, frontend, and the live-quote sidecar's STREAM_API_URL)
  *   · leftover 3000 / 8000 values from before the port migration
  *
  * Usage:
@@ -42,6 +43,9 @@ const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const devAll = pkg.scripts?.["dev:all"] ?? "";
 const BACKEND_PORT = Number(devAll.match(/BACKEND_PORT:-(\d+)/)?.[1] ?? 9317);
 const FRONTEND_PORT = Number(devAll.match(/FRONTEND_PORT:-(\d+)/)?.[1] ?? 9318);
+// The live-quote sidecar (backend/native/ceres_stream); optional — the proxies
+// fall back to the backend — but a stale port still sends every stream there.
+const STREAM_PORT = Number(devAll.match(/STREAM_PORT:-(\d+)/)?.[1] ?? 9319);
 
 // Ports the migration moved off. A value still carrying one is stale by
 // definition — nothing in the repo listens there any more.
@@ -150,6 +154,14 @@ function checkSourceDefaults() {
       "the two must agree"
     );
   }
+  const streamPort = Number(constants.match(/STREAM_API_URL\s*\|\|\s*"[^"]*:(\d+)"/)?.[1]);
+  if (streamPort && streamPort !== STREAM_PORT) {
+    note(
+      "lib/constants.ts",
+      `STREAM_API fallback is ${streamPort}, package.json launches the sidecar on ${STREAM_PORT}`,
+      "the two must agree"
+    );
+  }
 
   const config = readFileSync(join(ROOT, "backend/config.py"), "utf8");
   const cors = config.match(/CORS_ORIGINS\s*=\s*os\.getenv\(\s*"CORS_ORIGINS",\s*"([^"]*)"/s)?.[1];
@@ -167,6 +179,7 @@ function checkShellOverrides() {
   for (const [name, want] of [
     ["BACKEND_PORT", BACKEND_PORT],
     ["FRONTEND_PORT", FRONTEND_PORT],
+    ["STREAM_PORT", STREAM_PORT],
   ]) {
     const v = process.env[name];
     if (v && Number(v) !== want) {
@@ -194,7 +207,7 @@ checkEnvFile({
   path: ".env.local",
   examplePath: ".env.local.example",
   required: ["PYTHON_API_URL"],
-  expect: { PYTHON_API_URL: BACKEND_PORT },
+  expect: { PYTHON_API_URL: BACKEND_PORT, STREAM_API_URL: STREAM_PORT },
 });
 checkEnvFile({
   path: "backend/.env",
@@ -215,7 +228,10 @@ if (fixes.length) {
 }
 
 if (problems.length === 0) {
-  if (!fixes.length) console.log(`${tag} ok — backend ${BACKEND_PORT}, frontend ${FRONTEND_PORT}`);
+  if (!fixes.length)
+    console.log(
+      `${tag} ok — backend ${BACKEND_PORT}, frontend ${FRONTEND_PORT}, stream ${STREAM_PORT}`
+    );
   process.exit(0);
 }
 

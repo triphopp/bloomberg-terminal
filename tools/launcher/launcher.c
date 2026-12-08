@@ -7,6 +7,11 @@
  * area (system tray) so the whole stack can be opened, restarted or stopped
  * from one place, and it is safe to register as a Windows start-up item.
  *
+ * A third, optional child is the live-quote sidecar ceres-stream (Rust,
+ * backend\native\ceres_stream): started when it is built, in a job of its own,
+ * so a backend restart or reload no longer cuts every quote stream. The
+ * frontend is told where it is (STREAM_API_URL, `off` when not running).
+ *
  * Both children are placed in a Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
  * so closing the launcher (or killing it) always tears the servers down too —
  * no orphaned uvicorn/node processes.
@@ -26,6 +31,9 @@
  *                       whole network can open it, e.g. a phone on the Wi-Fi)
  *   --backend-port N    backend port (default 9317)
  *   --frontend-port N   frontend port (default 9318)
+ *   --stream-port N     live-quote sidecar port (default 9319)
+ *   --no-stream         do not start the sidecar: live quotes come from the
+ *                       backend's own routes (they do anyway when it is not built)
  *   --host NAME         host name to open (default ceres.localhost)
  *   --root PATH         repository root (only needed if the exe lives outside it)
  *   --install-startup   register in HKCU\...\Run and exit
@@ -74,6 +82,8 @@ static wchar_t g_rootArg[MAX_PATH];       /* --root PATH, empty when unused  */
 static wchar_t g_logDir[MAX_PATH];        /* <root>\logs                     */
 static int     g_backendPort  = 9317;
 static int     g_frontendPort = 9318;
+static int     g_streamPort   = 9319;
+static BOOL    g_streamWanted = TRUE;    /* --no-stream clears it */
 /* The name the browser opens. `*.localhost` is mapped to the loopback address
  * by the browser itself (RFC 6761), so this needs no hosts-file entry and no
  * certificate — unlike a `.dev` name, which Chrome's preloaded HSTS list
@@ -115,6 +125,14 @@ static HANDLE  g_job          = NULL;   /* backend and everything it spawns  */
 static HANDLE  g_feJob        = NULL;
 static HANDLE  g_backendProc  = NULL;
 static HANDLE  g_frontendProc = NULL;
+/* The live-quote sidecar: a job of its own, so a backend restart never takes it
+ * down with it - surviving that is the whole point of running it apart. */
+static HANDLE  g_stJob        = NULL;
+static HANDLE  g_streamProc   = NULL;
+static BOOL    g_streamExternal = FALSE;
+static DWORD   g_streamDiedAt   = 0;
+static int     g_streamRestarts = 0;
+static BOOL    g_streamGaveUp   = FALSE;
 static BOOL    g_backendExternal  = FALSE;  /* port was already being served */
 static BOOL    g_frontendExternal = FALSE;
 /* Self-heal: a server that dies is restarted a few times before the launcher
@@ -403,6 +421,14 @@ static BOOL startupInstall(void)
                    : g_reloadArg == FALSE ? L" --no-reload" : L"",
                g_localOnly ? L" --local-only" : L"");
     value[ARRAYSIZE(value) - 1] = 0;
+    if (!g_streamWanted || g_streamPort != 9319) {
+        size_t n = wcslen(value);
+        if (!g_streamWanted)
+            _snwprintf(value + n, ARRAYSIZE(value) - n, L" --no-stream");
+        else
+            _snwprintf(value + n, ARRAYSIZE(value) - n, L" --stream-port %d", g_streamPort);
+        value[ARRAYSIZE(value) - 1] = 0;
+    }
     if (g_backendPort != 9317 || g_frontendPort != 9318) {
         size_t n = wcslen(value);
         _snwprintf(value + n, ARRAYSIZE(value) - n,
@@ -501,6 +527,40 @@ static void startBackend(void)
     g_backendDiedAt = 0;
 }
 
+/* Live-quote sidecar: backend\native\ceres_stream\target\release\ceres-stream.exe
+ * --port N. Optional: not built (cargo build --release there, or setup.sh) or
+ * --no-stream, and nothing starts - the frontend's /api/stream proxies then
+ * use the backend's own routes, which serve the same quotes. */
+static BOOL streamExe(wchar_t *out)
+{
+    _snwprintf(out, MAX_PATH,
+               L"%s\\backend\\native\\ceres_stream\\target\\release\\ceres-stream.exe", g_root);
+    return GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES;
+}
+
+static void startStream(void)
+{
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 64];
+    if (g_streamExternal || !g_streamWanted || !streamExe(exe)) return;
+    _snwprintf(cmd, ARRAYSIZE(cmd), L"\"%s\" --port %d", exe, g_streamPort);
+    g_streamProc = spawn(cmd, g_root, L"stream.log", g_stJob);
+    g_streamDiedAt = 0;
+}
+
+/* Tell the frontend (inherited by every start of it) where live quotes come
+ * from. A process variable beats .env.local in next, so this is authoritative:
+ * `off` sends the stream proxies straight to the backend instead of trying a
+ * port nobody listens on first. */
+static void setStreamEnv(void)
+{
+    wchar_t url[64];
+    if (g_streamProc || g_streamExternal)
+        _snwprintf(url, ARRAYSIZE(url), L"http://127.0.0.1:%d", g_streamPort);
+    else
+        wcscpy(url, L"off");
+    SetEnvironmentVariableW(L"STREAM_API_URL", url);
+}
+
 /* Frontend: node node_modules/next/dist/bin/next dev|start --port N */
 static void startFrontend(void)
 {
@@ -585,7 +645,14 @@ static void startServers(void)
      * spawning a child that would only die with EADDRINUSE. */
     g_backendExternal  = portOpen(g_backendPort);
     g_frontendExternal = portOpen(g_frontendPort);
+    g_streamExternal   = g_streamWanted && portOpen(g_streamPort);
+    g_streamRestarts = 0;
+    g_streamDiedAt   = 0;
+    g_streamGaveUp   = FALSE;
 
+    /* The sidecar first, so the frontend is told it runs before it starts. */
+    startStream();
+    setStreamEnv();
     startBackend();
     startFrontend();
 }
@@ -594,7 +661,7 @@ static void stopServers(void)
 {
     /* Deliberate: clear the death marks first so the timer does not read the
      * kill below as a crash and helpfully restart what we just stopped. */
-    g_backendDiedAt = g_frontendDiedAt = 0;
+    g_backendDiedAt = g_frontendDiedAt = g_streamDiedAt = 0;
 
     /* TerminateProcess only queues the kill. Wait for each process to be gone,
      * or Restart's portOpen() below still finds the old server listening, takes
@@ -615,8 +682,15 @@ static void stopServers(void)
      * worker - the process that actually holds the port - and next's workers).
      * Kill them explicitly and wait until the job is empty, for the same reason.
      * Recreate it for a later restart. */
+    if (g_streamProc) {
+        TerminateProcess(g_streamProc, 0);
+        WaitForSingleObject(g_streamProc, 5000);
+        CloseHandle(g_streamProc);
+        g_streamProc = NULL;
+    }
     emptyJob(&g_job);
     emptyJob(&g_feJob);
+    emptyJob(&g_stJob);
 }
 
 /* Stop the frontend alone, whole tree, and wait for its port. */
@@ -682,6 +756,17 @@ static void showMenu(void)
                 g_prod ? IDM_MODE_DEV : IDM_MODE_PROD,
                 g_prod ? L"Switch frontend to dev (to fix UI, ~1.2 GB)"
                        : L"Switch frontend to production (build it first)");
+    /* Where live quotes come from - shown, not clickable. */
+    wchar_t quotes[96], exe[MAX_PATH];
+    if (!g_streamWanted)
+        wcscpy(quotes, L"Quotes: backend (--no-stream)");
+    else if (g_streamProc || g_streamExternal)
+        _snwprintf(quotes, ARRAYSIZE(quotes), L"Quotes: ceres-stream (:%d)", g_streamPort);
+    else if (!streamExe(exe))
+        wcscpy(quotes, L"Quotes: backend (ceres-stream not built)");
+    else
+        wcscpy(quotes, L"Quotes: backend (ceres-stream down, see logs\\stream.log)");
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, quotes);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_RESTART, L"Restart servers");
     AppendMenuW(m, MF_STRING, IDM_LOGS,    L"Open logs folder");
@@ -731,6 +816,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_frontendDiedAt = now;
                 setTip(APP_NAME L" - frontend stopped");
             }
+            /* The sidecar going down is not an outage (the proxies fall back to
+             * the backend), so it does not touch the tip or g_healthy. */
+            if (g_streamProc && WaitForSingleObject(g_streamProc, 0) == WAIT_OBJECT_0) {
+                CloseHandle(g_streamProc);
+                g_streamProc = NULL;
+                g_streamDiedAt = now;
+            }
 
             /* A server we attached to (not ours) that has gone away: from now on
              * it is ours to run. Without this an attach that raced a dying
@@ -746,6 +838,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_frontendExternal = FALSE;
                     g_frontendDiedAt = now;
                     setTip(APP_NAME L" - frontend stopped");
+                }
+                if (g_streamExternal && !portOpen(g_streamPort)) {
+                    g_streamExternal = FALSE;
+                    g_streamDiedAt = now;
                 }
             }
 
@@ -787,12 +883,26 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
 
+            if (g_streamDiedAt && now - g_streamDiedAt >= RESTART_DELAY_MS) {
+                if (g_streamRestarts < MAX_RESTARTS) {
+                    g_streamRestarts++;
+                    emptyJob(&g_stJob);
+                    waitPortFree(g_streamPort, 3000);
+                    startStream();
+                } else if (!g_streamGaveUp) {
+                    g_streamGaveUp = TRUE;
+                    g_streamDiedAt = 0;
+                    notify(APP_NAME, L"Quote stream sidecar keeps failing - live quotes come "
+                                     L"from the backend. See logs\\stream.log.");
+                }
+            }
+
             if (!g_healthy && !g_gaveUp) {
                 g_healthTicks++;
                 if (checkHealth()) {
                     g_healthy = TRUE;
                     /* A stack that came back up earns its restart budget back. */
-                    g_backendRestarts = g_frontendRestarts = 0;
+                    g_backendRestarts = g_frontendRestarts = g_streamRestarts = 0;
                     setTip(g_reload ? APP_NAME L" - running (backend auto-reload)"
                                     : APP_NAME L" - running");
                     notify(APP_NAME,
@@ -827,6 +937,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
              * Only one still answering after this is someone else's. */
             if (!g_backendExternal)  waitPortFree(g_backendPort, 8000);
             if (!g_frontendExternal) waitPortFree(g_frontendPort, 8000);
+            if (!g_streamExternal)   waitPortFree(g_streamPort, 8000);
             startServers();
             break;
         case IDM_MODE_DEV:  switchFrontend(FALSE); break;
@@ -890,6 +1001,8 @@ static void parseArgs(BOOL *installStartup, BOOL *uninstallStartup, BOOL *stop, 
         else if (!wcscmp(argv[i], L"--restart"))           *restart = TRUE;
         else if (!wcscmp(argv[i], L"--backend-port")  && i + 1 < argc) g_backendPort  = _wtoi(argv[++i]);
         else if (!wcscmp(argv[i], L"--frontend-port") && i + 1 < argc) g_frontendPort = _wtoi(argv[++i]);
+        else if (!wcscmp(argv[i], L"--stream-port")   && i + 1 < argc) g_streamPort   = _wtoi(argv[++i]);
+        else if (!wcscmp(argv[i], L"--no-stream"))         g_streamWanted = FALSE;
         else if (!wcscmp(argv[i], L"--root") && i + 1 < argc) {
             wcsncpy(g_rootArg, argv[++i], ARRAYSIZE(g_rootArg) - 1);
             g_rootArg[ARRAYSIZE(g_rootArg) - 1] = 0;
@@ -980,6 +1093,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
     /* Job object — children die with us, no orphaned servers. */
     g_job   = newKillJob();
     g_feJob = newKillJob();
+    g_stJob = newKillJob();
 
     WNDCLASSEXW wc;
     ZeroMemory(&wc, sizeof(wc));
@@ -1018,6 +1132,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
 
     if (g_job) CloseHandle(g_job);
     if (g_feJob) CloseHandle(g_feJob);
+    if (g_stJob) CloseHandle(g_stJob);
     if (mutex) CloseHandle(mutex);
     return 0;
 }
