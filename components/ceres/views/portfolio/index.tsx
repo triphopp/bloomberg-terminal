@@ -611,12 +611,17 @@ export function PortfolioView() {
               />
             )}
             {topTab === "portfolio" && portfolioSub === "options" && (
-              <OptionsTab
-                accountId={activeAccount}
-                currency={currency}
-                colors={colors}
-                onOpenEntry={openOptionEntry}
-              />
+              // OptionsTab is a plain block (it also sits inside scrolling hosts
+              // in OPT and the stock view), so here it gets its own scroll —
+              // the payoff calculator alone can be taller than the screen.
+              <div className="h-full overflow-y-auto">
+                <OptionsTab
+                  accountId={activeAccount}
+                  currency={currency}
+                  colors={colors}
+                  onOpenEntry={openOptionEntry}
+                />
+              </div>
             )}
             {topTab === "portfolio" && portfolioSub === "trades" && (
               <TradeLogTab accountId={activeAccount} currency={currency} colors={colors} />
