@@ -197,6 +197,15 @@ Next.js proxies the existing Python `GET /api/options/{symbol}?expiry=`. IV is a
 
 Illustrative values; `calls`/`puts` rows do not include Greeks. Backend `clean_df` rounds IV to4 decimals and fills missing numeric quotes with0, so chart consumers must validate positive/finite IV and usable bid/ask. No chain schema changed for MKT IV Smile. The Next.js proxy now preserves backend status and string detail as `{error: string}`:404 means no options, transport failures remain502.
 
+## Closed options (`GET /api/options/round-trips?account_id=`, 2026-12-06)
+
+List, newest exit first; one row per close matched to an open (a position closed in parts = several rows):
+`{close_trade_id, open_trade_id, account_id, occ_symbol, underlying, option_type:'call'|'put', strike, expiry,
+multiplier, currency, direction: 1 (long) | -1 (short), quantity, entry_date, entry_price, exit_date,
+exit_price|null, close_reason:'TRADE'|'EXPIRED'|'EXERCISED'|'ASSIGNED'|'UNKNOWN', fees_alloc, realized_pnl|null}`.
+`realized_pnl` = stored, net of `fees_alloc`, in `currency`; null = closing price never recorded (not zero).
+Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
+
 ## Options surface (`GET /api/options/{sym}/surface`)
 ```json
 { "symbol": "INTC", "spot": 62.54, "expirations": ["2026-12-04", "…first 10"],
