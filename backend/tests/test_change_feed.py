@@ -94,3 +94,35 @@ def test_a_writer_that_bypasses_the_router_is_seen_too(env):
 def test_versions_lists_only_watched_tables(env):
     _, change_feed, _ = env
     assert set(change_feed.versions()) == set(change_feed.WATCHED)
+
+
+def test_backend_tables_get_a_version_the_heartbeat_does_not_carry(env, monkeypatch):
+    """fx_rates / price_bars_daily: nav_core.fx_key and
+    nav_pipeline.inputs_fingerprint read the version instead of scanning."""
+    db, change_feed, _ = env
+    db.init_portfolio_v2()
+    change_feed.init_change_feed()
+    import nav_core
+    import nav_pipeline
+
+    monkeypatch.setattr(nav_pipeline, "trades_fingerprint", lambda conn: "trades")
+    with db.get_db() as c:
+        assert change_feed.seq(c, "fx_rates") == 0 and change_feed.seq(c, "price_bars_daily") == 0
+        c.execute("INSERT INTO fx_rates (date, base, quote, rate) VALUES ('2026-01-02', 'USD', 'THB', 33.0)")
+        key, fp = nav_core.fx_key(c), nav_pipeline.inputs_fingerprint(c)
+        # an in-place edit: same row count, same dates, same updated_at
+        c.execute("UPDATE fx_rates SET rate = 34.0")
+        assert nav_core.fx_key(c) != key and nav_pipeline.inputs_fingerprint(c) != fp
+        fp = nav_pipeline.inputs_fingerprint(c)
+        c.execute("INSERT INTO price_bars_daily (symbol, date, close) VALUES ('SPY', '2026-01-02', 1.0)")
+        assert nav_pipeline.inputs_fingerprint(c) != fp
+        c.execute("DELETE FROM fx_rates")
+        assert change_feed.seq(c, "fx_rates") == 3
+    assert set(change_feed.versions()) == set(change_feed.WATCHED)
+
+
+def test_without_the_trigger_the_version_is_none(env):
+    _, change_feed, _ = env
+    import sqlite3
+    assert change_feed.seq(sqlite3.connect(":memory:"), "fx_rates") is None
+

@@ -26,6 +26,13 @@ from db import get_db
 # components/ceres/hooks/useChangeFeed.ts).
 WATCHED: tuple[str, ...] = ("chart_drawings",)
 
+# Tables the BACKEND asks "did this change?" about, by version instead of a
+# COUNT/MAX/TOTAL scan (~0.55 ms each on fx_rates 5k / price_bars_daily 13k
+# rows): nav_core.fx_key (every Rust acct call) and
+# nav_pipeline.inputs_fingerprint (every restatement check). Not in the
+# heartbeat — versions() still lists WATCHED only.
+INTERNAL: tuple[str, ...] = ("fx_rates", "price_bars_daily")
+
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
@@ -56,7 +63,7 @@ def init_change_feed(conn=None) -> None:
             " table_name TEXT PRIMARY KEY,"
             " seq INTEGER NOT NULL DEFAULT 0)"
         )
-        for table in WATCHED:
+        for table in WATCHED + INTERNAL:
             if not _table_exists(c, table):
                 continue
             # ON CONFLICT … DO NOTHING: same statement on SQLite and Postgres.
@@ -73,6 +80,16 @@ def init_change_feed(conn=None) -> None:
         return
     with get_db() as c:
         run(c)
+
+
+def seq(conn, table: str) -> int | None:
+    """`table`'s version, or None when it has no trigger yet (init_change_feed
+    not run on this DB) — the caller then falls back to scanning."""
+    try:
+        r = conn.execute("SELECT seq FROM table_versions WHERE table_name = ?", (table,)).fetchone()
+    except Exception:   # no table_versions at all
+        return None
+    return int(r[0]) if r else None
 
 
 def versions() -> dict[str, int]:

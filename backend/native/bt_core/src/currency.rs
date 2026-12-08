@@ -6,6 +6,7 @@
 //! back-fills history); here it is an input, so a run never touches a network.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -119,10 +120,12 @@ pub fn trade_currency(lot: &Lot) -> Ccy {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FxRow(pub String, pub String, pub String, pub Option<f64>);
 
-/// `fx_rates` held in memory, plus the live fallback rate.
+/// `fx_rates` held in memory, plus the live fallback rate. The rows sit
+/// behind an `Arc`: `with_live` makes a table with another live rate without
+/// copying them (the binding keeps one table between calls, `api::fx_table`).
 #[derive(Clone, Debug, Default)]
 pub struct FxTable {
-    series: HashMap<(Ccy, Ccy), Vec<(String, Option<f64>)>>,
+    series: Arc<HashMap<(Ccy, Ccy), Vec<(String, Option<f64>)>>>,
     /// THB per USD used when no dated row exists (Python: `live_usd_thb()`).
     pub live_usd_thb: f64,
 }
@@ -144,7 +147,12 @@ impl FxTable {
             // SQLite compares TEXT byte-wise, as `str` Ord does.
             s.sort_by(|a, b| a.0.cmp(&b.0));
         }
-        FxTable { series, live_usd_thb }
+        FxTable { series: Arc::new(series), live_usd_thb }
+    }
+
+    /// The same rows with another live fallback rate (no copy of the rows).
+    pub fn with_live(&self, live_usd_thb: f64) -> Self {
+        FxTable { series: Arc::clone(&self.series), live_usd_thb }
     }
 
     /// `_lookup_dated_rate`: `WHERE date <= ? ORDER BY date DESC LIMIT 1`,

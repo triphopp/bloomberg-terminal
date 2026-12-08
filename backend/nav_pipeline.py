@@ -47,7 +47,14 @@ def trades_fingerprint(conn) -> str:
 
 
 def inputs_fingerprint(conn) -> str:
-    """trades_fingerprint + the market data a restatement reads."""
+    """trades_fingerprint + the market data a restatement reads: the
+    change-feed versions of price_bars_daily and fx_rates (a trigger bumps
+    each on every write, an in-place edit too; a key lookup each), else a
+    scan of both."""
+    import change_feed
+    bars, fx = change_feed.seq(conn, "price_bars_daily"), change_feed.seq(conn, "fx_rates")
+    if bars is not None and fx is not None:
+        return f"{trades_fingerprint(conn)}#v{bars}#v{fx}#{RESTATE_START}"
     r = conn.execute("""
         SELECT (SELECT COUNT(*) || ':' || COALESCE(MAX(fetched_at), '') FROM price_bars_daily),
                (SELECT COUNT(*) || ':' || COALESCE(MAX(date), '') FROM fx_rates)

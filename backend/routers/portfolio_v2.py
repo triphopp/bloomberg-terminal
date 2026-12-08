@@ -26,6 +26,7 @@ from sources import market_data
 from cache import TTLCache
 from db import audit_reason, get_db
 import ledger
+import perf_core
 from sub_port import pool_of, sub_port_of, sub_port_segment
 from market_session import is_current_session, is_today_at, local_date_of, session_date_for
 from portfolio_options import (
@@ -3698,11 +3699,16 @@ def _xirr_flag(cashflows: list[tuple[datetime, float]], rate: Optional[float]) -
     return None
 
 
-def _capital_xirr(aid: Optional[str], base_currency: str, now: datetime) -> dict:
+def _capital_xirr(aid: Optional[str], base_currency: str, now: datetime,
+                  hist: Optional[list[dict]] = None) -> dict:
     """Money-weighted return of the MONEY the investor put in: deposits (−),
     withdrawals (+), today's NAV (+). Blind to trade history, so a missing
     buy cannot distort it — but an opening balance booked at cost can: losses
-    made before that date then look as if they happened after it."""
+    made before that date then look as if they happened after it.
+
+    `hist`: this book's /nav-history rows when the caller already has them
+    (only the last row is read); fetched otherwise. One connection for the
+    ledger and the cash EDIT offsets."""
     scope = account_scope.account_of(aid)
     with get_db() as conn:
         _scope_sql, _scope_params = account_scope.accounts_where(aid)
@@ -3710,6 +3716,7 @@ def _capital_xirr(aid: Optional[str], base_currency: str, now: datetime) -> dict
             f"SELECT id FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql}", _scope_params)}
         rows = [dict(r) for r in conn.execute(
             "SELECT account_id, date, investment, note FROM cash_ledger")]
+        adjustment_rows = _cash_adjustment_rows(conn)
     rows = [r for r in rows if (r["account_id"] == scope if scope else r["account_id"] in active)]
     cf: list[tuple[datetime, float]] = []
     opening = False
@@ -3725,16 +3732,16 @@ def _capital_xirr(aid: Optional[str], base_currency: str, now: datetime) -> dict
     # the same policy as GROWTH and the yearly periods. Left out, every
     # unexplained difference (a withdrawal booked twice and re-pinned, FX on
     # USD cash, an unrecorded deposit) would count as performance.
-    with get_db() as conn:
-        for a in _cash_adjustment_rows(conn):
-            if not (a["account_id"] == scope if scope else a["account_id"] in active):
-                continue
-            d = _parse_date(a.get("date"))
-            amt = convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB",
-                                 base_currency, date=a.get("date"))
-            if d is not None and amt:
-                cf.append((d, -amt))
-    hist = get_nav_history(account_scope.label(aid), 3)
+    for a in adjustment_rows:
+        if not (a["account_id"] == scope if scope else a["account_id"] in active):
+            continue
+        d = _parse_date(a.get("date"))
+        amt = convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB",
+                             base_currency, date=a.get("date"))
+        if d is not None and amt:
+            cf.append((d, -amt))
+    if hist is None:
+        hist = get_nav_history(account_scope.label(aid), 3)
     if not cf or not hist:
         return {"xirr_capital_pct": None, "xirr_capital_flag": "no_ledger", "nav_now": None}
     nav = convert_amount(_to_float_or_zero(hist[-1].get("nav_with_cash")), "THB", base_currency)
@@ -4035,13 +4042,22 @@ def get_portfolio_returns(
             total.first = a.first
 
     def _with_capital(m: dict, aid: Optional[str]) -> dict:
+        # One /nav-history read per book: the periods need all of it, capital
+        # XIRR only its last row (it read a separate 3-row copy before).
         try:
-            m = {**m, **_capital_xirr(aid, base_currency, now)}
+            hist = get_nav_history(account_scope.label(aid), 100000)
+        except Exception:
+            logger.exception("nav history failed for %s", aid)
+            hist = None
+        try:
+            m = {**m, **_capital_xirr(aid, base_currency, now, hist)}
         except Exception:
             logger.exception("capital XIRR failed for %s", aid)
             m = {**m, "xirr_capital_pct": None, "xirr_capital_flag": "error"}
         try:
-            m["periods"] = _period_returns(get_nav_history(account_scope.label(aid), 100000), base_currency)
+            if hist is None:
+                raise RuntimeError("no nav history")
+            m["periods"] = _period_returns(hist, base_currency)
         except Exception:
             logger.exception("period returns failed for %s", aid)
             m["periods"] = []
@@ -4502,93 +4518,19 @@ def get_nav_index(
     rows = get_nav_history(account_id, days, _basis(basis))
     used_basis = rows[0].get("basis", "observed") if rows else _basis(basis)
 
-    # Snapshots are stored in THB; a USD report converts each row at ITS OWN
-    # date, because converting at today's rate would hide the FX leg of the
-    # return instead of reporting it.
-    points: list[dict] = []
-    prev_nav = prev_flow_base = prev_capital_base = None
-    index = 100.0
-    suspect = 0
-    for r in rows:
-        day = str(r.get("snapshot_date") or "")[:10]
-        nav = convert_amount(_to_float_or_zero(r.get("nav_with_cash")), "THB", base, date=day)
-        # Cumulative external capital in the same currency as the NAV above.
-        cum_flow = convert_amount(
-            _to_float_or_zero(r.get("invested_capital")) + _to_float_or_zero(r.get("cash_adjustment")),
-            "THB", base, date=day,
-        )
-        # Deposits/withdrawals alone — the reconciliation offsets inside
-        # cum_flow are corrections to the cash figure, not money moved in or
-        # out, and must not be drawn as a deposit.
-        cum_capital = convert_amount(
-            _to_float_or_zero(r.get("invested_capital")), "THB", base, date=day,
-        )
-        if nav <= 0:
-            prev_nav, prev_flow_base, prev_capital_base = None, None, None
-            continue
-        if prev_nav is None:
-            ret = 0.0
-            flow = 0.0
-            capital_flow = 0.0
-        else:
-            flow = cum_flow - (prev_flow_base or 0.0)
-            capital_flow = cum_capital - (prev_capital_base or 0.0)
-            # Capital that arrived on a day with no snapshot (weekend/holiday,
-            # or an in-kind transfer valued at the prior close) was in the book
-            # from the start of this day, so it earns this day's move and
-            # belongs in the base; same-day flows stay end-of-day.
-            before = convert_amount(
-                _to_float_or_zero(r.get("invested_before_day")), "THB", base, date=day,
-            ) - (prev_capital_base or 0.0)
-            before = before if abs(before) > 0.005 and prev_nav + before > 0 else 0.0
-            ret = (nav - flow - prev_nav) / (prev_nav + before)
-            index *= 1 + ret
-        # A day that moves more than half the book is almost always a flow the
-        # ledger did not record, not a return. It is kept in the curve and
-        # flagged rather than silently clipped.
-        flagged = abs(ret) > 0.5
-        if flagged:
-            suspect += 1
-        points.append({
-            "date": day,
-            "nav": round(nav, 2),
-            "flow": round(flow, 2),
-            # flow = capital_flow + adjustment_flow
-            "capital_flow": round(capital_flow, 2),
-            "adjustment_flow": round(flow - capital_flow, 2),
-            "return_pct": round(ret * 100, 4),
-            "port_index": round(index, 3),
-            "bench_index": None,
-            "suspect": flagged,
-            # Rebuilt later from closing prices (scripts/backfill_nav.py),
-            # not captured on the day — the UI marks the span as estimated.
-            "estimated": r.get("source") == "backfill",
-            # restated basis: was the day also observed, and how far apart (%)
-            "observed": r.get("observed", r.get("source") == "live"),
-            "restate_gap_pct": r.get("restate_gap_pct"),
-        })
-        prev_nav, prev_flow_base, prev_capital_base = nav, cum_flow, cum_capital
-
+    # The TWR loop (bt_core::perf::nav_index, or its Python twin in perf_core).
+    idx = perf_core.nav_index(rows, base, RESTATE_GAP_FLAG_PCT)
+    points: list[dict] = idx.pop("points")
     out = {
         "benchmark": benchmark,
         "benchmark_currency": None,
         "benchmark_available": False,
         "base_currency": base,
         "points": points,
-        "n_days": len(points),
-        "suspect_days": suspect,
-        "start": points[0]["date"] if points else None,
-        "end": points[-1]["date"] if points else None,
-        "port_twr_pct": round(index - 100, 2) if points else None,
+        **idx,
         "bench_pct": None,
         "excess_pct": None,
-        "net_flow": round(sum(p["flow"] for p in points), 2) if points else 0.0,
-        "estimated_until": max((p["date"] for p in points if p["estimated"]), default=None),
-        "net_capital_flow": round(sum(p["capital_flow"] for p in points), 2) if points else 0.0,
-        "net_adjustment_flow": round(sum(p["adjustment_flow"] for p in points), 2) if points else 0.0,
         "basis": used_basis,
-        "observed_days": sum(1 for p in points if p["observed"]),
-        "gap_days": sum(1 for p in points if abs(p["restate_gap_pct"] or 0) > RESTATE_GAP_FLAG_PCT),
     }
     if len(points) < 2:
         out["note"] = "ต้องมี snapshot อย่างน้อย 2 วันถึงจะมีเส้นผลตอบแทน"
@@ -4598,8 +4540,6 @@ def get_nav_index(
         return out
 
     try:
-        import numpy as np  # noqa: F401  (pandas pulls it in; kept for parity)
-        import pandas as pd
         from routers.risk import _benchmark_currency, _fetch_close_frame, _fx_close
 
         span_days = max(
@@ -4612,21 +4552,16 @@ def get_nav_index(
             series = frame[benchmark].dropna()
             bccy = _benchmark_currency(benchmark)
             out["benchmark_currency"] = bccy
-            if bccy != base:
-                fx = _fx_close(bccy, base, span_days)
-                if fx is not None:
-                    series = (series * fx.reindex(series.index).ffill()).dropna()
-            idx = pd.to_datetime([p["date"] for p in points])
-            aligned = series.reindex(series.index.union(idx)).ffill().reindex(idx)
-            first = aligned.dropna()
-            if len(first) >= 2:
-                base_px = float(first.iloc[0])
-                for p, v in zip(points, aligned.tolist()):
-                    if v is not None and v == v and base_px:
-                        p["bench_index"] = round(float(v) / base_px * 100, 3)
+            # FX translation, ffill onto the snapshot days and the rebase to 100:
+            # bt_core::perf::bench_rebase (or its pandas twin in perf_core).
+            fx = _fx_close(bccy, base, span_days) if bccy != base else None
+            b = perf_core.bench_rebase([p["date"] for p in points], series, fx, out["port_twr_pct"])
+            for p, v in zip(points, b["bench_index"]):
+                p["bench_index"] = v
+            if b["available"]:
                 out["benchmark_available"] = True
-                out["bench_pct"] = round(float(first.iloc[-1]) / base_px * 100 - 100, 2)
-                out["excess_pct"] = round(out["port_twr_pct"] - out["bench_pct"], 2)
+                out["bench_pct"] = b["bench_pct"]
+                out["excess_pct"] = b["excess_pct"]
     except Exception:
         logger.exception("nav-index benchmark leg failed")
 
@@ -4718,222 +4653,7 @@ def get_analytics(account_id: Optional[str] = Query(None), base_currency: str = 
     except Exception:
         logger.exception("option valuation failed; analytics reports equities only")
 
-    from collections import defaultdict as _dd
-
-    def _aggregate(field: str, output_key: str, *, allow_empty: bool = False) -> list[dict]:
-        buckets: dict = _dd(lambda: {"cnt": 0, "wins": 0, "pnl": 0.0, "economic_pnl": 0.0})
-        for row in closed_rows:
-            if field == "month":
-                key = str(row.get("date_exit") or row.get("date_entry") or "")[:7]
-            elif field == "day":
-                key = str(row.get("date_exit") or row.get("date_entry") or "")[:10]
-            else:
-                key = str(row.get(field) or "").strip()
-            if not key and not allow_empty:
-                continue
-            agg = buckets[key or "Other"]
-            agg["cnt"] += 1
-            agg["wins"] += 1 if row.get("win_loss") == "W" else 0
-            agg["pnl"] += realized_pnl_in_report(row, base_currency)
-            agg["economic_pnl"] += realized_economic_pnl_in_report(row, base_currency)
-        result = [
-            {
-                output_key: key,
-                "cnt": val["cnt"],
-                "wins": val["wins"],
-                "pnl": round(val["pnl"], 2),
-                "economic_pnl": round(val["economic_pnl"], 2),
-            }
-            for key, val in buckets.items()
-        ]
-        if field in ("month", "day"):
-            return sorted(result, key=lambda item: item[output_key])
-        return sorted(result, key=lambda item: -item["pnl"])
-
-    by_sector = _aggregate("sector", "sector")
-    by_strategy = _aggregate("strategy_name", "strategy_name")
-    by_month = _aggregate("month", "month")
-    by_day = _aggregate("day", "date")
-    top_symbols = _aggregate("symbol", "symbol")[:15]
-    subport_rows = [
-        {
-            "note": row.get("note"),
-            "win_loss": row.get("win_loss"),
-            "acc_name": row.get("acc_name") or row.get("account_id"),
-            "pnl": realized_pnl_in_report(row, base_currency),
-        }
-        for row in closed_rows
-    ]
-
-    open_sector_totals: dict[str, float] = _dd(float)
-    open_symbols: list[dict] = []
-    for row in open_rows:
-        sector = str(row.get("sector") or "Other")
-        cost_native = _to_float_or_zero(row.get("amount")) or (
-            _to_float_or_zero(row.get("price_entry")) * _to_float_or_zero(row.get("volume"))
-        )
-        cost_base = trade_value_in_report(row, cost_native, base_currency, when="entry")
-        open_sector_totals[sector] += cost_base
-        open_symbols.append({
-            "sector": sector,
-            "symbol": row.get("symbol"),
-            "volume": row.get("volume"),
-            "cost_base": cost_base,
-        })
-    open_by_sector = [
-        {"sector": key, "cost_base": value}
-        for key, value in sorted(open_sector_totals.items(), key=lambda item: -item[1])
-    ]
-
-    # group symbols by sector
-    syms_by_sector: dict = _dd(list)
-    for r in open_symbols:
-        cost = round(r["cost_base"] or 0, 0)
-        syms_by_sector[r["sector"]].append({
-            "symbol": r["symbol"],
-            "volume": r["volume"],
-            "value":  cost,
-        })
-
-    # Sub-port breakdown: "AccName (subport-id) | freeform | VAT: x" — sub_port.py.
-    def _extract_subport(note: Optional[str]) -> Optional[str]:
-        return sub_port_of(note) or None
-
-    subport_agg: dict = _dd(lambda: {"cnt": 0, "wins": 0, "pnl": 0.0})
-    for r in subport_rows:
-        sub = _extract_subport(r["note"])
-        label = f"{r['acc_name']} ({sub})" if sub else r["acc_name"]
-        agg = subport_agg[label]
-        agg["cnt"] += 1
-        agg["wins"] += 1 if r["win_loss"] == "W" else 0
-        agg["pnl"] += r["pnl"] or 0
-    by_subport = sorted(
-        (
-            {"subport": k, "cnt": v["cnt"], "wins": v["wins"], "pnl": round(v["pnl"], 2)}
-            for k, v in subport_agg.items()
-        ),
-        key=lambda d: -d["pnl"],
-    )
-
-    def _fmt(rows) -> list[dict]:
-        result = []
-        for r in rows:
-            d = dict(r)
-            cnt = d.get("cnt", 1) or 1
-            d["win_rate"] = round(d.get("wins", 0) / cnt * 100, 1)
-            result.append(d)
-        return result
-
-    # Closed-trade skill metrics. W/L classification follows the stored win_loss
-    # flag (set at /sell time), not the sign of the reported base P&L — a trade
-    # can win natively and lose in base after FX, and the flag is what the rest
-    # of the app counts. Averages are per-trade realized P&L in base currency.
-    def _return_pct(row: dict) -> Optional[float]:
-        """Per-trade return on cost, in the trade's own currency.
-
-        Native on purpose: pnl_amount and amount share one currency, so the
-        ratio carries no FX leg. Converting both to base would only cancel the
-        same rate back out — except when entry and exit rates differ, where it
-        would silently blend currency drift into a position-sizing metric.
-        """
-        cost = _to_float_or_zero(row.get("amount")) or (
-            _to_float_or_zero(row.get("price_entry")) * _to_float_or_zero(row.get("volume"))
-        )
-        if not cost:
-            return None
-        return _to_float_or_zero(row.get("pnl_amount")) / abs(cost) * 100
-
-    def _trade_stats(rows: list[dict]) -> dict:
-        win_pcts = [
-            p
-            for p in (_return_pct(r) for r in rows if r.get("win_loss") == "W")
-            if p is not None
-        ]
-        loss_pcts = [
-            p
-            for p in (_return_pct(r) for r in rows if r.get("win_loss") == "L")
-            if p is not None
-        ]
-        win_pnls = [
-            realized_pnl_in_report(r, base_currency) for r in rows if r.get("win_loss") == "W"
-        ]
-        loss_pnls = [
-            realized_pnl_in_report(r, base_currency) for r in rows if r.get("win_loss") == "L"
-        ]
-        wins, losses = len(win_pnls), len(loss_pnls)
-        closed = wins + losses
-        avg_win = sum(win_pnls) / wins if wins else None
-        avg_loss = sum(loss_pnls) / losses if losses else None
-        win_rate = (wins / closed * 100) if closed else None
-        # Payoff = avg win ÷ |avg loss|. Undefined with no losses (or a
-        # non-negative avg loss) rather than infinite.
-        payoff = (
-            avg_win / abs(avg_loss)
-            if avg_win is not None and avg_loss is not None and avg_loss < 0
-            else None
-        )
-        expectancy = None
-        if closed and avg_win is not None and avg_loss is not None:
-            p = wins / closed
-            expectancy = p * avg_win + (1 - p) * avg_loss
-        elif closed and avg_win is not None:
-            expectancy = avg_win
-        elif closed and avg_loss is not None:
-            expectancy = avg_loss
-
-        # Percent twins. Averaged across the trades that carry a cost basis,
-        # which can be fewer than wins/losses — a trade with no entry amount
-        # drops out of the % view while still counting in the money view.
-        avg_win_pct = sum(win_pcts) / len(win_pcts) if win_pcts else None
-        avg_loss_pct = sum(loss_pcts) / len(loss_pcts) if loss_pcts else None
-        expectancy_pct = None
-        pct_closed = len(win_pcts) + len(loss_pcts)
-        if pct_closed:
-            p = len(win_pcts) / pct_closed
-            expectancy_pct = p * (avg_win_pct or 0) + (1 - p) * (avg_loss_pct or 0)
-        return {
-            "closed":     closed,
-            "wins":       wins,
-            "losses":     losses,
-            "win_rate":   round(win_rate, 1) if win_rate is not None else None,
-            "wl_ratio":   round(wins / losses, 2) if losses else None,
-            "avg_win":    round(avg_win, 2) if avg_win is not None else None,
-            "avg_loss":   round(avg_loss, 2) if avg_loss is not None else None,
-            "payoff":     round(payoff, 2) if payoff is not None else None,
-            "expectancy": round(expectancy, 2) if expectancy is not None else None,
-            "avg_win_pct":    round(avg_win_pct, 2) if avg_win_pct is not None else None,
-            "avg_loss_pct":   round(avg_loss_pct, 2) if avg_loss_pct is not None else None,
-            "expectancy_pct": round(expectancy_pct, 2) if expectancy_pct is not None else None,
-            "pct_basis":      pct_closed,
-            "total_win":  round(sum(win_pnls), 2),
-            "total_loss": round(sum(loss_pnls), 2),
-        }
-
-    trade_stats = _trade_stats(closed_rows)
-    trade_stats_by_account = {
-        acc_id: _trade_stats([r for r in closed_rows if r.get("account_id") == acc_id])
-        for acc_id in {str(r.get("account_id")) for r in closed_rows}
-    }
-
-    return {
-        "base_currency": base_currency,
-        "trade_stats":   trade_stats,
-        "trade_stats_by_account": trade_stats_by_account,
-        "by_sector":     _fmt(by_sector),
-        "by_strategy":   _fmt(by_strategy),
-        "by_month":      _fmt(by_month),
-        "by_day":        _fmt(by_day),
-        "top_symbols":   _fmt(top_symbols),
-        "by_subport":    _fmt(by_subport),
-        "open_by_sector": [
-            {
-                "sector":  r["sector"],
-                "value":   round(r["cost_base"] or 0, 2),
-                "symbols": syms_by_sector[r["sector"]],
-            }
-            for r in open_by_sector if (r["cost_base"] or 0) > 0
-        ],
-    }
+    return perf_core.analytics(closed_rows, open_rows, base_currency)
 
 
 # ── Allocation History ────────────────────────────────────────────────────────

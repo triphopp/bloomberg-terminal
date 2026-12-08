@@ -1,7 +1,7 @@
 """Portfolio NAV arithmetic: Rust (`bt_native.acct`, crate bt_core) or its Python twin.
 
 Two calls, each the same numbers on either engine (bit-equal: the golden test
-in native/bt_core/tests and tests/test_nav_core.py):
+in native/bt_core/tests and tests/test_nav_store.py):
 
   replay(...)  NAV of every book on every trading day, rebuilt from the lots
                and daily closes — the RESTATED layer. Twin: the NAV rebuild
@@ -25,7 +25,7 @@ from native_ext import load_logged
 
 logger = logging.getLogger(__name__)
 
-KERNEL_VERSION = 1
+KERNEL_VERSION = 2  # bt_core::CORE_VERSION (2: + perf)
 _native, ENGINE = load_logged("acct", KERNEL_VERSION)
 
 LOT_TEXT = ("currency", "market", "resolved_symbol", "acc_currency",
@@ -65,6 +65,42 @@ def fx_rows(conn) -> list[list]:
         "SELECT date, base, quote, rate FROM fx_rates ORDER BY base, quote, date")]
 
 
+FX_CACHE_MISS = "fx_cache_miss"  # bt_core::api::FX_CACHE_MISS
+
+
+def fx_key(conn) -> str:
+    """A fingerprint of `fx_rates`: changes when a row is added, removed or
+    updated. The change-feed counter (a trigger bumps it on every write, one
+    key lookup) + MAX(rowid) when the table has it; else one scan — the rate
+    sum catches an edit within the same second."""
+    import change_feed
+    v = change_feed.seq(conn, "fx_rates")
+    if v is not None:
+        top = conn.execute("SELECT MAX(rowid) FROM fx_rates").fetchone()[0]
+        return f"v{v}|{top}"
+    n, last, upd, total = conn.execute(
+        "SELECT COUNT(*), MAX(date), MAX(updated_at), TOTAL(rate) FROM fx_rates").fetchone()
+    return f"{n}|{last}|{upd}|{float(total)!r}"
+
+
+def call_native(fn, payload: dict, conn, live_usd_thb: float) -> str:
+    """Call a bt_native.acct function with the FX table by reference.
+
+    The first call (or the first after `fx_rates` changed) sends the whole
+    table with its key and Rust keeps it; later calls send the key alone. A
+    key Rust does not hold comes back as FX_CACHE_MISS and is sent again with
+    the rows — so a stale table can never be used, only re-sent."""
+    key = fx_key(conn)
+    body = {**payload, "fx_key": key, "live_usd_thb": float(live_usd_thb)}
+    try:
+        return fn(json.dumps(body, allow_nan=False))
+    except ValueError as exc:
+        if str(exc) != FX_CACHE_MISS:
+            raise
+    body["fx_rows"] = fx_rows(conn)
+    return fn(json.dumps(body, allow_nan=False))
+
+
 def _series(s: Iterable[tuple[str, Optional[float]]]) -> list[list]:
     return [[d, None if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)] for d, v in s]
 
@@ -78,13 +114,12 @@ def replay(conn, books: list[tuple[str, list[str]]], lots: list[dict], yf_symbol
     "unpriced": {"acc:sym": [dates]}}}, "engine": ...}."""
     if _native is not None and not force_twin:
         payload = {
-            "fx_rows": fx_rows(conn), "live_usd_thb": live_usd_thb,
             "books": [{"book": b, "accounts": a} for b, a in books],
             "lots": [lot_json(t, yf_symbols.get(str(t["id"]))) for t in lots],
             "closes": {k: _series(v) for k, v in closes.items()},
             "usd_thb_close": _series(usd_thb_close), "start": start, "end": end,
         }
-        res = json.loads(_native.replay_nav(json.dumps(payload, allow_nan=False)))
+        res = json.loads(call_native(_native.replay_nav, payload, conn, live_usd_thb))
         return {
             "days": res["days"],
             "books": {b: {"rows": [(r["account_id"], r["date"], r["total_value"], r["open_cost_basis"],
@@ -133,7 +168,6 @@ def mark(conn, accounts: list[dict], closed_rows: list[dict], open_rows: list[di
     "engine": ...}. `accounts` = [{"id", "fund_id"}] in capture order."""
     if _native is not None and not force_twin:
         payload = {
-            "fx_rows": fx_rows(conn), "live_usd_thb": live_usd_thb,
             "accounts": [{"id": a["id"], "fund_id": a.get("fund_id")} for a in accounts],
             "closed": [lot_json(t, None) for t in closed_rows],
             "open": [lot_json(t, None) for t in open_rows],
@@ -146,7 +180,7 @@ def mark(conn, accounts: list[dict], closed_rows: list[dict], open_rows: list[di
                           for d in dividend_rows],
             "invested": invested,
         }
-        res = json.loads(_native.mark_nav(json.dumps(payload, allow_nan=False)))
+        res = json.loads(call_native(_native.mark_nav, payload, conn, live_usd_thb))
         res["engine"] = "rust"
         return res
     return _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, options_closed,

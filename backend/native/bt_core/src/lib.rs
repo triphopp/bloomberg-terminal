@@ -18,6 +18,8 @@
 //!              the NAV-with-cash identity (backend/scripts/backfill_nav.py)
 //!   mark     — today's mark-to-market per account and book, as the OBSERVED
 //!              snapshot records it (`_maybe_capture_nav`)
+//!   perf     — PORT → ANALYTICS: closed-trade statistics (GET /analytics),
+//!              the time-weighted NAV index and its benchmark (GET /nav-index)
 //!   api      — JSON in / JSON out for the Python binding (bt_native.acct)
 //!   dates    — ISO date ↔ day number, weekday (no chrono dependency)
 
@@ -27,9 +29,10 @@ pub mod dates;
 pub mod lot;
 pub mod mark;
 pub mod nav;
+pub mod perf;
 
 /// Bumped whenever a ported function changes what it returns.
-pub const CORE_VERSION: u32 = 1;
+pub const CORE_VERSION: u32 = 2;
 
 pub use currency::{Ccy, FxTable, When};
 pub use lot::Lot;
