@@ -14,6 +14,7 @@
 #                 the Python on PATH (the one ceres.exe starts)
 #   3. node       npm install
 #   4. rust       the backend's Rust kernels, backend/native/bt_native (rebuilt when its source changed)
+#                 + the live-quote sidecar ceres-stream, backend/native/ceres_stream (same)
 #   5. env files  .env.local + backend/.env from their templates (npm run doctor:fix)
 #   6. API keys   asked one by one, typed hidden, written to backend/.env only
 #   7. frontend   npm run build (asked; the Windows launcher serves the build)
@@ -261,8 +262,13 @@ native_status() {
 }
 
 setup_rust() {
-  step "4/7 rust kernels (backend/native/bt_native)"
-  if [ "$NO_RUST" = 1 ]; then info "skipped (--no-rust): the kernels run on numpy"; return; fi
+  step "4/7 rust (backend/native: bt_native kernels, ceres-stream sidecar)"
+  if [ "$NO_RUST" = 1 ]; then info "skipped (--no-rust): the kernels run on numpy, quotes come from the backend"; return; fi
+  setup_bt_native
+  setup_stream
+}
+
+setup_bt_native() {
   if [ -z "${BACKEND_PY:-}" ]; then fail "no Python — skipped"; return; fi
   local status; status=$(native_status)
   if [ "$status" = rust ]; then ok "bt_native installed and current"; return; fi
@@ -277,6 +283,40 @@ setup_rust() {
     fi
   else
     warn "bt_native not built — the kernels run on numpy"
+  fi
+}
+
+# The live-quote sidecar is optional: without it /api/stream/* use the Python
+# backend's own routes. Built when missing or older than its source.
+stream_exe() {
+  local exe=backend/native/ceres_stream/target/release/ceres-stream
+  [ "$OS" = windows ] && exe="$exe.exe"
+  printf '%s' "$exe"
+}
+
+stream_status() {
+  local exe; exe=$(stream_exe)
+  [ -f "$exe" ] || { echo "not built"; return; }
+  if [ -n "$(find backend/native/ceres_stream/src backend/native/ceres_stream/Cargo.toml               backend/native/ceres_stream/Cargo.lock -newer "$exe" 2>/dev/null | head -1)" ]; then
+    echo "older than its source"
+  else
+    echo current
+  fi
+}
+
+setup_stream() {
+  local status; status=$(stream_status)
+  if [ "$status" = current ]; then ok "ceres-stream built and current"; return; fi
+  info "ceres-stream (live-quote sidecar): $status"
+  if ! have cargo; then warn "cargo missing — live quotes come from the Python backend"; return; fi
+  if confirm "Build the live-quote sidecar ceres-stream (about a minute the first time)?"; then
+    if (cd backend/native/ceres_stream && cargo build --release --quiet); then
+      ok "ceres-stream built — tray Restart servers (or rerun npm run dev:all) to use it"
+    else
+      fail "ceres-stream build failed — live quotes come from the Python backend"
+    fi
+  else
+    warn "ceres-stream not built — live quotes come from the Python backend"
   fi
 }
 

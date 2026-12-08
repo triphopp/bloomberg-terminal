@@ -11,6 +11,16 @@ Windows start-up item without two `cmd` windows popping up on every login.
   and **frontend** (`node node_modules/next/dist/bin/next start --port 9318` when a
   build exists — `.next\BUILD_ID` — else `next dev`; `--dev` forces dev, 2026-11-26;
   cwd repo root) as **hidden** processes — no console windows.
+- Starts the **live-quote sidecar** `ceres-stream` (Rust,
+  `backend
+ative\ceres_stream	argetelease\ceres-stream.exe --port 9319`, 2026-12-08)
+  when it is built — optional: not built or `--no-stream` and nothing starts, the
+  frontend's `/api/stream/*` proxies then use the backend's own routes. It has a
+  job of its own, so a backend restart or reload no longer cuts the quote streams
+  (that is why it exists). The frontend is told where it is through
+  `STREAM_API_URL` (`off` when it is not running); log `logs\stream.log`. It is
+  restarted like the others (3 tries), and when it keeps failing a balloon says
+  quotes come from the backend — that is not an outage, so the tip stays green.
 - Puts both in a **Job Object** with `KILL_ON_JOB_CLOSE`, so quitting (or
   killing) the launcher tears down uvicorn, next, and everything they spawned.
   No orphaned servers.
@@ -37,7 +47,8 @@ Windows start-up item without two `cmd` windows popping up on every login.
 |------|--------|
 | Open Terminal | opens `http://ceres.localhost:9318` (also: double-click the icon) |
 | Backend API docs | opens `http://localhost:9317/docs` |
-| Restart servers | kills both children and starts them again |
+| Quotes: … | (grey, info) where live quotes come from — `ceres-stream (:9319)`, or the backend and why |
+| Restart servers | kills all children (sidecar included) and starts them again — after building `ceres-stream`, this picks it up |
 | Open logs folder | opens `logs\` |
 | Run at Windows start-up | toggles `HKCU\...\Run\ceres` |
 | Quit | stops the servers and exits |
@@ -98,6 +109,8 @@ dies with the job, not with its parent). A switch is not written into the
 start-up entry — the next log-on starts as the command line says.
 | `--backend-port N` | backend port (default 9317) |
 | `--frontend-port N` | frontend port (default 9318) |
+| `--stream-port N` | live-quote sidecar port (default 9319) |
+| `--no-stream` | do not start the sidecar; live quotes come from the backend |
 | `--host NAME` | host name to open (default `ceres.localhost`) |
 | `--root PATH` | repository root — only needed for a copy of the exe that lives outside it |
 | `--install-startup` | register in `HKCU\...\Run` and exit |
@@ -115,7 +128,7 @@ The start-up registration runs the exe with `--no-browser`, so logging into
 Windows brings the terminal up quietly in the tray rather than throwing a
 browser window at you. It also keeps the mode the launcher is running in —
 an explicit `--prod` / `--dev`, an explicit `--reload` / `--no-reload`,
-`--local-only` and non-default ports — so ticking the tray item on a `--prod`
+`--local-only`, `--no-stream` and non-default ports — so ticking the tray item on a `--prod`
 launcher does not put the next log-on back on `next dev`. A dev fallback for
 want of a build is not written: the next log-on decides again. The scheduled-task script takes the
 same choice as `-Prod` / `-Reload`.
