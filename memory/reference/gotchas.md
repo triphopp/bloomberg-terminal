@@ -2950,3 +2950,12 @@ held by Hyper-V / NAT, not by a process's sockets.
 card showed SPY 14.4% as "0.1%", and the STRATEGIES / GREEKS Greeks ran at the 1% σ floor (`buildGreeks` divided by 100
 again); the BUILDER's probability σ was 0.0014. Fix: read them through `components/ceres/lib/options-units.ts`
 (`atmIvPct` for display, `atmIvSigma` for a model) — `lib/__tests__/options-units.test.ts`. Never `/ 100` a chain IV.
+
+## Pattern: greeks off a binomial tree — fit a curve, never a 3-point difference (2026-12-05)
+
+A CRR tree's price is not smooth in spot: the early-exercise premium steps as a lattice node crosses the strike or the
+exercise boundary. A central difference reads that step as gamma — a deep ITM put at 150 steps gave 0.013 at ±1%,
+0.025 at ±0.2%, against 0.0157 from a 1500-step tree. `option_payoff.leg_greeks` fits a cubic over 13 spots across
+±0.25·σ√T (clamped 0.2–10% of spot; the lattice spacing scales with σ√T too) and takes Δ / Γ at spot — 150 steps then
+match 1500 (`tests/test_port_option_greeks.py`). Vega: central ±1 vol point (one-sided carries an ITM option's volga).
+New greeks of a tree-priced contract → call `leg_greeks`, do not bump the tree by hand.

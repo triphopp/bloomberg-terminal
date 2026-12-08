@@ -106,8 +106,12 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
   expired), cost/market value/unrealized in native AND base currency, and delta notional for
   exposure weighting. Batches one `option_chain()` per (underlying, expiry) and one spot per
   underlying. `portfolio_v2.py` imports it — never the reverse of `routers/options.py` (that would
-  cycle through the provider + scheduler imports)
-- `backend/analytics/option_payoff.py` — payoff geometry (2026-09-10): expiry curve, breakevens by sign-change + bisection, max profit/loss from the tail slope, T+0 curve (since 2026-12-03: CRR American per leg via `american_iv.american_price_rows` — every spot of the curve in ONE tree call per leg, Rust `crr_american_european_rows`; Black-Scholes, vectorised, for index legs; 401 points × 4 legs + scenario + grid ≈ 35 ms vs ~150 ms for the old per-point BS loop of the T+0 line alone), and POP by integrating a lognormal over the profitable ranges. Black-Scholes is NOT duplicated in TypeScript — the browser computes only the expiry line, which is arithmetic
+  cycle through the provider + scheduler imports). Greeks since 2026-12-05 = `option_payoff.leg_greeks`
+  on the payoff's T+0 model (CRR American at the American IV of the mid, Rust `bt_native.iv`), with
+  the tree inputs from `routers.options._payoff_market` — imported inside `american_inputs()` only
+  (module level would be the cycle above), cached 5 min per (underlying, expiry), failures too.
+  Chains, spots and tree inputs are fetched in parallel (thread pool)
+- `backend/analytics/option_payoff.py` — payoff geometry (2026-09-10): expiry curve, breakevens by sign-change + bisection, max profit/loss from the tail slope, T+0 curve (since 2026-12-03: CRR American per leg via `american_iv.american_price_rows` — every spot of the curve in ONE tree call per leg, Rust `crr_american_european_rows`; Black-Scholes, vectorised, for index legs; 401 points × 4 legs + scenario + grid ≈ 35 ms vs ~150 ms for the old per-point BS loop of the T+0 line alone), and POP by integrating a lognormal over the profitable ranges. `leg_greeks` (2026-12-05) = the slopes of that T+0 price: delta / gamma from a cubic fitted over 13 spots (±0.25·σ√T, clamped 0.2–10% of spot — a 3-point difference on a 150-step tree reads the lattice steps as gamma), vega central ±1 pt, theta = one calendar day; PORT option greeks use it. Black-Scholes is NOT duplicated in TypeScript — the browser computes only the expiry line, which is arithmetic
 - **Option sync** — all five option tables are in `sync/config.py::SYNC_TABLES`, listed in FK
   order (`option_contracts` → `option_trades` → `option_trade_greeks` /
   `option_trade_matches` / `option_greeks_snapshots`) because `restore._upsert` walks the list

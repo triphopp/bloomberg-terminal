@@ -155,6 +155,80 @@ def _leg_prices(
     )
 
 
+#: Delta and gamma come from a cubic fitted to the price at GREEK_FIT_POINTS
+#: spots across ±w of spot, not from a 3-point difference. A tree's price is not
+#: smooth in spot: the early-exercise premium steps as a lattice node crosses
+#: the strike or the exercise boundary, and a central difference reads that step
+#: as gamma (a deep ITM put at 150 steps: 0.013 at ±1%, 0.025 at ±0.2%; the
+#: 1500-step tree says 0.0157). The fit averages the steps out. w scales with
+#: the move the option prices, GREEK_FIT_SIGMAS · σ√T (the lattice spacing
+#: scales the same way), clamped to [GREEK_FIT_MIN, GREEK_FIT_MAX] of spot.
+GREEK_FIT_POINTS = 13
+GREEK_FIT_SIGMAS = 0.25
+GREEK_FIT_MIN = 0.002
+GREEK_FIT_MAX = 0.10
+#: Vol bump for vega (absolute: 0.01 = one vol point, the unit vega is quoted
+#: in), taken both ways: a one-sided point carries the volga of an ITM option.
+GREEK_VOL_BUMP = 0.01
+
+
+def _fit_half_width(iv: float, t_years: float) -> float:
+    w = GREEK_FIT_SIGMAS * _f(iv) * math.sqrt(max(t_years, 0.0))
+    return min(max(w, GREEK_FIT_MIN), GREEK_FIT_MAX)
+
+
+def leg_greeks(
+    leg: Mapping,
+    spot: float,
+    iv: Optional[float],
+    pricing: Optional[LegPricing] = None,
+    r: float = _RISK_FREE_RATE,
+) -> Optional[dict]:
+    """Per-share price and greeks of one leg, priced the way `values_at` prices it.
+
+    With a `crr_american` LegPricing that is the CRR American tree (discrete
+    dividends, short rate, residual yield, early exercise) — the same number the
+    payoff's T+0 line draws, so the greeks are its slopes. Without one, the
+    closed-form Black-Scholes at `r`.
+
+    Units match `greeks.compute_greeks`: delta per $1 of spot, gamma per $1 of
+    spot, theta = the price change over one calendar day (dividends going ex
+    that day included), vega per vol point. Delta and gamma are the slopes at
+    spot of a cubic fitted across ±w of spot (see GREEK_FIT_*), every spot of
+    it in one tree call; vega a central difference of ±GREEK_VOL_BUMP, theta one
+    call.
+
+    None when the leg has no usable IV or spot, or has expired.
+    """
+    spot = _f(spot)
+    if spot <= 0 or iv is None or _f(iv) <= 0:
+        return None
+    expiry = str(leg.get("expiry") or "")[:10]
+    calendar_t = _days_to_expiry(expiry)
+    if calendar_t <= _EPS:
+        return None
+    t_years = pricing.time_years if pricing is not None and pricing.time_years is not None else calendar_t
+    w = _fit_half_width(_f(iv), t_years)
+    # Odd point count: the middle one is spot itself, the price reported.
+    x = np.linspace(-w, w, GREEK_FIT_POINTS) * spot
+    curve = _leg_prices(leg, spot + x, iv, pricing, 0.0, 0.0, r)
+    up_vol = _leg_prices(leg, np.array([spot]), iv, pricing, 0.0, GREEK_VOL_BUMP, r)
+    down_vol = _leg_prices(leg, np.array([spot]), iv, pricing, 0.0, -GREEK_VOL_BUMP, r)
+    next_day = _leg_prices(leg, np.array([spot]), iv, pricing, 1.0 / 365.0, 0.0, r)
+    if curve is None or up_vol is None or down_vol is None or next_day is None:
+        return None
+    p0 = float(curve[GREEK_FIT_POINTS // 2])
+    coef = np.polynomial.polynomial.polyfit(x, curve, 3)
+    return {
+        "price": p0,
+        "delta": float(coef[1]),
+        "gamma": float(2 * coef[2]),
+        "theta": float(next_day[0]) - p0,
+        "vega": (float(up_vol[0]) - float(down_vol[0])) / 2,
+        "model": pricing.model if pricing is not None else "black_scholes",
+    }
+
+
 def values_at(
     legs: Sequence[Mapping],
     spots,

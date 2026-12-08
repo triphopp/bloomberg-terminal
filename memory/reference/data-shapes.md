@@ -548,7 +548,8 @@ call into it, so none of them can drift from this shape.
   "symbol": "AAPL 2027-01-15 200C",
   "currency": "USD", "multiplier": 100,
   "spot": 314.63, "mark": 125.21, "mark_source": "last", "mark_stale": false,
-  "expired": false, "implied_volatility": 0.2841, "delta": 0.9247,
+  "expired": false, "implied_volatility": 0.2841, "iv_source": "crr_american",
+  "greeks_model": "crr_american", "delta": 0.9247,
   "cost_basis_native": 1160.0, "market_value_native": 25042.0,
   "unrealized_pnl": 23882.0, "unrealized_pct": 2058.79,
   "cost_basis_base": 38871.6, "market_value_base": 822379.28,
@@ -567,6 +568,13 @@ call into it, so none of them can drift from this shape.
 `theta` per CALENDAR DAY · `vega` per 1pp of IV · `gamma` per $1 of spot. They are `null`, never 0,
 when the chain gave no IV — a lot with no greeks must be skipped by aggregates, not counted as
 having no exposure.
+
+**Greeks model (2026-12-05):** `greeks_model` `crr_american` = the payoff's T+0 model
+(`option_payoff.leg_greeks`: CRR American tree, discrete dividends, short rate, residual yield —
+Rust `bt_native.iv`); `black_scholes` = index option or tree inputs unavailable; `null` = no greeks.
+`iv_source` `crr_american` = the American IV solved from the contract's mid
+(`/api/options/{symbol}/american-iv`), `yahoo` = Yahoo's IV (no two-sided quote, e.g. market shut);
+`implied_volatility` is the one used.
 
 **Dollar greeks are always USD** — they answer "how many dollars does this move", a question about
 the contract's own market, not about the report currency:
