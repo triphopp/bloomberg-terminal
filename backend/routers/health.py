@@ -26,3 +26,12 @@ async def get_latency():
     async on purpose: it must answer while every worker thread is busy."""
     import request_latency
     return request_latency.snapshot()
+
+
+@router.get("/native")
+def get_native():
+    """Which kernels run on Rust and which fell back to numpy in this process
+    (native_ext.report()). `degraded` non-empty → the UI shows a red NATIVE
+    light: a build is installed but refused, or its sources changed since."""
+    import native_ext
+    return native_ext.report()

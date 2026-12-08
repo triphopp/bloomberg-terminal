@@ -55,10 +55,18 @@ backend afterwards.
 
 - **not installed** — build it.
 - **kernel version N != M** — the call changed; rebuild.
-- **built from older source** — `build.rs` stamps `SOURCE_HASH` (FNV-1a over
-  every `src/*.rs`, CR dropped); it no longer matches the checkout, i.e. a pull
-  changed a kernel. Rebuild. `test_installed_build_is_current_and_in_use`
-  fails on such a machine on purpose.
+- **built from older source** — `build.rs` stamps `KERNEL_SOURCE_HASHES`, one
+  FNV-1a hash per kernel (`src/<kernel>.rs`, CR dropped; `acct` also covers
+  bt_core's sources), and `native_ext.kernel_hash` no longer matches it, i.e. a
+  pull changed THAT kernel. Only that kernel goes to numpy: an edit to another
+  kernel or to `lib.rs` leaves the rest on Rust. Rebuild.
+  `SOURCE_HASH` (the whole build) is still stamped;
+  `test_installed_build_is_current_and_in_use` fails on it on purpose.
+
+Every kernel loaded is reported at `GET /api/health/native`; the status row
+shows a red **NATIVE** light (`components/ceres/layout/native-ribbon.tsx`)
+while any kernel is on numpy with a build installed, or was built from older
+source than the checkout — the hover says which and how to fix it.
 
 ## Adding a kernel
 

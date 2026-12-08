@@ -39,6 +39,7 @@ import { AlertTicker } from "../layout/alert-ticker";
 import { GuardRibbon } from "../layout/guard-ribbon";
 import { MarginRibbon } from "../layout/margin-ribbon";
 import { MobileNav } from "../layout/mobile-nav";
+import { NativeRibbon } from "../layout/native-ribbon";
 import { TailRiskRibbon } from "../layout/tail-risk-ribbon";
 import { TerminalHeader } from "../layout/terminal-header";
 import type { NavItem } from "../layout/terminal-header";
@@ -499,6 +500,7 @@ function CeresTerminal() {
           <TailRiskRibbon />
           <GuardRibbon />
           <MarginRibbon />
+          <NativeRibbon />
           <AlertTicker />
         </div>
       )}
