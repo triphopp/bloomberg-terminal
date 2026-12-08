@@ -10,16 +10,24 @@ and keeps a numpy twin for when it gets None. A build is refused, and numpy
 runs, when it is:
   * not installed                  -> build it (scripts/setup.sh step 4)
   * of another KERNEL_VERSION      -> the call changed; rebuild
-  * older than the sources         -> SOURCE_HASH (stamped by build.rs over
-                                      src/*.rs) differs from the checkout's;
-                                      a pull changed a kernel, rebuild
+  * older than its sources         -> KERNEL_SOURCE_HASHES[kernel] (build.rs:
+                                      src/<kernel>.rs, + bt_core for acct)
+                                      differs from the checkout's; rebuild.
+                                      Per kernel: an edit to one kernel, or
+                                      to lib.rs, leaves the others on Rust.
+                                      (A build without per-kernel hashes is
+                                      checked as a whole, SOURCE_HASH.)
 The hash check is skipped when the sources are absent (an installed wheel run
 outside the repo). Nothing here is imported by a kernel; it only reads files.
+
+Every load_logged() is recorded (`report()`, GET /api/health/native), so a
+kernel running on numpy shows in the UI instead of only in the log.
 """
 from __future__ import annotations
 
 import importlib
 import logging
+import threading
 from pathlib import Path
 from types import ModuleType
 from typing import Optional
@@ -62,6 +70,31 @@ def source_hash(src_dir: Optional[Path] = None, core_dir: Optional[Path] = None)
     return f"{h:016x}"
 
 
+def _fnv_files(entries: list[tuple[bytes, Path]]) -> str:
+    h = 0xCBF29CE484222325
+    mask = 0xFFFFFFFFFFFFFFFF
+    for prefix, path in entries:
+        for b in prefix + path.name.encode("utf-8") + b"\x00" + path.read_bytes().replace(b"\r", b"") + b"\x00":
+            h = ((h ^ b) * 0x100000001B3) & mask
+    return f"{h:016x}"
+
+
+def kernel_hash(kernel: str, src_dir: Optional[Path] = None, core_dir: Optional[Path] = None) -> Optional[str]:
+    """The hash build.rs stamps for one kernel: src/<kernel>.rs, then for
+    `acct` bt_core's sources as `bt_core/<name>`. None when the file is absent."""
+    if src_dir is None:
+        src_dir = SOURCES
+    if core_dir is None and kernel == "acct" and src_dir.resolve() == (CRATE / "src").resolve():
+        core_dir = CORE_SOURCES
+    own = src_dir / f"{kernel}.rs"
+    if not own.is_file():
+        return None
+    entries = [(b"", own)]
+    if kernel == "acct" and core_dir is not None and core_dir.is_dir():
+        entries += [(b"bt_core/", p) for p in sorted(core_dir.glob("*.rs"))]
+    return _fnv_files(entries)
+
+
 def _import_crate() -> ModuleType:
     return importlib.import_module("bt_native")
 
@@ -78,15 +111,58 @@ def load(kernel: str, version: int) -> tuple[Optional[ModuleType], str]:
     got = getattr(module, "KERNEL_VERSION", None)
     if got != version:
         return None, f"{kernel} kernel version {got} != {version} ({REBUILD_HINT})"
+    per_kernel = getattr(crate, "KERNEL_SOURCE_HASHES", None)
+    if isinstance(per_kernel, dict):
+        want = kernel_hash(kernel)
+        if want is not None and per_kernel.get(kernel) != want:
+            return None, f"built from older source than native/bt_native/src/{kernel}.rs ({REBUILD_HINT})"
+        return module, "rust"
     want = source_hash()
     if want is not None and getattr(crate, "SOURCE_HASH", None) != want:
         return None, f"built from older source than native/bt_native/src ({REBUILD_HINT})"
     return module, "rust"
 
 
+# kernel -> {"version", "status"} for every load_logged() in this process.
+_loaded: dict[str, dict] = {}
+_loaded_lock = threading.Lock()
+
+
 def load_logged(kernel: str, version: int) -> tuple[Optional[ModuleType], str]:
-    """load(), warning in the log when a build exists but is refused."""
+    """load(), warning in the log when a build exists but is refused, and
+    recorded for report()."""
     module, status = load(kernel, version)
     if module is None and not status.startswith("not installed"):
         log.warning("bt_native %s; using numpy.", status)
+    with _loaded_lock:
+        _loaded[kernel] = {"version": version, "status": status}
     return module, status
+
+
+def report() -> dict:
+    """What this process runs, kernel by kernel, for GET /api/health/native.
+
+    `engine` is fixed when the kernel's module is imported (a loaded .pyd
+    cannot be swapped): "rust" or "numpy". `rebuild_needed` is checked now —
+    the sources changed after the build in use, so the numbers come from the
+    previous code until a rebuild + restart. `degraded` lists kernels that
+    are on numpy although a build is installed, or whose build is stale."""
+    try:
+        crate = _import_crate()
+    except ImportError:
+        crate = None
+    per_kernel = getattr(crate, "KERNEL_SOURCE_HASHES", None) if crate is not None else None
+    with _loaded_lock:
+        loaded = {k: dict(v) for k, v in _loaded.items()}
+    kernels = []
+    for name, info in sorted(loaded.items()):
+        engine = "rust" if info["status"] == "rust" else "numpy"
+        want = kernel_hash(name)
+        stale = bool(isinstance(per_kernel, dict) and want is not None and per_kernel.get(name) != want)
+        kernels.append({"kernel": name, "version": info["version"], "engine": engine,
+                        "status": info["status"], "rebuild_needed": stale})
+    installed = crate is not None
+    degraded = [k["kernel"] for k in kernels
+                if (installed and k["engine"] == "numpy") or k["rebuild_needed"]]
+    return {"installed": installed, "rebuild_hint": REBUILD_HINT, "kernels": kernels,
+            "degraded": degraded}

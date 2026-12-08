@@ -73,3 +73,69 @@ def test_without_sources_the_hash_is_not_checked(monkeypatch, tmp_path):
     # An installed wheel used outside the repo has no src/ to compare with.
     use(monkeypatch, fake_crate("anything", iv=2), tmp_path / "no-src")
     assert native_ext.load("iv", 2)[1] == "rust"
+
+
+def per_kernel_crate(hashes, **kernels):
+    crate = fake_crate("whole-hash-not-used", **kernels)
+    crate.KERNEL_SOURCE_HASHES = hashes
+    return crate
+
+
+def test_an_edit_to_one_kernel_leaves_the_others_on_rust(monkeypatch, tmp_path):
+    src = write_sources(tmp_path / "src", {"lib.rs": b"x", "iv.rs": b"iv\n", "gex.rs": b"gex\n"})
+    built = {k: native_ext.kernel_hash(k, src) for k in ("iv", "gex")}
+    use(monkeypatch, per_kernel_crate(built, iv=2, gex=1), src)
+    assert native_ext.load("iv", 2)[1] == native_ext.load("gex", 1)[1] == "rust"
+
+    (src / "lib.rs").write_bytes(b"lib edited")          # registers kernels only
+    assert native_ext.load("iv", 2)[1] == "rust"
+
+    (src / "gex.rs").write_bytes(b"gex edited\n")
+    assert native_ext.load("iv", 2)[1] == "rust"
+    module, status = native_ext.load("gex", 1)
+    assert module is None and "older source" in status and "gex.rs" in status
+
+
+def test_the_kernel_hash_ignores_line_endings_and_acct_covers_bt_core(tmp_path):
+    lf = write_sources(tmp_path / "lf", {"acct.rs": b"a\nb\n"})
+    crlf = write_sources(tmp_path / "crlf", {"acct.rs": b"a\r\nb\r\n"})
+    core = write_sources(tmp_path / "core", {"nav.rs": b"n\n"})
+    assert native_ext.kernel_hash("acct", lf) == native_ext.kernel_hash("acct", crlf)
+    with_core = native_ext.kernel_hash("acct", lf, core)
+    assert with_core != native_ext.kernel_hash("acct", lf)
+    (core / "nav.rs").write_bytes(b"n edited\n")
+    assert native_ext.kernel_hash("acct", lf, core) != with_core
+    assert native_ext.kernel_hash("missing", lf) is None
+
+
+def test_report_names_every_kernel_on_numpy_or_stale(monkeypatch, tmp_path):
+    src = write_sources(tmp_path / "src", {"lib.rs": b"x", "iv.rs": b"iv\n", "gex.rs": b"gex\n"})
+    built = {k: native_ext.kernel_hash(k, src) for k in ("iv", "gex")}
+    use(monkeypatch, per_kernel_crate(built, iv=2, gex=1), src)
+    monkeypatch.setattr(native_ext, "_loaded", {})
+    native_ext.load_logged("iv", 2)
+    native_ext.load_logged("gex", 3)                       # wrong version → numpy
+    rep = native_ext.report()
+    assert rep["installed"] and rep["degraded"] == ["gex"]
+    by = {k["kernel"]: k for k in rep["kernels"]}
+    assert by["iv"]["engine"] == "rust" and by["gex"]["engine"] == "numpy"
+
+    (src / "iv.rs").write_bytes(b"iv edited\n")           # edited after iv was loaded
+    rep = native_ext.report()
+    assert rep["degraded"] == ["gex", "iv"]
+    assert {k["kernel"]: k for k in rep["kernels"]}["iv"]["rebuild_needed"] is True
+
+
+def test_the_installed_build_stamps_each_kernel_as_python_hashes_it():
+    import pytest
+    try:
+        crate = native_ext._import_crate()
+    except ImportError:
+        pytest.skip("bt_native not installed")
+    hashes = getattr(crate, "KERNEL_SOURCE_HASHES", None)
+    if hashes is None:
+        pytest.skip("installed build predates per-kernel hashes")
+    names = sorted(p.stem for p in native_ext.SOURCES.glob("*.rs") if p.stem != "lib")
+    assert sorted(hashes) == names
+    for name in names:
+        assert hashes[name] == native_ext.kernel_hash(name), name

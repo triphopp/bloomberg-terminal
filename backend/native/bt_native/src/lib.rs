@@ -4,7 +4,8 @@
 //! in Python that it must match (an equivalence test per kernel). Python
 //! loads them through `backend/native_ext.py`, which falls back to numpy when
 //! the build is missing, of another version, or older than these sources
-//! (`SOURCE_HASH`, stamped by build.rs over every file in src/).
+//! (`SOURCE_HASH`, stamped by build.rs over every file in src/; and
+//! `KERNEL_SOURCE_HASHES`, one per kernel, so only a changed kernel is refused).
 //!
 //! Kernels:
 //!   iv  — CRR American tree + Black-76 IV bisection (analytics/american_iv.py)
@@ -35,6 +36,14 @@ mod tape;
 #[pymodule]
 fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SOURCE_HASH", env!("BT_NATIVE_SOURCE_HASH"))?;
+    // {kernel: hash of its own sources} — native_ext refuses one kernel at a time.
+    let hashes = pyo3::types::PyDict::new(m.py());
+    for pair in env!("BT_NATIVE_KERNEL_HASHES").split(',').filter(|p| !p.is_empty()) {
+        if let Some((name, hash)) = pair.split_once(':') {
+            hashes.set_item(name, hash)?;
+        }
+    }
+    m.add("KERNEL_SOURCE_HASHES", hashes)?;
     let py = m.py();
     let iv_mod = PyModule::new(py, "iv")?;
     iv::register(&iv_mod)?;
