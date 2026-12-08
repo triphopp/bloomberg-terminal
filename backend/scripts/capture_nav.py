@@ -32,7 +32,9 @@ BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
 
 KEEP_BACKUPS = int(os.getenv("NAV_BACKUP_KEEP", "14"))
-API = os.getenv("PYTHON_API_URL", "http://localhost:9317").rstrip("/")
+# 127.0.0.1, not localhost: Python tries ::1 first and the backend listens on
+# IPv4 only, which costs ~2 s per request on Windows.
+API = os.getenv("NAV_CAPTURE_API_URL", "http://127.0.0.1:9317").rstrip("/")
 
 
 def log(msg: str) -> None:

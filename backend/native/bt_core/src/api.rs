@@ -7,6 +7,7 @@
 //! layout that could drift.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,11 +15,46 @@ use crate::currency::{FxRow, FxTable};
 use crate::lot::Lot;
 use crate::mark::{mark_nav, MarkInput, MarkOutput};
 use crate::nav::{replay_nav, trading_days, NavReplay, Series};
+use crate::perf::{bench_rebase, nav_index, trade_analytics, NavIndexRow, StatRow};
 
+/// The FX part of every payload. `fx_rows` = the whole `fx_rates` table;
+/// `fx_key` = a fingerprint of it (row count, newest date, newest update,
+/// sum of rates — `nav_core.fx_key`). With a key the table is kept between
+/// calls, so a later call sends the key alone; a key that does not match the
+/// kept table is refused with `FX_CACHE_MISS` and Python sends the rows.
 #[derive(Deserialize)]
 struct FxIn {
-    fx_rows: Vec<FxRow>,
+    #[serde(default)]
+    fx_rows: Option<Vec<FxRow>>,
+    #[serde(default)]
+    fx_key: Option<String>,
     live_usd_thb: f64,
+}
+
+/// The error text of a key-only call whose key is not the kept table's.
+pub const FX_CACHE_MISS: &str = "fx_cache_miss";
+
+/// One table per process (one DB): (key, rows).
+static FX_CACHE: Mutex<Option<(String, FxTable)>> = Mutex::new(None);
+
+/// The table a payload names: built from its rows (kept under its key when
+/// it has one), or the kept table when only the key came.
+fn fx_table(fx: FxIn) -> Result<FxTable, String> {
+    let FxIn { fx_rows, fx_key, live_usd_thb } = fx;
+    match (fx_rows, fx_key) {
+        (Some(rows), key) => {
+            let t = FxTable::new(rows, live_usd_thb);
+            if let Some(k) = key {
+                *FX_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((k, t.with_live(live_usd_thb)));
+            }
+            Ok(t)
+        }
+        (None, Some(key)) => match &*FX_CACHE.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some((k, t)) if *k == key => Ok(t.with_live(live_usd_thb)),
+            _ => Err(FX_CACHE_MISS.to_string()),
+        },
+        (None, None) => Ok(FxTable::new(Vec::new(), live_usd_thb)),
+    }
 }
 
 #[derive(Deserialize)]
@@ -66,7 +102,7 @@ fn err(e: impl std::fmt::Display) -> String {
 /// ignored for that book (the replay only reads its own accounts).
 pub fn replay_json(payload: &str) -> Result<String, String> {
     let inp: ReplayIn = serde_json::from_str(payload).map_err(err)?;
-    let fx = FxTable::new(inp.fx.fx_rows, inp.fx.live_usd_thb);
+    let fx = fx_table(inp.fx)?;
     let days = match inp.days {
         Some(d) => d,
         None => trading_days(
@@ -90,7 +126,82 @@ pub fn replay_json(payload: &str) -> Result<String, String> {
 
 pub fn mark_json(payload: &str) -> Result<String, String> {
     let inp: MarkIn = serde_json::from_str(payload).map_err(err)?;
-    let fx = FxTable::new(inp.fx.fx_rows, inp.fx.live_usd_thb);
+    let fx = fx_table(inp.fx)?;
     let out: MarkOutput = mark_nav(&inp.input, &fx);
     serde_json::to_string(&out).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct AnalyticsIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    base_currency: Option<String>,
+    closed: Vec<StatRow>,
+    open: Vec<StatRow>,
+}
+
+/// GET /analytics arithmetic (`perf::trade_analytics`).
+pub fn analytics_json(payload: &str) -> Result<String, String> {
+    let inp: AnalyticsIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    let out = trade_analytics(&inp.closed, &inp.open, inp.base_currency.as_deref(), &fx);
+    serde_json::to_string(&out).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct NavIndexIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    base_currency: Option<String>,
+    gap_flag_pct: f64,
+    rows: Vec<NavIndexRow>,
+}
+
+/// GET /nav-index TWR loop (`perf::nav_index`).
+pub fn nav_index_json(payload: &str) -> Result<String, String> {
+    let inp: NavIndexIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    let out = nav_index(&inp.rows, inp.base_currency.as_deref(), inp.gap_flag_pct, &fx);
+    serde_json::to_string(&out).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct BenchIn {
+    dates: Vec<String>,
+    closes: Vec<(String, f64)>,
+    #[serde(default)]
+    fx: Option<Vec<(String, Option<f64>)>>,
+    #[serde(default)]
+    port_twr_pct: Option<f64>,
+}
+
+/// GET /nav-index benchmark leg (`perf::bench_rebase`).
+pub fn bench_json(payload: &str) -> Result<String, String> {
+    let inp: BenchIn = serde_json::from_str(payload).map_err(err)?;
+    let out = bench_rebase(&inp.dates, &inp.closes, inp.fx.as_deref(), inp.port_twr_pct);
+    serde_json::to_string(&out).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fx(rows: Option<Vec<FxRow>>, key: Option<&str>, live: f64) -> FxIn {
+        FxIn { fx_rows: rows, fx_key: key.map(str::to_string), live_usd_thb: live }
+    }
+
+    #[test]
+    fn the_table_is_kept_under_its_key_and_the_live_rate_is_per_call() {
+        let rows = vec![FxRow("2026-01-05".into(), "USD".into(), "THB".into(), Some(34.0))];
+        let usd = crate::Ccy::USD;
+        let thb = crate::Ccy::THB;
+        fx_table(fx(Some(rows), Some("k1"), 30.0)).unwrap();
+        let t = fx_table(fx(None, Some("k1"), 40.0)).unwrap();
+        assert_eq!(t.fx_rate(usd, thb, Some("2026-01-06")), 34.0); // kept row
+        assert_eq!(t.fx_rate(usd, thb, None), 40.0); // this call's live rate
+        assert_eq!(fx_table(fx(None, Some("k2"), 40.0)).unwrap_err(), FX_CACHE_MISS);
+        // rows without a key do not replace the kept table
+        fx_table(fx(Some(Vec::new()), None, 1.0)).unwrap();
+        assert!(fx_table(fx(None, Some("k1"), 1.0)).is_ok());
+    }
 }

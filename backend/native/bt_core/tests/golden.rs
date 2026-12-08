@@ -15,6 +15,7 @@ use bt_core::currency::{trade_currency, FxRow};
 use bt_core::nav::{replay_nav, trading_days, Series};
 use bt_core::{Ccy, FxTable, Lot, When};
 use serde::Deserialize;
+use serde_json::Value;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -28,6 +29,17 @@ struct Fixture {
     start: String,
     end: String,
     expected: Expected,
+    /// PORT → ANALYTICS cases (bt_core::perf): the payload perf_core.py sends,
+    /// and what its Python twin returned.
+    #[serde(default)]
+    perf: Vec<PerfCase>,
+}
+
+#[derive(Deserialize)]
+struct PerfCase {
+    kind: String,
+    input: serde_json::Map<String, Value>,
+    expected: Value,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +48,17 @@ struct Expected {
     days: Vec<String>,
     rows: Vec<(String, String, f64, f64, f64, f64)>,
     unpriced: BTreeMap<String, Vec<String>>,
+}
+
+impl Fixture {
+    fn fx_rows_raw(&self) -> Value {
+        Value::Array(
+            self.fx_rows
+                .iter()
+                .map(|r| serde_json::json!([r.0, r.1, r.2, r.3]))
+                .collect(),
+        )
+    }
 }
 
 fn fixtures() -> Vec<PathBuf> {
@@ -71,6 +94,44 @@ struct Report {
 }
 
 impl Report {
+    /// Deep JSON equality: same keys, same list order, numbers bit-equal
+    /// (an int and a float of the same value are equal: Python's round(0, 0)).
+    fn check_json(&mut self, path: &str, rust: &Value, py: &Value) {
+        match (rust, py) {
+            (Value::Number(a), Value::Number(b)) => {
+                self.check(|| path.to_string(), a.as_f64().unwrap(), b.as_f64().unwrap())
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                if a.len() != b.len() {
+                    self.bad.push(format!("{path}: rust {} items != python {}", a.len(), b.len()));
+                    return;
+                }
+                for (i, (x, y)) in a.iter().zip(b).enumerate() {
+                    self.check_json(&format!("{path}[{i}]"), x, y);
+                }
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                let ka: Vec<_> = a.keys().collect();
+                let mut kb: Vec<_> = b.keys().collect();
+                kb.sort();
+                let mut ka_s = ka.clone();
+                ka_s.sort();
+                if ka_s != kb {
+                    self.bad.push(format!("{path}: keys rust {ka_s:?} != python {kb:?}"));
+                    return;
+                }
+                for k in ka {
+                    self.check_json(&format!("{path}.{k}"), &a[k], &b[k]);
+                }
+            }
+            _ => {
+                if rust != py {
+                    self.bad.push(format!("{path}: rust {rust} != python {py}"));
+                }
+            }
+        }
+    }
+
     fn check(&mut self, what: impl FnOnce() -> String, rust: f64, py: f64) {
         self.checked += 1;
         if !same(rust, py) {
@@ -168,11 +229,35 @@ fn python_parity() {
             ));
         }
 
+        // ── perf: GET /analytics and /nav-index arithmetic ──
+        let fx_json = serde_json::json!({"fx_rows": fx_file.fx_rows_raw(), "live_usd_thb": fx_file.live_usd_thb});
+        for (i, case) in fx_file.perf.iter().enumerate() {
+            let mut payload = case.input.clone();
+            for (k, v) in fx_json.as_object().unwrap() {
+                payload.insert(k.clone(), v.clone());
+            }
+            let text = Value::Object(payload).to_string();
+            let got = match case.kind.as_str() {
+                "analytics" => bt_core::api::analytics_json(&text),
+                "nav_index" => bt_core::api::nav_index_json(&text),
+                "bench" => bt_core::api::bench_json(&text),
+                k => Err(format!("unknown case kind {k}")),
+            };
+            match got {
+                Ok(t) => {
+                    let v: Value = serde_json::from_str(&t).unwrap();
+                    r.check_json(&format!("perf[{i}] {}", case.kind), &v, &case.expected);
+                }
+                Err(e) => r.bad.push(format!("perf[{i}] {}: {e}", case.kind)),
+            }
+        }
+
         println!(
-            "[{}] {} lots, {} days, {} values checked, {} mismatches",
+            "[{}] {} lots, {} days, {} perf cases, {} values checked, {} mismatches",
             r.name,
             fx_file.lots.len(),
             fx_file.expected.days.len(),
+            fx_file.perf.len(),
             r.checked,
             r.bad.len()
         );

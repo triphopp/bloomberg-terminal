@@ -11,6 +11,7 @@ was fed in (the trades on record, the prices).
 | `currency` | `backend/portfolio_currency.py` | normalize / infer / trade currency; dated `fx_rates` lookup with live fallback; `convert_amount`; `trade_value_in_report` (entry / exit / live); realized, entry fee, economic P&L |
 | `nav` | `backend/scripts/backfill_nav.py` (`build`, `trading_days`, `nav_with_cash`) | day-by-day NAV replay: lots held on d, closes ffilled, USD/THB close ffill+bfill, unpriced lots carried at cost |
 | `mark` | the arithmetic of `_maybe_capture_nav` (`routers/portfolio_v2.py`) | today's mark-to-market per account and book (equities, option values given, dividends, invested) |
+| `perf` | GET `/analytics` and `/nav-index` (`routers/portfolio_v2.py`; twins in `perf_core.py`) | PORT → ANALYTICS: closed-trade statistics by sector / strategy / month / day / symbol / sub-port / account, open cost by sector; the time-weighted NAV index; its benchmark leg (FX translation, ffill, rebase). `py_round` = Python's `round(x, n)` |
 | `api` | — | JSON in / JSON out for the binding |
 | `dates` | — | ISO date ↔ day number, weekday, Python's `[:10]` |
 
@@ -21,10 +22,19 @@ live USD/THB fallback rate, the `fx_rates` rows, the daily closes.
 ## How Python reaches it
 
 `bt_native.acct` (`../bt_native/src/acct.rs`) re-exports `api::replay_json` /
-`api::mark_json`; `backend/nav_core.py` calls it and keeps the original Python
+`api::mark_json` / `analytics_json` / `nav_index_json` / `bench_json`;
+`backend/nav_core.py` and `backend/perf_core.py` call it and keeps the original Python
 as the twin (used when the build is missing or stale — `native_ext` now
 stamps bt_core's sources into `SOURCE_HASH` too). `nav_core.ENGINE` says which
 ran; every observed and restated row records its engine.
+
+The `fx_rates` table (5,400+ rows, ~270 KB of JSON) is the bulk of every
+payload, so it crosses once: `nav_core.call_native` sends a fingerprint
+(`fx_key`: count, newest date, newest `updated_at`, rate sum) and the rows
+only when Rust does not hold that fingerprint (`api::FX_CACHE_MISS` → resend).
+A changed table can only be re-sent, never used stale. On the real book
+GET /analytics went from 17.7 ms (table re-read and re-sent each call) to
+3.4 ms, against 4.6 ms for the Python twin; the arithmetic itself is ~0.6 ms.
 
 ## Parity with Python (bit-equal)
 
@@ -43,13 +53,21 @@ USD/THB fallback and disables the lazy FX history fetch, and uses synthetic
 deterministic closes, so it never touches the network or the real DB.
 
 Result on 2026-12-08: synthetic 13 lots / 77 days / 1,080 values, local
-154 lots / 505 days / 11,948 values: 0 mismatches. A one-character change to
+154 lots / 505 days / 11,948 values: 0 mismatches. With `perf` (9 cases per
+fixture: analytics in THB / USD / USDT, NAV index in THB / USD, 4 benchmark
+cases): synthetic 2,791 and local 15,636 values, 0 mismatches; changing one
+rounding digit and one date slice in `perf.rs` fails 332 of them. A one-character change to
 the stored-rate rule (`> 1.0` → `>= 1.0`) fails 2,558 + 391 of them, so the
 test catches it. A full restatement of the real book (5 books × 243 days) in
 Rust matched the Python twin on all 1,215 rows, in ~200 ms including SQLite.
+
+Sums run left to right as in CPython 3.11. Python 3.12 made `sum()` of
+floats compensated (Neumaier), so on 3.12 the twin and Rust can differ in the
+last bit of a total; the golden test would show it.
 
 ## Not yet
 
 - Option valuation (chains, greeks) stays in Python (`portfolio_options.py`,
   `bt_native.iv`); the restated NAV covers equities like `backfill_nav.py`.
-- Risk, Monte Carlo, regime and the other calculations move module by module.
+- Risk (VaR / CVaR / CAPM), the allocation history and the other calculations
+  move module by module.

@@ -1,7 +1,7 @@
 """Write a golden fixture for backend/native/bt_core from the Python code itself.
 
-bt_core (Rust) ports portfolio_currency.py and the NAV rebuild of
-scripts/backfill_nav.py. This script runs the PYTHON functions on a set of
+bt_core (Rust) ports portfolio_currency.py, the NAV rebuild of
+scripts/backfill_nav.py and the ANALYTICS arithmetic (perf_core.py twins). This script runs the PYTHON functions on a set of
 inputs and writes inputs + Python's outputs to JSON; `cargo test` in bt_core
 replays the same inputs and must give the same numbers, bit for bit.
 
@@ -152,6 +152,127 @@ def _synthetic_lots() -> tuple[dict, list[dict]]:
     return accounts, lots
 
 
+# ── perf (PORT → ANALYTICS) ───────────────────────────────────────────────────
+
+def _rust_shape(out: dict) -> dict:
+    """The twin's /analytics dict with each group's name under "key", as Rust names it."""
+    import perf_core
+    out = json.loads(json.dumps(out))
+    for field, key in perf_core.GROUP_KEYS.items():
+        for g in out[field]:
+            g["key"] = g.pop(key)
+    return out
+
+
+def _synthetic_stat_rows(trades: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The synthetic lots as /analytics rows, plus option-shaped and edge rows."""
+    sectors = ["Tech", " Tech ", "Energy", None, "\u00a0Banks", "Energy"]
+    strategies = ["swing", "", "core", None]
+    notes = ["Dime (6065151) | first", "Finansia (123) | x", None, "VAT: 7 | y", "plain note"]
+    closed, open_ = [], []
+    for i, t in enumerate(trades):
+        row = dict(t, sector=sectors[i % len(sectors)], strategy_name=strategies[i % len(strategies)],
+                   note=notes[i % len(notes)], acc_name=None if i % 3 == 0 else f"Acc {t['account_id']}")
+        (open_ if t.get("win_loss") == "P" else closed).append(row)
+    # options folded in as the endpoint does (no id; pnl sign decides W/L)
+    for j, (pnl, qty) in enumerate([(55.0, 1.0), (-30.25, 2.0), (55.0, -1.0), (0.0, 1.0)]):
+        closed.append({"instrument": "option", "account_id": "syn_us", "acc_name": "Acc syn_us",
+                       "acc_currency": "USD", "currency": "USD", "symbol": "NVDA", "sector": "Options",
+                       "strategy_name": "OPTION", "note": None,
+                       "date_entry": "2026-01-1%d" % j, "date_exit": "2026-02-2%d" % j,
+                       "volume": qty * 100, "price_entry": 1.5 + j, "amount": (1.5 + j) * qty * 100,
+                       "pnl_amount": pnl, "win_loss": "W" if pnl > 0 else "L"})
+    open_.append({"instrument": "option", "account_id": "syn_us", "acc_currency": "USD",
+                  "currency": "USD", "symbol": "TSLA", "sector": None, "date_entry": "2026-03-01",
+                  "volume": -2, "price_entry": 4.2, "amount": -840.0})
+    # equal P&L in two sectors: the sort must keep first-seen order
+    for k, sec in enumerate(["Tie B", "Tie A"]):
+        closed.append({"id": f"tie-{k}", "account_id": "syn_th", "acc_name": "Acc syn_th",
+                       "acc_currency": "THB", "currency": "THB", "symbol": f"TIE{k}", "sector": sec,
+                       "date_entry": "2026-01-05", "date_exit": "2026-01-06", "volume": 1.0,
+                       "price_entry": 10.0, "pnl_amount": 0.125, "win_loss": "W"})
+    return closed, open_
+
+
+def _synthetic_nav_rows() -> list[dict]:
+    rows, cap = [], 1_000_000.0
+    d = date(2025, 12, 20)
+    for i in range(80):
+        d += timedelta(days=1 if i % 5 else 3)
+        if i in (10, 40):
+            cap += 250_000.0 if i == 10 else -100_000.0
+        nav = cap * (1 + 0.013 * math.sin(0.41 * i)) + 1234.5678 * i
+        row = {"snapshot_date": d.isoformat() + (" 09:00:00" if i % 7 == 0 else ""),
+               "nav_with_cash": round(nav, 4), "invested_capital": cap,
+               "cash_adjustment": 0.0 if i < 30 else -321.5,
+               "invested_before_day": cap - (50_000.0 if i == 10 else 0.0),
+               "source": ["live", "backfill", "restated", None][i % 4],
+               "restate_gap_pct": None if i % 3 else 0.37 * (i % 5)}
+        if i % 6 == 0:
+            row["observed"] = bool(i % 12)
+        elif i % 6 == 1:
+            row["observed"] = None
+        if i == 25:
+            row["nav_with_cash"] = 0.0          # resets the chain
+        if i == 55:
+            row["nav_with_cash"] = nav * 2.2    # suspect day
+        rows.append(row)
+    return rows
+
+
+def _bench_cases():
+    import pandas as pd
+    days = pd.bdate_range("2025-12-01", "2026-03-31")
+    closes = pd.Series([500 * (1 + 0.01 * math.sin(0.3 * i)) for i in range(len(days))], index=days)
+    fx = pd.Series([0.0291 + 0.0002 * math.cos(0.2 * i) for i in range(len(days))], index=days)
+    fx = fx.drop(fx.index[::9])                 # holes: ffilled from the closes' own days
+    fx.iloc[3] = float("nan")
+    fx_late = fx[fx.index >= "2025-12-15"]       # leading closes have no rate → dropped
+    pts = [d.isoformat() for d in (date(2025, 11, 28), date(2025, 12, 6), date(2025, 12, 7),
+                                   date(2026, 1, 2), date(2026, 2, 14), date(2026, 3, 31),
+                                   date(2026, 4, 4))]
+    return [
+        (pts, closes, None, 12.34),
+        (pts, closes, fx, -3.21),
+        (pts, closes, fx_late, None),
+        (pts[:2], closes, None, 1.0),           # < 2 aligned closes: nothing
+    ]
+
+
+def perf_cases(stat_closed, stat_open, nav_rows) -> list[dict]:
+    """Inputs as perf_core sends them to Rust, outputs from the Python twins."""
+    import perf_core
+
+    cases = []
+    for base in ("THB", "USD", "usdt"):
+        cases.append({
+            "kind": "analytics",
+            "input": {"base_currency": base,
+                      "closed": [perf_core._stat_row(r) for r in stat_closed],
+                      "open": [perf_core._stat_row(r) for r in stat_open]},
+            "expected": _rust_shape(perf_core._analytics_twin(stat_closed, stat_open, base)),
+        })
+    for base in ("THB", "USD"):
+        cases.append({
+            "kind": "nav_index",
+            "input": {"base_currency": base, "gap_flag_pct": 0.5,
+                      "rows": [perf_core._index_row(r) for r in nav_rows]},
+            "expected": json.loads(json.dumps(perf_core._nav_index_twin(nav_rows, base, 0.5))),
+        })
+    for dates, closes, fx, twr in _bench_cases():
+        series = closes.dropna()
+
+        def pairs(s):
+            return [[d.strftime("%Y-%m-%d"), None if v != v else float(v)] for d, v in s.items()]
+        cases.append({
+            "kind": "bench",
+            "input": {"dates": dates, "closes": pairs(series), "fx": None if fx is None else pairs(fx),
+                      "port_twr_pct": twr},
+            "expected": perf_core._bench_twin(dates, series, fx, twr),
+        })
+    return cases
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=str(BACKEND / "portfolio.db"))
@@ -248,6 +369,23 @@ def main() -> int:
         def series(s):
             return [[d.isoformat(), None if pd.isna(v) else float(v)] for d, v in s.items()]
 
+        if args.synthetic:
+            stat_closed, stat_open = _synthetic_stat_rows(trades)
+            nav_rows = _synthetic_nav_rows()
+        else:
+            conn = connect(readonly=True)
+            all_rows = [dict(r) for r in conn.execute(
+                "SELECT t.*, COALESCE(a.name, t.account_id) acc_name, a.currency acc_currency "
+                "FROM trades t LEFT JOIN portfolio_accounts a ON t.account_id = a.id")]
+            nav_rows = [dict(r) for r in conn.execute(
+                "SELECT snapshot_date, SUM(total_value) nav_with_cash, 0.0 invested_capital, "
+                "0.0 cash_adjustment, 0.0 invested_before_day, 'live' source "
+                "FROM nav_observed WHERE book = 'all' GROUP BY snapshot_date ORDER BY snapshot_date")]
+            conn.close()
+            stat_closed = [r for r in all_rows if r.get("win_loss") != "P"]
+            stat_open = [r for r in all_rows if r.get("win_loss") == "P"]
+        perf = perf_cases(stat_closed, stat_open, nav_rows)
+
         fixture = {
             "name": "synthetic" if args.synthetic else "local",
             "live_usd_thb": LIVE_USD_THB,
@@ -264,12 +402,13 @@ def main() -> int:
                 "rows": [list(r) for r in rows],
                 "unpriced": {k: sorted(v) for k, v in sorted(unpriced.items())},
             },
+            "perf": perf,
         }
         out = Path(args.out) if args.out else FIXTURES / f"golden.{fixture['name']}.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(fixture, allow_nan=False, indent=1), encoding="utf-8")
         print(f"{out}: {len(lots)} lots, {len(days)} days, {len(rows)} NAV rows, "
-              f"{len(unpriced)} unpriced keys")
+              f"{len(unpriced)} unpriced keys, {len(perf)} perf cases")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

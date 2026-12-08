@@ -13,7 +13,10 @@
 //!   tape — sign recorded prints (quote side, else tick rule) + time bars (analytics/tape_flow.py)
 //!   paths — filtered-historical-simulation path loop (port_mc.py MONTE CARLO, bear_paths.py)
 //!   hmm — Gaussian-HMM Baum–Welch, full / diag covariance (analytics/gaussian_hmm.py)
-//!   acct — portfolio accounting from the bt_core crate: NAV replay + today's mark (nav_core.py)
+//!   acct — portfolio accounting from the bt_core crate: NAV replay + today's mark (nav_core.py),
+//!          ANALYTICS statistics + NAV index (perf_core.py)
+//!   hedgesim — tape hedge-test simulator: days with a set dealer gamma, the FE-OLS / HC1
+//!              estimator on day moment sums, permutation test (analytics/hedge_sim.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
