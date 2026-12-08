@@ -162,6 +162,12 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                 "OPT GEX: gamma exposure of expiries within 60 days, USD of underlying per 1% move — net (under the "
                 "stated convention dealers long calls / short puts, which OI cannot confirm) and gross, zero-gamma "
                 "spot, call / put walls, the largest strikes by net gamma, by expiry; OI as of the last US session"),
+        "gex-flow": ("/api/options/{symbol}/gex", {"sign": "flow"},
+                     "OPT GEX with SIGN = FLOW: the same figures with the dealers' side estimated per contract from "
+                     "the change in OI x the side of the volume traded (quote rule on the last print of each ~hourly "
+                     "capture), the convention where nothing was signed; flow.signedShare = how much of the gross "
+                     "gamma rests on signed flow, flow.conventionNet = the convention's net beside it. Coarse, "
+                     "an estimate of dealer books, never a direction"),
         "dte": ("/api/options/{symbol}/dte-buckets", {},
                 "OPT 0DTE · 30-45D: 0-1 DTE against 30-45 DTE expiries from the last OI snapshot — GEX by open "
                 "interest (net under the dealers-long-calls convention, gross, share of every expiry within 60 "
@@ -173,6 +179,29 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                  "assumes — next-bar order flow on the last move (b) on long- vs short-gamma days, short − long "
                  "with its t, whether there are enough days (20 a group), per-day rows (newest first). A check on "
                  "an assumption, never a direction"),
+        "tape-power": ("/api/tape/{symbol}/hedge-power", {},
+                       "OPT TAPE → POWER: how much weight that hedge check bears — a Monte Carlo (Rust) of a bar "
+                       "model calibrated on the stock's recorded days: falseAlarm = share of studies with t > 2 when "
+                       "there is no gamma difference, power rows = the same when a given share of the convention's "
+                       "hedge reaches this tape (byDays = days a group), confound = momentum that rises on "
+                       "short-gamma days alone; detectable = the smallest share seen 80% of the time; permutation "
+                       "= the real days' labels shuffled (p, number of distinct labelings). Never a direction"),
+        "gex-phase": ("/api/tape/{symbol}/phase", {},
+                      "OPT GEX → PHASE (the Ising analogy, measured): per recorded day M = dealers' net gamma ÷ "
+                      "gross (x convention, xFlow flow-signed, posterior mean), chi = lambda (bp of a bar's return "
+                      "per unit of its flow imbalance, Kyle's lambda) and vr (5-bar variance ratio: > 1 moves run "
+                      "on, < 1 reverse), noise = flow noise (T), toZero = spot's distance from the zero-gamma "
+                      "level; relation = slope of lambda on M across days. H (customer gamma demand) not built. "
+                      "Never a direction"),
+        "gex-map": ("/api/options/{symbol}/gex", {"cells": "true", "sign": "flow"},
+                    "OPT GEX → PHASE dealer map: cells = dealers' net and gross GEX per (expiry, strike) inside "
+                    "±15% of spot, flow-signed where the record has a side, else the convention (USD per 1% move)"),
+        "tape-sign": ("/api/tape/{symbol}/dealer-posterior", {},
+                      "OPT TAPE → DEALER SIGN: per recorded day the probability dealers were net long gamma "
+                      "(pLong) — prior from the options (flow-signed GEX where signedShare covers it, else half way "
+                      "to the convention), posterior after the stock's own tape (that day's b against simulated "
+                      "days); reach = posterior share of the dealers' hedging that reaches this tape, from all "
+                      "days. Posterior ≈ prior while reach is near 0. Never a direction"),
     },
     "heatmap": {
         "market": ("/api/market-heatmap", {"market": "{market}"},
@@ -543,6 +572,7 @@ _SHAPES: dict[tuple[str, str], Shape] = {
     ("options", "chain"): _options,
     ("options", "term"): _surface,
     ("options", "gex"): _gex,
+    ("options", "gex-flow"): _gex,
     ("options", "dte"): _dte,
     ("options", "tape"): _tape,
     ("news", "watchlist"): _articles,

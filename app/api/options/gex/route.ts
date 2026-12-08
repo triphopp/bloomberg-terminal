@@ -13,6 +13,9 @@ export async function GET(req: NextRequest) {
   const params = new URLSearchParams();
   const maxDte = searchParams.get("maxDte");
   if (maxDte) params.set("maxDte", maxDte);
+  const sign = searchParams.get("sign");
+  if (sign === "flow" || sign === "convention") params.set("sign", sign);
+  if (searchParams.get("cells") === "1") params.set("cells", "true");
   if (searchParams.get("refresh") === "1") params.set("refresh", "true");
   try {
     const url = `${PYTHON_API}/api/options/${encodeURIComponent(symbol.toUpperCase())}/gex?${params}`;

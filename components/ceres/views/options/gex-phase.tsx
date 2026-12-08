@@ -1,0 +1,475 @@
+"use client";
+
+/**
+ * OPT → GEX → PHASE: the dealer-gamma state read with the Ising analogy,
+ * measured — never simulated.
+ *   DEALER MAP  dealers' net GEX per (expiry, strike) — `/api/options/gex?cells=1`
+ *               (the "spins": colour = side, depth = size; SIGN CONV / FLOW applies)
+ *   M           dealers' net gamma ÷ gross per day: convention, flow-signed, posterior
+ *   χ           how far price answers flow that day: Kyle λ, variance ratio
+ *   critical    distance of spot from the zero-gamma level
+ * Series from `/api/tape/{symbol}/phase` (`backend/analytics/gex_phase.py`).
+ * Context for how moves may behave — never a direction or a trade.
+ */
+
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { fmtPriceStd } from "../../lib/number-format";
+import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
+import type { ceresColors } from "../../lib/theme-config";
+import type { GexPayload, GexSign } from "./gex-panel";
+
+type Colors = typeof ceresColors.dark;
+
+const POS = "#26A69A";
+const NEG = "#EF5350";
+const ACCENT = "#FF9800";
+const FLOWC = "#42A5F5";
+const POSTC = "#E0E0E0";
+
+interface Cells {
+  expiries: string[];
+  days: number[];
+  strikes: number[];
+  net: number[][];
+  gross: number[][];
+}
+
+interface PhaseDay {
+  date: string;
+  rows: number;
+  x: number | null;
+  xFlow: number | null;
+  toZero: number | null;
+  lambda: number | null;
+  lambdaSe: number | null;
+  vr: number | null;
+  vrBlocks: number | null;
+  noise: number | null;
+  posterior: { mean: number; sd: number; pLong: number } | null;
+}
+
+interface Phase {
+  symbol: string;
+  daysUsed: number;
+  days: PhaseDay[];
+  relation: { days: number; slope: number; intercept: number; corr: number } | null;
+  notes: string[];
+  legend: Record<string, string>;
+  reading: string;
+}
+
+function useGexCells(symbol: string, maxDte: number, sign: GexSign) {
+  return useQuery<GexPayload & { cells?: Cells }, Error>({
+    queryKey: ["options", "gex-cells", symbol, maxDte, sign],
+    queryFn: async ({ signal }) => {
+      const qs = new URLSearchParams({ symbol, maxDte: String(maxDte), sign, cells: "1" });
+      const res = await fetch(`/api/options/gex?${qs}`, { signal });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? `GEX map failed (${res.status})`);
+      return body;
+    },
+    staleTime: 2 * 60_000,
+    refetchInterval: (q) => (q.state.data?.live ? 5 * 60_000 : false),
+    retry: false,
+  });
+}
+
+function usePhase(symbol: string) {
+  return useQuery<Phase | null, Error>({
+    queryKey: ["tape", "phase", symbol],
+    queryFn: async ({ signal }) => {
+      const res = await fetch(`/api/tape/phase?symbol=${encodeURIComponent(symbol)}`, { signal });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? `Phase failed (${res.status})`);
+      return body.empty ? null : (body as Phase);
+    },
+    staleTime: 30 * 60_000,
+    retry: false,
+  });
+}
+
+const sgn = (v: number | null | undefined, dp = 2) =>
+  v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
+const pct = (v: number | null | undefined, dp = 1) =>
+  v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(dp)}%`;
+
+function DealerMap({ cells, spot, colors }: { cells: Cells; spot?: number; colors: Colors }) {
+  const { strikes, net, days } = cells;
+  const nK = strikes.length;
+  const nE = net.length;
+  const max = useMemo(() => {
+    let m = 0;
+    for (const row of net) for (const v of row) m = Math.max(m, Math.abs(v));
+    return m;
+  }, [net]);
+  if (!nK || !nE || max <= 0) {
+    return <div style={{ color: colors.textSecondary }}>No contract inside the strike band.</div>;
+  }
+  // spot as a fractional column between the strikes around it
+  let spotCol: number | null = null;
+  if (spot != null && spot >= strikes[0] && spot <= strikes[nK - 1]) {
+    const i = strikes.findIndex((k) => k >= spot);
+    const lo = strikes[Math.max(i - 1, 0)];
+    const hi = strikes[i];
+    spotCol = i === 0 || hi === lo ? i + 0.5 : i - 1 + (spot - lo) / (hi - lo) + 0.5;
+  }
+  const sec = { color: colors.textSecondary };
+  return (
+    <div className="flex gap-1">
+      <div className="flex flex-col text-[9px] tabular-nums" style={{ ...sec, width: 34 }}>
+        {days.map((d, i) => (
+          <div
+            key={cells.expiries[i]}
+            className="flex-1 flex items-center justify-end leading-none"
+          >
+            {d < 1 ? "0D" : `${Math.round(d)}D`}
+          </div>
+        ))}
+      </div>
+      <div className="flex-1 min-w-0">
+        <svg
+          viewBox={`0 0 ${nK} ${nE}`}
+          preserveAspectRatio="none"
+          width="100%"
+          height={Math.max(60, Math.min(14 * nE, 180))}
+          role="img"
+          aria-label="Dealers' net gamma exposure by expiry and strike"
+          style={{ display: "block", background: "#0a0a0a" }}
+        >
+          {net.map((row, e) =>
+            row.map((v, k) =>
+              v === 0 ? null : (
+                <rect
+                  key={`${cells.expiries[e]}-${strikes[k]}`}
+                  x={k}
+                  y={e}
+                  width={1}
+                  height={1}
+                  fill={v > 0 ? POS : NEG}
+                  fillOpacity={0.15 + 0.85 * Math.sqrt(Math.abs(v) / max)}
+                >
+                  <title>
+                    {`${cells.expiries[e]} · strike ${fmtPriceStd(strikes[k])} · dealers ${v > 0 ? "LONG" : "SHORT"} Γ ${(v / 1e6).toFixed(2)} $M / 1%`}
+                  </title>
+                </rect>
+              )
+            )
+          )}
+          {spotCol != null && (
+            <line
+              x1={spotCol}
+              x2={spotCol}
+              y1={0}
+              y2={nE}
+              stroke="#fff"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+              strokeDasharray="2 2"
+            />
+          )}
+        </svg>
+        <div className="flex justify-between text-[9px] tabular-nums" style={sec}>
+          <span>{fmtPriceStd(strikes[0])}</span>
+          {spot != null && <span>spot {fmtPriceStd(spot)} (dashed)</span>}
+          <span>{fmtPriceStd(strikes[nK - 1])}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Tip({ colors, lines }: { colors: Colors; lines: string[] }) {
+  return (
+    <div
+      className="px-2 py-1 text-[10px] tabular-nums font-mono"
+      style={{ background: "#0a0a0a", border: `1px solid ${colors.border}`, color: colors.text }}
+    >
+      {lines.map((l) => (
+        <div key={l}>{l}</div>
+      ))}
+    </div>
+  );
+}
+
+export function GexPhase({
+  symbol,
+  maxDte,
+  sign,
+  colors,
+}: {
+  symbol: string;
+  maxDte: number;
+  sign: GexSign;
+  colors: Colors;
+}) {
+  const map = useGexCells(symbol, maxDte, sign);
+  const ph = usePhase(symbol);
+  const sec = { color: colors.textSecondary };
+  const series = useMemo(
+    () =>
+      [...(ph.data?.days ?? [])].reverse().map((d) => ({
+        date: d.date,
+        x: d.x,
+        xFlow: d.xFlow,
+        post: d.posterior?.mean ?? null,
+        lambda: d.lambda,
+        vr: d.vr,
+        toZero: d.toZero,
+      })),
+    [ph.data]
+  );
+  const scatter = useMemo(
+    () =>
+      (ph.data?.days ?? [])
+        .filter((d) => d.lambda != null && (d.posterior || d.x != null))
+        .map((d) => ({ m: d.posterior?.mean ?? d.x, lambda: d.lambda, date: d.date })),
+    [ph.data]
+  );
+  const last = ph.data?.days[0];
+  const axis = { fill: colors.textSecondary, fontSize: 9 };
+
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto" style={SCROLLBAR_THIN_LIGHTER}>
+      {/* the spins */}
+      <div className="px-2 py-1.5 space-y-1 border-b" style={{ borderColor: colors.border }}>
+        <div style={sec}>
+          <span style={{ color: ACCENT }}>DEALER MAP </span>
+          expiry × strike · green = dealers long Γ, red = short · depth = size · SIGN{" "}
+          {sign === "flow" ? "FLOW" : "CONV"}
+          {sign === "convention" &&
+            " (the convention paints calls green, puts red — switch to FLOW for the estimate)"}
+        </div>
+        {map.isPending ? (
+          <div style={sec}>Loading…</div>
+        ) : map.error ? (
+          <div style={sec}>Map unavailable. {map.error.message}</div>
+        ) : !map.data?.available || !map.data.cells ? (
+          <div style={sec}>{map.data?.reason ?? "No GEX snapshot yet."}</div>
+        ) : (
+          <DealerMap cells={map.data.cells} spot={map.data.spot} colors={colors} />
+        )}
+      </div>
+
+      {ph.isPending ? (
+        <div className="px-2 py-2" style={sec}>
+          Reading the recorded days…
+        </div>
+      ) : ph.error ? (
+        <div className="px-2 py-2" style={sec}>
+          Phase unavailable. {ph.error.message}
+        </div>
+      ) : !ph.data ? (
+        <div className="px-2 py-2" style={sec}>
+          No tape recorded for {symbol} yet — M, χ and the flip distance come from the recorded
+          days.
+        </div>
+      ) : (
+        <>
+          {/* the latest day in one line */}
+          {last && (
+            <div
+              className="flex flex-wrap gap-x-4 gap-y-0.5 px-2 py-1 text-[10px] tabular-nums border-b"
+              style={{ borderColor: colors.border }}
+            >
+              <span style={sec}>{last.date}</span>
+              <span title={ph.data.legend.M}>
+                <span style={sec}>M </span>
+                <span style={{ color: (last.x ?? 0) >= 0 ? POS : NEG }}>{sgn(last.x)}</span>
+                <span style={sec}> flow </span>
+                {sgn(last.xFlow)}
+                <span style={sec}> post </span>
+                {sgn(last.posterior?.mean)}
+              </span>
+              <span title={ph.data.legend.chi}>
+                <span style={sec}>χ λ </span>
+                {last.lambda == null ? "—" : last.lambda.toFixed(2)}
+                <span style={sec}>
+                  {" "}
+                  ±{last.lambdaSe == null ? "—" : last.lambdaSe.toFixed(2)} bp · VR{" "}
+                </span>
+                {last.vr == null ? "—" : last.vr.toFixed(2)}
+              </span>
+              <span title={ph.data.legend.T}>
+                <span style={sec}>T </span>
+                {last.noise == null ? "—" : last.noise.toFixed(3)}
+              </span>
+              <span title={ph.data.legend.critical}>
+                <span style={sec}>TO ZERO Γ </span>
+                <span style={{ color: ACCENT }}>{pct(last.toZero)}</span>
+              </span>
+            </div>
+          )}
+
+          {/* M over time */}
+          <div className="px-2 pt-1" style={sec}>
+            M · dealers&apos; net Γ ÷ gross · <span style={{ color: ACCENT }}>CONV</span> ·{" "}
+            <span style={{ color: FLOWC }}>FLOW</span> ·{" "}
+            <span style={{ color: POSTC }}>POSTERIOR</span>
+          </div>
+          <div style={{ height: 110 }} role="img" aria-label="Dealers' net gamma share by day">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={series} margin={{ top: 4, right: 10, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke="#1a1a1a" vertical={false} />
+                <XAxis dataKey="date" tick={axis} stroke="#333" />
+                <YAxis domain={[-1, 1]} ticks={[-1, 0, 1]} width={28} tick={axis} stroke="#333" />
+                <ReferenceLine y={0} stroke="#444" />
+                <Tooltip
+                  isAnimationActive={false}
+                  content={({ active, payload }) => {
+                    const p = active ? payload?.[0]?.payload : null;
+                    return p ? (
+                      <Tip
+                        colors={colors}
+                        lines={[
+                          p.date,
+                          `CONV ${sgn(p.x)}`,
+                          `FLOW ${sgn(p.xFlow)}`,
+                          `POST ${sgn(p.post)}`,
+                        ]}
+                      />
+                    ) : null;
+                  }}
+                />
+                <Line dataKey="x" stroke={ACCENT} dot isAnimationActive={false} connectNulls />
+                <Line dataKey="xFlow" stroke={FLOWC} dot isAnimationActive={false} connectNulls />
+                <Line dataKey="post" stroke={POSTC} dot isAnimationActive={false} connectNulls />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* χ over time */}
+          <div className="px-2 pt-1" style={sec}>
+            χ · <span style={{ color: ACCENT }}>λ</span> bp per unit of flow ·{" "}
+            <span style={{ color: FLOWC }}>VR</span> 5-bar variance ratio (1 = neither runs nor
+            reverses)
+          </div>
+          <div style={{ height: 110 }} role="img" aria-label="Price susceptibility by day">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={series} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke="#1a1a1a" vertical={false} />
+                <XAxis dataKey="date" tick={axis} stroke="#333" />
+                <YAxis yAxisId="l" width={36} tick={axis} stroke="#333" />
+                <YAxis yAxisId="v" orientation="right" width={30} tick={axis} stroke="#333" />
+                <ReferenceLine yAxisId="v" y={1} stroke="#444" strokeDasharray="2 2" />
+                <Tooltip
+                  isAnimationActive={false}
+                  content={({ active, payload }) => {
+                    const p = active ? payload?.[0]?.payload : null;
+                    return p ? (
+                      <Tip
+                        colors={colors}
+                        lines={[
+                          p.date,
+                          `λ ${p.lambda == null ? "—" : p.lambda.toFixed(2)} bp`,
+                          `VR ${p.vr == null ? "—" : p.vr.toFixed(2)}`,
+                          `to zero Γ ${pct(p.toZero)}`,
+                        ]}
+                      />
+                    ) : null;
+                  }}
+                />
+                <Line
+                  yAxisId="l"
+                  dataKey="lambda"
+                  stroke={ACCENT}
+                  dot
+                  isAnimationActive={false}
+                  connectNulls
+                />
+                <Line
+                  yAxisId="v"
+                  dataKey="vr"
+                  stroke={FLOWC}
+                  dot
+                  isAnimationActive={false}
+                  connectNulls
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* χ against M */}
+          <div className="px-2 pt-1" style={sec}>
+            χ AGAINST M · one dot a day · theory: χ highest near M = 0, higher on the short side
+            {ph.data.relation
+              ? ` · slope ${ph.data.relation.slope.toFixed(2)} (corr ${ph.data.relation.corr.toFixed(2)}, ${ph.data.relation.days} days)`
+              : ""}
+          </div>
+          <div
+            style={{ height: 130 }}
+            role="img"
+            aria-label="Price susceptibility against dealers' net gamma"
+          >
+            <ResponsiveContainer width="100%" height="100%">
+              <ScatterChart margin={{ top: 4, right: 10, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke="#1a1a1a" />
+                <XAxis
+                  dataKey="m"
+                  type="number"
+                  domain={[-1, 1]}
+                  ticks={[-1, -0.5, 0, 0.5, 1]}
+                  tick={axis}
+                  stroke="#333"
+                  name="M"
+                />
+                <YAxis
+                  dataKey="lambda"
+                  type="number"
+                  width={36}
+                  tick={axis}
+                  stroke="#333"
+                  name="λ"
+                />
+                <ReferenceLine x={0} stroke={ACCENT} strokeDasharray="4 2" />
+                <Tooltip
+                  isAnimationActive={false}
+                  content={({ active, payload }) => {
+                    const p = active ? payload?.[0]?.payload : null;
+                    return p ? (
+                      <Tip
+                        colors={colors}
+                        lines={[p.date, `M ${sgn(p.m)}`, `λ ${p.lambda.toFixed(2)} bp`]}
+                      />
+                    ) : null;
+                  }}
+                />
+                <Scatter data={scatter} fill={POSTC} isAnimationActive={false} />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="px-2 py-2 space-y-1 text-[10px]" style={sec}>
+            {ph.data.notes.map((n) => (
+              <div key={n} style={{ color: ACCENT }}>
+                {n}
+              </div>
+            ))}
+            {ph.data.daysUsed < 5 && (
+              <div style={{ color: ACCENT }}>
+                {ph.data.daysUsed} day(s) recorded — each series gains a point per session.
+              </div>
+            )}
+            <div>{ph.data.reading}</div>
+            <div>
+              M = {ph.data.legend.M}. χ = {ph.data.legend.chi}. T = {ph.data.legend.T}. Critical
+              point = {ph.data.legend.critical}. H = {ph.data.legend.H}.
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

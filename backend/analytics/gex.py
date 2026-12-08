@@ -25,6 +25,11 @@ It is wrong on any name where customers buy calls in size (meme / single-stock
 call buying), and for 0DTE flow, which OI (a start-of-day count) cannot see at
 all. `gross` is reported beside `net` because it needs no sign assumption.
 
+A contract may instead carry `dealer` — the dealers' estimated signed position
+(analytics/dealer_inventory.py, from ΔOI × the side of the volume, option_flow.py);
+its sign is then that position ÷ OI, and `signedShare` says how much of the gross
+gamma rests on signed flow rather than on the convention. Gross is the same either way.
+
 Inputs per contract: strike, type, OI, IV (fraction), expiry time T (years).
 IV of contracts without a two-sided quote is filled from the quoted strikes of
 the same expiry (linear in strike, flat past the ends) — placeholder IVs Yahoo
@@ -76,6 +81,11 @@ class Contract:
     iv: float | None  # fraction; None when the row had none
     quoted: bool      # bid > 0 and ask > 0
     t: float          # years to expiry
+    #: Dealers' signed position in contracts (−OI…OI) when estimated
+    #: (analytics/dealer_inventory.py); None = the convention (+OI call, −OI put).
+    dealer: float | None = None
+    #: Share of that position traced to signed flow, 0…1 (None with the convention).
+    signed: float | None = None
 
 
 def bs_gamma(spot, strike, t, sigma, r: float = 0.0, q: float = 0.0):
@@ -164,12 +174,16 @@ def fill_iv(contracts: list[Contract]) -> tuple[list[float | None], int]:
     return [None if np.isnan(v) else float(v) for v in out], filled
 
 
-def compute(contracts: list[Contract], spot: float, r: float = 0.0, q: float = 0.0) -> dict:
+def compute(contracts: list[Contract], spot: float, r: float = 0.0, q: float = 0.0,
+            cells: bool = False) -> dict:
     """Net / gross GEX, by strike, by expiry, the spot profile, zero-gamma and walls.
 
     Money figures are dollars of underlying per 1% move. Gamma and the profile
     go through `contract_gamma` / `net_profile` (Rust when built); grouping is
     numpy bincount over the whole chain.
+
+    `cells` adds the dealers' net and gross GEX per (expiry, strike) inside the
+    strike band — the map of OPT → GEX → PHASE (`_cells`).
     """
     if spot <= 0:
         raise ValueError("spot must be positive")
@@ -190,19 +204,28 @@ def compute(contracts: list[Contract], spot: float, r: float = 0.0, q: float = 0
     is_call = np.array([c.is_call for c in live], dtype=bool)
     iv = np.array([np.nan if c.iv is None else c.iv for c in live], dtype=float)
     quoted = np.array([c.quoted for c in live], dtype=bool)
+    estimated = any(c.dealer is not None for c in live)
+    dealer = np.array([np.nan if c.dealer is None else c.dealer for c in live], dtype=float)
+    signed = np.array([0.0 if c.signed is None else c.signed for c in live], dtype=float)
 
     sig, filled = _fill_iv_arrays(exp_code, strike, iv, quoted)
     keep = ~np.isnan(sig)
     skipped_oi = float(oi[~keep].sum())
     if not keep.any():
         return {**empty, "skippedOi": skipped_oi}
-    exp_code, strike, t, oi, is_call, sig = (
-        exp_code[keep], strike[keep], t[keep], oi[keep], is_call[keep], sig[keep])
+    exp_code, strike, t, oi, is_call, sig, dealer, signed = (
+        exp_code[keep], strike[keep], t[keep], oi[keep], is_call[keep], sig[keep],
+        dealer[keep], signed[keep])
 
+    # The dealers' side: ±1 by the convention, or their estimated position ÷ OI.
     sign = np.where(is_call, 1.0, -1.0)
+    if estimated:
+        sign = np.where(np.isnan(dealer), sign, np.clip(dealer / oi, -1.0, 1.0))
     scale = oi * MULTIPLIER * 0.01
     gamma = contract_gamma(spot, strike, t, sig, r, q)
     gex = sign * gamma * scale * spot * spot
+    # Gross needs no side: the full OI at |Γ| (equal to |gex| under the convention).
+    gross_c = np.abs(gamma * scale * spot * spot)
 
     # ── by strike (within the band) ─────────────────────────────────────────
     lo, hi = spot * (1 - STRIKE_BAND), spot * (1 + STRIKE_BAND)
@@ -221,16 +244,23 @@ def compute(contracts: list[Contract], spot: float, r: float = 0.0, q: float = 0
              "callOi": float(co), "putOi": float(po), "netGex": float(cg + pg)}
             for k, cg, pg, co, po in zip(ks, call_g, put_g, call_oi, put_oi)
         ]
+        if estimated:
+            # dealers' signed contracts per strike (convention rows count ±OI)
+            pos_b = sign[band] * oi_b
+            call_p = np.bincount(inv, weights=np.where(c_b, pos_b, 0.0), minlength=n)
+            put_p = np.bincount(inv, weights=np.where(c_b, 0.0, pos_b), minlength=n)
+            for row, cp, pp in zip(strikes, call_p, put_p):
+                row["callDealer"], row["putDealer"] = float(cp), float(pp)
         call_wall = float(ks[np.argmax(call_g)]) if (call_g > 0).any() else None
         put_wall = float(ks[np.argmin(put_g)]) if (put_g < 0).any() else None
     else:
         call_wall = put_wall = None
 
     # ── by expiry ───────────────────────────────────────────────────────────
-    gross_total = float(np.abs(gex).sum())
+    gross_total = float(gross_c.sum())
     m = len(expiry_names)
     net_e = np.bincount(exp_code, weights=gex, minlength=m)
-    gross_e = np.bincount(exp_code, weights=np.abs(gex), minlength=m)
+    gross_e = np.bincount(exp_code, weights=gross_c, minlength=m)
     t_e = np.zeros(m)
     t_e[exp_code] = t  # one T per expiry
     expiries = sorted(
@@ -246,7 +276,7 @@ def compute(contracts: list[Contract], spot: float, r: float = 0.0, q: float = 0
     net_grid = net_profile(grid, strike, t, sig, sign * scale, r, q)
     profile = [{"spot": float(s), "netGex": float(v)} for s, v in zip(grid, net_grid)]
 
-    return {
+    out = {
         "contracts": int(len(strike)),
         "ivFilled": filled,
         "skippedOi": skipped_oi,
@@ -261,6 +291,37 @@ def compute(contracts: list[Contract], spot: float, r: float = 0.0, q: float = 0
         "callWall": call_wall,
         "putWall": put_wall,
         "engine": engine(),
+    }
+    if cells:
+        out["cells"] = _cells(expiry_names, exp_code, t, strike, gex, gross_c, band)
+    if estimated:
+        # share of the chain's gross gamma whose dealer side came from signed flow
+        out["signedShare"] = float((gross_c * signed).sum() / gross_total) if gross_total else 0.0
+    return out
+
+
+def _cells(expiry_names, exp_code, t, strike, gex, gross_c, band) -> dict:
+    """Net and gross GEX per (expiry, strike) of the contracts inside the strike band:
+    {"expiries", "days", "strikes", "net": [[per strike] per expiry], "gross": same},
+    expiries nearest first."""
+    if not band.any():
+        return {"expiries": [], "days": [], "strikes": [], "net": [], "gross": []}
+    e_used = np.unique(exp_code[band])
+    ks, k_inv = np.unique(strike[band], return_inverse=True)
+    e_inv = np.searchsorted(e_used, exp_code[band])
+    n_e, n_k = len(e_used), len(ks)
+    flat = e_inv * n_k + k_inv
+    net = np.bincount(flat, weights=gex[band], minlength=n_e * n_k).reshape(n_e, n_k)
+    gross = np.bincount(flat, weights=gross_c[band], minlength=n_e * n_k).reshape(n_e, n_k)
+    days = np.zeros(len(expiry_names))
+    days[exp_code] = t * 365
+    order = np.argsort(days[e_used], kind="stable")
+    return {
+        "expiries": [str(expiry_names[e_used[i]]) for i in order],
+        "days": [round(float(days[e_used[i]]), 1) for i in order],
+        "strikes": [float(k) for k in ks],
+        "net": [[float(v) for v in net[i]] for i in order],
+        "gross": [[float(v) for v in gross[i]] for i in order],
     }
 
 

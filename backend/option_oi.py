@@ -22,6 +22,10 @@ the symbols that already have a file, so a name opened once on OPT → GEX keeps
 current snapshot without the page being open in US hours.
 `OI_SNAPSHOT_INTERVAL` (seconds, default 1200, 0 = off) · `OI_SNAPSHOT_SYMBOLS`
 (comma list added to the universe).
+
+Every capture also adds its volume, last print and quotes to the session's flow
+log (option_flow.py — the data behind flow-signed GEX), and one capture is taken
+in the last 20 minutes of the session so that log sees the day's last volume.
 """
 from __future__ import annotations
 
@@ -34,6 +38,7 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import option_flow
 import us_session
 
 logger = logging.getLogger(__name__)
@@ -113,7 +118,14 @@ def needs_capture(snapshot: dict | None, now: datetime | None = None) -> bool:
         return True
     share = quoted_share(snapshot)
     limit = THIN_REFRESH_S if share is not None and share < THIN_QUOTES else REFRESH_S
-    return age_s(snapshot, now) >= limit
+    if age_s(snapshot, now) >= limit:
+        return True
+    # One capture in the last CLOSE_WINDOW of the session, so option_flow sees the
+    # day's last volume (the window is as long as the background loop's default pass).
+    session = us_session.session_date(now)
+    taken = us_session.parse_utc(snapshot.get("capturedAt"))
+    return (option_flow.in_close_window(now, session)
+            and taken is not None and not option_flow.in_close_window(taken, session))
 
 
 def _num(value) -> float:
@@ -122,6 +134,19 @@ def _num(value) -> float:
     except (TypeError, ValueError):
         return 0.0
     return v if v == v else 0.0  # NaN → 0
+
+
+def _utc(value) -> datetime | None:
+    """A chain's lastTradeDate (pandas Timestamp, aware or naive UTC) → aware datetime."""
+    if value is None:
+        return None
+    try:
+        dt = value.to_pydatetime() if hasattr(value, "to_pydatetime") else value
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(dt, datetime) or dt != dt:  # NaT
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
 def capture(symbol: str, now: datetime | None = None) -> dict:
@@ -152,6 +177,7 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
         chosen = (chosen or expirations[:1])[:MAX_EXPIRIES]
         lo, hi = spot * (1 - MONEYNESS_BAND), spot * (1 + MONEYNESS_BAND)
         contracts: list[dict] = []
+        flow_rows: list[dict] = []
         total_oi = 0.0
         for exp in chosen:
             try:
@@ -164,16 +190,29 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
                     k = _num(row.get("strike"))
                     oi = _num(row.get("openInterest"))
                     total_oi += oi
-                    if oi <= 0 or not lo <= k <= hi:
+                    if not lo <= k <= hi:
+                        continue
+                    bid, ask, volume = _num(row.get("bid")), _num(row.get("ask")), _num(row.get("volume"))
+                    if oi > 0 or volume > 0:
+                        # option_flow: volume traded between captures and the side of its last print
+                        flow_rows.append({
+                            "expiry": exp, "strike": k, "call": is_call, "oi": oi, "volume": volume,
+                            "last": _num(row.get("lastPrice")), "bid": bid, "ask": ask,
+                            "lastTrade": _utc(row.get("lastTradeDate")),
+                        })
+                    if oi <= 0:
                         continue
                     contracts.append({
                         "expiry": exp, "strike": k, "call": is_call, "oi": oi,
                         "iv": _num(row.get("impliedVolatility")),
-                        "bid": _num(row.get("bid")), "ask": _num(row.get("ask")),
-                        "volume": _num(row.get("volume")),
+                        "bid": bid, "ask": ask, "volume": volume,
                     })
         if total_oi <= 0:
             raise NoOpenInterest(f"{symbol}: open interest is 0 on every contract")
+        try:
+            option_flow.record(CACHE_DIR, symbol, session, now, flow_rows)
+        except Exception as exc:  # noqa: BLE001 — the flow log must never cost the OI snapshot
+            logger.warning("option flow %s: %s", symbol, exc)
         snap = {
             "symbol": symbol,
             "sessionDate": session.isoformat(),

@@ -407,9 +407,21 @@ class Recorder:
             return
         from routers.options import options_gex
 
-        out = options_gex(symbol, max_dte=60, refresh=False)
+        # Called as a function, so every Query default is passed by hand.
+        out = options_gex(symbol, max_dte=60, refresh=False, sign="convention", cells=False)
         if not out.get("available") or out.get("oiAsOf") != day:
             return
+        # The same capture with the dealers' side estimated from flow (A of the
+        # dealer-sign work): the prior of analytics/dealer_posterior.py. Kept since
+        # 2026-12-04; a day before that has the convention only.
+        flow = None
+        try:
+            fo = options_gex(symbol, max_dte=60, refresh=False, sign="flow", cells=False)
+            if fo.get("available") and fo.get("capturedAt") == out.get("capturedAt") and fo.get("flow"):
+                flow = {"net": fo.get("net"), "signedShare": fo["flow"].get("signedShare"),
+                        "consecutivePairs": fo["flow"].get("consecutivePairs")}
+        except Exception as exc:  # noqa: BLE001 — the convention reading stands without it
+            logger.info("tape gex flow %s: %s", symbol, exc)
         # The same capture split by expiry group (0–1 DTE, 30–45 DTE) — the hedge test
         # can then group days by either one's sign (analytics/dte_buckets.py).
         buckets = None
@@ -423,7 +435,7 @@ class Recorder:
         except Exception as exc:  # noqa: BLE001 — the ≤60-day reading stands without it
             logger.info("tape gex buckets %s: %s", symbol, exc)
         add_gex_reading(symbol, day, {
-            "buckets": buckets,
+            "buckets": buckets, "flow": flow,
             "capturedAt": out.get("capturedAt"), "readAt": now.isoformat(timespec="seconds"),
             "spot": out.get("spot"), "net": out.get("net"), "gross": out.get("gross"),
             "callGex": out.get("callGex"), "putGex": out.get("putGex"),

@@ -22,6 +22,7 @@ use pyo3::prelude::*;
 
 mod acct;
 mod gex;
+mod hedgesim;
 mod hmm;
 mod iv;
 mod paths;
@@ -50,6 +51,9 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let hmm_mod = PyModule::new(py, "hmm")?;
     hmm::register(&hmm_mod)?;
     m.add_submodule(&hmm_mod)?;
+    let hedgesim_mod = PyModule::new(py, "hedgesim")?;
+    hedgesim::register(&hedgesim_mod)?;
+    m.add_submodule(&hedgesim_mod)?;
     let acct_mod = PyModule::new(py, "acct")?;
     acct::register(&acct_mod)?;
     m.add_submodule(&acct_mod)?;

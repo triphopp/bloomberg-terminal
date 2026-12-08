@@ -1,7 +1,10 @@
 import asyncio
+import copy
+import dataclasses
 import json
 import hashlib
 import math
+import threading
 import uuid
 from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
@@ -638,15 +641,76 @@ GEX_CONVENTION = (
 )
 
 
+GEX_FLOW_METHOD = (
+    "Dealer side estimated per contract from the chain's own record (option_flow.py, "
+    "analytics/dealer_inventory.py): each session the change in OI is split by the side of the "
+    "volume traded — the last print of each ~hourly capture against that capture's bid / ask, the "
+    "aggressor taken as the customer, the dealer on the other side. Volume that could not be signed, "
+    "days without a capture, and every contract's OI from before it was first seen keep the "
+    "convention. 'signedShare' = how much of the gross gamma rests on signed flow. One print signs up "
+    "to an hour of volume and Yahoo's quotes are delayed: a coarse estimate, not dealer books."
+)
+
+
+#: symbol → (stamps of every session file but the newest, State after them). Only
+#: the newest session's file changes during a day (each capture), so a read loads
+#: and steps that one file; the rest is parsed again only when a session is added.
+_flow_checkpoints: dict[str, tuple[tuple, Any]] = {}
+_flow_lock = threading.Lock()
+
+
+def _flow_positions(symbol: str, snap: dict) -> dict:
+    """dealer_inventory over the kept session logs up to the snapshot's session."""
+    import option_flow
+    import option_oi
+    from analytics import dealer_inventory
+
+    files = option_flow.day_files(option_oi.CACHE_DIR, symbol, until=snap["sessionDate"])
+    if not files:
+        return dealer_inventory.result(dealer_inventory.State())
+    stamps = []
+    for p in files:
+        try:
+            s = p.stat()
+            stamps.append((p.name, s.st_mtime_ns, s.st_size))
+        except OSError:
+            stamps.append((p.name, None, None))
+    older = tuple(stamps[:-1])
+    with _flow_lock:
+        memo = _flow_checkpoints.get(symbol)
+    if memo is not None and memo[0] == older:
+        checkpoint = memo[1]
+    else:
+        checkpoint = dealer_inventory.State()
+        for p in files[:-1]:
+            day = option_flow.load_day(p)
+            if day and day.get("contracts") is not None:
+                dealer_inventory.step(checkpoint, day)
+        with _flow_lock:
+            _flow_checkpoints[symbol] = (older, checkpoint)
+    state = copy.deepcopy(checkpoint)  # the checkpoint itself is never stepped
+    newest = option_flow.load_day(files[-1])
+    if newest and newest.get("contracts") is not None:
+        dealer_inventory.step(state, newest)
+    return dealer_inventory.result(state)
+
+
 @router.get("/api/options/{symbol}/gex")
 def options_gex(symbol: str,
                 max_dte: int = Query(60, ge=0, le=60, alias="maxDte"),
-                refresh: bool = Query(False)):
+                refresh: bool = Query(False),
+                sign: str = Query("convention", pattern="^(convention|flow)$"),
+                cells: bool = Query(False)):
     """Gamma exposure of the near expiries (analytics/gex.py) from the OI of the
     last US session (option_oi.py — Yahoo reports OI only while the market is
     open). During the session the snapshot is taken / refreshed on read; outside
     it the last one is used and `live` is false. `available: false` + `reason`
-    when no session has been captured yet for this symbol."""
+    when no session has been captured yet for this symbol.
+
+    `sign=flow` replaces the convention's dealer side with the flow estimate
+    (GEX_FLOW_METHOD) where there is one; `flow` then says how much rests on it
+    and `conventionNet` gives the convention's net beside it."""
+    import option_flow
     import option_oi
     from analytics import gex as gex_engine
 
@@ -656,7 +720,7 @@ def options_gex(symbol: str,
     if not snap:
         return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
 
-    key = f"{symbol}:{max_dte}:{snap.get('capturedAt')}"
+    key = f"{symbol}:{max_dte}:{sign}:{int(cells is True)}:{snap.get('capturedAt')}"
     cached = _gex_cache.get(key)
     if cached is not None:
         return cached
@@ -664,17 +728,48 @@ def options_gex(symbol: str,
     spot, rate, rate_info = _spot_and_rate(symbol, snap, notes)
 
     session = date.fromisoformat(snap["sessionDate"])
+    inventory = _flow_positions(symbol, snap) if sign == "flow" else None
+    positions = (inventory or {}).get("positions") or {}
     contracts = []
     for c in snap.get("contracts", []):
         if (date.fromisoformat(c["expiry"]) - session).days > max_dte:
             continue
+        est = None
+        if inventory is not None:
+            est = positions.get(option_flow.contract_key(c["expiry"], bool(c["call"]), float(c["strike"])))
+        oi = float(c["oi"])
         contracts.append(gex_engine.Contract(
             expiry=c["expiry"], strike=float(c["strike"]), is_call=bool(c["call"]),
-            oi=float(c["oi"]), iv=float(c["iv"]) if c.get("iv") else None,
+            oi=oi, iv=float(c["iv"]) if c.get("iv") else None,
             quoted=float(c.get("bid") or 0) > 0 and float(c.get("ask") or 0) > 0,
             t=option_inputs.time_to_expiry(c["expiry"]),
+            dealer=None if inventory is None else (
+                est["dealer"] if est else (1.0 if c["call"] else -1.0) * oi),
+            signed=None if inventory is None else (
+                min(1.0, est["covered"] / oi) if est and oi > 0 else 0.0),
         ))
-    result = gex_engine.compute(contracts, spot, rate, 0.0)
+    result = gex_engine.compute(contracts, spot, rate, 0.0, cells=cells is True)
+    flow_block = None
+    if inventory is not None:
+        conventional = gex_engine.compute(
+            [dataclasses.replace(c, dealer=None, signed=None) for c in contracts], spot, rate, 0.0)
+        st = inventory["stats"]
+        flow_block = {
+            "method": GEX_FLOW_METHOD,
+            "signedShare": result.get("signedShare", 0.0),
+            "conventionNet": conventional["net"],
+            "conventionZeroGamma": conventional["zeroGamma"],
+            "sessions": st["sessions"],
+            "firstSession": st["firstSession"],
+            "consecutivePairs": st["consecutivePairs"],
+            "closeCaptured": st["closeCaptured"],
+            "signedVolumeShare": st["signedVolume"] / st["volume"] if st["volume"] else None,
+            "signedOiShare": st["oiMovedSigned"] / st["oiMoved"] if st["oiMoved"] else None,
+        }
+        if st["consecutivePairs"] == 0:
+            notes.insert(0, "No two consecutive sessions logged yet for this symbol: every contract keeps "
+                            "the convention. The flow log starts with the first capture (US hours) and needs "
+                            "the next session's OI to place a day's volume.")
     _thin_quotes_note(snap, notes)
     if result["ivFilled"]:
         notes.append(f"{result['ivFilled']} contracts without a two-sided quote took the IV of "
@@ -696,11 +791,14 @@ def options_gex(symbol: str,
         "maxDte": max_dte,
         "expiriesCaptured": snap.get("expiries", []),
         "convention": GEX_CONVENTION,
+        "sign": sign,
         "units": "USD of underlying per 1% move",
         "rate": {"continuous": rate, "source": rate_info.get("source"), "asOf": rate_info.get("as_of")},
         **result,
         "notes": notes,
     }
+    if flow_block is not None:
+        out["flow"] = flow_block
     _gex_cache.set(key, out)
     return out
 
