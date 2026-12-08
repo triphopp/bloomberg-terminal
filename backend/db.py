@@ -1311,6 +1311,7 @@ def init_portfolio_v2() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_pco_account ON position_cost_overrides(account_id)")
 
         _init_ledger_events(conn)
+        _init_nav_store(conn)
 
         # No default accounts — users create their own via the portfolio UI
         # (POST /api/v2/portfolio/accounts).
@@ -1374,6 +1375,132 @@ def _ledger_events_ddl(table: str = "ledger_events") -> str:
             updated_at      TEXT NOT NULL DEFAULT ({_NOW_MS})
         )
     """
+
+
+def _init_nav_store(conn: sqlite3.Connection) -> None:
+    """NAV history in two layers (plans: observed vs restated, 2026-12-08).
+
+    OBSERVED — what the terminal saw on the day: the first capture of a book
+    for a date, with the lot quantities and prices it used. Append-only (the
+    ledger guard), so nothing rewrites it later.
+
+    RESTATED — the same days rebuilt from TODAY's trades with daily closes
+    (bt_core NAV replay). Disposable: deleted and rebuilt whenever trades
+    change; `nav_restatement_log` keeps what each rebuild changed.
+
+    `price_bars_daily` holds the closes a restatement reads, so a rebuild never
+    touches the network; `upstream_cooldown` is a throttle every process on
+    this machine honours (the backend and the scheduled capture share one IP).
+    `portfolio_nav_snapshots` stays as it was for its existing readers.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_bars_daily (
+            symbol     TEXT NOT NULL,
+            date       TEXT NOT NULL,
+            close      REAL NOT NULL,
+            source     TEXT NOT NULL DEFAULT 'yfinance',
+            fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (symbol, date)
+        )
+    """)
+    # What was already asked of the provider per symbol, so a holiday or a
+    # symbol that began trading after `covered_from` is not re-requested.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_bars_coverage (
+            symbol          TEXT PRIMARY KEY,
+            covered_from    TEXT NOT NULL,
+            checked_through TEXT NOT NULL,
+            checked_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS upstream_cooldown (
+            source TEXT PRIMARY KEY,
+            until  TEXT NOT NULL,
+            reason TEXT DEFAULT '',
+            set_by TEXT DEFAULT ''
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS nav_observed (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            book            TEXT NOT NULL,
+            snapshot_date   TEXT NOT NULL,
+            captured_at     TEXT NOT NULL,
+            total_value     REAL NOT NULL,
+            open_cost_basis REAL NOT NULL,
+            unrealized_pnl  REAL NOT NULL,
+            realized_pnl    REAL NOT NULL,
+            trades_version  INTEGER,
+            engine          TEXT NOT NULL DEFAULT 'python',
+            origin          TEXT NOT NULL DEFAULT 'capture',
+            UNIQUE(book, snapshot_date)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS nav_observed_positions (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            snapshot_date TEXT NOT NULL,
+            captured_at   TEXT NOT NULL,
+            account_id    TEXT NOT NULL,
+            lot_id        TEXT NOT NULL,
+            symbol        TEXT NOT NULL,
+            yf_symbol     TEXT,
+            currency      TEXT,
+            quantity      REAL NOT NULL,
+            cost_thb      REAL NOT NULL,
+            price         REAL,
+            usd_thb       REAL,
+            UNIQUE(snapshot_date, lot_id)
+        )
+    """)
+    _append_only(conn, "nav_observed")
+    _append_only(conn, "nav_observed_positions")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS nav_restated (
+            book            TEXT NOT NULL,
+            snapshot_date   TEXT NOT NULL,
+            total_value     REAL NOT NULL,
+            open_cost_basis REAL NOT NULL,
+            unrealized_pnl  REAL NOT NULL,
+            realized_pnl    REAL NOT NULL,
+            unpriced_lots   INTEGER NOT NULL DEFAULT 0,
+            built_at        TEXT NOT NULL,
+            trades_version  INTEGER,
+            engine          TEXT NOT NULL,
+            PRIMARY KEY (book, snapshot_date)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS nav_restatement_log (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            built_at       TEXT NOT NULL,
+            trigger        TEXT NOT NULL,
+            date_from      TEXT,
+            date_to        TEXT,
+            rows           INTEGER NOT NULL,
+            changed_rows   INTEGER NOT NULL,
+            max_abs_change REAL NOT NULL,
+            trades_version INTEGER,
+            engine         TEXT NOT NULL,
+            elapsed_ms     REAL,
+            unpriced       TEXT DEFAULT '{}'
+        )
+    """)
+    # One-time: the live rows captured so far are observations. They carry no
+    # positions and some were rewritten during their day by the old upsert,
+    # so they are marked `origin = 'migrated'`.
+    if conn.execute("SELECT COUNT(*) FROM nav_observed").fetchone()[0] == 0:
+        conn.execute("""
+            INSERT OR IGNORE INTO nav_observed
+                (book, snapshot_date, captured_at, total_value, open_cost_basis,
+                 unrealized_pnl, realized_pnl, trades_version, engine, origin)
+            SELECT account_id, snapshot_date, COALESCE(created_at, snapshot_date),
+                   total_value, open_cost_basis, unrealized_pnl, realized_pnl,
+                   NULL, 'python', 'migrated'
+            FROM portfolio_nav_snapshots
+            WHERE COALESCE(source, 'live') = 'live'
+        """)
 
 
 def _append_only(conn: sqlite3.Connection, table: str) -> None:

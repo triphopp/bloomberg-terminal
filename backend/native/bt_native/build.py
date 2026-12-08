@@ -32,7 +32,7 @@ def main():
     run(sys.executable, "-m", "maturin", "build", "--release", "--out", dist)
     wheel = glob.glob(os.path.join(dist, "*.whl"))[0]
     run(sys.executable, "-m", "pip", "install", "--force-reinstall", "--no-deps", wheel)
-    run(sys.executable, "-c", "import bt_native; print('bt_native', bt_native.SOURCE_HASH, 'iv kernel', bt_native.iv.KERNEL_VERSION, 'gex kernel', bt_native.gex.KERNEL_VERSION, 'svi kernel', bt_native.svi.KERNEL_VERSION, 'tape kernel', bt_native.tape.KERNEL_VERSION, 'paths kernel', bt_native.paths.KERNEL_VERSION, 'hmm kernel', bt_native.hmm.KERNEL_VERSION)")
+    run(sys.executable, "-c", "import bt_native; print('bt_native', bt_native.SOURCE_HASH, 'iv kernel', bt_native.iv.KERNEL_VERSION, 'gex kernel', bt_native.gex.KERNEL_VERSION, 'svi kernel', bt_native.svi.KERNEL_VERSION, 'tape kernel', bt_native.tape.KERNEL_VERSION, 'paths kernel', bt_native.paths.KERNEL_VERSION, 'hmm kernel', bt_native.hmm.KERNEL_VERSION, 'acct kernel', bt_native.acct.KERNEL_VERSION)")
 
 
 if __name__ == "__main__":

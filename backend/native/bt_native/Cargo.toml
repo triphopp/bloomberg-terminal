@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 pyo3 = { version = "0.24", features = ["abi3-py39"] }
 numpy = "0.24"
 libm = "0.2"
+# The portfolio accounting crate, re-exported as `bt_native.acct`.
+bt_core = { path = "../bt_core" }
 
 [features]
 extension-module = ["pyo3/extension-module"]

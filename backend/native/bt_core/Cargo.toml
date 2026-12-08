@@ -1,0 +1,21 @@
+[package]
+name = "bt_core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure portfolio accounting kernels for the ceres backend: currency, FX, NAV replay (see README.md)"
+publish = false
+
+[lib]
+name = "bt_core"
+crate-type = ["rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: Python writes floats with repr(); without it serde_json may
+# parse one 1 ulp off and a bit-equal result would not be bit-equal.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

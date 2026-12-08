@@ -102,12 +102,14 @@ def run_once() -> dict:
 
     # The day's NAV row for every book. It used to be written only when
     # ANALYTICS was opened; a fund prices a back-dated deposit from it, so a
-    # day nobody looked must still have one. Once a day, never fails the tick.
+    # day nobody looked must still have one. The pipeline also keeps closes /
+    # FX current, records option greeks and restates history when trades
+    # changed — each step a no-op once done, so every tick is cheap.
     try:
-        from routers.portfolio_v2 import _maybe_capture_nav
-        _maybe_capture_nav()
+        import nav_pipeline
+        nav_pipeline.daily(who="guard")
     except Exception:  # noqa: BLE001
-        logger.warning("trade guard: NAV capture failed", exc_info=True)
+        logger.warning("trade guard: NAV pipeline failed", exc_info=True)
 
     with get_db() as conn:
         has_open = conn.execute("SELECT 1 FROM trades WHERE win_loss = 'P' LIMIT 1").fetchone()

@@ -1,0 +1,238 @@
+"""Portfolio NAV arithmetic: Rust (`bt_native.acct`, crate bt_core) or its Python twin.
+
+Two calls, each the same numbers on either engine (bit-equal: the golden test
+in native/bt_core/tests and tests/test_nav_core.py):
+
+  replay(...)  NAV of every book on every trading day, rebuilt from the lots
+               and daily closes — the RESTATED layer. Twin: the NAV rebuild
+               of scripts/backfill_nav.py (`build`, `trading_days`).
+  mark(...)    today's mark-to-market of every account and book — what the
+               OBSERVED snapshot records. Twin: `_mark_twin` below, the code
+               that was inline in `_maybe_capture_nav`.
+
+Nothing here fetches: quotes, closes, FX rows and the live USD/THB rate are
+inputs. `ENGINE` says which ran ("rust" or why the twin did).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections import defaultdict
+from typing import Any, Iterable, Optional
+
+from native_ext import load_logged
+
+logger = logging.getLogger(__name__)
+
+KERNEL_VERSION = 1
+_native, ENGINE = load_logged("acct", KERNEL_VERSION)
+
+LOT_TEXT = ("currency", "market", "resolved_symbol", "acc_currency",
+            "date_entry", "date_exit", "win_loss")
+LOT_NUM = ("volume", "price_entry", "amount", "fee_entry", "pnl_amount",
+           "exchange_rate", "exit_exchange_rate")
+
+
+def engine() -> str:
+    return "rust" if _native is not None else "python"
+
+
+def _num(v) -> Optional[float]:
+    if v is None or v == "":
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(f) else f
+
+
+def lot_json(t: dict, yf_symbol: Optional[str]) -> dict:
+    """A trades row as bt_core::Lot."""
+    out = {"id": str(t["id"]), "account_id": str(t["account_id"]), "symbol": str(t["symbol"]),
+           "yf_symbol": yf_symbol}
+    for k in LOT_TEXT:
+        v = t.get(k)
+        out[k] = None if v is None else str(v)
+    for k in LOT_NUM:
+        out[k] = _num(t.get(k))
+    return out
+
+
+def fx_rows(conn) -> list[list]:
+    return [[r[0], r[1], r[2], r[3]] for r in conn.execute(
+        "SELECT date, base, quote, rate FROM fx_rates ORDER BY base, quote, date")]
+
+
+def _series(s: Iterable[tuple[str, Optional[float]]]) -> list[list]:
+    return [[d, None if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)] for d, v in s]
+
+
+# ── replay ────────────────────────────────────────────────────────────────────
+
+def replay(conn, books: list[tuple[str, list[str]]], lots: list[dict], yf_symbols: dict[str, Optional[str]],
+           closes: dict[str, list[tuple[str, Optional[float]]]], usd_thb_close: list[tuple[str, Optional[float]]],
+           start: str, end: str, live_usd_thb: float, *, force_twin: bool = False) -> dict:
+    """{"days": [...], "books": {book: {"rows": [(account, date, total, cost, unreal, realized)],
+    "unpriced": {"acc:sym": [dates]}}}, "engine": ...}."""
+    if _native is not None and not force_twin:
+        payload = {
+            "fx_rows": fx_rows(conn), "live_usd_thb": live_usd_thb,
+            "books": [{"book": b, "accounts": a} for b, a in books],
+            "lots": [lot_json(t, yf_symbols.get(str(t["id"]))) for t in lots],
+            "closes": {k: _series(v) for k, v in closes.items()},
+            "usd_thb_close": _series(usd_thb_close), "start": start, "end": end,
+        }
+        res = json.loads(_native.replay_nav(json.dumps(payload, allow_nan=False)))
+        return {
+            "days": res["days"],
+            "books": {b: {"rows": [(r["account_id"], r["date"], r["total_value"], r["open_cost_basis"],
+                                    r["unrealized_pnl"], r["realized_pnl"]) for r in out["rows"]],
+                          "unpriced": {k: sorted(v) for k, v in out["unpriced"].items()}}
+                      for b, out in res["books"]},
+            "engine": "rust",
+        }
+    return _replay_twin(books, lots, closes, usd_thb_close, start, end)
+
+
+def _replay_twin(books, lots, closes, usd_thb_close, start, end) -> dict:
+    import pandas as pd
+    from datetime import date
+    from scripts.backfill_nav import build, trading_days
+
+    def frame():
+        cols = {}
+        for sym, s in closes.items():
+            cols[sym] = pd.Series({date.fromisoformat(d): (float("nan") if v is None else v) for d, v in s},
+                                  dtype="float64")
+        return pd.DataFrame(cols) if cols else pd.DataFrame()
+
+    cf = frame()
+    fx = pd.Series({date.fromisoformat(d): (float("nan") if v is None else v) for d, v in usd_thb_close},
+                   dtype="float64")
+    days = trading_days(start, end, cf) if len(cf) else []
+    out = {}
+    for book, accs in books:
+        acc_map = {a: {} for a in accs}
+        trades = [t for t in lots if t["account_id"] in acc_map]
+        rows, unpriced = build(acc_map, trades, cf, fx, days) if days else ([], {})
+        rows = [(book if r[0] == "all" else r[0], *r[1:]) for r in rows]
+        out[book] = {"rows": rows, "unpriced": {k: sorted(v) for k, v in unpriced.items()}}
+    return {"days": days, "books": out, "engine": f"python ({ENGINE})" if _native is None else "python (forced)"}
+
+
+# ── mark ──────────────────────────────────────────────────────────────────────
+
+def mark(conn, accounts: list[dict], closed_rows: list[dict], open_rows: list[dict],
+         open_prices: list[Optional[float]], options_open: list[dict], options_closed: list[dict],
+         dividend_rows: list[dict], invested: dict[str, float], live_usd_thb: float,
+         *, force_twin: bool = False) -> dict:
+    """{"rows": [{account_id, total_value, open_cost_basis, unrealized_pnl, realized_pnl,
+    invested_capital, dividends}], "positions": [{lot_id, account_id, cost_thb, market_thb}],
+    "engine": ...}. `accounts` = [{"id", "fund_id"}] in capture order."""
+    if _native is not None and not force_twin:
+        payload = {
+            "fx_rows": fx_rows(conn), "live_usd_thb": live_usd_thb,
+            "accounts": [{"id": a["id"], "fund_id": a.get("fund_id")} for a in accounts],
+            "closed": [lot_json(t, None) for t in closed_rows],
+            "open": [lot_json(t, None) for t in open_rows],
+            "open_prices": [_num(p) for p in open_prices],
+            "options_open": options_open, "options_closed": options_closed,
+            "dividends": [{"account_id": d["account_id"], "total_received": _num(d.get("total_received")),
+                           "currency": d.get("currency"), "acc_currency": d.get("acc_currency"),
+                           "pay_date": None if d.get("pay_date") is None else str(d.get("pay_date")),
+                           "ex_date": None if d.get("ex_date") is None else str(d.get("ex_date"))}
+                          for d in dividend_rows],
+            "invested": invested,
+        }
+        res = json.loads(_native.mark_nav(json.dumps(payload, allow_nan=False)))
+        res["engine"] = "rust"
+        return res
+    return _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, options_closed,
+                      dividend_rows, invested)
+
+
+def _f0(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, options_closed,
+               dividend_rows, invested) -> dict:
+    """The capture's arithmetic as it was inline in `_maybe_capture_nav`."""
+    import account_scope
+    from portfolio_currency import (convert_amount, entry_fee_in_report, realized_pnl_in_report,
+                                    trade_value_in_report)
+
+    active = {a["id"]: a for a in accounts}
+    realized_map: dict = defaultdict(float)
+    for row in closed_rows:
+        realized_map[row["account_id"]] += realized_pnl_in_report(row, "THB")
+    for row in list(closed_rows) + list(open_rows):
+        realized_map[row["account_id"]] -= entry_fee_in_report(row, "THB")
+    div_map: dict = defaultdict(float)
+    for row in dividend_rows:
+        div_map[row["account_id"]] += convert_amount(
+            _f0(row.get("total_received")),
+            row.get("currency") or row.get("acc_currency"),
+            "THB",
+            date=row.get("pay_date") or row.get("ex_date"),
+        )
+    unreal: dict = defaultdict(float)
+    cost: dict = defaultdict(float)
+    positions = []
+    for i, p in enumerate(open_rows):
+        if p["account_id"] not in active:
+            continue
+        vol = _f0(p["volume"])
+        entry = _f0(p["price_entry"])
+        cost_native = _f0(p["amount"]) or entry * vol
+        cost_thb = trade_value_in_report(p, cost_native, "THB", when="entry")
+        cost[p["account_id"]] += cost_thb
+        price = open_prices[i] if i < len(open_prices) else None
+        market = None
+        if price and entry > 0:
+            market = trade_value_in_report(p, price * vol, "THB", when="live")
+            unreal[p["account_id"]] += market - cost_thb
+        positions.append({"lot_id": str(p["id"]), "account_id": p["account_id"],
+                          "cost_thb": cost_thb, "market_thb": market})
+    for o in options_open:
+        aid = o["account_id"]
+        if aid not in active:
+            continue
+        cost[aid] += o["cost_basis_base"]
+        unreal[aid] += o["market_value_base"] - o["cost_basis_base"]
+    for o in options_closed:
+        if o["account_id"] in active:
+            realized_map[o["account_id"]] += o["realized"]
+
+    rows = []
+    books: dict[str, dict[str, float]] = {account_scope.ALL: dict.fromkeys(
+        ("total", "cost", "unreal", "real", "inv", "div"), 0.0)}
+    for acc in accounts:
+        aid = acc["id"]
+        realized = realized_map.get(aid, 0.0)
+        inv = invested.get(aid, 0.0)
+        dividends = div_map.get(aid, 0.0)
+        c = cost.get(aid, 0.0)
+        u = unreal.get(aid, 0.0)
+        total = c + u
+        rows.append({"account_id": aid, "total_value": total, "open_cost_basis": c, "unrealized_pnl": u,
+                     "realized_pnl": realized, "invested_capital": inv, "dividends": dividends})
+        book = (account_scope.FUND_PREFIX + acc["fund_id"]) if acc.get("fund_id") else account_scope.ALL
+        g = books.setdefault(book, dict.fromkeys(("total", "cost", "unreal", "real", "inv", "div"), 0.0))
+        g["total"] += total; g["cost"] += c; g["unreal"] += u
+        g["real"] += realized; g["inv"] += inv; g["div"] += dividends
+    for book, g in books.items():
+        rows.append({"account_id": book, "total_value": g["total"], "open_cost_basis": g["cost"],
+                     "unrealized_pnl": g["unreal"], "realized_pnl": g["real"],
+                     "invested_capital": g["inv"], "dividends": g["div"]})
+    return {"rows": rows, "positions": positions,
+            "engine": f"python ({ENGINE})" if _native is None else "python (forced)"}
+
+
+def as_dicts(rows: Any) -> list[dict]:
+    return [dict(r) for r in rows]

@@ -13,12 +13,14 @@
 //!   tape — sign recorded prints (quote side, else tick rule) + time bars (analytics/tape_flow.py)
 //!   paths — filtered-historical-simulation path loop (port_mc.py MONTE CARLO, bear_paths.py)
 //!   hmm — Gaussian-HMM Baum–Welch, full / diag covariance (analytics/gaussian_hmm.py)
+//!   acct — portfolio accounting from the bt_core crate: NAV replay + today's mark (nav_core.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
 
 use pyo3::prelude::*;
 
+mod acct;
 mod gex;
 mod hmm;
 mod iv;
@@ -48,5 +50,8 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let hmm_mod = PyModule::new(py, "hmm")?;
     hmm::register(&hmm_mod)?;
     m.add_submodule(&hmm_mod)?;
+    let acct_mod = PyModule::new(py, "acct")?;
+    acct::register(&acct_mod)?;
+    m.add_submodule(&acct_mod)?;
     Ok(())
 }

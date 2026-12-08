@@ -99,6 +99,7 @@ next-env.d.ts
 # the launcher's name before 2026-12-03 — an old build may still sit in the root
 /BloombergTerminal.exe
 /logs/
+backend/logs/
 tools/launcher/*.res
 
 # macOS

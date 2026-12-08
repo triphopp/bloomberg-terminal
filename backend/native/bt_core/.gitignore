@@ -1,0 +1,3 @@
+target/
+# Golden fixtures built from the real portfolio.db hold private trades: never commit.
+tests/fixtures/*.local.json
