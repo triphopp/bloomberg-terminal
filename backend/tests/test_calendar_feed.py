@@ -538,13 +538,21 @@ def test_alertable_is_today_and_the_next_business_day_only(env):
     assert got["macro:FOMC"]["symbol"] == "MACRO" and "thesis_id" not in got["macro:FOMC"]["snapshot"]
 
 
+def _own_events(env):
+    """The next 5 days without MACRO: those come from the real release schedule
+    (event_calendar.py), so a high-impact release tomorrow (FOMC on 2026-12-09)
+    would leave a reminder these tests did not write."""
+    payload = env.feed.build(TODAY, TODAY + timedelta(days=5), TODAY, fetch=False)
+    return [e for e in payload["events"] if e["category"] != "MACRO"]
+
+
 def test_a_reminder_is_written_once_names_its_thesis_and_is_cleared_after_its_day(env):
     t = _thesis(env)
     n = _note(env, t, "Earnings call", _iso(0))
-    payload = env.feed.build(TODAY, TODAY + timedelta(days=5), TODAY, fetch=False)
+    events = _own_events(env)
     with env.db.get_db() as conn:
-        assert len(env.sched.apply(conn, payload["events"], TODAY)) >= 1
-        assert env.sched.apply(conn, payload["events"], TODAY) == []          # same scan again: nothing new
+        assert len(env.sched.apply(conn, events, TODAY)) >= 1
+        assert env.sched.apply(conn, events, TODAY) == []                     # same scan again: nothing new
 
     events = env.client.get("/api/alerts/events", params={"acked": "false"}).json()
     mine = [e for e in events if e["snapshot"].get("note_id") == n["id"]]
@@ -643,9 +651,8 @@ def test_a_reminder_outlives_a_restart(env):
     rule by design — swept with them it would be gone after every reload."""
     t = _thesis(env)
     n = _note(env, t, "Earnings call", _iso(0))
-    payload = env.feed.build(TODAY, TODAY + timedelta(days=5), TODAY, fetch=False)
     with env.db.get_db() as conn:
-        env.sched.apply(conn, payload["events"], TODAY)
+        env.sched.apply(conn, _own_events(env), TODAY)
         conn.execute("INSERT INTO alert_events (rule_id, symbol, fired_at, bar_time, snapshot_json) "
                      "VALUES ('deleted-rule', 'X', '2026-01-01', '2026-01-01', '{}')")
         conn.commit()
