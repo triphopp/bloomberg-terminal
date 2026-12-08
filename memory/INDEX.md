@@ -56,6 +56,7 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [Rust stream sidecar](plans/rust-stream-sidecar.md) | 🔄 started 2026-12-08 — `ceres-stream` Rust binary (port 9319) serving the same SSE quote wire as `routers/stream.py`; Python hub stays as fallback; Yahoo first, Webull later |
 | [News tone archive](plans/news-tone-archive.md) | 🔄 started 2026-12-04 — NEWS headlines (watchlist + ROT) + price when seen + coverage kept as jsonl.gz pieces under `<SYNC_DIR>/news-tone/`, joined per day; base for developing the sentiment model (scores per model, labels, eval = phase 2) |
 | [Dealer sign inference](plans/dealer-sign-inference.md) | 🔄 started 2026-12-04 — A flow-signed dealer inventory (`option_flow.py`, `dealer_inventory.py`, `?sign=flow`) + B power Monte Carlo of the tape hedge test (Rust `bt_native.hedgesim`, `hedge_power.py`, TAPE → POWER) coded; C Bayes P(dealers long Γ) per day (`dealer_posterior.py`, TAPE → DEALER SIGN) coded; waiting on data; Rust primary from 2026-12-04 |
 | [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |

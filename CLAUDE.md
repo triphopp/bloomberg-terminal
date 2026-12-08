@@ -64,10 +64,19 @@ Backend **9317**, frontend **9318** (off the crowded 3000/8000 pair). The UI ope
 `http://ceres.localhost:9318` — browsers map `*.localhost` to loopback themselves, so it
 needs no hosts entry or cert (a `.dev` name would be forced to HTTPS by Chrome's HSTS preload). Changing them
 touches three places and nothing else:
-1. `.env.local` → `PYTHON_API_URL`
+1. `.env.local` → `PYTHON_API_URL` (and `STREAM_API_URL` for the sidecar)
 2. `backend/.env` → `CORS_ORIGINS`
-3. whatever starts the servers — `ceres.exe --backend-port N --frontend-port N`,
-   or `BACKEND_PORT` / `FRONTEND_PORT` for the `dev:all` / `dev:no-ollama` npm scripts.
+3. whatever starts the servers — `ceres.exe --backend-port N --frontend-port N [--stream-port N]`,
+   or `BACKEND_PORT` / `FRONTEND_PORT` / `STREAM_PORT` for the `dev:all` / `dev:no-ollama` npm scripts.
+
+The live-quote sidecar **`ceres-stream`** (Rust, `backend/native/ceres_stream`, 2026-12-08) listens on **9319**,
+loopback only. It is optional: `/api/stream/quotes` and `/api/stream/interest` (Next) try it first (`STREAM_API` in
+`lib/constants.ts`) and use the backend's own `routers/stream.py` whenever it does not answer — the Python hub is its
+twin and stays. Why it exists is not speed (measured: the Python hub is not a bottleneck) but that a backend reload or
+restart cut every quote stream; the sidecar's do not. `ceres.exe` starts it when it is built, in a job of its own, and
+tells the frontend `STREAM_API_URL` (`off` when not running); `dev:all` runs `scripts/stream-sidecar.mjs`. A change to
+the hub, the sessions or the SSE wire is made on both sides — `tests/test_stream_sidecar_contract.py` holds them
+together. Details: `backend/native/ceres_stream/README.md`.
 
 Every `app/api/**` proxy imports `PYTHON_API` from `lib/constants.ts` — never
 re-declare it, and never `fetch("http://localhost:<port>")` from a component.
@@ -217,6 +226,9 @@ numpy (`port_mc._block_picks`), the kernel walks them (loop ~7×, endpoints 2–
   caller + equivalence test + a row in the crate README. Never a second crate, a second loader, or an import of
   `bt_native` outside `native_ext.py`. Bump the kernel's `KERNEL_VERSION` when its Python call changes.
 - Build output (`target/`, `dist/`, `*.pyd`, `*.so`) is gitignored — never commit it (the repo is public).
+- **Not a kernel:** `backend/native/ceres_stream` is a binary service (the live-quote sidecar, see Ports), not
+  something Python loads — the one-crate / `native_ext` rules above are about kernels. Its twin is the Python hub,
+  held by `tests/test_stream_sidecar_contract.py`; built by `setup.sh` step 4 or `cargo build --release` there.
 - Writing `.rs` / `.py` from a Git Bash heredoc mangles backslash escapes (`\r`, `\0`, `\t` became real bytes,
   2026-12-02) — write such files with the editor tool.
 
