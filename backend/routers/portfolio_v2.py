@@ -4060,12 +4060,19 @@ def get_portfolio_returns(
 # ── NAV snapshots (daily mark-to-market history) ────────────────────────────────
 
 def _maybe_capture_nav() -> None:
-    """Capture today's portfolio NAV once per day (capture-on-view).
+    """Capture today's portfolio NAV once per day (capture-on-view and scheduled).
 
     Writes one row per active account, an 'all' row for the personal book and
     a 'fund:<id>' row for each fund, all in THB base. A fund account is never
     part of 'all' (account_scope.py).
-    Cheap no-op if today's snapshot already exists. Never raises into callers.
+
+    Two places get the day:
+      * `portfolio_nav_snapshots` — as before, for its existing readers;
+      * `nav_observed` + `nav_observed_positions` — the OBSERVED layer: the
+        first capture of the day, with each lot's quantity, cost and price.
+        Append-only; a later capture the same day never replaces it.
+    The arithmetic is `nav_core.mark` (Rust, or its Python twin).
+    Cheap no-op once today's rows exist. Never raises into callers.
     """
     try:
         today = datetime.now().strftime("%Y-%m-%d")
@@ -4078,12 +4085,13 @@ def _maybe_capture_nav() -> None:
             }
             if not accounts:
                 return
-            # Done for today when every book has its row. "Any row exists" was
-            # enough while there was one book; a fund created after the
-            # morning's capture would otherwise have no value for its first
-            # day, and its first deposit could not be priced later.
+            # Done for today when every book has its row in both layers. A fund
+            # created after the morning's capture would otherwise have no value
+            # for its first day, and its first deposit could not be priced later.
             have = {r[0] for r in conn.execute(
                 "SELECT account_id FROM portfolio_nav_snapshots WHERE snapshot_date = ?", (today,))}
+            have &= {r[0] for r in conn.execute(
+                "SELECT book FROM nav_observed WHERE snapshot_date = ?", (today,))}
             books = {account_scope.ALL} | {
                 account_scope.FUND_PREFIX + a["fund_id"] for a in accounts.values() if a.get("fund_id")}
             if books <= have:
@@ -4127,80 +4135,42 @@ def _maybe_capture_nav() -> None:
             if ys:
                 wanted.add(ys)
         price_lookup = _batch_fetch_prices(list(wanted))
-
-        from collections import defaultdict as _dd
-        realized_map: dict = _dd(float)
-        for row in closed_rows:
-            realized_map[row["account_id"]] += realized_pnl_in_report(row, "THB")
-        for row in list(closed_rows) + list(open_rows):
-            realized_map[row["account_id"]] -= entry_fee_in_report(row, "THB")
-        div_map: dict = _dd(float)
-        for row in dividend_rows:
-            div_map[row["account_id"]] += convert_amount(
-                _to_float_or_zero(row.get("total_received")),
-                row.get("currency") or row.get("acc_currency"),
-                "THB",
-                date=row.get("pay_date") or row.get("ex_date"),
-            )
-        unreal: dict = _dd(float)
-        cost: dict = _dd(float)
-        for i, p in enumerate(open_rows):
-            acc = accounts.get(p["account_id"])
-            if not acc:
-                continue
-            vol = _to_float_or_zero(p["volume"])
-            entry = _to_float_or_zero(p["price_entry"])
-            cost_native = _to_float_or_zero(p["amount"]) or entry * vol
-            cost_thb = trade_value_in_report(p, cost_native, "THB", when="entry")
-            cost[p["account_id"]] += cost_thb
+        open_prices: list[Optional[float]] = []
+        for i, _p in enumerate(open_rows):
             quote = price_lookup.get(yf_map.get(i)) if yf_map.get(i) else None
-            price = quote.get("price") if quote else None
-            if price and entry > 0:
-                market_thb = trade_value_in_report(p, price * vol, "THB", when="live")
-                unreal[p["account_id"]] += market_thb - cost_thb
+            open_prices.append(quote.get("price") if quote else None)
 
         # Options mark to market into the same NAV — without this the curve
         # steps down by the whole option book the day a position is opened.
+        options_open: list[dict] = []
+        options_closed: list[dict] = []
         try:
             for o in open_option_positions(account_scope.EVERY, "THB"):
-                aid = o.get("account_id") or ""
-                if aid not in accounts:
-                    continue
-                cost[aid] += _to_float_or_zero(o.get("cost_basis_base"))
-                unreal[aid] += (
-                    _to_float_or_zero(o.get("market_value_base"))
-                    - _to_float_or_zero(o.get("cost_basis_base"))
-                )
+                options_open.append({
+                    "account_id": o.get("account_id") or "",
+                    "cost_basis_base": _to_float_or_zero(o.get("cost_basis_base")),
+                    "market_value_base": _to_float_or_zero(o.get("market_value_base")),
+                })
             for o in closed_option_positions(account_scope.EVERY):
-                aid = o.get("account_id") or ""
-                if aid in accounts:
-                    realized_map[aid] += realized_option_pnl(o, "THB")
+                options_closed.append({"account_id": o.get("account_id") or "",
+                                       "realized": realized_option_pnl(o, "THB")})
         except Exception:
             logger.exception("option valuation failed; NAV snapshot is equities only")
 
-        rows: list[tuple] = []
-        books: dict[str, dict[str, float]] = {account_scope.ALL: dict.fromkeys(
-            ("total", "cost", "unreal", "real", "inv", "div"), 0.0)}
-        for aid, acc in accounts.items():
-            realized = realized_map.get(aid, 0.0)
-            invested = invested_map.get(aid, 0.0)          # already THB
-            dividends = div_map.get(aid, 0.0)
-            c = cost.get(aid, 0.0)
-            u = unreal.get(aid, 0.0)
-            # NAV = mark-to-market value of current holdings. Deposit-independent
-            # (cash_ledger deposits are often incomplete); realized/invested/dividends
-            # are stored alongside for context but do not inflate the asset value.
-            total = c + u
-            rows.append((aid, today, total, c, u, realized, invested, dividends))
-            book = (account_scope.FUND_PREFIX + acc["fund_id"]) if acc.get("fund_id") else account_scope.ALL
-            g = books.setdefault(book, dict.fromkeys(("total", "cost", "unreal", "real", "inv", "div"), 0.0))
-            g["total"] += total; g["cost"] += c; g["unreal"] += u
-            g["real"] += realized; g["inv"] += invested; g["div"] += dividends
-        for book, g in books.items():
-            rows.append((book, today, g["total"], g["cost"], g["unreal"],
-                         g["real"], g["inv"], g["div"]))
+        import nav_core
+        import nav_pipeline
+        import portfolio_currency as _pc
 
+        live_rate = _pc.live_usd_thb()
         with get_db() as conn:
+            out = nav_core.mark(
+                conn, [{"id": aid, "fund_id": a.get("fund_id")} for aid, a in accounts.items()],
+                closed_rows, open_rows, open_prices, options_open, options_closed,
+                dividend_rows, invested_map, live_rate,
+            )
+            rows = [(r["account_id"], today, r["total_value"], r["open_cost_basis"],
+                     r["unrealized_pnl"], r["realized_pnl"], r["invested_capital"], r["dividends"])
+                    for r in out["rows"]]
             conn.executemany("""
                 INSERT INTO portfolio_nav_snapshots
                     (account_id, snapshot_date, total_value, open_cost_basis,
@@ -4214,6 +4184,32 @@ def _maybe_capture_nav() -> None:
                     invested_capital = excluded.invested_capital,
                     dividends        = excluded.dividends
             """, rows)
+
+            captured_at = datetime.now().isoformat(timespec="seconds")
+            version = nav_pipeline.trades_fingerprint(conn)
+            conn.executemany("""
+                INSERT OR IGNORE INTO nav_observed
+                    (book, snapshot_date, captured_at, total_value, open_cost_basis,
+                     unrealized_pnl, realized_pnl, trades_version, engine, origin)
+                VALUES (?,?,?,?,?,?,?,?,?,'capture')
+            """, [(r[0], today, captured_at, r[2], r[3], r[4], r[5], version, out["engine"])
+                  for r in rows])
+            by_lot = {str(p["id"]): (i, p) for i, p in enumerate(open_rows)}
+            pos_rows = []
+            for pos in out["positions"]:
+                i, p = by_lot[pos["lot_id"]]
+                is_usd = trade_currency(p) == "USD"
+                pos_rows.append((
+                    today, captured_at, p["account_id"], pos["lot_id"], str(p["symbol"]), yf_map.get(i),
+                    trade_currency(p), _to_float_or_zero(p.get("volume")), pos["cost_thb"],
+                    open_prices[i], live_rate if is_usd else None,
+                ))
+            conn.executemany("""
+                INSERT OR IGNORE INTO nav_observed_positions
+                    (snapshot_date, captured_at, account_id, lot_id, symbol, yf_symbol,
+                     currency, quantity, cost_thb, price, usd_thb)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """, pos_rows)
     except Exception:
         logger.exception("NAV snapshot capture failed")
 
@@ -4278,9 +4274,55 @@ def get_portfolio_rotation(
     return out
 
 
+def _basis(value) -> str:
+    """'observed' (default) or 'restated'. Internal callers pass nothing and get
+    FastAPI's Query object, which also means the default."""
+    return "restated" if isinstance(value, str) and value.strip().lower() == "restated" else "observed"
+
+
+@router.post("/nav/capture")
+def post_nav_capture():
+    """Run the daily NAV pipeline in THIS process (scripts/capture_nav.py calls it
+    when the backend is up, so Yahoo is reached through one gate, not two)."""
+    import nav_pipeline
+    return nav_pipeline.daily(who="scheduled")
+
+
+@router.post("/nav/restate")
+def post_nav_restate():
+    """Rebuild the RESTATED history now from local data (no network)."""
+    import nav_pipeline
+    with get_db() as conn:
+        return nav_pipeline.restate(conn, trigger="manual")
+
+
+@router.get("/nav/restatements")
+def get_nav_restatements(limit: int = Query(20)):
+    """The last rebuilds: when, why, how much moved."""
+    with get_db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM nav_restatement_log ORDER BY id DESC LIMIT ?", (max(1, min(limit, 500)),))]
+    for r in rows:
+        try:
+            r["unpriced"] = json.loads(r.get("unpriced") or "{}")
+        except ValueError:
+            r["unpriced"] = {}
+    return rows
+
+
 @router.get("/nav-history")
-def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(365)):
+def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(365),
+                    basis: str = Query("observed")):
     """Daily NAV time series (THB base) for charting total asset value.
+
+    `basis`:
+      observed  — `portfolio_nav_snapshots`, what was captured on the day
+                  (plus the old backfill rows). Funds price deposits from it.
+      restated  — `nav_restated`, every day rebuilt from today's trades and
+                  daily closes (rebuilt first if the trades changed). Each row
+                  also says whether an observation exists that day and its
+                  value (`observed_total_value`). Falls back to observed when
+                  nothing has been restated yet.
 
     `total_value` is holdings only (what the snapshot stores). A sale turns
     holdings into cash, so charting holdings alone dips on every sell and jumps
@@ -4291,15 +4333,37 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
     """
     aid = account_scope.label(account_id)
     one = account_scope.account_of(account_id)
+    basis = _basis(basis)
+    rows = []
+    if basis == "restated":
+        import nav_pipeline
+        nav_pipeline.restate_if_stale(trigger="view")
     with get_db() as conn:
-        rows = conn.execute(
-            """SELECT snapshot_date, total_value, open_cost_basis, unrealized_pnl,
-                      realized_pnl, invested_capital, dividends, source
-               FROM portfolio_nav_snapshots
-               WHERE account_id = ?
-               ORDER BY snapshot_date DESC LIMIT ?""",
-            (aid, max(1, days)),
-        ).fetchall()
+        if basis == "restated":
+            rows = conn.execute(
+                """SELECT r.snapshot_date, r.total_value, r.open_cost_basis, r.unrealized_pnl,
+                          r.realized_pnl, 0 AS invested_capital, 0 AS dividends,
+                          'restated' AS source, r.unpriced_lots,
+                          o.total_value AS observed_total_value,
+                          o.open_cost_basis AS observed_cost_basis,
+                          o.realized_pnl AS observed_realized_pnl,
+                          o.origin AS observed_origin
+                   FROM nav_restated r
+                   LEFT JOIN nav_observed o ON o.book = r.book AND o.snapshot_date = r.snapshot_date
+                   WHERE r.book = ?
+                   ORDER BY r.snapshot_date DESC LIMIT ?""",
+                (aid, max(1, days)),
+            ).fetchall()
+        if not rows:
+            basis = "observed"
+            rows = conn.execute(
+                """SELECT snapshot_date, total_value, open_cost_basis, unrealized_pnl,
+                          realized_pnl, invested_capital, dividends, source
+                   FROM portfolio_nav_snapshots
+                   WHERE account_id = ?
+                   ORDER BY snapshot_date DESC LIMIT ?""",
+                (aid, max(1, days)),
+            ).fetchall()
         # The accounts this book is made of: the one named, or the active
         # accounts of the personal book / of the fund.
         _scope_sql, _scope_params = account_scope.accounts_where(account_id)
@@ -4376,6 +4440,21 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
         )
         row["cash_balance"] = round(cash, 2)
         row["nav_with_cash"] = round(_to_float_or_zero(row.get("total_value")) + cash, 2)
+        row["basis"] = basis
+        if basis == "restated":
+            obs = row.get("observed_total_value")
+            row["observed"] = obs is not None
+            # The observed NAV with the SAME cash derivation, so the two differ
+            # only by holdings value, cost and realized as each layer saw them.
+            if obs is not None:
+                obs_cash = (cash + _to_float_or_zero(row.get("open_cost_basis"))
+                            - _to_float_or_zero(row.get("observed_cost_basis"))
+                            - _to_float_or_zero(row.get("realized_pnl"))
+                            + _to_float_or_zero(row.get("observed_realized_pnl")))
+                row["observed_nav_with_cash"] = round(_to_float_or_zero(obs) + obs_cash, 2)
+                row["restate_gap_pct"] = (
+                    round((row["nav_with_cash"] / row["observed_nav_with_cash"] - 1) * 100, 3)
+                    if row["observed_nav_with_cash"] else None)
         # Everything that moved NAV without being a return: deposits/withdrawals
         # (invested_capital) plus dated reconciliation offsets. /nav-index
         # differences this to strip external cash flows out of the curve.
@@ -4384,14 +4463,22 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
     return out
 
 
+#: A restated day further than this from its observation is flagged: usually a
+#: trade entered after that day's capture (or never), not a price difference.
+RESTATE_GAP_FLAG_PCT = 0.5
+
+
 @router.get("/nav-index")
 def get_nav_index(
     account_id: Optional[str] = Query(None),
     days: int = Query(365),
     benchmark: str = Query("SPY"),
     base_currency: str = Query("THB"),
+    basis: str = Query("observed"),
 ):
     """Time-weighted equity curve of the book, rebased to 100, against an index.
+
+    `basis` as /nav-history: the observed snapshots or the restated rebuild.
 
     Raw NAV cannot be compared with an index: a deposit lifts it and a
     withdrawal drops it, neither of which is performance. So each day's return
@@ -4412,7 +4499,8 @@ def get_nav_index(
     """
     base = report_currency(base_currency)
     benchmark = (benchmark or "").strip().upper()
-    rows = get_nav_history(account_id, days)
+    rows = get_nav_history(account_id, days, _basis(basis))
+    used_basis = rows[0].get("basis", "observed") if rows else _basis(basis)
 
     # Snapshots are stored in THB; a USD report converts each row at ITS OWN
     # date, because converting at today's rate would hide the FX leg of the
@@ -4475,6 +4563,9 @@ def get_nav_index(
             # Rebuilt later from closing prices (scripts/backfill_nav.py),
             # not captured on the day — the UI marks the span as estimated.
             "estimated": r.get("source") == "backfill",
+            # restated basis: was the day also observed, and how far apart (%)
+            "observed": r.get("observed", r.get("source") == "live"),
+            "restate_gap_pct": r.get("restate_gap_pct"),
         })
         prev_nav, prev_flow_base, prev_capital_base = nav, cum_flow, cum_capital
 
@@ -4495,6 +4586,9 @@ def get_nav_index(
         "estimated_until": max((p["date"] for p in points if p["estimated"]), default=None),
         "net_capital_flow": round(sum(p["capital_flow"] for p in points), 2) if points else 0.0,
         "net_adjustment_flow": round(sum(p["adjustment_flow"] for p in points), 2) if points else 0.0,
+        "basis": used_basis,
+        "observed_days": sum(1 for p in points if p["observed"]),
+        "gap_days": sum(1 for p in points if abs(p["restate_gap_pct"] or 0) > RESTATE_GAP_FLAG_PCT),
     }
     if len(points) < 2:
         out["note"] = "ต้องมี snapshot อย่างน้อย 2 วันถึงจะมีเส้นผลตอบแทน"

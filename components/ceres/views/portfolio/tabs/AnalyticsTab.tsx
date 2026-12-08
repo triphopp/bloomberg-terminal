@@ -23,7 +23,6 @@ import { AccBadge } from "../ui/AccBadge";
 import { AllocationBasisCard } from "../ui/AllocationBasisCard";
 import { DailyPnlHeatmap } from "../ui/DailyPnlHeatmap";
 import { DividendGrowthPanel } from "../ui/DividendGrowthPanel";
-import { type GrowthMode, dividendGrowth, rollingTtm } from "../ui/dividend-growth";
 import { NavGrowthChart } from "../ui/NavGrowthChart";
 import { OptionAttributionCard } from "../ui/OptionAttributionCard";
 import {
@@ -31,6 +30,7 @@ import {
   type RotationGroup,
   type RotationMode,
 } from "../ui/PortfolioRotationChart";
+import { type GrowthMode, dividendGrowth, rollingTtm } from "../ui/dividend-growth";
 import { indexRiskMetrics, runningDrawdownPct } from "../ui/nav-index-metrics";
 
 interface CapmRow {
@@ -98,6 +98,11 @@ const RF_KEY = "bloomberg_capm_rf";
 // v2: GROWTH became the default view (2026-09-25); the old key held VALUE/INDEX.
 const NAV_MODE_KEY = "bloomberg_nav_chart_mode_v2";
 const CURVE_BENCH_KEY = "bloomberg_nav_curve_benchmark";
+/** RESTATED = every day rebuilt from today's trades and daily closes (gaps
+ *  filled, late-entered trades counted on their own dates); OBSERVED = what
+ *  the terminal captured on the day, never edited. Both are kept. */
+const NAV_BASIS_KEY = "bloomberg_nav_basis";
+type NavBasis = "RESTATED" | "OBSERVED";
 
 /** What the INDEX equity curve can be laid against. Only the chosen one is
  *  fetched. `sector` is the GICS name a position carries, so the menu can mark
@@ -172,6 +177,12 @@ interface NavIndexResponse {
   excess_pct: number | null;
   net_flow: number;
   note?: string;
+  /** Which layer the curve is drawn from (see NAV_BASIS_KEY). */
+  basis?: "observed" | "restated";
+  /** restated: days that also have an observation. */
+  observed_days?: number;
+  /** restated: days further than 0.5% from what was observed that day. */
+  gap_days?: number;
 }
 
 interface PeriodReturn {
@@ -1165,6 +1176,14 @@ export function AnalyticsTab({
   const [rotGroup, setRotGroup] = useState<RotationGroup>("theme");
   const [rotMode, setRotMode] = useState<RotationMode>("COST");
   const [navIndex, setNavIndex] = useState<NavIndexResponse | null>(null);
+  const [navBasis, setNavBasis] = useState<NavBasis>(() => {
+    if (typeof window === "undefined") return "RESTATED";
+    try {
+      return localStorage.getItem(NAV_BASIS_KEY) === "OBSERVED" ? "OBSERVED" : "RESTATED";
+    } catch {
+      return "RESTATED";
+    }
+  });
   const [navIndexLoading, setNavIndexLoading] = useState(false);
   const [curveBench, setCurveBench] = useState<string>(() => {
     if (typeof window === "undefined") return "SPY";
@@ -1197,10 +1216,11 @@ export function AnalyticsTab({
     try {
       localStorage.setItem(NAV_MODE_KEY, navMode);
       localStorage.setItem(CURVE_BENCH_KEY, curveBench);
+      localStorage.setItem(NAV_BASIS_KEY, navBasis);
     } catch {
       /* ignore */
     }
-  }, [navMode, curveBench]);
+  }, [navMode, curveBench, navBasis]);
 
   // Only fetched when the curve is on screen, and the index leg only in INDEX
   // mode — GROWTH draws no index line, so it sends no benchmark and switching
@@ -1216,6 +1236,7 @@ export function AnalyticsTab({
       base_currency: currency,
       benchmark: navBench,
       days: navMode === "GROWTH" ? "36500" : "365",
+      basis: navBasis.toLowerCase(),
     });
     if (accountId !== "all") qs.set("account_id", accountId);
     setNavIndexLoading(true);
@@ -1225,7 +1246,20 @@ export function AnalyticsTab({
       .catch(() => {})
       .finally(() => setNavIndexLoading(false));
     return () => ac.abort();
-  }, [navMode, accountId, currency, navBench]);
+  }, [navMode, accountId, currency, navBench, navBasis]);
+
+  // The VALUE chart's rows, on the chosen basis. Apart from the other loads so
+  // switching the basis refetches only this.
+  useEffect(() => {
+    const ac = new AbortController();
+    const qs = new URLSearchParams({ base_currency: currency, basis: navBasis.toLowerCase() });
+    if (accountId !== "all") qs.set("account_id", accountId);
+    fetch(`/api/v2/portfolio/nav-history?${qs}`, { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((nv) => setNavHistory(Array.isArray(nv) ? nv : []))
+      .catch(() => {});
+    return () => ac.abort();
+  }, [accountId, currency, navBasis]);
 
   useEffect(() => {
     try {
@@ -1269,7 +1303,7 @@ export function AnalyticsTab({
       try {
         const qs = new URLSearchParams({ base_currency: currency });
         if (accountId !== "all") qs.set("account_id", accountId);
-        const [ar, dr, op, nv, rt] = await Promise.all([
+        const [ar, dr, op, rt] = await Promise.all([
           fetch(`/api/v2/portfolio/analytics?${qs}`, { signal }).then((r) => {
             if (!r.ok) throw new Error();
             return r.json();
@@ -1282,10 +1316,6 @@ export function AnalyticsTab({
             if (!r.ok) throw new Error();
             return r.json();
           }),
-          fetch(`/api/v2/portfolio/nav-history?${qs}`, { signal }).then((r) => {
-            if (!r.ok) throw new Error();
-            return r.json();
-          }),
           fetch(`/api/v2/portfolio/returns?${qs}`, { signal })
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null),
@@ -1293,7 +1323,6 @@ export function AnalyticsTab({
         setAnalytics(ar);
         setDividends(Array.isArray(dr) ? dr : []);
         setOpenPos(Array.isArray(op?.positions) ? op.positions : []);
-        setNavHistory(Array.isArray(nv) ? nv : []);
         setRets(rt && !rt.error ? rt : null);
       } catch (e) {
         if ((e as Error)?.name === "AbortError") return;
@@ -1504,6 +1533,15 @@ export function AnalyticsTab({
     }
     return null;
   };
+
+  // Days the restated curve sits >0.5% from that day's observation: from the
+  // curve endpoint in GROWTH / INDEX, from the rows themselves in VALUE.
+  const navGapDays =
+    navMode === "VALUE"
+      ? navHistory.filter((r) => Math.abs(r.restate_gap_pct ?? 0) > 0.5).length
+      : navIndex?.basis === "restated"
+        ? (navIndex.gap_days ?? 0)
+        : 0;
 
   // NAV includes idle cash: a sale moves value from holdings into cash, so a
   // holdings-only line dipped on every sell and recovered on the next buy.
@@ -1808,6 +1846,25 @@ export function AnalyticsTab({
                     <span style={{ color: "#333" }}>│</span>
                   </>
                 )}
+                {navGapDays > 0 && (
+                  <span
+                    className="text-[8px] font-mono"
+                    style={{ color: "#f59e0b" }}
+                    title="วันที่ค่าที่ปรับแล้วต่างจากที่บันทึกจริงเกิน 0.5% — มักเป็นรายการซื้อขายที่กรอกหลังวันนั้น (หรือยังไม่ได้กรอก) สลับเป็น OBSERVED เพื่อดูค่าที่บันทึกจริง"
+                  >
+                    ⚠ {navGapDays}d ≠ observed
+                  </span>
+                )}
+                <Seg
+                  colors={colors}
+                  options={[
+                    ["RESTATED", "RESTATED"],
+                    ["OBSERVED", "OBSERVED"],
+                  ]}
+                  value={navBasis}
+                  onChange={setNavBasis}
+                />
+                <span style={{ color: "#333" }}>│</span>
                 <Seg
                   colors={colors}
                   options={[
@@ -1821,27 +1878,34 @@ export function AnalyticsTab({
               </>
             }
             note={
-              navMode === "GROWTH" ? (
-                <>
-                  Growth = ผลตอบแทนแบบ time-weighted: r = (NAV − flow − NAV₋₁) / NAV₋₁ ต่อวัน แล้วคูณทบ
-                  — ฝาก/ถอนเงินไม่ทำให้เส้นขยับ (▲ เขียว = ฝาก, ▼ แดง = ถอน). เส้นเทา = เส้นแนวโน้ม
-                  least-squares. ตาราง = ผลตอบแทนทบรายเดือน / รายปี. Average =
-                  ค่าเฉลี่ยของผลตอบแทนรายเดือน. ข้อมูลเริ่มจาก snapshot NAV รายวันวันแรก (เก็บตอนเปิดหน้า) —
-                  เดือนแรกไม่เต็มเดือน (*). วันที่ NAV ขยับเกิน 50% ถูกนับว่าน่าสงสัย (มักเป็นเงินฝาก/ถอนที่ยังไม่บันทึก)
-                </>
-              ) : navMode === "VALUE" ? (
-                <>
-                  NAV = HOLDINGS + CASH — ขายของแล้วเงินย้ายจากเส้นม่วงไปเส้นเหลือง NAV ไม่ขยับ. เส้นประคือต้นทุน
-                  ช่องว่างระหว่าง HOLDINGS กับ COST = กำไร/ขาดทุนที่ยังไม่ขาย. คลิกชื่อเส้นเพื่อซ่อน. VALUE
-                  ขยับตามเงินฝาก/ถอน จึงเทียบกับดัชนีตรงๆ ไม่ได้ — ใช้ INDEX.
-                </>
-              ) : (
-                <>
-                  Time-weighted: r = (NAV − flow − NAV₋₁) / NAV₋₁ ต่อวัน แล้วคูณทบ —
-                  เงินฝาก/ถอนถูกหักออกก่อน จึงเทียบกับดัชนีได้ตรงๆ (ต่างจาก XIRR ซึ่งเป็น money-weighted).
-                  ดัชนีแปลงเป็น {navIndex?.base_currency ?? currency} ก่อน rebase แล้ว
-                </>
-              )
+              <>
+                <div className="mb-1">
+                  {navBasis === "RESTATED"
+                    ? "RESTATED — ทุกวันคำนวณใหม่จากรายการซื้อขายปัจจุบัน × ราคาปิดของวันนั้น: วันที่ไม่ได้เปิดเครื่องก็มีค่า และรายการที่กรอกช้าถูกนับในวันของมันเอง. ค่าที่บันทึกจริง (OBSERVED) ยังเก็บไว้ไม่ถูกแก้ — ⚠ = จำนวนวันที่สองชั้นต่างกันเกิน 0.5%."
+                    : "OBSERVED — ค่าที่เครื่องบันทึกไว้ในวันนั้นจริง ไม่ถูกแก้ภายหลัง. วันที่ไม่ได้บันทึกจะเป็นช่องว่าง (เส้นเชื่อมข้าม)."}
+                </div>
+                {navMode === "GROWTH" ? (
+                  <>
+                    Growth = ผลตอบแทนแบบ time-weighted: r = (NAV − flow − NAV₋₁) / NAV₋₁ ต่อวัน
+                    แล้วคูณทบ — ฝาก/ถอนเงินไม่ทำให้เส้นขยับ (▲ เขียว = ฝาก, ▼ แดง = ถอน). เส้นเทา = เส้นแนวโน้ม
+                    least-squares. ตาราง = ผลตอบแทนทบรายเดือน / รายปี. Average =
+                    ค่าเฉลี่ยของผลตอบแทนรายเดือน. ข้อมูลเริ่มจาก snapshot NAV รายวันวันแรก (เก็บตอนเปิดหน้า) —
+                    เดือนแรกไม่เต็มเดือน (*). วันที่ NAV ขยับเกิน 50% ถูกนับว่าน่าสงสัย (มักเป็นเงินฝาก/ถอนที่ยังไม่บันทึก)
+                  </>
+                ) : navMode === "VALUE" ? (
+                  <>
+                    NAV = HOLDINGS + CASH — ขายของแล้วเงินย้ายจากเส้นม่วงไปเส้นเหลือง NAV ไม่ขยับ.
+                    เส้นประคือต้นทุน ช่องว่างระหว่าง HOLDINGS กับ COST = กำไร/ขาดทุนที่ยังไม่ขาย. คลิกชื่อเส้นเพื่อซ่อน.
+                    VALUE ขยับตามเงินฝาก/ถอน จึงเทียบกับดัชนีตรงๆ ไม่ได้ — ใช้ INDEX.
+                  </>
+                ) : (
+                  <>
+                    Time-weighted: r = (NAV − flow − NAV₋₁) / NAV₋₁ ต่อวัน แล้วคูณทบ —
+                    เงินฝาก/ถอนถูกหักออกก่อน จึงเทียบกับดัชนีได้ตรงๆ (ต่างจาก XIRR ซึ่งเป็น money-weighted).
+                    ดัชนีแปลงเป็น {navIndex?.base_currency ?? currency} ก่อน rebase แล้ว
+                  </>
+                )}
+              </>
             }
           >
             {navMode === "GROWTH" ? (
@@ -2902,12 +2966,12 @@ export function AnalyticsTab({
           }
           note={
             <>
-              12M = 12 เดือนล่าสุด เทียบ 12 เดือนก่อนหน้านั้น · YTD = ต้นปีถึงวันนี้ เทียบช่วงเดียวกันของปีก่อน.
-              WHY IT CHANGED แยกส่วนที่เปลี่ยนให้รวมกันได้พอดี: NEW = หุ้นที่ช่วงก่อนไม่ได้ปันผล · STOPPED =
-              หุ้นที่ช่วงนี้ไม่ได้แล้ว · FX = ค่าเงิน · UNITS = ถือหุ้นมาก/น้อยขึ้น (เงินที่เราใส่) · DPS =
-              บริษัทจ่ายต่อหุ้นมาก/น้อยขึ้น — ส่วนนี้เท่านั้นคือปันผลที่โตขึ้นเอง. เส้น 12 เดือนตัดฤดูกาลออก
-              (หุ้นไทยจ่ายปีละ 1–2 ครั้ง ดูรายเดือนจะขึ้นลงตามรอบจ่าย) ช่วงที่ข้อมูลยังไม่ครบ 12 เดือนเป็นเส้นประสีเทา
-              เพราะเส้นขึ้นจากการสะสมข้อมูล ไม่ใช่ปันผลโต. นับตามวันจ่าย (pay date) ของ ledger ใน PORT.
+              12M = 12 เดือนล่าสุด เทียบ 12 เดือนก่อนหน้านั้น · YTD = ต้นปีถึงวันนี้ เทียบช่วงเดียวกันของปีก่อน. WHY IT
+              CHANGED แยกส่วนที่เปลี่ยนให้รวมกันได้พอดี: NEW = หุ้นที่ช่วงก่อนไม่ได้ปันผล · STOPPED = หุ้นที่ช่วงนี้ไม่ได้แล้ว ·
+              FX = ค่าเงิน · UNITS = ถือหุ้นมาก/น้อยขึ้น (เงินที่เราใส่) · DPS = บริษัทจ่ายต่อหุ้นมาก/น้อยขึ้น —
+              ส่วนนี้เท่านั้นคือปันผลที่โตขึ้นเอง. เส้น 12 เดือนตัดฤดูกาลออก (หุ้นไทยจ่ายปีละ 1–2 ครั้ง
+              ดูรายเดือนจะขึ้นลงตามรอบจ่าย) ช่วงที่ข้อมูลยังไม่ครบ 12 เดือนเป็นเส้นประสีเทา เพราะเส้นขึ้นจากการสะสมข้อมูล
+              ไม่ใช่ปันผลโต. นับตามวันจ่าย (pay date) ของ ledger ใน PORT.
             </>
           }
         >

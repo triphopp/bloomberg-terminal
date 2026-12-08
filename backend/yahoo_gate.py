@@ -60,6 +60,14 @@ def install() -> bool:
         # retries on its own. Routine, not a failure.
         kind = None if code == 401 else uh.classify_status(code)
         uh.record(src, kind, target=uh.target_of(url))
+        if kind == "rate_limit":
+            # Tell the other process on this IP (scheduled capture) to back off.
+            try:
+                import upstream_cooldown
+                upstream_cooldown.trip(upstream_cooldown.YAHOO, reason="HTTP 429",
+                                       set_by=f"pid {os.getpid()}")
+            except Exception:  # noqa: BLE001 — never fails the request
+                pass
         return resp
 
     gated._yahoo_gated = True  # type: ignore[attr-defined]

@@ -28,16 +28,23 @@ log = logging.getLogger(__name__)
 
 CRATE = Path(__file__).resolve().parent / "native" / "bt_native"
 SOURCES = CRATE / "src"
+CORE_SOURCES = CRATE.parent / "bt_core" / "src"
 REBUILD_HINT = "python backend/native/bt_native/build.py"
 
 
-def source_hash(src_dir: Optional[Path] = None) -> Optional[str]:
+def source_hash(src_dir: Optional[Path] = None, core_dir: Optional[Path] = None) -> Optional[str]:
     """FNV-1a 64, the same as build.rs: per .rs file sorted by name,
-    `<name> 0x00 <bytes without CR> 0x00`. None when there are no sources."""
-    src_dir = SOURCES if src_dir is None else src_dir
+    `<name> 0x00 <bytes without CR> 0x00`, then bt_core's sources (compiled
+    into the same build) as `bt_core/<name> …`. None when there are no sources.
+    Any other `src_dir` without `core_dir` hashes that directory alone."""
+    if src_dir is None:
+        src_dir = SOURCES
+    if core_dir is None and src_dir.resolve() == (CRATE / "src").resolve():
+        core_dir = CORE_SOURCES
     files = sorted(p for p in src_dir.glob("*.rs")) if src_dir.is_dir() else []
     if not files:
         return None
+    core_files = sorted(p for p in core_dir.glob("*.rs")) if core_dir and core_dir.is_dir() else []
     h = 0xCBF29CE484222325
     mask = 0xFFFFFFFFFFFFFFFF
 
@@ -48,6 +55,9 @@ def source_hash(src_dir: Optional[Path] = None) -> Optional[str]:
 
     for path in files:
         feed(path.name.encode("utf-8") + b"\x00")
+        feed(path.read_bytes().replace(b"\r", b"") + b"\x00")
+    for path in core_files:
+        feed(b"bt_core/" + path.name.encode("utf-8") + b"\x00")
         feed(path.read_bytes().replace(b"\r", b"") + b"\x00")
     return f"{h:016x}"
 

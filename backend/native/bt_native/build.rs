@@ -32,5 +32,27 @@ fn main() {
         }
         feed(0);
     }
+    // bt_core (the accounting crate behind `acct`) is compiled into this build
+    // too, so its sources are part of the stamp: "bt_core/<name>" after ours.
+    println!("cargo:rerun-if-changed=../bt_core/src");
+    let mut core_files: Vec<_> = fs::read_dir("../bt_core/src")
+        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+        .unwrap_or_else(|_| Vec::new());
+    core_files.retain(|p: &std::path::PathBuf| p.extension().is_some_and(|x| x == "rs"));
+    core_files.sort();
+    for path in core_files {
+        println!("cargo:rerun-if-changed={}", path.display());
+        for &b in b"bt_core/" {
+            feed(b);
+        }
+        for &b in path.file_name().unwrap().to_string_lossy().as_bytes() {
+            feed(b);
+        }
+        feed(0);
+        for &b in fs::read(&path).expect("read").iter().filter(|&&b| b != CR) {
+            feed(b);
+        }
+        feed(0);
+    }
     println!("cargo:rustc-env=BT_NATIVE_SOURCE_HASH={h:016x}");
 }
