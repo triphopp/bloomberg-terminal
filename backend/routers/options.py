@@ -284,6 +284,29 @@ async def list_option_trades(account_id: str | None = Query(None), limit: int = 
     return [dict(r) for r in rows]
 
 
+@router.get("/api/options/round-trips")
+def list_option_round_trips(account_id: str | None = Query(None)):
+    """Closed options for PORT → TRADES → OPTIONS: one row per close matched to
+    the open it closed (`v_option_realized`), newest exit first.
+
+    `realized_pnl` is the stored figure, net of `fees_alloc`, in `currency`;
+    null means the closing price was never recorded — unknown, not zero.
+    `direction` 1 = bought (long), −1 = written (short). A position closed in
+    parts is several rows."""
+    scope_sql, scope_params = account_scope.where(account_id, "account_id")
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT close_trade_id, open_trade_id, account_id, occ_symbol, underlying, "
+            "       option_type, strike, expiry, multiplier, currency, direction, quantity, "
+            "       entry_date, entry_price, exit_date, exit_price, close_reason, "
+            "       fees_alloc, realized_pnl "
+            f"FROM v_option_realized WHERE {scope_sql} "
+            "ORDER BY exit_date DESC, entry_date DESC, occ_symbol, close_trade_id, open_trade_id",
+            scope_params,
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 class SviSampleIn(BaseModel):
     """One observed quote. Deliberately permissive about VALUES.
 

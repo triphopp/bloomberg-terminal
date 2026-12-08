@@ -107,7 +107,7 @@ components/ceres/
 │       └── tabs/
 │           ├── OpenPositionsTab.tsx  ← positions table: DENSE, COLS picker, SELL/EDIT, grouped lots, instrument-currency badge + backend-normalized report totals
 │           ├── OptionsTab.tsx        ← options positions + live Greeks (Black-Scholes + Gram-Charlier)
-│           ├── TradeLogTab.tsx       ← trade history with filter + WLBadge; dated `amount_base`/`pnl_base` display
+│           ├── TradeLogTab.tsx       ← trade history with filter + WLBadge; dated `amount_base`/`pnl_base` display; STOCKS · OPTIONS switch (2026-12-06, `localStorage["bloomberg_trades_kind"]`)
 │           ├── CashTab.tsx           ← cash flow CRUD + currency-aware dividends CRUD + Finansia subs
 │           ├── AnalyticsTab.tsx      ← report-currency P&L/allocation/dividend charts (M/Q/Y); broker-style P&L plus ECON FX attribution tooltips
 │           ├── RiskTab.tsx           ← 6 pages (2026-10-07, was 8 — one look on the first page): สรุป (RiskSummaryCard → BearPathStrip → MarginCard → TradeGuardCard → DecisionJournalPanel, then the methods that used to be the เชิงลึก tab: header stats → VaR table + VarValidationCard | risk-contrib/ERC + correlation → EWS · accounts · COT) · REBALANCE (RebalancePanel; badge = TRIM count; "ยังไม่ขาย" = HOLD with a reason) · BUDGET · FACTOR (RiskBudgetPanel then FactorExposurePanel; red badge = buckets over budget + the volatility cap) · WHAT-IF (WhatIfSimPanel, mounted on first visit then kept hidden so ticks survive) · MONTE CARLO · ขาลง (BearPathPanel then MonteCarloPanel — the book as held, follows the account selector) · OPTIONS. Opens on the page in `riskSubTabRequestAtom` when another component set it (alert link → REBALANCE). Backtest/Kupiec only in VarValidationCard; ERC trades only as WHAT-IF suggestions
@@ -431,6 +431,7 @@ components/ceres/
   option execution with the 5 greeks + spot/IV captured at that trade. Migrated trades show
   `unknown` / `—` with a banner rather than being back-filled with today's values. Exports
   `OptionTradeLog`, `OptionTrade`
+- `views/portfolio/ui/OptionRoundTripTable.tsx` — PORT → TRADES → OPTIONS (2026-12-06): closed options, one row per close ↔ open match from `/api/options/round-trips` — DATE IN/OUT · ACCT · CONTRACT (`SNDK 31DEC26 100.63 C`) · L/S · QTY · ENTRY · EXIT · CLOSE (TRADE/EXPIRED/EXERCISED/ASSIGNED) · FEES · P&L · W/L. Always in the contract currency (the ฿/$ switch does not convert: today's rate would restate a P&L booked at another); unknown P&L = "—". Exports `OptionRoundTripRows`, `OptionRoundTrip`, `optionWinLoss`, `fmtExpiry`, `OPTION_TRADE_HEADERS`
 - `views/portfolio/ui/OptionAttributionCard.tsx` — ANALYTICS section `DERIVATIVES · PNL ATTRIBUTION` (2026-09-09): portfolio split across Δ/Γ/Θ/ν/residual, stacked bar per day, per-contract table with spot/IV endpoints and `explained_pct`. Exports `OptionAttributionCard`, `OptionAttribution`
 | `portfolio/tabs/theses/index.tsx` | `ThesesTab` (props: `colors`, `accountId`, `initialSymbol`, `onConsumeInitialSymbol`) |
 | `portfolio/tabs/theses/types.ts` | `Thesis`, `ThesisStatus`, `ThesisEvent`, `ThesisLink`, `ThesisNote`, `NoteKind`, `NoteStatus`, `NoteImpact`, `STATUSES`, `STATUS_COLOR`, `CATEGORIES`, `HORIZONS`, `STRATEGIES`, `NOTE_KINDS`, `NOTE_STATUSES`, `NOTE_KIND_COLOR`, `NOTE_STATUS_COLOR`, `NOTE_IMPACT_COLOR` |
