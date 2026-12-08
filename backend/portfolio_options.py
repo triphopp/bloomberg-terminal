@@ -21,9 +21,17 @@ nothing is `abs()`-ed. A short lot therefore has a negative cost (the credit
 received) and a negative market value (the liability) — which is what makes
 `market_value - cost` come out as the correct unrealized P&L on both sides.
 
-**Dollar greeks.** `greeks.py` guarantees theta is per calendar day, vega is per
-1pp of IV, and gamma is per $1 of spot, so scaling to position size is the only
-step needed:
+**Greeks model (2026-12-05).** A US stock / ETF lot is priced the way the payoff's
+T+0 line prices it (`analytics.option_payoff.leg_greeks`): CRR American tree with
+discrete dividends, the short rate and the residual yield of its expiry, at the
+American IV of its mid (`/api/options/{symbol}/american-iv`, Rust `bt_native.iv`
+when built). Yahoo's IV stands in when the contract has no two-sided quote; an
+index option (European) or a lot whose market inputs cannot be had is
+Black-Scholes. Each lot says which (`greeks_model`, `iv_source`).
+
+**Dollar greeks.** Theta is per calendar day, vega is per 1pp of IV, and gamma
+is per $1 of spot (the units of `greeks.py` too), so scaling to position size is
+the only step needed:
 
     delta_exp = Δ × qty × mult × S            USD moved per 100% move in spot
     gamma_exp = Γ × qty × mult × S² × 0.01    dollar delta gained per 1% move
@@ -42,13 +50,14 @@ lower than it is.
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Iterable, Mapping, Optional
 
 from cache import TTLCache
 import account_scope
 from db import get_db
-from greeks import compute_greeks
+from analytics.option_payoff import LegPricing, leg_greeks
 from portfolio_currency import convert_amount, normalize_currency, report_currency
 from sources import market_data
 
@@ -62,6 +71,10 @@ DEFAULT_CURRENCY = "USD"
 # repeated for every strike on the same expiry.
 _chain_cache = TTLCache(ttl=300, maxsize=200)
 _spot_cache = TTLCache(ttl=60, maxsize=200)
+# (LegPricing | None, {(side, strike): American IV}, note) per (underlying,
+# expiry) — failures too, so a symbol Yahoo has no chain for is not asked again
+# on every PORT load.
+_american_cache = TTLCache(ttl=300, maxsize=200)
 
 
 # ── row accessors ────────────────────────────────────────────────────────────
@@ -151,6 +164,25 @@ def _chain_rows(underlying: str, expiry: str) -> dict:
     return table
 
 
+def american_inputs(underlying: str, expiry: str) -> tuple[Optional[LegPricing], dict, Optional[str]]:
+    """The tree inputs and American IVs of one expiry — the ones the payoff's T+0
+    line uses (`routers.options._payoff_market`). (None, {}, note) for an index
+    option or when they cannot be had: the lot is then Black-Scholes."""
+    key = f"{underlying}|{expiry}"
+    cached = _american_cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        # Imported here: routers.options imports this module.
+        from routers.options import _payoff_market
+        out = _payoff_market(underlying, expiry)
+    except Exception as exc:  # noqa: BLE001 — greeks fall back to Black-Scholes
+        logger.debug("american inputs failed for %s %s", underlying, expiry, exc_info=True)
+        out = (None, {}, f"{underlying} {expiry}: market inputs unavailable ({type(exc).__name__})")
+    _american_cache.set(key, out)
+    return out
+
+
 def _intrinsic(option_type: str, strike: float, spot: Optional[float]) -> float:
     if not spot:
         return 0.0
@@ -201,15 +233,26 @@ def value_option_rows(
     if not positions:
         return []
 
-    chains: dict[tuple[str, str], dict] = {}
-    spots: dict[str, Optional[float]] = {}
+    pairs: list[tuple[str, str]] = []
+    unders: list[str] = []
     for p in positions:
         u = str(p.get("underlying") or "").upper()
         e = str(p.get("expiry") or "")[:10]
-        if u and e and (u, e) not in chains:
-            chains[(u, e)] = _chain_rows(u, e)
-        if u and u not in spots:
-            spots[u] = underlying_spot(u)
+        if u and e and (u, e) not in pairs:
+            pairs.append((u, e))
+        if u and u not in unders:
+            unders.append(u)
+    live = [pe for pe in pairs if with_greeks and not _is_expired(pe[1])]
+
+    # Every input is a network wait when its cache is cold (chain, spot, and for
+    # the tree the chain again + dividends + short rate): ask for all at once.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        chain_f = {pe: pool.submit(_chain_rows, *pe) for pe in pairs}
+        spot_f = {u: pool.submit(underlying_spot, u) for u in unders}
+        american_f = {pe: pool.submit(american_inputs, *pe) for pe in live}
+    chains = {pe: f.result() for pe, f in chain_f.items()}
+    spots: dict[str, Optional[float]] = {u: f.result() for u, f in spot_f.items()}
+    american: dict[tuple[str, str], tuple] = {pe: f.result() for pe, f in american_f.items()}
 
     out: list[dict] = []
     for p in positions:
@@ -236,17 +279,23 @@ def value_option_rows(
 
         delta = gamma = theta = vega = None
         delta_notional_native = None
-        iv = quote.get("iv") if quote else None
+        greeks_model = None
+        pricing, american_ivs, _ = american.get((u, e), (None, {}, None))
+        # The tree prices at the IV the tree solved from the mid; Yahoo's IV is
+        # the fallback when the contract has no two-sided quote (market shut).
+        iv = american_ivs.get((opt_type, round(strike, 4)))
+        iv_source = "crr_american" if iv else None
+        if not iv:
+            iv = quote.get("iv") if quote else None
+            iv_source = "yahoo" if iv and _f(iv) > 0 else None
         if with_greeks and spot and iv and _f(iv) > 0 and not _is_expired(e):
-            g = compute_greeks(
-                spot=spot, strike=strike, expiry=e,
-                option_type=opt_type, implied_vol=_f(iv),
+            g = leg_greeks(
+                {"expiry": e, "strike": strike, "option_type": opt_type},
+                spot, _f(iv), pricing,
             )
-            if "error" not in g:
-                delta = g.get("delta")
-                gamma = g.get("gamma")
-                theta = g.get("theta")
-                vega = g.get("vega")
+            if g is not None:
+                delta, gamma, theta, vega = g["delta"], g["gamma"], g["theta"], g["vega"]
+                greeks_model = g["model"]
         if delta is None and _is_expired(e):
             # An expired lot is either exercised stock or nothing; its residual
             # exposure is binary, not a Black-Scholes number. Gamma/theta/vega
@@ -282,8 +331,12 @@ def value_option_rows(
             "mark_stale": mark_source == "entry_cost",
             "expired": _is_expired(e),
             "implied_volatility": _f(iv) if iv is not None else None,
-            # Raw per-contract greeks, straight from greeks.py in its own units:
-            # theta per calendar day, vega per 1pp IV, gamma per $1 of spot.
+            # "crr_american" (solved from the mid on the tree) | "yahoo" | None.
+            "iv_source": iv_source,
+            # "crr_american" | "black_scholes" | None (no greeks).
+            "greeks_model": greeks_model,
+            # Raw per-contract greeks (option_payoff.leg_greeks), in greeks.py's
+            # units: theta per calendar day, vega per 1pp IV, gamma per $1 of spot.
             "delta": round(delta, 4) if delta is not None else None,
             "gamma": round(gamma, 6) if gamma is not None else None,
             "theta": round(theta, 4) if theta is not None else None,

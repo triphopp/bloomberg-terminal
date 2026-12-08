@@ -185,7 +185,7 @@ browser could book a trade with a plain form. A new route is covered automatical
 
 The backend has Rust. **One crate, `bt_native`** (PyO3 + maturin, abi3 wheel), each kernel a submodule with its own
 `KERNEL_VERSION`. Today: `bt_native.iv` = CRR American tree + Black-76 IV bisection behind `analytics/american_iv.py`
-(IV CRR, 17–22× the numpy speed; also the PORT/OPT payoff "today" line since 2026-12-03 — CRR American with dividends, one
+(IV CRR, 17–22× the numpy speed; also the PORT/OPT payoff "today" line since 2026-12-03 and PORT option-lot greeks since 2026-12-05 (`option_payoff.leg_greeks`) — CRR American with dividends, one
 tree call per leg for the whole curve, Black-Scholes only for index legs); `bt_native.gex` = Black–Scholes gamma + the 61-point net-gamma profile behind
 `analytics/gex.py` (OPT → GEX; profile 12–45×, whole `compute` 3–6× — grouping stays numpy); `bt_native.svi` = the raw
 SVI fit behind `analytics/svi.py` (projected LM on the soft-L1 cost, one pass per step, O(1) extra space; 30–400× scipy,
