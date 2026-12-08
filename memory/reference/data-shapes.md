@@ -774,6 +774,7 @@ RStats = `{n, win_pct, avg_return_pct, expectancy_r, avg_win_r, avg_loss_r}`.
   "market": "US", "kind": "sector", "kinds": ["sector", "theme"], "bench": "SPY",
   "rotation_as_of": "2026-10-22", "as_of": "2026-10-23T04:10:00Z", "pending": 0,
   "method": "headlines that name the group …; Context beside price, not a signal.",
+  "tone_model": "lm-moves@3ce84b69c453",
   "groups": [{
     "id": "XLE", "name": "Energy (XLE)", "kind": "sector",
     "quadrant": "Leading", "mom_dir": "up", "m1": 3.1, "m1_vs_bench": 1.2,
@@ -814,7 +815,7 @@ Factor values = percentiles inside the group (100 = best), null = fewer than 3 m
                "headlines": [{"title": "…", "url": "…", "source": "Yahoo Finance", "published_at": "…", "tone": "NEU"}]}],
   "rollup": {"weighted_net": 0.209, "weight_covered": 71.72, "weight_listed": 71.72, "pos": 10, "neg": 3, "n": 49,
              "breadth": {"positive": 5, "negative": 3, "flat": 0, "no_news": 0}, "read": "CONFIRMS"},
-  "as_of": "…", "pending": 0, "method": "…"
+  "as_of": "…", "pending": 0, "method": "…", "tone_model": "lm-moves@3ce84b69c453"
 }
 ```
 No group matched → `group: null, members: [], error` listing the groups. A member's `quadrant` is its own vs the benchmark. TS: `RotationMemberNewsResponse`, `RotationMember`.
@@ -831,15 +832,18 @@ No group matched → `group: null, members: [], error` listing the groups. A mem
     "title": "...", "url": "...", "source": "Nasdaq", "source_kind": "company",
     "published_at": "2026-08-15T04:10:00Z", "summary": "...",
     "symbols": ["AAPL","MSFT"], "primary_symbol": "AAPL", "sector": "Technology",
-    "company": "Apple Inc.", "sentiment": "POS|NEG|NEU", "relevance": "direct|feed"  // sentiment = headline_tone.tone_of (2026-10-23, same word list as ROTATION)
+    "company": "Apple Inc.", "sentiment": "POS|NEG|NEU", "relevance": "direct|feed"  // sentiment = tone_models.label(title, primary_symbol) — the active model (2026-12-04; was headline_tone.tone_of)
   }],
   "markets": [{ "symbol": "AAPL", "sector": "Technology", "question": "...", "slug": "...",
                 "event_slug": "...", "probability": 0.14, "volume": 803010.5,
                 "end_date": "2026-12-31T00:00:00Z" }],
   "errors": [],
+  "tone_model": "lm-moves@3ce84b69c453",
   "pending": 0
 }
 ```
+`tone_model` (2026-12-04): the model that gave `sentiment` — `<name>@<12 hex>` hashed over its word lists and
+scoring code (`tone_models`); the same id names its archived scores (`scores/<model_id>/`).
 `source_kind`: wire | aggregator | analysis | filing | company.
 `relevance`: `direct` = headline names the ticker/company · `feed` = came off that symbol's wire
 without naming it (UI default hides these). Frontend hardcodes every field name above.

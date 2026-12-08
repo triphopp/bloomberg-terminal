@@ -25,6 +25,9 @@ os.environ["OPLOG_ENABLED"] = "false"
 # The tape recorder (tape_store.py) starts with `import main` and would pull
 # Webull into the real backend/cache/tape a minute later. Tests drive it by hand.
 os.environ["TAPE_INTERVAL"] = "0"
+# Same for the news archive (news_archive.py): every NEWS test would write headlines
+# into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
+os.environ["NEWS_ARCHIVE"] = "off"
 
 
 import pytest

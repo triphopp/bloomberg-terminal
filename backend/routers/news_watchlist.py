@@ -30,8 +30,9 @@ from urllib.parse import quote_plus
 import yfinance as yf  # yf.Ticker(...).news fallback
 from fastapi import APIRouter, Query
 
+import news_archive
 import yahoo_search
-from headline_tone import tone_of
+import tone_models
 from cache import TTLCache
 from db import get_db
 from persist_cache import PersistentStore
@@ -111,9 +112,9 @@ SOURCE_KIND: dict[str, str] = {
 }
 
 # ── Sentiment ─────────────────────────────────────────────────────────────────
-# One word list with NEWS → ROTATION (headline_tone.py), so a headline has the
+# One model with NEWS → ROTATION (tone_models, TONE_MODEL), so a headline has the
 # same tone on every screen.
-_sentiment = tone_of
+_sentiment = tone_models.label
 
 
 # ── Time helpers ──────────────────────────────────────────────────────────────
@@ -487,6 +488,8 @@ def _pull_source(key: str, symbol: str, company: str, source: str, per_source: i
             items = []  # the source does not cover this symbol: an answer, not an outage
         else:
             print(f"[news/watchlist] {symbol}/{source}: {exc}")
+            news_archive.record_pull(origin="watchlist", symbol=symbol, via=source, ok=False,
+                                     error=news_archive.error_label(exc))
             # Negative cache: no retry for _NEWS_RETRY_S. What the last good pull
             # brought stays on screen (the store drops it once it is too old).
             previous = _store.get(key)
@@ -500,6 +503,11 @@ def _pull_source(key: str, symbol: str, company: str, source: str, per_source: i
     if source in _KEYWORD_SOURCES:
         items = [it for it in items if _mentions(it, symbol, company)]
     _store.put(key, {"items": items, "ts": now, "retry_at": now + _NEWS_FRESH_S})
+    # Kept as seen, for building / replacing the tone model (news_archive.py).
+    news_archive.record_and_cover(
+        items, origin="watchlist", symbol=symbol, via=source, px_symbol=symbol,
+        relevance=lambda it: "direct" if _mentions(it, symbol, company) else "feed",
+    )
     return items
 
 
@@ -820,7 +828,7 @@ def watchlist_news(
                 "primary_symbol": sym,
                 "sector": metas[sym]["sector"],
                 "company": metas[sym]["company"],
-                "sentiment": _sentiment(it["title"]),
+                "sentiment": _sentiment(it["title"], sym),
                 # "direct" = the headline names the ticker or company; "feed" = it
                 # came off that symbol's own wire without naming it (sector/market
                 # colour). The UI defaults to direct-only.
@@ -900,6 +908,8 @@ def watchlist_news(
         "articles": articles,
         "markets": markets,
         "errors": errors,
+        # Which model gave `sentiment` (tone_models): name@hash of its lists and code.
+        "tone_model": tone_models.active().model_id(),
         # Pulls still running when this was assembled. > 0 → ask again with
         # settle=1 to get them.
         "pending": pending,

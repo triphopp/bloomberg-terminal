@@ -143,6 +143,9 @@ Audit CLI: `python scripts/accounting_audit.py --api-url http://localhost:9317 -
   - inputs: one 14-month `yf.download` (members + ^VIX + ^MOVE) and `stock.stock_ratios` per member (cached); result cached 30 min per (market, group, top). TH note: same-day betas to US indices understate
   - agents: MCP + ASK `get_sector_screen(group, market, top)` — never buy/sell/hold, report reasons + caveats in `method` / `notes`
 
+## News archive (`routers/news_archive.py`, 2026-12-04)
+- `GET /api/news/archive/status?day=YYYY-MM-DD` — read-only state of `backend/news_archive.py`: `mode` (auto/local/off), `device`, `drive`, `recorder` (lease holder), `lease`, `interval_s`, `buffered` {raw, coverage}, `last_flush` / `last_pull` / `last_compact`, `flush_error` / `pull_error` (class name only), `local_days` / `drive_days` per kind (last 10). With `day` (UTC): `day` {headlines, sightings, priced, pulls, failed_pulls, symbols}. Bad day → 422. No Next.js proxy (no UI consumer).
+
 ## Rotation News (`routers/news_rotation.py`, 2026-10-23)
 - `GET /api/news/rotation?market=US|TH&kind=&fresh=0&wait=` — one row per MKT → ROT group (same `rotation_table` call and cache, so the quadrant matches ROT), with the headlines that name it and their tone counted
   - `kind`: US `sector` (default, 11 GICS) · `theme`; TH `industry` (default, 8 SET groups) · `sector`; `all`

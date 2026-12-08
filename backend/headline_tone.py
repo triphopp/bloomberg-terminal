@@ -151,19 +151,52 @@ def _lm_sets() -> tuple[frozenset, frozenset]:
 _WORD = re.compile(r"[a-z]+(?:-[a-z]+)?")
 
 
-def tone_counts(title: str) -> tuple[int, int]:
-    """(positive, negative) words in a title — each word counted once."""
+def tone_detail(title: str) -> tuple[int, int, list[str]]:
+    """(positive, negative, what matched) — `+word` / `-word`, phrases as `+raises guidance`."""
     lm_pos, lm_neg = _lm_sets()
-    pos = len(_PHRASE_POS.findall(title))
-    neg = len(_PHRASE_NEG.findall(title))
+    matched = ["+" + m.group(0).lower() for m in _PHRASE_POS.finditer(title)]
+    matched += ["-" + m.group(0).lower() for m in _PHRASE_NEG.finditer(title)]
     for w in _WORD.findall(title.lower()):
         if w in _HEADLINE_SKIP:
             continue
         if w in _MOVE_POS or w in lm_pos:
-            pos += 1
+            matched.append("+" + w)
         elif w in _MOVE_NEG or w in lm_neg:
-            neg += 1
+            matched.append("-" + w)
+    pos = sum(1 for m in matched if m[0] == "+")
+    return pos, len(matched) - pos, matched
+
+
+def tone_counts(title: str) -> tuple[int, int]:
+    """(positive, negative) words in a title — each word counted once."""
+    pos, neg, _ = tone_detail(title)
     return pos, neg
+
+
+def lm_ready() -> bool:
+    """The Loughran–McDonald lists are loaded (else only moves and phrases score)."""
+    _lm_sets()
+    return _lm is not None
+
+
+def fingerprint() -> dict:
+    """What decides this model's output, hashed — never the LM words themselves
+    (their licence keeps them out of anything we store or share)."""
+    lm_pos, lm_neg = _lm_sets()
+
+    def digest(words) -> str:
+        return hashlib.sha256("\n".join(sorted(words)).encode("utf-8")).hexdigest()
+
+    return {
+        "moves_pos": digest(_MOVE_POS), "moves_neg": digest(_MOVE_NEG),
+        "skip": digest(_HEADLINE_SKIP),
+        "phrase_pos": hashlib.sha256(_PHRASE_POS.pattern.encode()).hexdigest(),
+        "phrase_neg": hashlib.sha256(_PHRASE_NEG.pattern.encode()).hexdigest(),
+        "lm_loaded": _lm is not None,
+        "lm_pos": digest(lm_pos), "lm_neg": digest(lm_neg),
+        "lm_counts": [len(lm_pos), len(lm_neg)],
+        "lm_wheel_sha256": _LM_WHEEL["sha256"],
+    }
 
 
 def tone_of(title: str) -> str:
