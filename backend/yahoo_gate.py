@@ -14,6 +14,9 @@ Requests beyond the cap wait their turn instead of opening another socket.
 
     YAHOO_MAX_CONCURRENT   default 6
 
+Also here, the other app-wide yfinance patch: a memory front for its timezone
+cache (`install_tz_memo`).
+
 Imported for its side effect in main.py, before any router.
 """
 
@@ -77,3 +80,54 @@ def install() -> bool:
 
 
 INSTALLED = install()
+
+
+# ── Timezone memo ─────────────────────────────────────────────────────────────
+# yfinance keeps each symbol's exchange timezone in a peewee SQLite file
+# (%LOCALAPPDATA%/py-yfinance) and looks it up per symbol per download. peewee
+# holds one connection per THREAD, and `yf.download` starts new threads every
+# call, so a lookup usually opens a connection and runs its PRAGMAs first:
+# measured 779 µs median (p95 1.1 ms) from a new thread, 111 µs on a warm one,
+# vs 0.1 µs from a dict — ~40 ms of a cold /risk/metrics (51 symbols). A
+# symbol's timezone does not change, so a hit is kept for the process; a miss
+# still goes to the file (and Yahoo), and store() keeps the memo in step.
+
+_tz_memo: dict[str, str] = {}
+
+
+def install_tz_memo() -> bool:
+    """Idempotent. False if yfinance's cache class moved (lookups then run as
+    before)."""
+    try:
+        from yfinance.cache import _TzCache
+    except Exception as exc:  # pragma: no cover - yfinance internals renamed
+        print(f"[yahoo_gate] tz memo not installed: {exc}")
+        return False
+    orig_lookup, orig_store = _TzCache.lookup, _TzCache.store
+    if getattr(orig_lookup, "_tz_memo", False):
+        return True
+
+    def lookup(self, key):
+        value = _tz_memo.get(key)
+        if value is None:
+            value = orig_lookup(self, key)
+            if value is not None:
+                _tz_memo[key] = value
+        return value
+
+    def store(self, key, value):
+        orig_store(self, key, value)
+        if value is None:
+            _tz_memo.pop(key, None)
+        else:
+            _tz_memo[key] = value
+
+    lookup._tz_memo = True  # type: ignore[attr-defined]
+    lookup.__wrapped__ = orig_lookup  # type: ignore[attr-defined]
+    store.__wrapped__ = orig_store  # type: ignore[attr-defined]
+    _TzCache.lookup = lookup
+    _TzCache.store = store
+    return True
+
+
+TZ_MEMO_INSTALLED = install_tz_memo()

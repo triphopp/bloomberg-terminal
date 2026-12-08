@@ -47,3 +47,38 @@ def test_install_is_idempotent():
     first = YfData._make_request
     assert yahoo_gate.install() is True
     assert YfData._make_request is first
+
+
+def test_tz_memo_answers_from_memory_after_the_first_lookup(monkeypatch):
+    from yfinance.cache import _TzCache
+
+    reads, writes, disk = [], [], {"AAA": "America/New_York"}
+
+    def fake_lookup(self, key):
+        reads.append(key)
+        return disk.get(key)
+
+    def fake_store(self, key, value):
+        writes.append((key, value))
+        if value is None:
+            disk.pop(key, None)
+        else:
+            disk[key] = value
+
+    monkeypatch.setattr(_TzCache, "lookup", fake_lookup)
+    monkeypatch.setattr(_TzCache, "store", fake_store)
+    monkeypatch.setattr(yahoo_gate, "_tz_memo", {})
+    assert yahoo_gate.install_tz_memo() is True
+    assert yahoo_gate.install_tz_memo() is True            # idempotent: not wrapped twice
+    cache = object.__new__(_TzCache)
+
+    assert cache.lookup("AAA") == cache.lookup("AAA") == "America/New_York"
+    assert reads == ["AAA"]                               # second one from memory
+    assert cache.lookup("BBB") is None and cache.lookup("BBB") is None
+    assert reads == ["AAA", "BBB", "BBB"]                 # a miss is not remembered
+
+    cache.store("BBB", "Asia/Bangkok")
+    assert cache.lookup("BBB") == "Asia/Bangkok" and reads[-1] == "BBB" and len(reads) == 3
+    cache.store("AAA", None)                              # yfinance deletes a key with None
+    assert cache.lookup("AAA") is None and writes[-1] == ("AAA", None)
+

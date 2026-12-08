@@ -219,13 +219,61 @@ def _store(ds: str, code: str, rows: list[dict]) -> int:
                     (ds, code, rep["report_date"], g["grp"], g["long"], g["short"], g["spread"],
                      g["traders_long"], g["traders_short"]))
             n += 1
+    _bump_version()
     return n
 
 
-def _latest_dates() -> dict[str, str]:
+# ── Read cache ────────────────────────────────────────────────────────────────
+# The stored rows change once a week (a new report, or CFTC revising the last
+# one), yet every snapshot request re-read ~30 contracts × 156 weeks and rebuilt
+# the dicts (~1 s under load). Reads are kept until the data changes, under
+# _data_version(): this process's write counter (bumped after every _store,
+# so a same-rowid REPLACE of the newest week still counts) + MAX(rowid) of both
+# tables (a writer in another process appends rows, which moves it). Cached rows
+# are shared between callers: read them, never mutate them.
+
+_write_gen = 0
+_read_lock = threading.Lock()
+_read_cache: dict = {}
+_READ_CACHE_MAX = 512          # distinct (code, weeks) asks; cleared past it
+_MISSING = object()
+
+
+def _bump_version() -> None:
+    global _write_gen
+    with _read_lock:
+        _write_gen += 1
+
+
+def _data_version() -> tuple:
     with get_db() as conn:
-        return {r[0]: r[1] for r in conn.execute(
-            "SELECT code, MAX(report_date) FROM cot_reports GROUP BY code")}
+        r = conn.execute("SELECT (SELECT MAX(rowid) FROM cot_reports),"
+                         " (SELECT MAX(rowid) FROM cot_positions)").fetchone()
+    return (_write_gen, r[0], r[1])
+
+
+def _cached(key: tuple, build):
+    ver = _data_version()
+    with _read_lock:
+        if _read_cache.get("version") != ver or len(_read_cache) > _READ_CACHE_MAX:
+            _read_cache.clear()
+            _read_cache["version"] = ver
+        hit = _read_cache.get(key, _MISSING)
+    if hit is not _MISSING:
+        return hit
+    value = build()
+    with _read_lock:
+        if _read_cache.get("version") == ver:
+            _read_cache[key] = value
+    return value
+
+
+def _latest_dates() -> dict[str, str]:
+    def read() -> dict[str, str]:
+        with get_db() as conn:
+            return {r[0]: r[1] for r in conn.execute(
+                "SELECT code, MAX(report_date) FROM cot_reports GROUP BY code")}
+    return dict(_cached(("latest",), read))
 
 
 class _Refresher:
@@ -293,7 +341,12 @@ _refresher = _Refresher()
 # ── Read ──────────────────────────────────────────────────────────────────────
 
 def _load(code: str, weeks: int) -> list[dict]:
-    """Newest-first weekly rows for one contract: {date, oi, conc…, groups{grp: …}}."""
+    """Newest-first weekly rows for one contract: {date, oi, conc…, groups{grp: …}}.
+    Cached until the stored data changes; the row dicts are shared (read only)."""
+    return list(_cached(("load", code, weeks), lambda: _load_db(code, weeks)))
+
+
+def _load_db(code: str, weeks: int) -> list[dict]:
     with get_db() as conn:
         reps = conn.execute(
             "SELECT report_date, oi, conc4_long, conc4_short, conc8_long, conc8_short FROM cot_reports"
@@ -410,10 +463,12 @@ def crowding_flags(contracts: list[dict]) -> list[dict]:
 
 
 def build_snapshot(window: int = 156) -> dict:
-    contracts = [s for s in (summarize(c, _load(c, window), window) for c in CONTRACTS) if s]
-    as_of = max((c["as_of"] for c in contracts), default=None)
-    return {"window": window, "as_of": as_of, "released": released_on(as_of) if as_of else None,
-            "contracts": contracts, "flags": crowding_flags(contracts), "status": _status()}
+    def build() -> dict:
+        contracts = [s for s in (summarize(c, _load(c, window), window) for c in CONTRACTS) if s]
+        as_of = max((c["as_of"] for c in contracts), default=None)
+        return {"window": window, "as_of": as_of, "released": released_on(as_of) if as_of else None,
+                "contracts": contracts, "flags": crowding_flags(contracts)}
+    return {**_cached(("snapshot", window), build), "status": _status()}
 
 
 # ── Treasury basis trade (BOND view) ──────────────────────────────────────────
@@ -518,14 +573,12 @@ def positioning_factor(z_by_key: dict[str, dict[str, float | None]], min_contrac
             "explained": round(explained, 3), "weeks": len(rows)}
 
 
-_factor_cache: dict[tuple, dict] = {}
-
-
 def build_factor(window: int = 156, weeks: int = 520) -> dict:
     # ~1s of pure-Python rolling z; the inputs only change once a week.
-    key = (window, weeks, tuple(sorted(_latest_dates().items())))
-    if key in _factor_cache:
-        return {**_factor_cache[key], "status": _status()}
+    return {**_cached(("factor", window, weeks), lambda: _build_factor(window, weeks)), "status": _status()}
+
+
+def _build_factor(window: int, weeks: int) -> dict:
     z_by_key: dict[str, dict[str, float | None]] = {}
     for code, meta in CONTRACTS.items():
         rows = list(reversed(_load(code, weeks + window)))
@@ -538,9 +591,7 @@ def build_factor(window: int = 156, weeks: int = 520) -> dict:
     f["series"] = f["series"][-weeks:]
     f.update({"window": window, "group": "focus (lev funds / managed money) net/OI",
               "as_of": f["series"][-1]["date"] if f["series"] else None})
-    _factor_cache.clear()
-    _factor_cache[key] = f
-    return {**f, "status": _status()}
+    return f
 
 
 # ── Portfolio vs crowd (PORT → RISK) ──────────────────────────────────────────

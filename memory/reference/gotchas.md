@@ -2959,3 +2959,13 @@ exercise boundary. A central difference reads that step as gamma — a deep ITM 
 ±0.25·σ√T (clamped 0.2–10% of spot; the lattice spacing scales with σ√T too) and takes Δ / Γ at spot — 150 steps then
 match 1500 (`tests/test_port_option_greeks.py`). Vega: central ±1 vol point (one-sided carries an ITM option's volga).
 New greeks of a tree-priced contract → call `leg_greeks`, do not bump the tree by hand.
+
+## Pattern: a page-load burst convoys on the GIL — SQLite-heavy sync routes stall the cheap ones (open, 2026-12-05)
+
+MKT fires ~28 `/api/*` calls at once. Warm caches, they finish in 518–588 ms; `/api/providers` (3 ms alone) waits
+~290 ms. Without `/api/cot/snapshot` (~110 ms CPU, rebuilt from SQLite on every call though COT is weekly),
+`/api/v2/portfolio/risk/guard` (~63 ms) and `/api/sync/status` (~30–47 ms, every heartbeat) the same burst takes
+~190 ms. sqlite3 drops and re-takes the GIL per step, so N threads are worse than serial: `cot.build_snapshot` ×16
+in threads 8.1 s vs 16 processes 0.26 s. A route that reads many SQLite rows and is hit on page load → cache it
+(TTL or keyed on the data's version) before reaching for Rust: the SQLite time is C either way. Report + Rust-swap
+simulation: `memory/reports/mkt-burst-gil-convoy-risk-report.md`.
