@@ -229,6 +229,8 @@ Illustrative values; `calls`/`puts` rows do not include Greeks. Backend `clean_d
 - `engine` = `"rust"` (`bt_native.gex`) or `"numpy"` — same numbers
 - `quotedShare` = share of kept contracts with bid and ask at capture (`null` when none kept); under 0.5 the backend retakes it every 5 min and the first note says so
 - `available:false` → only `{symbol, available, reason}` (no snapshot yet and the US market is shut)
+- `sign` (2026-12-04) = `"convention"` (default) or `"flow"` (`?sign=flow`). With `flow` the dealer side of each contract is the estimate of `analytics/dealer_inventory.py` (÷ OI) where there is one, and the payload adds `signedShare` (0…1 of gross Γ resting on signed flow), per strike `callDealer` / `putDealer` (signed contracts, convention rows ±OI), and
+  `flow: {method, signedShare, conventionNet, conventionZeroGamma, sessions, firstSession, consecutivePairs, closeCaptured, signedVolumeShare, signedOiShare}` (`…Share` `null` before any day is placed). `gross` is the same under both signs. No two consecutive logged sessions → every contract keeps the convention, `signedShare` 0 and the first note says so
 
 ## DTE groups (`GET /api/options/{sym}/dte-buckets`, 2026-12-04)
 ```json
@@ -271,6 +273,69 @@ Illustrative values; `calls`/`puts` rows do not include Greeks. Backend `clean_d
 - a group fit is `null` with fewer than ~3 usable bars; `enough` needs `minDays` days in both long and short
 - `hedgeSharesPer1Pct` = GEX net ÷ spot (shares the convention says dealers trade per 1%); `hedgeShareOfVolume` = its size vs the day's recorded volume
 - bars count only stretches with no hole (`coveredShare`); `quoteSidedShare` = share of volume Webull sided (the rest by tick rule)
+
+## Tape hedge power (`GET /api/tape/{sym}/hedge-power?bar=60&days=60&flow=all&gex=all`, 2026-12-04)
+```json
+{ "symbol": "AAPL", "barSeconds": 60, "flow": "all", "gexBy": "all", "engine": "rust", "studies": 400,
+  "seed": 20261204, "tCrit": 2.0, "target": 0.8, "daysUsed": 1, "minDays": 20,
+  "groupDays": { "long": 1, "short": 0, "unknown": 0 },
+  "calibration": { "lam": 4.49, "sig_e": 3.9, "rho": 0.19, "sig_n": 0.3, "kappa": 0.0037, "gamma": 0.072,
+                   "bars": 187, "days": 1, "rows": 185, "hedgeShareOfVolume": 0.0185, "gexDays": 1,
+                   "real": { "b": 0.0037, "seB": 0.0036, "c": 0.19, "seC": 0.07, "sdF": 0.3, "sdR": 4.23 } },
+  "check": { "days": 60, "b": 0.0036, "c": 0.19, "sdF": 0.3, "sdR": 4.25, "clippedShare": 0.0 },
+  "scenarios": [
+    { "name": "null", "kind": "falseAlarm", "daysNeeded": null,
+      "byDays": [{ "days": 5, "studies": 400, "pReject": 0.025, "meanDiff": 0.0, "sdDiff": 0.004, "meanT": 0.0 }] },
+    { "name": "10%", "kind": "power", "share": 0.1, "alpha": 0.3, "gamma": 0.0072, "daysNeeded": 20, "byDays": ["…"] },
+    { "name": "momentum", "kind": "confound", "kappaShift": 0.0019, "daysNeeded": null, "byDays": ["…"] } ],
+  "detectable": [{ "days": 20, "share": 0.1 }],
+  "permutation": { "t": 1.4, "perms": 5000, "p": 0.08, "distinctLabelings": 184756, "pFloor": 5.4e-6,
+                   "longDays": 10, "shortDays": 10 },
+  "notes": ["Calibrated on 1 day(s): …"], "model": "per bar: …", "reading": "…", "asOf": "…" }
+```
+- `byDays` = one row per D in 5 / 10 / 20 / 40 / 60 (days a group); `pReject` = share of studies with t (short − long, HC1) > `tCrit`
+- `power` rows run at shares 100 / 30 / 10 / 3 / 1 / 0.3 / 0.1 % of `calibration.gamma`; absent when no stored day has a GEX reading (`gamma` null)
+- `calibration` / `check` null and `scenarios` empty with fewer than 100 usable bars; `permutation` null with < 2 days in either group
+- numpy engine: 40 studies, 500 shuffles
+
+## Dealer sign posterior (`GET /api/tape/{sym}/dealer-posterior?bar=60&days=60&flow=all`, 2026-12-04)
+```json
+{ "symbol": "SPY", "barSeconds": 60, "flow": "all", "engine": "rust",
+  "settings": { "convWeight": 0.5, "flowSd": 0.25, "xGrid": 81, "reach": [0, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1.0],
+                "simDays": 300, "seed": 20261205, "alpha": 0.3 },
+  "daysUsed": 1, "calibration": { "lam": 2.82, "sig_e": 3.34, "rho": 0.03, "sig_n": 0.27, "kappa": 0.006, "bars": 211, "days": 1, "rows": 209 },
+  "reach": [{ "share": 0.0, "prior": 0.125, "posterior": 0.33 }],
+  "days": [{ "date": "2026-12-03", "gexNet": -2.1e9, "gexGross": 1.6e10, "flowNet": null, "signedShare": null,
+             "flowPairs": null, "rows": 209, "b": 0.0062, "seB": 0.0059, "xConvention": -0.13, "xFlow": null,
+             "prior": { "mean": -0.064, "sd": 0.577, "pLong": 0.46 }, "posterior": { "mean": -0.04, "sd": 0.44, "pLong": 0.46 },
+             "gFull": 15.6, "tapeLongVsShort": 1.0 }],
+  "table": { "days": 300, "bars": 211, "points": 61, "gammaMax": 15.6 },
+  "notes": ["No day yet has a flow-signed reading …"], "model": "…", "reading": "…", "asOf": "…" }
+```
+- `days` newest first; a day without a GEX reading has `prior: null`, one with < 3 bars `posterior: null`
+- prior `sd` is the normal's before it is cut to −1 … 1; posterior `sd` is of x on the grid
+- `tapeLongVsShort` = the tape's average likelihood over x > 0 ÷ over x < 0 (averaged over the reach posterior): > 1 the tape leans long
+- the GEX reading in each tape day's meta carries `flow: {net, signedShare, consecutivePairs}` since 2026-12-04 (null before / when the flow call failed)
+
+## GEX phase (`GET /api/tape/{sym}/phase?bar=60&days=60&flow=all`, 2026-12-04)
+```json
+{ "symbol": "AAPL", "barSeconds": 60, "flow": "all", "daysUsed": 1,
+  "days": [{ "date": "2026-12-03", "rows": 209, "volume": 1.2e7,
+             "readings": [{ "at": "…", "spot": 280.1, "net": 1.1e8, "gross": 9e8, "x": 0.12, "xFlow": null,
+                           "signedShare": null, "zeroGamma": 277.0, "toZero": 0.011 }],
+             "x": 0.12, "xFlow": null, "toZero": 0.011,
+             "lambda": 2.4, "lambdaSe": 0.3, "vr": 1.35, "vrBlocks": 41, "noise": 0.27,
+             "posterior": { "mean": 0.05, "sd": 0.44, "pLong": 0.55 } }],
+  "relation": { "days": 6, "slope": -1.2, "intercept": 2.5, "corr": -0.4 },
+  "notes": ["χ against M needs at least 5 days with both.", "H (net customer gamma demand) is not measured yet."],
+  "legend": { "M": "…", "chi": "…", "T": "…", "critical": "…", "H": "…" }, "reading": "…", "asOf": "…" }
+```
+- `days` newest first; `x` / `xFlow` / `toZero` are the day's first GEX reading; null without one
+- `lambda` null with < 30 rows; `vr` null with < 10 whole 5-bar blocks (blocks never span an uncovered bar); `noise` = one-day residual sd of next-bar flow
+- `relation` null below 5 days with λ and M (M = posterior mean, else `x`)
+
+## GEX cells (`GET /api/options/{sym}/gex?cells=true`, 2026-12-04)
+`cells: { expiries: ["2026-12-05", …], days: [1.0, …], strikes: [250, …], net: [[…per strike…] per expiry], gross: [[…]] }` — nearest expiry first, strikes inside the ±15% band; `net` summed over expiries equals `strikes[].netGex`. Absent without `cells=true`.
 
 ## SD Bands (`GET /api/options/{sym}/sd-bands?mode=occupancy&horizonDays=30`)
 ```json

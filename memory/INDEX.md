@@ -57,6 +57,7 @@ memory/
 | Plan | สถานะ |
 |------|--------|
 | [News tone archive](plans/news-tone-archive.md) | 🔄 started 2026-12-04 — NEWS headlines (watchlist + ROT) + price when seen + coverage kept as jsonl.gz pieces under `<SYNC_DIR>/news-tone/`, joined per day; base for developing the sentiment model (scores per model, labels, eval = phase 2) |
+| [Dealer sign inference](plans/dealer-sign-inference.md) | 🔄 started 2026-12-04 — A flow-signed dealer inventory (`option_flow.py`, `dealer_inventory.py`, `?sign=flow`) + B power Monte Carlo of the tape hedge test (Rust `bt_native.hedgesim`, `hedge_power.py`, TAPE → POWER) coded; C Bayes P(dealers long Γ) per day (`dealer_posterior.py`, TAPE → DEALER SIGN) coded; waiting on data; Rust primary from 2026-12-04 |
 | [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |
 | [Fund Book — กองทุนกงสี](plans/fund-book.md) | 📋 planned 2026-10-13 — pooled fund apart from the personal book (same DB, `fund_id` + scope `fund:<id>`), members / deposits with units / manual distributions, view FUND `7`; Step 0 = account-scope refactor first; 10 points open with the user |
 | [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "ceres" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |

@@ -8,6 +8,9 @@
  * Context, not a signal: the sign rests on an assumed dealer side (long calls,
  * short puts) that open interest cannot confirm — the panel says so in its
  * footer, and `gross` is shown beside `net` because it needs no assumption.
+ * SIGN · FLOW swaps the assumption for the estimate built from ΔOI × the side of
+ * the volume (`backend/option_flow.py`, `analytics/dealer_inventory.py`) where
+ * the record has one, and says how much of the gamma rests on it.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +33,7 @@ import { fmtPriceStd, numberFormat } from "../../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
 import { verdict } from "../../lib/tape-check";
 import type { ceresColors } from "../../lib/theme-config";
+import { GexPhase } from "./gex-phase";
 import { VERDICT_COLOR, useHedgeTest } from "./tape-panel";
 
 type Colors = typeof ceresColors.dark;
@@ -41,6 +45,25 @@ interface StrikeRow {
   netGex: number;
   callOi: number;
   putOi: number;
+  /** sign=flow only: dealers' estimated signed contracts at the strike. */
+  callDealer?: number;
+  putDealer?: number;
+}
+
+export type GexSign = "convention" | "flow";
+
+export interface GexFlow {
+  method: string;
+  /** Share of the gross gamma whose dealer side came from signed flow, 0…1. */
+  signedShare: number;
+  conventionNet: number;
+  conventionZeroGamma: number | null;
+  sessions: number;
+  firstSession: string | null;
+  consecutivePairs: number;
+  closeCaptured: number;
+  signedVolumeShare: number | null;
+  signedOiShare: number | null;
 }
 
 export interface GexPayload {
@@ -55,6 +78,8 @@ export interface GexPayload {
   live?: boolean;
   maxDte?: number;
   convention?: string;
+  sign?: GexSign;
+  flow?: GexFlow;
   units?: string;
   contracts?: number;
   net?: number;
@@ -74,6 +99,25 @@ const POS = "#26A69A";
 const NEG = "#EF5350";
 const ACCENT = "#FF9800";
 const DTE_CHOICES = [7, 30, 60] as const;
+const SIGN_KEY = "bloomberg_opt_gex_sign";
+const VIEW_KEY = "bloomberg_opt_gex_view";
+type GexView = "levels" | "phase";
+const VIEW_CHOICES = [
+  ["levels", "LEVELS", "Net GEX by strike, the spot profile, by expiry"],
+  [
+    "phase",
+    "PHASE",
+    "The dealer-gamma state with the Ising analogy, measured: dealer map (expiry × strike), M = net Γ ÷ gross per day, χ = how far price answers flow, distance to the gamma flip",
+  ],
+] as const;
+const SIGN_CHOICES = [
+  ["convention", "CONV", "Dealers assumed long every call, short every put (OI does not say)"],
+  [
+    "flow",
+    "FLOW",
+    "Dealer side estimated per contract from the change in OI × the side of the volume traded (quote rule on each capture's last print); the convention where nothing was signed",
+  ],
+] as const;
 
 const M1 = numberFormat(1, 1);
 const INT = numberFormat(0, 0);
@@ -88,12 +132,17 @@ const axisMn = (v: number) => {
   return a >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : a >= 1e6 ? `${(v / 1e6).toFixed(0)}M` : `${v}`;
 };
 
-export function useGex(symbol: string | null, enabled: boolean, maxDte: number) {
+export function useGex(
+  symbol: string | null,
+  enabled: boolean,
+  maxDte: number,
+  sign: GexSign = "convention"
+) {
   return useQuery<GexPayload, Error>({
-    queryKey: ["options", "gex", symbol, maxDte],
+    queryKey: ["options", "gex", symbol, maxDte, sign],
     queryFn: async ({ signal }) => {
       const res = await fetch(
-        `/api/options/gex?symbol=${encodeURIComponent(symbol ?? "")}&maxDte=${maxDte}`,
+        `/api/options/gex?symbol=${encodeURIComponent(symbol ?? "")}&maxDte=${maxDte}&sign=${sign}`,
         { signal }
       );
       const body = await res.json();
@@ -160,8 +209,33 @@ export function GexPanel({
       /* ignore */
     }
   };
-  const q = useGex(symbol, true, maxDte);
+  const [sign, setSign] = useState<GexSign>(() => {
+    if (typeof window === "undefined") return "convention";
+    return localStorage.getItem(SIGN_KEY) === "flow" ? "flow" : "convention";
+  });
+  const pickSign = (v: GexSign) => {
+    setSign(v);
+    try {
+      localStorage.setItem(SIGN_KEY, v);
+    } catch {
+      /* ignore */
+    }
+  };
+  const [view, setView] = useState<GexView>(() => {
+    if (typeof window === "undefined") return "levels";
+    return localStorage.getItem(VIEW_KEY) === "phase" ? "phase" : "levels";
+  });
+  const pickView = (v: GexView) => {
+    setView(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* ignore */
+    }
+  };
+  const q = useGex(symbol, true, maxDte, sign);
   const d = q.data;
+  const flow = d?.sign === "flow" ? d.flow : undefined;
   // Whether the stock's tape shows the hedging the sign assumes (TAPE panel).
   const tape = verdict(useHedgeTest(symbol).data);
   const sec = { color: colors.textSecondary };
@@ -178,7 +252,7 @@ export function GexPanel({
       style={{ background: "#000" }}
     >
       <div
-        className="flex items-center gap-2 px-2 py-1 shrink-0 border-b whitespace-nowrap overflow-hidden"
+        className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 shrink-0 border-b whitespace-nowrap"
         style={{ borderColor: colors.border }}
       >
         <span className="font-bold" style={{ color: ACCENT }}>
@@ -188,9 +262,12 @@ export function GexPanel({
           <span
             style={{ color: net != null && net >= 0 ? POS : NEG }}
             title={
-              net != null && net >= 0
-                ? "Net long gamma under the convention: hedging leans against moves (buy falls, sell rises) — moves tend to be damped"
-                : "Net short gamma under the convention: hedging goes with moves (sell falls, buy rises) — moves tend to be amplified"
+              (net != null && net >= 0
+                ? "Net long gamma: hedging leans against moves (buy falls, sell rises) — moves tend to be damped"
+                : "Net short gamma: hedging goes with moves (sell falls, buy rises) — moves tend to be amplified") +
+              (flow
+                ? ` · dealer side from signed flow for ${(flow.signedShare * 100).toFixed(1)}% of the gross gamma, the convention for the rest`
+                : " · under the convention (dealers long calls, short puts)")
             }
           >
             {regime}
@@ -208,6 +285,36 @@ export function GexPanel({
           </button>
         )}
         <span className="ml-auto" style={sec}>
+          VIEW
+        </span>
+        {VIEW_CHOICES.map(([v, label, tip]) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={view === v}
+            onClick={() => pickView(v)}
+            style={{ color: view === v ? ACCENT : colors.textSecondary }}
+            title={tip}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="ml-1" style={sec}>
+          SIGN
+        </span>
+        {SIGN_CHOICES.map(([v, label, tip]) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={sign === v}
+            onClick={() => pickSign(v)}
+            style={{ color: sign === v ? ACCENT : colors.textSecondary }}
+            title={tip}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="ml-1" style={sec}>
           ≤
         </span>
         {DTE_CHOICES.map((v) => (
@@ -235,7 +342,9 @@ export function GexPanel({
         </button>
       </div>
 
-      {q.isPending ? (
+      {view === "phase" ? (
+        <GexPhase symbol={symbol} maxDte={maxDte} sign={sign} colors={colors} />
+      ) : q.isPending ? (
         <div className="flex-1 flex items-center justify-center px-4 text-center" style={sec}>
           Loading gamma exposure… (in US hours the first read takes up to a dozen expiries from
           Yahoo)
@@ -263,6 +372,26 @@ export function GexPanel({
               THIN QUOTES — only {(d.quotedShare * 100).toFixed(1)}% of contracts had a bid and an
               ask when this was captured, so the IVs come from a few strikes. Retaken every 5 min
               until half are quoted.
+            </div>
+          )}
+          {flow && (
+            <div
+              className="px-2 py-1 text-[10px] border-b tabular-nums"
+              style={{ borderColor: colors.border, color: colors.textSecondary }}
+              title={flow.method}
+            >
+              <span style={{ color: ACCENT }}>FLOW-SIGNED </span>
+              <span style={{ color: colors.text }}>{(flow.signedShare * 100).toFixed(1)}%</span> of
+              gross Γ · rest on the convention · CONV NET{" "}
+              <span style={{ color: flow.conventionNet >= 0 ? POS : NEG }}>
+                {mn(flow.conventionNet)}
+              </span>{" "}
+              $M · {flow.sessions} session{flow.sessions === 1 ? "" : "s"} logged
+              {flow.firstSession ? ` since ${flow.firstSession}` : ""} · {flow.consecutivePairs} day
+              {flow.consecutivePairs === 1 ? "" : "s"} placed
+              {flow.signedVolumeShare != null
+                ? ` · ${(flow.signedVolumeShare * 100).toFixed(0)}% of their volume signed`
+                : ""}
             </div>
           )}
           {/* key levels */}
@@ -344,6 +473,20 @@ export function GexPanel({
                           ["PUT", `${mn(r.putGex)} $M`, NEG],
                           ["OI CALL", INT.format(r.callOi)],
                           ["OI PUT", INT.format(r.putOi)],
+                          ...(r.callDealer != null && r.putDealer != null
+                            ? ([
+                                [
+                                  "DEALER CALL",
+                                  INT.format(r.callDealer),
+                                  r.callDealer >= 0 ? POS : NEG,
+                                ],
+                                [
+                                  "DEALER PUT",
+                                  INT.format(r.putDealer),
+                                  r.putDealer >= 0 ? POS : NEG,
+                                ],
+                              ] as [string, string, string][])
+                            : []),
                         ]}
                       />
                     );
@@ -467,7 +610,7 @@ export function GexPanel({
               strikes with the most call / put gamma. Context for how a move may behave — not a
               direction, not a trade.
             </p>
-            <p>{d.convention}</p>
+            <p>{flow ? flow.method : d.convention}</p>
             <p>
               OI is the count at the start of the session (OCC, a day old by the close) — 0DTE and
               intraday flow are not in it. Yahoo IV, 15-min delayed.

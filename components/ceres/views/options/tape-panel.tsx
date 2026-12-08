@@ -41,6 +41,8 @@ import {
   verdict,
 } from "../../lib/tape-check";
 import type { ceresColors } from "../../lib/theme-config";
+import { TapePosterior } from "./tape-posterior";
+import { TapePower } from "./tape-power";
 
 type Colors = typeof ceresColors.dark;
 
@@ -382,6 +384,9 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
               {v.detail}
             </div>
           </div>
+
+          <TapePower symbol={symbol} bar={bar} flow={flow} gexBy={gexBy} colors={colors} />
+          <TapePosterior symbol={symbol} bar={bar} flow={flow} colors={colors} />
 
           {/* one day: flow per bar against the price */}
           <div className="px-2 pt-1 flex items-center gap-2" style={sec}>
