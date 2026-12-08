@@ -125,6 +125,16 @@ export interface ChartHoverPoint {
   shiftKey: boolean;
 }
 
+export interface ChartPriceLine {
+  price: number;
+  color: string;
+  title: string;
+  /** Default dotted. */
+  lineStyle?: LineStyle;
+}
+
+const NO_PRICE_LINES: ChartPriceLine[] = [];
+
 export interface ModularChartProps {
   /** OHLCV data (ascending time order, unique times) */
   data: OhlcvBar[];
@@ -151,6 +161,12 @@ export interface ModularChartProps {
   eventMarkers?: ChartEventMarker[];
   /** Current PRE/POST price shown as a dashed line on the candle pane. */
   referencePriceLine?: { price: number; color: string; title: string } | null;
+  /**
+   * Fixed horizontal levels on the candle pane (an option's strikes and
+   * breakevens). Updated in place like `referencePriceLine`, and kept inside the
+   * autoscale range so a level just off the candles is still on screen.
+   */
+  priceLines?: ChartPriceLine[];
   /** Extra decimals for ratios such as a stock price expressed in BTC. */
   pricePrecision?: number;
   /**
@@ -257,6 +273,18 @@ export const NO_EVENT_MARKERS: ChartEventMarker[] = [];
  */
 const RAIL_SCALE_MARGIN = 0.1;
 
+function fixedLineOptions(l: ChartPriceLine) {
+  return {
+    price: l.price,
+    color: l.color,
+    title: l.title,
+    lineWidth: 1 as const,
+    lineStyle: l.lineStyle ?? LineStyle.Dotted,
+    axisLabelVisible: true,
+    axisLabelTextColor: "#000",
+  };
+}
+
 export function ModularChart({
   data,
   isDark,
@@ -267,6 +295,7 @@ export function ModularChart({
   drawingOverlay = null,
   eventMarkers = NO_EVENT_MARKERS,
   referencePriceLine = null,
+  priceLines = NO_PRICE_LINES,
   pricePrecision,
   onBarClick,
   crosshairCursor = false,
@@ -285,15 +314,22 @@ export function ModularChart({
   // full chart rebuild would discard the user's zoom and pane sizes.
   const referencePriceLineRef = useRef(referencePriceLine);
   referencePriceLineRef.current = referencePriceLine;
+  const priceLinesRef = useRef(priceLines);
+  priceLinesRef.current = priceLines;
+  const activePriceLinesRef = useRef<IPriceLine[]>([]);
   const referenceAutoscale = useCallback<AutoscaleInfoProvider>((base) => {
     const info = base();
-    const price = referencePriceLineRef.current?.price;
-    if (!info?.priceRange || price == null || !Number.isFinite(price) || price <= 0) return info;
+    if (!info?.priceRange) return info;
+    const prices = [
+      referencePriceLineRef.current?.price,
+      ...priceLinesRef.current.map((l) => l.price),
+    ].filter((p): p is number => p != null && Number.isFinite(p) && p > 0);
+    if (prices.length === 0) return info;
     return {
       ...info,
       priceRange: {
-        minValue: Math.min(info.priceRange.minValue, price),
-        maxValue: Math.max(info.priceRange.maxValue, price),
+        minValue: Math.min(info.priceRange.minValue, ...prices),
+        maxValue: Math.max(info.priceRange.maxValue, ...prices),
       },
     };
   }, []);
@@ -619,6 +655,9 @@ export function ModularChart({
         axisLabelTextColor: "#000",
       });
     }
+    activePriceLinesRef.current = priceLinesRef.current
+      .filter((l) => Number.isFinite(l.price) && l.price > 0)
+      .map((l) => candleSeries.createPriceLine(fixedLineOptions(l)));
     refills.push((bars, delta) => {
       // biome-ignore lint/suspicious/noExplicitAny: lightweight-charts setData typing
       setSeriesData(candleSeries, outlineBars(bars, overlays) as any[], delta, seriesGroup);
@@ -1228,6 +1267,7 @@ export function ModularChart({
       chartRef.current = null;
       mainSeriesRef.current = null;
       activeReferenceLineRef.current = null;
+      activePriceLinesRef.current = [];
       subPaneKeysRef.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1309,6 +1349,22 @@ export function ModularChart({
     // Recalculate the price range when a PRE/POST price gaps beyond the candles.
     series.applyOptions({ autoscaleInfoProvider: referenceAutoscale });
   }, [linePrice, lineColor, lineTitle, referenceAutoscale]);
+
+  // Strikes / breakevens: replaced as a set when any of them changes. Keyed on
+  // the values, so a parent rebuilding an equal array each render is free.
+  const priceLinesSig = priceLines
+    .map((l) => `${l.price}|${l.color}|${l.title}|${l.lineStyle ?? ""}`)
+    .join(";");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the signature IS the line set; the values are read through a ref
+  useEffect(() => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+    for (const line of activePriceLinesRef.current) series.removePriceLine(line);
+    activePriceLinesRef.current = priceLinesRef.current
+      .filter((l) => Number.isFinite(l.price) && l.price > 0)
+      .map((l) => series.createPriceLine(fixedLineOptions(l)));
+    series.applyOptions({ autoscaleInfoProvider: referenceAutoscale });
+  }, [priceLinesSig, referenceAutoscale]);
 
   /**
    * New bars → push them into the live chart; rebuild only if that is not

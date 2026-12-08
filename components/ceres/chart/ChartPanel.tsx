@@ -23,7 +23,7 @@ import { ceresColors } from "../lib/theme-config";
 import { EventDetailPopover } from "./EventDetailPopover";
 import { FearGreedPane } from "./FearGreedPane";
 import { IndicatorPicker } from "./IndicatorPicker";
-import { ModularChart } from "./ModularChart";
+import { type ChartPriceLine, ModularChart } from "./ModularChart";
 import { PriceRangeControls } from "./PriceRangeControls";
 import { RegressionControls } from "./RegressionControls";
 import { TimeframeControls } from "./TimeframeRow";
@@ -86,6 +86,8 @@ export interface ChartPanelProps {
   onHeaderPointerDown?: (e: React.PointerEvent) => void;
   /** Freeze the chart body at this pixel height (used during a resize drag). */
   frozenBodyHeight?: number | null;
+  /** Fixed levels drawn on the candles (an option's strikes / breakevens). */
+  priceLines?: ChartPriceLine[];
 }
 
 const fmtPrice = fmtPriceStd;
@@ -108,6 +110,7 @@ export function ChartPanel({
   headerRight,
   onHeaderPointerDown,
   frozenBodyHeight = null,
+  priceLines,
 }: ChartPanelProps) {
   const activeSymbol = paused ? null : symbol;
 
@@ -512,6 +515,7 @@ export function ChartPanel({
                       drawingOverlay={drawingOverlay}
                       eventMarkers={eventMarkers}
                       referencePriceLine={extendedHoursPriceLine(quote)}
+                      priceLines={priceLines}
                       onBarClick={handleChartClick}
                       onPointerMove={handlePointerMove}
                       futureRoomBars={drawingFutureRoom}

@@ -78,7 +78,15 @@ export function PayoffChart({
   colors,
   height = 220,
   compact = false,
-}: { data: PayoffResult | null; colors: Colors; height?: number; compact?: boolean }) {
+  narrow = false,
+}: {
+  data: PayoffResult | null;
+  colors: Colors;
+  height?: number;
+  compact?: boolean;
+  /** Every stat, three to a row — for a column too narrow for six across. */
+  narrow?: boolean;
+}) {
   if (!data || data.error || data.curve.length === 0) {
     return (
       <div
@@ -113,7 +121,7 @@ export function PayoffChart({
   return (
     <div>
       <div
-        className={`grid gap-2 mb-2 font-mono ${compact ? "grid-cols-3" : "grid-cols-3 md:grid-cols-6"}`}
+        className={`grid gap-x-2 gap-y-1 mb-2 font-mono ${compact || narrow ? "grid-cols-3" : "grid-cols-3 md:grid-cols-6"}`}
       >
         {stat(
           "BREAKEVEN",
