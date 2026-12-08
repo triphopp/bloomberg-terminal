@@ -2307,13 +2307,16 @@ The three `anti_*` tables were added to `SYNC_TABLES` on 2026-10-08 — same rul
 machine runs this code before the first claim is written** (a peer on old code keeps the ops and never applies them).
 UI check without touching the real DB: the copy-backend recipe above, with `/api/v2/antithesis` added to the proxied paths.
 
-## `_now_sync()` in zettel / questions writes no seconds (found 2026-10-08, NOT fixed)
+## `_now_sync()` in zettel / questions wrote no seconds (found 2026-10-08, fixed 2026-12-04)
 `routers/zettel.py:63` and `routers/questions.py:66` use `strftime("%Y-%m-%d %H:%M:%f")[:-3]` — Python's `%f` is
 microseconds only (SQLite's is `SS.SSS`), so the stamp is `2026-10-08 04:36:503` (minute : millis), not
 `04:36:12.503`. Within one minute a later row can sort BEFORE an earlier one, and "newest row stands"
 (`questions._derive`, `tracking._periods`) picks the wrong one — the likely cause of known issue 20 (flaky
 `test_a_revised_forecast_stands_and_the_old_one_is_kept`). `routers/theses._now_sync` is right
 (`%H:%M:%S.%f`); new routers import it from there (`routers/antithesis.py` does).
+**Fixed 2026-12-04:** both now write `%H:%M:%S.%f` (`tests/test_now_sync_stamp.py` holds all three to SQLite's
+shape and to time order). Rows written before keep the old 19-char stamp — seconds are gone, so their order
+within a minute cannot be recovered; across minutes they still sort right. No migration (every UPDATE = an op-log op).
 [risk report](../reports/now-sync-missing-seconds-risk-report.md)
 
 ## `fast_info` = 3–5 Yahoo calls per symbol — ~150 calls/min with the MKT view open (fixed 2026-09-28)

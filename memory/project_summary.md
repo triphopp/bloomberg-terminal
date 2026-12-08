@@ -46,7 +46,7 @@ node --test components/ceres/core/__tests__/*.test.ts   # 3 pass (navigation + T
 npm run lint           # biome
 ```
 
-Backend on 2026-10-06: everything passes except known issue 17 (`test_db_pool`, Windows only) and the occasionally flaky `test_tracking::test_a_revised_forecast_stands_and_the_old_one_is_kept` (known issue 20). CI (`.github/workflows/tests.yml`) runs the backend suite and `tsc` on every PR and every push to main.
+Backend on 2026-10-06: everything passes except known issue 17 (`test_db_pool`, Windows only). CI (`.github/workflows/tests.yml`) runs the backend suite and `tsc` on every PR and every push to main.
 
 This Windows box denies the system temp dir to pytest — pass `--basetemp` to a writable folder. `.husky/pre-commit` runs Biome `check --write` + `tsc` on staged TS/JS and then **re-adds the whole file** (partial staging of a TS file is not possible).
 
@@ -629,7 +629,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 17. **`test_db_pool::test_recreated_file_at_same_path_gets_a_fresh_connection`** fails on Windows (`PermissionError [WinError 32]` unlinking a DB file a pooled connection still holds) — also when run alone; seen 2026-10-05, untouched by the NEWS work (`reports/db-pool-test-windows-unlink-risk-report.md`). Rest of the suite passes.
 18. ~~**`--reload` + open browser tab = backend down after every `.py` save**~~ — fixed 2026-10-06: `--timeout-graceful-shutdown 3` ended the hang, then `backend/dev_server.py` replaced `uvicorn --reload` on Windows (the worker's Ctrl-C arrived 10–20 s late). A save is live in ~6 s, measured 4 times with a stream held open.
 19. **IV snapshots were filed under the machine's date** — fixed 2026-10-06 (`us_session.py`, PR #93). The 61 `iv_snapshots` sync conflicts with alvis were resolved to alvis's in-session values; the peer is no longer DIVERGED. Still open: re-dating the 1,787 older rows (needs a rule for key collisions) and the snapshot-mode merge (`sync/merge.py`), unchanged (`reports/iv-snapshot-sync-conflicts-risk-report.md`).
-20. **`test_tracking::test_a_revised_forecast_stands_and_the_old_one_is_kept`** fails occasionally inside the full backend run only (the file alone passed 3/3) — likely order/timestamp dependent. Probable cause found 2026-10-08, not fixed: `questions._now_sync` writes no seconds (`reports/now-sync-missing-seconds-risk-report.md`).
+20. **`test_tracking::test_a_revised_forecast_stands_and_the_old_one_is_kept`** fails occasionally inside the full backend run only (the file alone passed 3/3) — likely order/timestamp dependent. Cause: `questions._now_sync` wrote no seconds — **fixed 2026-12-04** (`%H:%M:%S.%f`, `tests/test_now_sync_stamp.py`).
 
 ---
 
