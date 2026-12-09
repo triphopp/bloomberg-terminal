@@ -15,9 +15,21 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 TODAY = date.today().isoformat()
-D1 = (date.today() - timedelta(days=40)).isoformat()
-D2 = (date.today() - timedelta(days=30)).isoformat()
-D3 = (date.today() - timedelta(days=20)).isoformat()
+
+
+def _weekday(days_ago: int) -> str:
+    """A past NYSE (and so also SET-weekday) trading day: trades are refused on a
+    day the exchange was shut (trade_dates.py)."""
+    from us_trading_days import is_us_trading_day
+    d = date.today() - timedelta(days=days_ago)
+    while not is_us_trading_day(d):
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+D1 = _weekday(40)
+D2 = _weekday(30)
+D3 = _weekday(20)
 
 
 @pytest.fixture()
@@ -35,6 +47,8 @@ def env(tmp_path, monkeypatch):
     importlib.reload(ledger_backfill)
     import ledger
     importlib.reload(ledger)
+    import period_lock  # its PeriodLocked subclasses the reloaded LedgerError
+    importlib.reload(period_lock)
     import routers.portfolio_v2 as pv2
     importlib.reload(pv2)
     with db.get_db() as conn:
@@ -358,8 +372,18 @@ def test_cutover_starts_from_opening_and_flags_later_history_edits(env):
                        evidence_ref="Finansia statement")
         L.close_period(c, account_id="fin", wallet="THB", as_of=D2, statement_balance="65750", source_ref="s")
         assert not [f for f in L.check(c, "fin")["findings"] if f["code"].startswith("L10")]
-    # a trade after the cutover is projected; an edit of pre-cutover history is not, but is reported
+    # a trade after the cutover is projected; an edit of pre-cutover history inside the
+    # closed period is refused (period_lock.py) — a correction reason does not help, as
+    # nothing in the ledger would record it — until the period is reopened ...
     _buy(pv2, date_entry=D3, volume=100)
+    for reason in (None, "typo"):
+        with L.correction(reason), pytest.raises(L.LedgerError) as exc:
+            pv2.patch_trade(tid, pv2.TradePatch(price_entry=34.5))
+        assert exc.value.code == "PERIOD_LOCKED"
+    with db.get_db() as c:
+        assert c.execute("SELECT price_entry FROM trades WHERE id=?", (tid,)).fetchone()[0] == 34.25
+        L.reopen_period(c, account_id="fin", wallet="THB", reason="2024 typo found")
+    # ... after which it is not projected, but is reported
     pv2.patch_trade(tid, pv2.TradePatch(price_entry=34.5))
     with db.get_db() as c:
         assert L.balance(c, "fin", "THB") == Decimal("62325")
@@ -444,15 +468,23 @@ def test_cutover_is_a_moment_not_a_day(env):
     pv2.create_trade(pv2.TradeIn(account_id="dime", symbol="SNDK", date_entry=D2, price_entry=1000, volume=2,
                                  currency="USD", market="US", fee_entry=0, exchange_rate=33.5,
                                  executed_at=f"{D2}T01:46+07:00"))
-    # filled 00:37 Bangkok (before the snapshot) but typed in afterwards: in the opening already
-    pv2.create_trade(pv2.TradeIn(account_id="dime", symbol="V", date_entry=D2, price_entry=100, volume=1,
-                                 currency="USD", market="US", fee_entry=0, exchange_rate=33.5,
-                                 executed_at=f"{D2}T00:37+07:00"))
+    # filled 00:37 Bangkok (before the snapshot) but typed in afterwards: inside the
+    # agreed period, so the trade tables refuse it too (period_lock.py) ...
+    v = pv2.TradeIn(account_id="dime", symbol="V", date_entry=D2, price_entry=100, volume=1,
+                    currency="USD", market="US", fee_entry=0, exchange_rate=33.5,
+                    executed_at=f"{D2}T00:37+07:00")
+    with pytest.raises(L.LedgerError) as exc:
+        pv2.create_trade(v)
+    assert exc.value.code == "PERIOD_LOCKED" and exc.value.status == 409
     with db.get_db() as c:
         assert L.balance(c, "dime", "USD", D2) == Decimal("10000")        # the close holds
-        assert L.balance(c, "dime", "USD") == Decimal("8000")             # SNDK posted, V not
+        assert L.balance(c, "dime", "USD") == Decimal("8000")             # SNDK posted
         buy = c.execute("SELECT trade_date, book_date FROM ledger_events WHERE type='BUY'").fetchall()
         assert [tuple(r) for r in buy] == [(D2, (date.fromisoformat(D2) + timedelta(days=1)).isoformat())]
-        # V was already in the snapshot but typed afterwards: flagged for a look, not posted
+        # ... until the period is reopened; then it is flagged for a look, not posted
+        L.reopen_period(c, account_id="dime", wallet="USD", reason="V fill missing from the history")
+    pv2.create_trade(v)
+    with db.get_db() as c:
+        assert L.balance(c, "dime", "USD") == Decimal("8000")             # V not posted
         l10 = [f for f in L.check(c, "dime")["findings"] if f["code"] == "L10_PRE_CUTOVER_CHANGE"]
         assert l10 and "1 new" in l10[0]["message"]

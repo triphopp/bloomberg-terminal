@@ -4,6 +4,7 @@ Run: uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
 """ # reload trigger
 import blas_threads  # noqa: F401 — caps OpenBLAS/OMP pools; must run before numpy loads
 import logging
+import sqlite3
 from datetime import datetime
 
 from fastapi import FastAPI, Request
@@ -387,6 +388,22 @@ async def _ledger_error_handler(request: Request, exc: ledger_core.LedgerError):
     """Refusals from the ledger — including a legacy PORT write refused because
     it reaches into a closed period (db.get_db → ledger.flush_dirty)."""
     return JSONResponse(status_code=exc.status, content=exc.as_dict())
+
+
+@app.exception_handler(sqlite3.IntegrityError)
+async def _integrity_error_handler(request: Request, exc: sqlite3.IntegrityError):
+    """A trade write the period-lock triggers refused (period_lock.py) on a path
+    the routers do not check first — an import, a rematch, a replay — is a 409
+    the user can act on, not an internal error. Anything else stays a 500."""
+    import period_lock
+    if period_lock.is_lock_error(exc):
+        return JSONResponse(status_code=409, content={
+            "code": period_lock.CODE,
+            "detail": "This change reaches a trade inside a period already closed against the "
+                      "broker statement. Reopen the period first (ledger reopen, with a reason), "
+                      "make the change, then close it again.",
+            "evidence": {}})
+    return await _unhandled_exception_handler(request, exc)
 
 
 @app.exception_handler(Exception)

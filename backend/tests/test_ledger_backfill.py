@@ -54,8 +54,8 @@ def test_partial_sells_rebuild_original_buys(env):
     _buy(db, "a", "2026-01-05", 10, 100, "2026-01-05 03:00:00")
     _buy(db, "b", "2026-02-10", 12, 200, "2026-02-10 03:00:00")
     # SellModal sells lot by lot: 100 from a, then 50 from b
-    mod.sell_position(mod.SellIn(trade_id="a", sell_volume=0, sell_price=15, sell_date="2026-03-15"))
-    mod.sell_position(mod.SellIn(trade_id="b", sell_volume=50, sell_price=15, sell_date="2026-03-15"))
+    mod.sell_position(mod.SellIn(trade_id="a", sell_volume=0, sell_price=15, sell_date="2026-03-16"))
+    mod.sell_position(mod.SellIn(trade_id="b", sell_volume=50, sell_price=15, sell_date="2026-03-16"))
     _buy(db, "c", "2026-04-20", 9, 50, "2026-04-20 03:00:00")
     mod.sell_all_lots(mod.SellAllLotsIn(account_id="acc", symbol="PTT", sell_price=11,
                                         sell_date="2026-05-25"))
@@ -69,7 +69,7 @@ def test_partial_sells_rebuild_original_buys(env):
     buys = sorted((e.trade_date, e.qty, round(e.price, 6)) for e in rep["events"] if e.type == "BUY")
     assert buys == [("2026-01-05", 100, 10), ("2026-02-10", 200, 12), ("2026-04-20", 50, 9)]
     sells = sorted((e.trade_date, e.qty) for e in rep["events"] if e.type == "SELL")
-    assert sells == [("2026-03-15", 150), ("2026-05-25", 200)]
+    assert sells == [("2026-03-16", 150), ("2026-05-25", 200)]
 
     card = rep["cards"][("acc", "PTT")]
     realized = [round(r["realized"], 2) for r in card if r["realized"] is not None]
@@ -98,8 +98,8 @@ def test_same_day_order_follows_record_time(env):
     """Sold the old lot, THEN bought: the sale must not average in the new buy."""
     mod, db, lb = env
     _buy(db, "a", "2026-01-05", 10, 100, "2026-01-05 03:00:00")
-    mod.sell_position(mod.SellIn(trade_id="a", sell_volume=0, sell_price=12, sell_date="2026-02-01"))
-    _buy(db, "b", "2026-02-01", 20, 100, "2999-01-01 00:00:00")  # typed in after the sale
+    mod.sell_position(mod.SellIn(trade_id="a", sell_volume=0, sell_price=12, sell_date="2026-02-02"))
+    _buy(db, "b", "2026-02-02", 20, 100, "2999-01-01 00:00:00")  # typed in after the sale
     rep = _events(db, lb)
     sale = next(r for r in rep["cards"][("acc", "PTT")] if r["realized"] is not None)
     assert round(sale["realized"], 2) == 200.0
@@ -110,13 +110,13 @@ def test_cash_check_ignores_same_day_trades_typed_after_the_target(env):
     """A broker balance typed at noon cannot include a buy recorded that evening
     (2026-09-25 Dime: COST/SNDK entered after the day's EDIT inflated I4)."""
     mod, db, lb = env
-    _buy(db, "early", "2026-02-01", 10, 100, "2026-02-01 02:00:00")
+    _buy(db, "early", "2026-02-02", 10, 100, "2026-02-02 02:00:00")
     with db.get_db() as conn:
         conn.execute("""INSERT INTO cash_adjustments
             (id, account_id, date, amount, currency, target_balance, derived_before, created_at)
-            VALUES ('adj', 'acc', '2026-02-01', 0, 'THB', 99000, 99000, '2026-02-01 05:00:00')""")
-    _buy(db, "late", "2026-02-01", 10, 500, "2026-02-01 13:00:00")
-    chk = next(c for c in _events(db, lb)["cash_checks"] if c["date"] == "2026-02-01")
+            VALUES ('adj', 'acc', '2026-02-02', 0, 'THB', 99000, 99000, '2026-02-02 05:00:00')""")
+    _buy(db, "late", "2026-02-02", 10, 500, "2026-02-02 13:00:00")
+    chk = next(c for c in _events(db, lb)["cash_checks"] if c["date"] == "2026-02-02")
     assert round(chk["ledger_balance"], 2) == 99000.0
     assert round(chk["unexplained"], 2) == 0.0
     assert chk["after_target"] == 1
@@ -124,7 +124,7 @@ def test_cash_check_ignores_same_day_trades_typed_after_the_target(env):
 
 def test_withdrawal_is_a_cash_event(env):
     mod, db, lb = env
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-01", flow_type="WITHDRAW", amount=300))
+    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-02", flow_type="WITHDRAW", amount=300))
     ev = [e for e in _events(db, lb)["events"] if e.type == "WITHDRAW"]
     assert [(e.net_cash, e.currency) for e in ev] == [(-300, "THB")]
 

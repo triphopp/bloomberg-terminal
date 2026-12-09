@@ -3,6 +3,7 @@ SQLite database connection and schema initialization.
 """
 import json
 import sqlite3
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
@@ -191,6 +192,9 @@ def get_db():
         conn.execute("PRAGMA foreign_keys = ON")
         changes_before = conn.total_changes   # cumulative on a reused connection
         mark = _ledger_mark(conn)
+        # A request carrying X-Ledger-Correction lets the period-lock triggers
+        # pass what the ledger books as a correction today (period_lock.py).
+        corrected = _raise_correction(conn)
         t_open = perf_counter()
         yield conn
         # SHADOW accounts: project this transaction's legacy writes into the
@@ -200,6 +204,9 @@ def get_db():
         if mark is not None and conn.total_changes != changes_before:
             import ledger
             ledger.flush_dirty(conn, mark)
+        if corrected:
+            import period_lock
+            period_lock.lower_correction_flag(conn)
         conn.commit()
         healthy = True
     except Exception as exc:
@@ -216,6 +223,16 @@ def get_db():
         end = perf_counter()
         request_latency.note_db((t_open or end) - t0, end - t0,
                                 (end - t_commit) if t_commit is not None else 0.0, locked)
+
+
+def _raise_correction(conn: sqlite3.Connection) -> bool:
+    """Only when a correction reason is set for this request (rare): one dict
+    lookup otherwise, so the hot path pays nothing."""
+    ledger = sys.modules.get("ledger")
+    if ledger is None or not ledger.current_correction():
+        return False
+    import period_lock
+    return period_lock.raise_correction_flag(conn)
 
 
 def _ledger_mark(conn: sqlite3.Connection) -> Optional[int]:
@@ -1728,6 +1745,11 @@ def _init_ledger_events(conn: sqlite3.Connection) -> None:
                     {body}
                 END
             """)
+
+    # The closed period reaches trades / option_trades / matches too
+    # (period_lock.py): same _sync_guard gate as the ledger lock above.
+    import period_lock
+    period_lock.install(conn)
 
 
 def init_thesis_schema() -> None:

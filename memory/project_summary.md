@@ -278,6 +278,10 @@ ledger_events       (id, account_id, wallet, trade_date, book_date, settle_date,
                      --   SYNCED append-only (sync.config.APPEND_ONLY_TABLES: union, no stamp trigger, no tombstones)
 ledger_period_close (id, account_id, wallet, currency, action CLOSE|REOPEN, closed_through, balance, statement_id, source_ref,
                      reason, created_at, updated_at)  -- append-only; latest row per wallet = effective closed_through; SYNCED
+v_period_lock       (account_id, closed_through)  -- view: latest closed_through per wallet, latest of those = the account's line;
+                     --   triggers trg_trades/option_trades/option_matches_period_lock_* refuse writes dated on/before it
+                     --   (period_lock.py, 2026-12-09); gated by _sync_guard
+_period_correction  (active)  -- machine-local flag: get_db() raises it for one transaction when X-Ledger-Correction is set
 ledger_wallets      (account_id, wallet, currency, is_default, note, broker_label, updated_at)  PK(account_id, wallet) -- SYNCED LWW
 ledger_wallet_rules (id, account_id, symbol_pattern, wallet, note, updated_at) UNIQUE(account_id, symbol_pattern) -- SYNCED LWW
 trades.wallet_entry / wallet_exit · cash_ledger.wallet · dividends.wallet  -- ledger v2 wallet per legacy row (NULL = routed/default)

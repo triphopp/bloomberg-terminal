@@ -152,6 +152,8 @@ def plan(conn, body: dict) -> dict:
     f = normalize(body)
     if not conn.execute("SELECT 1 FROM portfolio_accounts WHERE id=?", (f["account_id"],)).fetchone():
         raise FillError(f"unknown account {f['account_id']}")
+    import period_lock
+    period_lock.check_days(conn, f["account_id"], (f["trade_date"],), "an option fill")
     ref = f["broker_order_ref"]
     if ref:
         clash = conn.execute("SELECT trade_id FROM option_trades WHERE account_id=? AND broker_order_ref=?",

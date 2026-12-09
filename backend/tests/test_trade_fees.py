@@ -95,7 +95,7 @@ def test_partial_sell_records_fee_on_the_sold_row(pv2):
     mod, db, _ = pv2
     tid = _buy(mod, fee_entry=0, volume=10, price_entry=100)["id"]
     res = mod.sell_position(mod.SellIn(trade_id=tid, sell_volume=4, sell_price=110,
-                                       sell_date="2026-09-20", commission=1.5))
+                                       sell_date="2026-09-21", commission=1.5))
     sold = _row(db, res["sold_trade_id"])
     assert sold["fee_exit"] == 1.5 and sold["pnl_amount"] == 38.5
     assert _row(db, tid)["fee_exit"] is None

@@ -150,10 +150,22 @@ def replay(conn, account_id: str, symbol: str,
     `audit(conn, trade_id, action, old_row, new_values, reason)` — the router's
     _write_audit_log; injected so this module does not import the router.
     """
+    import period_lock
     why = f"AVCO replay by date{': ' + reason if reason else ''}"
     results = []
+    line = period_lock.closed_through(conn, account_id)
     for sub in pools(conn, account_id, symbol):
         result = plan(conn, account_id, symbol, sub)
+        # A sale inside a closed period keeps the P&L that was agreed; the
+        # replay's figure is reported, not written (period_lock.py).
+        locked = [ch for ch in result["changes"] if line and ch["old"].get("date_exit")
+                  and period_lock.is_locked(conn, account_id, ch["old"]["date_exit"], line)]
+        if locked:
+            result["changes"] = [ch for ch in result["changes"] if ch not in locked]
+            result["warnings"] = [*result["warnings"], *(
+                f"sale {ch['id'][:8]} ({ch['old'].get('date_exit')}) is in the period closed through "
+                f"{line}: replay would set {ch['new']}, left as it is" for ch in locked)]
+        result["locked"] = len(locked)
         for ch in result["changes"]:
             cols = ", ".join(f"{k} = ?" for k in ch["new"])
             conn.execute(f"UPDATE trades SET {cols} WHERE id = ?", [*ch["new"].values(), ch["id"]])
@@ -168,6 +180,7 @@ def replay(conn, account_id: str, symbol: str,
     out["warnings"] = [w for r in results for w in r["warnings"]]
     out["rows_changed"] = sum(len(r["changes"]) for r in results)
     out["sales_repriced"] = sum(1 for r in results for c in r["changes"] if "pnl_amount" in c["new"])
+    out["locked"] = sum(r.get("locked", 0) for r in results)
     if len(results) > 1:
         out["pools"] = {r["sub_port"]: {"skipped": r["skipped"], "avg": r.get("avg"),
                                         "rows_changed": len(r["changes"])} for r in results}

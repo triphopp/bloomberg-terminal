@@ -2972,3 +2972,30 @@ MKT fires ~28 `/api/*` calls at once. Warm caches, they finish in 518–588 ms; 
 in threads 8.1 s vs 16 processes 0.26 s. A route that reads many SQLite rows and is hit on page load → cache it
 (TTL or keyed on the data's version) before reaching for Rust: the SQLite time is C either way. Report + Rust-swap
 simulation: `memory/reports/mkt-burst-gil-convoy-risk-report.md`.
+
+## A closed period now reaches the trade tables — 409 PERIOD_LOCKED (2026-12-09)
+Before: `ledger_period_close` locked only `ledger_events`. Rows of `trades` / `option_trades` / matches dated inside a
+closed period could still be typed, edited or deleted — for LEGACY accounts and for SHADOW rows **before the cutover**
+(not projected, so `flush_dirty` never saw them; L10 only reported it afterwards). A closed year moved silently.
+Now `backend/period_lock.py`: routers refuse first (readable 409), triggers `trg_trades_period_lock_*`,
+`trg_option_trades_period_lock_*`, `trg_option_matches_period_lock_*` refuse every other writer. Line per account =
+`v_period_lock` (latest `closed_through` of each wallet, the latest of those).
+- **Fix a closed-period trade:** `POST /api/v2/ledger/reopen` (`reopen_to` earlier, or none), change it, close again
+  against the statement. `X-Ledger-Correction` unlocks only SHADOW/PRIMARY rows dated after the cutover (the ledger
+  books those today); anything else is `PERIOD_LOCKED` whatever the reason.
+- **Sync replay is never refused** (`_sync_guard.active = 1`), like the ledger lock. The correction flag
+  `_period_correction` is raised by `get_db()` only for a request that carries a reason and lowered before commit.
+- **Scripts that rewrite old `trades` rows now fail** with `sqlite3.IntegrityError: PERIOD_LOCKED` — reopen first;
+  never add a bypass flag.
+- A trade dated the cutover day but filled after the statement moment (`ledger_cutover_at`) is outside the line, as
+  in `ledger._in_opening`.
+- Tests that `importlib.reload(ledger)` must reload `period_lock` too, or `PeriodLocked` subclasses the old
+  `LedgerError` and `pytest.raises(L.LedgerError)` misses it.
+
+## Stock trade dated on a closed exchange day → 422 (2026-12-09)
+`trade_dates.check_stock_trade_date` on PORT create / edit (only a date being changed) / sell / Excel import: US uses the
+NYSE calendar (`us_trading_days`, New York date — the Thai-date slip the option guard catches), `=F` futures weekends
+only, TH weekends only (**no SET holiday calendar in the repo — a SET holiday is not caught**), crypto not checked. The
+entry of TRANSFER_IN / GIFT / SPLIT / BONUS may be any day (Finansia takeover = Sunday 2026-02-08). Rows already in the
+book are not rewritten: the audit's INTC 2025-09-20, GC=F 2026-02-22, SMR exit 2026-06-06 stay until someone edits
+their date. Test fixtures that create trades need weekday dates (`test_ledger_v2._weekday`).

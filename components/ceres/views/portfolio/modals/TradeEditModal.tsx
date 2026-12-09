@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorText } from "@/lib/ledger-correction";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SECTORS_BY_CURRENCY, STRATEGIES, TH_SECTORS } from "../constants";
@@ -127,7 +128,7 @@ export function TradeEditModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error(await apiErrorText(r));
       const levels: Record<string, unknown> = {};
       for (const k of ["price_stoploss", "price_target"] as const) {
         if (k in patch) levels[k] = patch[k];
@@ -159,7 +160,7 @@ export function TradeEditModal({
     setErr("");
     try {
       const r = await fetch(`/api/v2/portfolio/trades/${trade.id}`, { method: "DELETE" });
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error(await apiErrorText(r));
       onSaved();
       onClose();
     } catch (e) {
@@ -185,7 +186,7 @@ export function TradeEditModal({
           reason: avgReason,
         }),
       });
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error(await apiErrorText(r));
       onSaved();
       onClose();
     } catch (e) {
@@ -548,7 +549,10 @@ export function TradeEditModal({
         </div>
 
         {err && (
-          <div className="text-[9px] mb-2 font-mono" style={{ color: "#f87171" }}>
+          <div
+            className="text-[9px] mb-2 font-mono whitespace-pre-line"
+            style={{ color: "#f87171" }}
+          >
             {err}
           </div>
         )}
