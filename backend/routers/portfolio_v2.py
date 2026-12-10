@@ -4282,11 +4282,15 @@ def get_portfolio_rotation(
     account_id: Optional[str] = Query(None),
     base_currency: Optional[str] = Query("USD"),
     group: str = Query("theme", pattern="^(theme|sector|account)$"),
+    base_mode: str = Query("legacy", alias="base", pattern="^(legacy|none)$"),
 ):
     """Weekly open-lot cost by theme / sector / account — the book's own rotation map.
 
     Entry cost at entry FX (same conversion as /trades?base_currency=…), so a
     band only moves when a lot is opened or closed. See portfolio_rotation.py.
+    base=legacy (default) keeps Thai legacy lots apart in `base` so they do not
+    set the scale of the mix; base=none buckets them like any other lot.
+    `options` = weekly option activity (premium, realized, delta notional).
     """
     import portfolio_rotation as pr
 
@@ -4312,13 +4316,70 @@ def get_portfolio_rotation(
         if group == "theme":
             key_of, order = pr.theme_of, pr.THEME_ORDER
         elif group == "sector":
-            key_of, order = (lambda t: (t.get("sector") or "").strip() or "UNKNOWN"), None
+            key_of, order = pr.sector_of, None
         else:
             key_of, order = (lambda t: names.get(t.get("account_id"), t.get("account_id") or "?")), None
-        out = pr.build_rotation(trades, key_of, cost_of, order=order)
-    out.update({"base_currency": base, "group": group, "basis": "open_lot_entry_cost"})
+        out = pr.build_rotation(trades, key_of, cost_of, order=order,
+                                is_base=pr.is_legacy if base_mode == "legacy" else None)
+
+        # Options bucket by their underlying: its theme, the sector its stock
+        # lots carry, or the account.
+        sector_of = {}
+        for t in sorted(trades, key=lambda t: str(t.get("date_entry") or "")):
+            if (t.get("sector") or "").strip() or str(t.get("symbol") or "").upper() in pr.EXPOSURE_SECTOR:
+                sector_of[str(t.get("symbol") or "").upper()] = pr.sector_of(t)
+
+        def opt_key(row: dict) -> str:
+            u = str(row.get("underlying") or "").upper()
+            if group == "theme":
+                return pr.theme_of({"symbol": u, "market": "US"})
+            if group == "sector":
+                return sector_of.get(u, "UNKNOWN")
+            return names.get(row.get("account_id"), row.get("account_id") or "?")
+
+        o_sql, o_params = account_scope.where(account_id, "t.account_id")
+        o_rows = [dict(r) for r in conn.execute(
+            "SELECT t.trade_id, t.account_id, t.trade_date, t.action, t.side, t.quantity, "
+            "t.price, t.exchange_rate, c.underlying, c.multiplier, c.currency, "
+            "g.delta, g.spot "
+            "FROM option_trades t JOIN option_contracts c USING(contract_id) "
+            "LEFT JOIN option_trade_greeks g ON g.trade_id = t.trade_id "
+            f"WHERE {o_sql}", o_params).fetchall()]
+        r_sql, r_params = account_scope.where(account_id, "v.account_id")
+        realized_by_close: dict[str, Optional[float]] = {}
+        for r in conn.execute(f"SELECT v.* FROM v_option_realized v WHERE {r_sql}", r_params):
+            r = dict(r)
+            cid = r["close_trade_id"]
+            if r.get("realized_pnl") is None:
+                realized_by_close.setdefault(cid, None)
+                continue
+            realized_by_close[cid] = (realized_by_close.get(cid) or 0.0) + realized_option_pnl(r, base)
+
+        events = []
+        for r in o_rows:
+            day = str(r.get("trade_date") or "")[:10]
+            qty = _to_float_or_zero(r.get("quantity"))
+            mult = option_multiplier(r)
+            ccy = option_currency(r)
+            sign = 1.0 if str(r.get("side") or "").upper() == "BUY" else -1.0
+            conv = lambda v: convert_amount(  # noqa: E731
+                v, ccy, base, date=day or None, stored_thb_rate=r.get("exchange_rate"), conn=conn)
+            ev = {"date": day, "key": opt_key(r), "underlying": str(r.get("underlying") or "").upper()}
+            if str(r.get("action") or "").upper() == "OPEN":
+                ev["kind"] = "open"
+                ev["premium"] = conv(sign * _to_float_or_zero(r.get("price")) * qty * mult)
+                if r.get("delta") is not None and r.get("spot"):
+                    ev["delta_notional"] = conv(sign * float(r["delta"]) * qty * mult * float(r["spot"]))
+            else:
+                ev["kind"] = "close"
+                ev["realized"] = realized_by_close.get(r["trade_id"])
+            events.append(ev)
+        out["options"] = pr.option_lane(out["weeks"], events)
+    out.update({"base_currency": base, "group": group, "basis": "open_lot_entry_cost",
+                "base_mode": base_mode})
     if group == "theme":
         out["taxonomy"] = {k: list(v) for k, v in pr.THEMES.items()}
+        out["views"] = pr.THEME_VIEWS
     return out
 
 

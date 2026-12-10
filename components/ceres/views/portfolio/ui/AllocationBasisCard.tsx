@@ -66,7 +66,14 @@ function AllocationBasisCardView({
   accountId,
   currency,
   colors,
-}: { accountId: string; currency: "THB" | "USD"; colors: Colors }) {
+  embedded = false,
+}: {
+  accountId: string;
+  currency: "THB" | "USD";
+  colors: Colors;
+  /** Drawn inside another card's tab (ANALYTICS → HOLDINGS): no frame, no title. */
+  embedded?: boolean;
+}) {
   const [data, setData] = useState<AllocDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("VALUE");
@@ -291,11 +298,20 @@ function AllocationBasisCardView({
   };
 
   return (
-    <div className="border p-2 mx-2 mb-2" style={{ borderColor: colors.border }}>
+    <div
+      className={embedded ? "" : "border p-2 mx-2 mb-2"}
+      style={embedded ? undefined : { borderColor: colors.border }}
+    >
       <div className="flex items-center justify-between mb-2">
-        <div className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
-          ALLOCATION (OPEN) — BASIS vs MARKET
-        </div>
+        {embedded ? (
+          <div className="text-[8px] font-mono" style={{ color: "#666" }}>
+            basis vs market · open positions
+          </div>
+        ) : (
+          <div className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
+            ALLOCATION (OPEN) — BASIS vs MARKET
+          </div>
+        )}
         <div className="flex items-center gap-1">
           {Object.keys(draft).length > 0 && (
             <button
