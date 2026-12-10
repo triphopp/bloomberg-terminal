@@ -259,6 +259,45 @@ INDEX_ETF_MAP: dict[str, str] = {
     "^KS11":      "EWY",
 }
 
+# ── Index / futures → the fund that stands in for it (2026-12-08) ─────────────
+# CHECK (routers/prebuy_check.py) runs on the fund when the chart shows an index
+# or a future — they have no holding, trend-of-a-holding or earnings to check.
+# Twin of INDEX_PROXY in components/ceres/lib/index-proxy.ts (OPT uses it for a
+# chain); tests/test_index_proxy.py holds the two equal. Only a fund that moves
+# WITH the index: no yields, no VIX.
+INDEX_PROXY: dict[str, str] = {
+    **INDEX_ETF_MAP,
+    # US indices
+    "^SPX": "SPY", "^NDX": "QQQ", "^RUT": "IWM", "^XSP": "SPY", "^OEX": "OEF",
+    "^NYA": "VTI", "^W5000": "VTI", "^SP400": "MDY", "^MID": "MDY", "^SP600": "IJR",
+    "^DJT": "IYT", "^DJU": "IDU", "^SOX": "SOXX", "^BKX": "KBE", "^HGX": "ITB",
+    "^XAU": "GDX", "^OSX": "OIH", "^NBI": "IBB",
+    # S&P 500 sectors → the Select Sector SPDR
+    "^SP500-45": "XLK", "^SP500-40": "XLF", "^SP500-35": "XLV", "^SP500-25": "XLY",
+    "^SP500-30": "XLP", "^SP500-10": "XLE", "^SP500-20": "XLI", "^SP500-15": "XLB",
+    "^SP500-55": "XLU", "^SP500-60": "XLRE", "^SP500-50": "XLC",
+    # US index futures
+    "ES=F": "SPY", "MES=F": "SPY", "NQ=F": "QQQ", "MNQ=F": "QQQ",
+    "YM=F": "DIA", "MYM=F": "DIA", "RTY=F": "IWM", "M2K=F": "IWM",
+    # Treasury futures (price, not yield — same direction as the fund)
+    "ZT=F": "SHY", "ZF=F": "IEI", "ZN=F": "IEF", "ZB=F": "TLT", "UB=F": "TLT",
+    # Commodity futures
+    "GC=F": "GLD", "MGC=F": "GLD", "SI=F": "SLV", "PL=F": "PPLT", "PA=F": "PALL",
+    "HG=F": "CPER", "CL=F": "USO", "MCL=F": "USO", "BZ=F": "BNO", "NG=F": "UNG",
+    "RB=F": "UGA", "ZC=F": "CORN", "ZW=F": "WEAT", "ZS=F": "SOYB",
+    # Dollar + currencies quoted USD per unit (USD/JPY, USD/CAD left out: inverse)
+    "DX-Y.NYB": "UUP", "DX=F": "UUP", "EURUSD=X": "FXE", "GBPUSD=X": "FXB",
+    "AUDUSD=X": "FXA", "6E=F": "FXE", "6B=F": "FXB", "6A=F": "FXA",
+    # Crypto → the spot ETF
+    "BTC-USD": "IBIT", "BTC=F": "IBIT", "MBT=F": "IBIT", "ETH-USD": "ETHA", "ETH=F": "ETHA",
+    # Other markets (the country fund listed in the US)
+    "^STOXX": "VGK", "^N100": "VGK", "^AEX": "EWN", "^BFX": "EWK", "^ATX": "EWO",
+    "OSEBX.OL": "ENOR", "^TWII": "EWT", "^STI": "EWS", "^JKSE": "EIDO", "^KLSE": "EWM",
+    "^NSEI": "INDA", "^BSESN": "INDA", "^PSEI.PS": "EPHE", "^NZ50": "ENZL",
+    "000001.SS": "ASHR", "^HSCE": "FXI", "^TA125.TA": "EIS", "^MERV": "ARGT",
+    "^IPSA": "ECH", "^J203.JO": "EZA",
+}
+
 # ── Cache TTLs ────────────────────────────────────────────────────────────────
 CACHE_TTL = 60
 STOCK_CACHE_TTL = 300

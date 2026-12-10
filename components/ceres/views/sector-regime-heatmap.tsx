@@ -8,6 +8,7 @@ import { currentViewAtom, optionsSymbolAtom, structureModeRequestAtom } from "..
 import { useDepth } from "../hooks/useDepth";
 import { useIvSmile } from "../hooks/useIvSmile";
 import { checkApplies } from "../hooks/usePrebuyCheck";
+import { optionsUnderlying } from "../lib/index-proxy";
 import type { ceresColors } from "../lib/theme-config";
 import { CheckPanel } from "./check-panel";
 import { DepthPanel } from "./depth-panel";
@@ -792,7 +793,8 @@ export const SectorRegimeHeatmap = memo(function SectorRegimeHeatmap({
   const isCheck = mode === "check";
   const isBreadth = mode === "brdth";
   const isFlow = mode === "flow";
-  const smile = useIvSmile(symbol, isSmile);
+  // An index / future with no chain (^GSPC) reads its fund's (SPY) — lib/index-proxy.ts.
+  const smile = useIvSmile(symbol ? optionsUnderlying(symbol).symbol : symbol, isSmile);
   // IV's full view is the OPT page (Shift+O), not the overlay: it has the room.
   const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
   const setCurrentView = useSetAtom(currentViewAtom);

@@ -76,13 +76,13 @@ const SORT_COLS: { key: SortKey; label: string }[] = [
 ];
 
 // Green/red cell shading scaled to ±15% (clamped) — matches heatmap read
-function cellBg(v: number | null): string {
+export function cellBg(v: number | null): string {
   if (v === null) return "transparent";
   const t = Math.min(1, Math.abs(v) / 15);
   return v >= 0 ? `rgba(34,197,94,${0.08 + t * 0.45})` : `rgba(239,68,68,${0.08 + t * 0.45})`;
 }
 
-function cellFg(v: number | null): string {
+export function cellFg(v: number | null): string {
   if (v === null) return "#555";
   return v >= 0 ? "#4ade80" : "#f87171";
 }

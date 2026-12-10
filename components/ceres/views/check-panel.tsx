@@ -19,12 +19,16 @@ import {
   type PrebuyCheck,
   type PrebuyCheckItem,
   type PrebuyEvent,
+  type SectorReturns,
   checkApplies,
+  checkTarget,
   usePrebuyCheck,
   useSymbolNews,
 } from "../hooks/usePrebuyCheck";
+import { QUAD_COLOR, QUAD_MEANING } from "../lib/rrg-quadrant";
 import type { ceresColors } from "../lib/theme-config";
 import { summarizeTone } from "./news/tone-summary";
+import { cellBg, cellFg } from "./rotation-table";
 
 type Colors = typeof ceresColors.dark;
 
@@ -47,6 +51,103 @@ const CAT_COLOR: Record<PrebuyEvent["category"], string> = {
   THESIS: "#C77DFF",
   PORT: "#42a5f5",
 };
+
+/** A check title with its sector drawn in that sector's ROT quadrant colour
+ *  (MKT → STRUCTURE → ROT's palette — Weakening amber, Lagging grey, …). On the
+ *  rotation row the quadrant word goes with it: "weakening (Consumer Staples (XLP))". */
+function CheckTitle({ c, color }: { c: PrebuyCheckItem; color: string }) {
+  const quad = c.quadrant;
+  const at = quad && c.sector ? c.title.indexOf(c.sector) : -1;
+  if (!quad || !c.sector || at < 0) return <span style={{ color }}>{c.title}</span>;
+  const q = c.title.toLowerCase().indexOf(quad.toLowerCase());
+  const start = q >= 0 && q < at ? q : at;
+  let end = at + c.sector.length;
+  if (c.title.slice(end) === ")") end = c.title.length;
+  return (
+    <span style={{ color }} title={QUAD_MEANING[quad]}>
+      {c.title.slice(0, start)}
+      <span className="font-bold" style={{ color: QUAD_COLOR[quad] }}>
+        {c.title.slice(start, end)}
+      </span>
+      {c.title.slice(end)}
+    </span>
+  );
+}
+
+const RET_COLS: { key: keyof SectorReturns; label: string; title: string }[] = [
+  { key: "d1", label: "1D%", title: "1 day %" },
+  { key: "w1", label: "1W%", title: "1 week %" },
+  { key: "m1", label: "1M%", title: "1 month %" },
+  { key: "m3", label: "3M%", title: "3 months %" },
+  { key: "m1_vs_bench", label: "1MvB", title: "1 month vs the benchmark (SPY / SET), points" },
+];
+
+/** The sector's row of MKT → STRUCTURE → ROT — 1D · 1W · 1M · 3M % and 1M vs
+ *  the benchmark, shaded as ROT shades them. Context beside the quadrant; it
+ *  never changes the check. */
+function ReturnsStrip({ r, colors, cls }: { r: SectorReturns; colors: Colors; cls: string }) {
+  if (RET_COLS.every((c) => r[c.key] == null)) return null;
+  return (
+    <span className="grid mt-0.5 font-mono" style={{ gridTemplateColumns: "repeat(5, minmax(0,1fr))" }}>
+      {RET_COLS.map((c) => (
+        <span key={c.key} className={`${cls} text-right pr-1`} style={{ color: colors.textDimmed }} title={c.title}>
+          {c.label}
+        </span>
+      ))}
+      {RET_COLS.map((c) => {
+        const v = r[c.key];
+        return (
+          <span
+            key={c.key}
+            className={`${cls} text-right pr-1`}
+            style={{ background: cellBg(v), color: cellFg(v) }}
+            title={c.title}
+          >
+            {v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Impact level → badge colour: high red, medium amber, low grey. A high-impact
+ *  release due today is filled solid; later in the window it is outlined. */
+const IMPACT_COLOR = { high: "#FF4444", medium: "#FFB300", low: "#888888" } as const;
+
+function ImpactDetail({
+  text,
+  impact,
+  daysUntil,
+}: {
+  text: string;
+  impact?: keyof typeof IMPACT_COLOR;
+  daysUntil?: number;
+}) {
+  const word = impact ? `${impact} impact` : "";
+  const at = word ? text.indexOf(word) : -1;
+  if (!impact || at < 0) return <>{text}</>;
+  const col = IMPACT_COLOR[impact];
+  const today = daysUntil === 0;
+  return (
+    <>
+      {text.slice(0, at)}
+      <span
+        className="font-bold px-1 uppercase"
+        data-frame
+        style={
+          today
+            ? { background: col, color: "#000" }
+            : { color: col, background: `${col}22`, border: `1px solid ${col}66` }
+        }
+      >
+        {word}
+        {today ? " · today" : ""}
+      </span>
+      {text.slice(at + word.length)}
+    </>
+  );
+}
 
 function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -78,7 +179,7 @@ export const CheckChip = memo(function CheckChip({
   onOpen: () => void;
 }) {
   const applies = checkApplies(symbol);
-  const { data } = usePrebuyCheck(symbol, applies);
+  const { data } = usePrebuyCheck(checkTarget(symbol), applies);
   const head = checkHeadline(data);
   if (!applies || !head) return null;
   const conflicts = data?.checks.filter((c) => c.state === "CONFLICT").map((c) => c.title) ?? [];
@@ -116,8 +217,12 @@ export const CheckPanel = memo(function CheckPanel({
   onToggleAutoOpen,
 }: CheckPanelProps) {
   const applies = checkApplies(symbol);
-  const { data, isLoading, isError, error, refetch } = usePrebuyCheck(symbol, applies);
-  const news = useSymbolNews(symbol, applies);
+  // An index / future is checked on the fund that tracks it (^GSPC → SPY).
+  const target = checkTarget(symbol);
+  const proxyOf =
+    target && symbol && target !== symbol.toUpperCase() ? symbol.toUpperCase() : null;
+  const { data, isLoading, isError, error, refetch } = usePrebuyCheck(target, applies);
+  const news = useSymbolNews(target, applies);
   const openRisk = useOpenRisk();
   const openCalendar = useOpenCalendar();
   const openTools = useOpenTools();
@@ -127,10 +232,10 @@ export const CheckPanel = memo(function CheckPanel({
 
   const tone = useMemo(
     () =>
-      symbol && news.data
-        ? summarizeTone(news.data.articles, symbol, Date.now(), compact ? 3 : 6)
+      target && news.data
+        ? summarizeTone(news.data.articles, target, Date.now(), compact ? 3 : 6)
         : null,
-    [news.data, symbol, compact]
+    [news.data, target, compact]
   );
 
   const go = (c: PrebuyCheckItem) => {
@@ -152,7 +257,7 @@ export const CheckPanel = memo(function CheckPanel({
       aria-pressed={autoOpen}
       className={`${fsSmall} font-mono ml-auto hover:opacity-70`}
       style={{ color: autoOpen ? "#FF9800" : colors.textSecondary }}
-      title="Open CHECK every time the chart symbol changes (indices and futures excepted)"
+      title="Open CHECK every time the chart symbol changes (an index, future, currency or coin is checked on the fund that tracks it, when there is one)"
       onClick={onToggleAutoOpen}
     >
       {autoOpen ? "✓ " : ""}OPEN ON EVERY SYMBOL
@@ -176,7 +281,7 @@ export const CheckPanel = memo(function CheckPanel({
           <span style={{ color: "#FF9800" }}>{symbol}</span>
           {autoToggle}
         </div>
-        <span>Index, FX, crypto or futures — no sector, earnings or thesis to check.</span>
+        <span>No fund tracks it (lib/index-proxy.ts) — no sector, earnings or thesis to check.</span>
       </div>
     );
   }
@@ -195,9 +300,22 @@ export const CheckPanel = memo(function CheckPanel({
         className="shrink-0 flex items-center gap-2 px-1.5 py-1 flex-wrap"
         style={{ borderBottom: `1px solid ${colors.border}` }}
       >
+        {proxyOf && (
+          <span
+            style={{ color: colors.textSecondary }}
+            title={`${proxyOf} has no holding, earnings or sector of its own — checked on ${target}, the fund that tracks it`}
+          >
+            {proxyOf} →
+          </span>
+        )}
         <span className="font-bold" style={{ color: "#FF9800" }}>
-          {symbol}
+          {target}
         </span>
+        {proxyOf && (
+          <span className={fsSmall} style={{ color: colors.textSecondary }}>
+            PROXY
+          </span>
+        )}
         {head && (
           <span className="font-bold" style={{ color: head.color }}>
             {head.text.replace(/^CHECK /, "")}
@@ -228,7 +346,7 @@ export const CheckPanel = memo(function CheckPanel({
       <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-1">
         {isLoading && (
           <div className="py-2" style={{ color: colors.textSecondary }}>
-            CHECKING {symbol}…
+            CHECKING {target}…
           </div>
         )}
         {isError && (
@@ -258,18 +376,17 @@ export const CheckPanel = memo(function CheckPanel({
               {STATE_MARK[c.state]}
             </span>
             <span className="min-w-0">
-              <span style={{ color: c.state === "PASS" ? colors.textSecondary : colors.text }}>
-                {c.title}
-              </span>
+              <CheckTitle c={c} color={c.state === "PASS" ? colors.textSecondary : colors.text} />
               {c.detail && (
                 <span
                   className={`block truncate ${fsSmall}`}
                   style={{ color: colors.textDimmed }}
                   title={c.detail}
                 >
-                  {c.detail}
+                  <ImpactDetail text={c.detail} impact={c.impact} daysUntil={c.days_until} />
                 </span>
               )}
+              {c.returns && <ReturnsStrip r={c.returns} colors={colors} cls={fsSmall} />}
             </span>
             {linkable(c) ? (
               <button
