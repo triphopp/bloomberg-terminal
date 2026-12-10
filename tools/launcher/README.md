@@ -25,6 +25,9 @@ ative\ceres_stream	argetelease\ceres-stream.exe --port 9319`, 2026-12-08)
   killing) the launcher tears down uvicorn, next, and everything they spawned.
   No orphaned servers.
 - Redirects each server's stdout/stderr to `logs\backend.log` / `logs\frontend.log`.
+  Each log is capped at 20 MB (2026-12-10; they had grown to 57 MB): checked when a
+  server starts and every 10 min, the log is copied to `<name>.1` and emptied in
+  place, so the running server keeps writing to the live file.
 - Polls `http://127.0.0.1:9317/health` once a second; on the first `200` it
   shows a tray balloon and opens `http://ceres.localhost:9318`.
 - If a port is **already being served**, it attaches to that server instead of
