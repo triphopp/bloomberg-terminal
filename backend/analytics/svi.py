@@ -18,6 +18,10 @@ in one pass over the strikes per step (O(n) time per step, O(1) extra space).
 Without the build, scipy's `least_squares` does it. Another optimiser, so the
 two agree on the cost they reach, not bit for bit: tests/test_svi_native.py
 holds the kernel's cost to scipy's or lower. `engine()` / `engine` in the result.
+
+Many slices (a vol surface, several smile series): `fit_raw_svi_batch` — one
+kernel call (`fit_batch`, v2) runs them over threads, each answer bit-equal to
+fit_raw_svi on that slice (tests/test_svi_surface_native.py).
 """
 import math
 
@@ -27,7 +31,7 @@ from scipy.optimize import least_squares
 from native_ext import load_logged
 
 #: Version of the `svi` kernel call this module makes (native/bt_native/src/svi.rs).
-SVI_KERNEL_VERSION = 1
+SVI_KERNEL_VERSION = 2
 _native, NATIVE_STATUS = load_logged("svi", SVI_KERNEL_VERSION)
 #: Evaluation budget per start (scipy: max_nfev; the kernel: cost evaluations).
 MAX_EVAL = 600
@@ -98,7 +102,42 @@ def raw_svi(k, a: float, b: float, rho: float, m: float, sigma: float):
     return a + b * (rho * x + np.hypot(x, sigma))
 
 
-def fit_raw_svi(samples: list[dict], reference_price: float, time_years: float) -> dict:
+def svi_minimum(params: dict) -> dict | None:
+    """Lowest point of a raw SVI slice, in closed form.
+
+    w'(k) = b·(ρ + x/√(x²+σ²)) = 0 with x = k − m gives x = −ρσ/√(1−ρ²), so
+        k* = m − ρσ/√(1−ρ²),   w(k*) = a + b·σ·√(1−ρ²).
+    IV = √(w/T) is monotone in w, so the lowest IV of the slice sits at the same k*.
+    b = 0 is a flat slice: every k is a minimum; m is returned and `flat` says so.
+    None when the parameters cannot describe a slice (|ρ| ≥ 1, σ ≤ 0, b < 0)."""
+    try:
+        a, b, rho, m, sigma = (float(params[n]) for n in ("a", "b", "rho", "m", "sigma"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (a, b, rho, m, sigma)):
+        return None
+    if b < 0 or sigma <= 0 or abs(rho) >= 1:
+        return None
+    if b == 0:
+        return {"k": m, "w": a, "flat": True}
+    s = math.sqrt(1 - rho * rho)
+    return {"k": m - rho * sigma / s, "w": a + b * sigma * s, "flat": False}
+
+
+def _median(values: list[float]) -> float:
+    """np.median of a short list, bit for bit, without numpy's per-call cost (~18 µs:
+    one call per strike made _prepare 44 ms of SPY's 51 ms surface, 2026-12-09).
+    Even length: the mean of the two middle values, (a + b) / 2, as np.median."""
+    if len(values) == 1:
+        return float(values[0])
+    v = sorted(values)
+    h = len(v) // 2
+    return float(v[h]) if len(v) % 2 else float((v[h - 1] + v[h]) / 2)
+
+
+def _prepare(samples: list[dict], reference_price: float, time_years: float):
+    """(result, None) when the slice is decided before any fit (too few strikes, flat),
+    else (base, problem) — the minimisation problem fit_raw_svi and the batch share."""
     base = {
         "status": "unavailable", "reason": None, "parameters": None,
         "rmseIvPct": None, "usedPoints": 0, "minStrike": None, "maxStrike": None,
@@ -107,7 +146,7 @@ def fit_raw_svi(samples: list[dict], reference_price: float, time_years: float) 
     }
     if not (math.isfinite(reference_price) and reference_price > 0
             and math.isfinite(time_years) and time_years > 0):
-        return {**base, "reason": "Positive reference price and time to expiry are required."}
+        return {**base, "reason": "Positive reference price and time to expiry are required."}, None
     # Median duplicate strikes: duplicates must not change the number of observations.
     by_strike: dict[float, list[float]] = {}
     spreads: dict[float, list[float]] = {}
@@ -129,17 +168,17 @@ def fit_raw_svi(samples: list[dict], reference_price: float, time_years: float) 
     base.update(usedPoints=count, minStrike=float(strikes[0]) if count else None,
                 maxStrike=float(strikes[-1]) if count else None)
     if count < MIN_SVI_POINTS:
-        return {**base, "reason": f"Need at least {MIN_SVI_POINTS} distinct usable strikes ({count} available)."}
-    ivs = np.array([np.median(by_strike[strike]) for strike in strikes])
+        return {**base, "reason": f"Need at least {MIN_SVI_POINTS} distinct usable strikes ({count} available)."}, None
+    ivs = np.array([_median(by_strike[strike]) for strike in strikes])
     k = np.log(strikes / reference_price)
     if float(np.ptp(k)) < 0.05:
-        return {**base, "reason": "Strike coverage is too narrow for a five-parameter fit."}
+        return {**base, "reason": "Strike coverage is too narrow for a five-parameter fit."}, None
     w = ivs ** 2 * time_years
     scale = float(np.median(w))
     y = w / scale
     weighted = not unweighted
     if weighted:
-        width = np.maximum([np.median(spreads[strike]) for strike in strikes], MIN_SPREAD_IV)
+        width = np.maximum([_median(spreads[strike]) for strike in strikes], MIN_SPREAD_IV)
         # y-units -> IV units -> bid/ask widths.
         unit = scale / (2 * ivs * time_years * width)
         f_scale = 0.5
@@ -147,31 +186,46 @@ def fit_raw_svi(samples: list[dict], reference_price: float, time_years: float) 
         unit = np.ones_like(y)
         f_scale = 0.1
     base["weighted"] = weighted
-
-    def unpack(z):
-        q, b, rho, m, sigma = z
-        # q is the global minimum of w, so positivity holds at every log strike.
-        return q - b * sigma * np.sqrt(1 - rho * rho), b, rho, m, sigma
-
-    def residual(z):
-        return (raw_svi(k, *unpack(z)) - y) * unit
-
-    if float(np.ptp(y)) < 1e-8:
-        params = {"a": scale, "b": 0.0, "rho": 0.0, "m": 0.0, "sigma": 0.1}
-    else:
+    problem = {"k": k, "y": y, "unit": np.broadcast_to(unit, k.shape).astype(float),
+               "f_scale": f_scale, "scale": scale, "ivs": ivs, "flat": float(np.ptp(y)) < 1e-8}
+    if not problem["flat"]:
         slope = max(0.05, float(np.ptp(y) / np.ptp(k)))
         sigma_floor = max(0.001, SIGMA_FLOOR_SHARE * math.sqrt(scale))
-        lower = [1e-8, 0, -0.995, float(k.min()) - 1, sigma_floor]
-        upper = [max(100, float(y.max()) * 10), max(100, slope * 10),
-                 0.995, float(k.max()) + 1, 2]
-        if _native is not None:
-            starts = _starts(y, k, slope, sigma_floor, wide=True)
-            best = _minimise_rust(k, y, unit, starts, lower, upper, f_scale)
-        else:
-            best = _minimise_scipy(residual, _starts(y, k, slope, sigma_floor), lower, upper, f_scale)
+        problem.update(
+            slope=slope, sigma_floor=sigma_floor,
+            lower=[1e-8, 0, -0.995, float(k.min()) - 1, sigma_floor],
+            upper=[max(100, float(y.max()) * 10), max(100, slope * 10), 0.995, float(k.max()) + 1, 2])
+    return base, problem
+
+
+def _unpack(z):
+    q, b, rho, m, sigma = z
+    # q is the global minimum of w, so positivity holds at every log strike.
+    return q - b * sigma * np.sqrt(1 - rho * rho), b, rho, m, sigma
+
+
+def _minimise(problem: dict):
+    """Best (q, b, ρ, m, σ) of one prepared problem, or None (one slice, either engine)."""
+    k, y, unit, f_scale = problem["k"], problem["y"], problem["unit"], problem["f_scale"]
+    if _native is not None:
+        starts = _starts(y, k, problem["slope"], problem["sigma_floor"], wide=True)
+        return _minimise_rust(k, y, unit, starts, problem["lower"], problem["upper"], f_scale)
+
+    def residual(z):
+        return (raw_svi(k, *_unpack(z)) - y) * unit
+
+    return _minimise_scipy(residual, _starts(y, k, problem["slope"], problem["sigma_floor"]),
+                           problem["lower"], problem["upper"], f_scale)
+
+
+def _finish(base: dict, problem: dict, best, time_years: float) -> dict:
+    scale, k, ivs = problem["scale"], problem["k"], problem["ivs"]
+    if problem["flat"]:
+        params = {"a": scale, "b": 0.0, "rho": 0.0, "m": 0.0, "sigma": 0.1}
+    else:
         if best is None:
             return {**base, "reason": "SVI optimizer did not converge. Observed quotes remain available."}
-        a, b, rho, m, sigma = unpack(best)
+        a, b, rho, m, sigma = _unpack(best)
         params = {"a": float(a * scale), "b": float(b * scale), "rho": float(rho),
                   "m": float(m), "sigma": float(sigma)}
     fitted_w = raw_svi(k, **params)
@@ -179,3 +233,44 @@ def fit_raw_svi(samples: list[dict], reference_price: float, time_years: float) 
         return {**base, "reason": "SVI produced invalid total variance."}
     rmse = float(np.sqrt(np.mean((100 * np.sqrt(fitted_w / time_years) - 100 * ivs) ** 2)))
     return {**base, "status": "ok", "parameters": params, "rmseIvPct": rmse}
+
+
+def fit_raw_svi(samples: list[dict], reference_price: float, time_years: float) -> dict:
+    base, problem = _prepare(samples, reference_price, time_years)
+    if problem is None:
+        return base
+    best = None if problem["flat"] else _minimise(problem)
+    return _finish(base, problem, best, time_years)
+
+
+def fit_raw_svi_batch(items: list[tuple[list[dict], float, float]]) -> list[dict]:
+    """fit_raw_svi over many slices (samples, reference_price, time_years) at once.
+
+    With the kernel: every slice that needs a fit goes into ONE `bt_native.svi.fit_batch`
+    call that runs them over threads — each slice's answer equals fit_raw_svi's bit for
+    bit (same problem, same starts, same minimiser; tests/test_svi_surface_native.py).
+    Without it: fit_raw_svi one slice after another (scipy)."""
+    prepared = [_prepare(samples, ref, t) for samples, ref, t in items]
+    todo = [i for i, (_, p) in enumerate(prepared) if p is not None and not p["flat"]]
+    best: dict[int, object] = {}
+    if _native is not None and todo:
+        f64 = lambda a: np.ascontiguousarray(a, dtype=np.float64)  # noqa: E731
+        probs = [prepared[i][1] for i in todo]
+        starts = [_starts(p["y"], p["k"], p["slope"], p["sigma_floor"], wide=True) for p in probs]
+        pts = np.cumsum([0] + [len(p["k"]) for p in probs]).astype(np.int64)
+        st = np.cumsum([0] + [len(s) for s in starts]).astype(np.int64)
+        out = _native.fit_batch(
+            f64(np.concatenate([p["k"] for p in probs])), f64(np.concatenate([p["y"] for p in probs])),
+            f64(np.concatenate([p["unit"] for p in probs])), pts,
+            f64([v for p in probs for v in p["lower"]]), f64([v for p in probs for v in p["upper"]]),
+            f64([v for s in starts for row in s for v in row]), st,
+            f64([p["f_scale"] for p in probs]), MAX_EVAL)
+        for i, r in zip(todo, out):
+            best[i] = None if r is None else np.asarray(r[0], dtype=float)
+    else:
+        for i in todo:
+            best[i] = _minimise(prepared[i][1])
+    results = []
+    for i, ((base, problem), (_, _, t)) in enumerate(zip(prepared, items)):
+        results.append(base if problem is None else _finish(base, problem, best.get(i), t))
+    return results

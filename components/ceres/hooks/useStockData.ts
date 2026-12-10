@@ -7,6 +7,7 @@ import { useAtomValue } from "jotai";
 import { useCallback, useEffect } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
+import type { IvMinimumResponse } from "../lib/iv-minimum";
 import { patchQuote } from "../lib/live-quotes";
 import { isOpenMarketState } from "../lib/stream-cadence";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
@@ -261,6 +262,31 @@ export function useOptions(
     staleTime: 5 * 60_000,
     refetchInterval: refetchMs,
     retry: QUERY_RETRY_ONCE,
+  });
+}
+
+/** Raw SVI per expiry on OTM quotes + each slice's lowest-IV point (`/api/options/iv-minimum`). */
+export function useIvMinimum(
+  symbol: string | null,
+  enabled = false,
+  refetchMs: number | false = false,
+  /** An expiry that must be a row (the one the page shows), on top of the spread pick. */
+  include?: string | null
+) {
+  return useQuery<IvMinimumResponse>({
+    queryKey: ["options", "iv-minimum", symbol, include ?? null],
+    queryFn: () =>
+      optionsFetch("options/iv-minimum", {
+        symbol: symbol as string,
+        ...(include ? { include } : {}),
+      }),
+    // Another expiry picked on the page: keep this symbol's surface on screen while it re-fits.
+    placeholderData: (previous) =>
+      previous?.symbol === symbol?.toUpperCase() ? previous : undefined,
+    enabled: !!symbol && enabled,
+    staleTime: 5 * 60_000,
+    refetchInterval: refetchMs,
+    retry: false,
   });
 }
 

@@ -18,7 +18,7 @@ import account_scope
 from book_guard import book_guard
 import period_lock
 
-from analytics.svi import fit_raw_svi
+from analytics.svi import fit_raw_svi_batch
 from analytics import american_iv as american_iv_engine
 import numpy as np
 import option_market_inputs as option_inputs
@@ -359,10 +359,11 @@ def fit_options_smile(body: SviFitIn):
         "model": "raw_svi",
         "coordinate": "log(K/F)" if body.reference == "forward" else "log(K/S)",
         "objective": "soft_l1_total_variance",
-        "series": {
-            item["name"]: fit_raw_svi(item["points"], body.referencePrice, body.timeYears)
-            for item in payload["series"]
-        },
+        # Every series in one kernel call (over threads) when bt_native is built.
+        "series": dict(zip(
+            [item["name"] for item in payload["series"]],
+            fit_raw_svi_batch([(item["points"], body.referencePrice, body.timeYears)
+                               for item in payload["series"]]))),
     })
 
 
@@ -578,6 +579,120 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
         "freshness": chain.get("freshness"),
     }
     _american_iv_cache.set(key, result)
+    return result
+
+
+_iv_minimum_cache = TTLCache(ttl=300, maxsize=60)
+
+
+def _european_slice(symbol: str, exp: str) -> dict:
+    """Index options: Black-76 on the parity forward — no tree, same contract shape."""
+    from routers.risk import _risk_free
+
+    chain = get_options_chain(symbol, exp)
+    spot = float(chain.get("spot") or 0)
+    t = option_inputs.time_to_expiry(exp)
+    try:
+        rate = option_inputs.continuous_rate(_risk_free("USD"))
+        notes = []
+    except Exception:
+        rate, notes = 0.0425, ["Short rate unavailable; 4.25% assumed."]
+    df = math.exp(-rate * t)
+    calls, puts = _quoted(chain["calls"]), _quoted(chain["puts"])
+    mid = lambda r: (r["bid"] + r["ask"]) / 2  # noqa: E731
+    put_by_k = {p["strike"]: p for p in puts}
+    pairs = sorted(((c["strike"], mid(c), mid(put_by_k[c["strike"]])) for c in calls
+                    if c["strike"] in put_by_k), key=lambda p: abs(p[0] - spot))[:3]
+    if not pairs:
+        raise ValueError("No quoted call/put pair for a parity forward.")
+    fwd = sum(k + (c - p) / df for k, c, p in pairs) / len(pairs)
+    rows = [("call", r) for r in calls] + [("put", r) for r in puts]
+    strikes = np.array([r["strike"] for _, r in rows], dtype=float)
+    is_call = np.array([s == "call" for s, _ in rows], dtype=bool)
+    ivs = {name: american_iv_engine.black76_iv(
+        np.array([fn(r) for _, r in rows], dtype=float) / df, fwd, strikes, t, is_call)
+        for name, fn in (("mid", mid), ("bid", lambda r: r["bid"]), ("ask", lambda r: r["ask"]))}
+    num = lambda x: float(x) if np.isfinite(x) else None  # noqa: E731
+    contracts = [{"side": s, "strike": r["strike"], "ivMid": num(ivs["mid"][i]),
+                  "ivBid": num(ivs["bid"][i]), "ivAsk": num(ivs["ask"][i])}
+                 for i, (s, r) in enumerate(rows)]
+    return {"timeYears": t, "forward": fwd, "model": "black76", "notes": notes,
+            "contracts": contracts, "freshness": chain.get("freshness")}
+
+
+@router.get("/api/options/{symbol}/iv-minimum")
+def iv_minimum(symbol: str,
+               min_days: int = Query(2, ge=1, le=365),
+               # ~1 year (2026-12-09; was 180): 400 so the yearly expiry just past 12
+               # months (a December or January LEAPS) is in reach of the spread pick.
+               max_days: int = Query(400, ge=1, le=730),
+               max_expiries: int = Query(10, ge=1, le=12),
+               range_pct: float = Query(30, ge=5, le=80),
+               include: str | None = Query(None, max_length=10)):
+    """Raw SVI per expiry on OTM quotes (log K/F) and the lowest-IV point of each
+    slice in closed form, plus the lowest covered one over the surface and a
+    calendar-arbitrage flag between consecutive slices (analytics/svi_surface.py).
+
+    IV: CRR American of the mid (the `/american-iv` answer) for stocks / ETFs,
+    Black-76 on the parity forward for index options. Two-sided quotes only, so
+    outside US hours most slices come back `unavailable` — never Yahoo's placeholder IVs."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from analytics import svi_surface
+
+    symbol = symbol.upper()
+    head = get_options_chain(symbol, None)
+    key = (f"{symbol}:{min_days}:{max_days}:{max_expiries}:{range_pct}:{include}:"
+           f"{head.get('freshness', {}).get('fetched_at')}")
+    cached = _iv_minimum_cache.get(key)
+    if cached is not None:
+        return cached
+    today = date.today()
+    # 0–1 DTE smiles are a few strikes of noise; daily-expiry names are thinned over the span.
+    dated = [(e, (date.fromisoformat(e) - today).days) for e in sorted(head.get("expirations", []))]
+    expiries = svi_surface.pick_expiries(
+        [(e, d) for e, d in dated if min_days <= d <= max_days], max_expiries)
+    # The expiry the page shows (OPT's smile) is always a row, so the two views meet.
+    if include and include not in expiries and any(e == include and d >= 1 for e, d in dated):
+        expiries = sorted([*expiries, include])
+    european = option_inputs.is_european(symbol)
+
+    def one(exp: str) -> dict:
+        base = {"expiry": exp, "days": (date.fromisoformat(exp) - today).days}
+        try:
+            if european:
+                got = _european_slice(symbol, exp)
+            else:
+                got = american_iv(symbol, exp, american_iv_engine.DEFAULT_STEPS)
+                got = {"timeYears": got["timeYears"], "forward": got["forward"],
+                       "model": "crr_american", "notes": got.get("notes", []),
+                       "contracts": got["contracts"], "freshness": got.get("freshness")}
+            if not any(c.get("ivMid") is not None for c in got["contracts"]):
+                return {**base, "error": "No two-sided quotes (US market shut or thin)."}
+            return {**base, **got}
+        except HTTPException as exc:
+            return {**base, "error": str(exc.detail)}
+        except Exception as exc:  # noqa: BLE001 — one bad expiry must not sink the surface
+            return {**base, "error": f"{type(exc).__name__}: {exc}"}
+
+    # A handful at a time: each expiry is a Yahoo chain read (cached 5 min) + a tree.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        slices = list(pool.map(one, expiries))
+    built = svi_surface.build(slices, range_pct)
+    result = {
+        "symbol": symbol,
+        "spot": head.get("spot"),
+        "model": "raw_svi",
+        "coordinate": "log(K/F)",
+        "sample": "otm",
+        "ivModel": "black76" if european else "crr_american",
+        "rangePct": range_pct,
+        "minDays": min_days,
+        "maxDays": max_days,
+        "freshness": head.get("freshness"),
+        **built,
+    }
+    _iv_minimum_cache.set(key, result)
     return result
 
 

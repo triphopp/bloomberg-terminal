@@ -41,6 +41,7 @@ import {
   verdict,
 } from "../../lib/tape-check";
 import type { ceresColors } from "../../lib/theme-config";
+import { ToggleGroup } from "./opt-controls";
 import { TapePosterior } from "./tape-posterior";
 import { TapePower } from "./tape-power";
 
@@ -237,62 +238,56 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
       style={{ background: "#000" }}
     >
       <div
-        className="flex items-center gap-2 px-2 py-1 shrink-0 border-b whitespace-nowrap overflow-hidden"
+        className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 shrink-0 border-b whitespace-nowrap"
         style={{ borderColor: colors.border }}
       >
         <span className="font-bold" style={{ color: ACCENT }}>
           TAPE · HEDGE CHECK
         </span>
         <span style={{ color: VERDICT_COLOR[v.kind] ?? colors.textSecondary }}>{v.chip}</span>
-        <span className="ml-auto" style={sec}>
-          GEX
+        <span className="ml-auto inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <ToggleGroup
+            label="gex"
+            options={GEX_CHOICES.map(
+              ([id, label]) =>
+                [
+                  id,
+                  label,
+                  id === "all"
+                    ? "Days sorted into long / short gamma by the GEX of every expiry within 60 days"
+                    : `Days sorted by the GEX of the ${label} expiries alone (kept per day since 2026-12-04; a day with none listed counts as unknown)`,
+                ] as const
+            )}
+            value={gexBy}
+            onPick={setGexBy}
+            colors={colors}
+          />
+          <ToggleGroup<number>
+            label="bar"
+            options={BAR_CHOICES.map(
+              ([s, label]) => [s, label, `Bars of ${s / 60} minute${s === 60 ? "" : "s"}`] as const
+            )}
+            value={bar}
+            onPick={setBar}
+            colors={colors}
+          />
+          <ToggleGroup
+            label="prints"
+            options={FLOW_CHOICES.map(
+              ([id, label]) =>
+                [
+                  id,
+                  label,
+                  id === "all"
+                    ? "Every print: Webull's side where it gives one, else the tick rule (up = buy, down = sell, unchanged = last sign)"
+                    : "Only prints Webull sided (B = lifted the offer, S = hit the bid) — fewer prints, no tick-rule guess",
+                ] as const
+            )}
+            value={flow}
+            onPick={setFlow}
+            colors={colors}
+          />
         </span>
-        {GEX_CHOICES.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={gexBy === id}
-            onClick={() => setGexBy(id)}
-            style={{ color: gexBy === id ? ACCENT : colors.textSecondary }}
-            title={
-              id === "all"
-                ? "Days sorted into long / short gamma by the GEX of every expiry within 60 days"
-                : `Days sorted by the GEX of the ${label} expiries alone (kept per day since 2026-12-04; a day with none listed counts as unknown)`
-            }
-          >
-            {label}
-          </button>
-        ))}
-        <span style={sec}>·</span>
-        {BAR_CHOICES.map(([s, label]) => (
-          <button
-            key={s}
-            type="button"
-            aria-pressed={bar === s}
-            onClick={() => setBar(s)}
-            style={{ color: bar === s ? ACCENT : colors.textSecondary }}
-            title={`Bars of ${s / 60} minute${s === 60 ? "" : "s"}`}
-          >
-            {label}
-          </button>
-        ))}
-        <span style={sec}>·</span>
-        {FLOW_CHOICES.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={flow === id}
-            onClick={() => setFlow(id)}
-            style={{ color: flow === id ? ACCENT : colors.textSecondary }}
-            title={
-              id === "all"
-                ? "Every print: Webull's side where it gives one, else the tick rule (up = buy, down = sell, unchanged = last sign)"
-                : "Only prints Webull sided (B = lifted the offer, S = hit the bid) — fewer prints, no tick-rule guess"
-            }
-          >
-            {label}
-          </button>
-        ))}
         <button
           type="button"
           aria-label="Refresh hedge check"

@@ -132,7 +132,7 @@ def test_fit_endpoint_and_cache_use_supplied_observations_only(client, monkeypat
     result = first.json()
     assert result["coordinate"] == "log(K/S)"
     assert result["series"]["otm"]["rmseIvPct"] < 1e-5
-    monkeypatch.setattr(options, "fit_raw_svi", lambda *a: pytest.fail("Expected cached fit"))
+    monkeypatch.setattr(options, "fit_raw_svi_batch", lambda *a: pytest.fail("Expected cached fit"))
     assert client.post("/api/options/smile-fit", json=body()).json() == result
 
 
@@ -253,3 +253,11 @@ def test_sigma_cannot_bend_tighter_than_a_quarter_of_one_sd_move():
     assert fit["status"] == "ok"
     median_w = float(np.median((iv / 100) ** 2 * time))
     assert fit["parameters"]["sigma"] >= svi.SIGMA_FLOOR_SHARE * np.sqrt(median_w) - 1e-9
+
+
+def test_median_is_numpy_median_bit_for_bit():
+    rng = np.random.default_rng(5)
+    for n in [1, 2, 3, 4, 5, 8, 13]:
+        for _ in range(200):
+            v = list(rng.uniform(0.01, 3.0, n) * rng.choice([1e-3, 1, 1e3]))
+            assert svi._median(v) == float(np.median(v))

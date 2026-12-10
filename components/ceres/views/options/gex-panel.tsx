@@ -34,6 +34,7 @@ import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
 import { verdict } from "../../lib/tape-check";
 import type { ceresColors } from "../../lib/theme-config";
 import { GexPhase } from "./gex-phase";
+import { ToggleGroup } from "./opt-controls";
 import { VERDICT_COLOR, useHedgeTest } from "./tape-panel";
 
 type Colors = typeof ceresColors.dark;
@@ -99,6 +100,7 @@ const POS = "#26A69A";
 const NEG = "#EF5350";
 const ACCENT = "#FF9800";
 const DTE_CHOICES = [7, 30, 60] as const;
+const DTE_OPTIONS = DTE_CHOICES.map((v) => [v, `${v}D`, `Expiries within ${v} days`] as const);
 const SIGN_KEY = "bloomberg_opt_gex_sign";
 const VIEW_KEY = "bloomberg_opt_gex_view";
 type GexView = "levels" | "phase";
@@ -277,58 +279,36 @@ export function GexPanel({
           <button
             type="button"
             onClick={onOpenTape}
-            className="hover:opacity-70"
+            className="cursor-pointer hover:underline underline-offset-2"
             style={{ color: VERDICT_COLOR[tape.kind] ?? colors.textSecondary }}
             title={`${tape.detail} Click for TAPE · HEDGE CHECK.`}
           >
-            {tape.chip}
+            {tape.chip} ›
           </button>
         )}
-        <span className="ml-auto" style={sec}>
-          VIEW
+        <span className="ml-auto inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <ToggleGroup
+            label="view"
+            options={VIEW_CHOICES}
+            value={view}
+            onPick={pickView}
+            colors={colors}
+          />
+          <ToggleGroup
+            label="sign"
+            options={SIGN_CHOICES}
+            value={sign}
+            onPick={pickSign}
+            colors={colors}
+          />
+          <ToggleGroup<number>
+            label="dte ≤"
+            options={DTE_OPTIONS}
+            value={maxDte}
+            onPick={pickDte}
+            colors={colors}
+          />
         </span>
-        {VIEW_CHOICES.map(([v, label, tip]) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={view === v}
-            onClick={() => pickView(v)}
-            style={{ color: view === v ? ACCENT : colors.textSecondary }}
-            title={tip}
-          >
-            {label}
-          </button>
-        ))}
-        <span className="ml-1" style={sec}>
-          SIGN
-        </span>
-        {SIGN_CHOICES.map(([v, label, tip]) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={sign === v}
-            onClick={() => pickSign(v)}
-            style={{ color: sign === v ? ACCENT : colors.textSecondary }}
-            title={tip}
-          >
-            {label}
-          </button>
-        ))}
-        <span className="ml-1" style={sec}>
-          ≤
-        </span>
-        {DTE_CHOICES.map((v) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={maxDte === v}
-            onClick={() => pickDte(v)}
-            style={{ color: maxDte === v ? ACCENT : colors.textSecondary }}
-            title={`Expiries within ${v} days`}
-          >
-            {v}D
-          </button>
-        ))}
         <button
           type="button"
           aria-label="Refresh gamma exposure"

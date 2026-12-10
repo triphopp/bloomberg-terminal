@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -16,9 +16,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { useOptions, useOptionsSurface } from "../hooks/useStockData";
+import { useOptions } from "../hooks/useStockData";
+import { bsDelta, bsGamma, bsTheta, bsVega, daysToExpiry } from "../lib/bs-greeks";
 import { atmIvPct, atmIvSigma } from "../lib/options-units";
 import type { ceresColors } from "../lib/theme-config";
+import { SviSurfaceHeatmap } from "./options/svi-surface-heatmap";
 import { StrategyBuilder } from "./strategy-builder";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -87,12 +89,6 @@ function fmt2(v: number | null): string {
 function fmtDollar(v: number | null): string {
   if (v == null) return "N/A";
   return `$${Math.abs(v).toFixed(2)}`;
-}
-
-function daysToExpiry(expiryStr: string): number {
-  const exp = new Date(`${expiryStr}T16:00:00`);
-  const now = new Date();
-  return Math.max(0, (exp.getTime() - now.getTime()) / 86_400_000);
 }
 
 // ── Strategy Scanner ──────────────────────────────────────────────────────────
@@ -362,61 +358,6 @@ function buildPayoff(strat: Strategy, spot: number, nPoints = 100) {
 
 // ── Black-Scholes Greeks ───────────────────────────────────────────────────────
 
-function normCDF(x: number): number {
-  const a1 = 0.254829592;
-  const a2 = -0.284496736;
-  const a3 = 1.421413741;
-  const a4 = -1.453152027;
-  const a5 = 1.061405429;
-  const p = 0.3275911;
-  const sign = x < 0 ? -1 : 1;
-  const t = 1 / (1 + p * Math.abs(x));
-  const y = 1 - ((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
-  return 0.5 * (1 + sign * y);
-}
-function normPDF(x: number): number {
-  return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
-}
-function bsD1(S: number, K: number, T: number, r: number, sig: number) {
-  return (Math.log(S / K) + (r + 0.5 * sig * sig) * T) / (sig * Math.sqrt(T));
-}
-function bsDelta(
-  S: number,
-  K: number,
-  T: number,
-  r: number,
-  sig: number,
-  type: "call" | "put"
-): number {
-  if (T <= 0 || sig <= 0 || K <= 0) return type === "call" ? (S > K ? 1 : 0) : S < K ? -1 : 0;
-  const d = bsD1(S, K, T, r, sig);
-  return type === "call" ? normCDF(d) : normCDF(d) - 1;
-}
-function bsGamma(S: number, K: number, T: number, r: number, sig: number): number {
-  if (T <= 0 || sig <= 0 || K <= 0) return 0;
-  return normPDF(bsD1(S, K, T, r, sig)) / (S * sig * Math.sqrt(T));
-}
-function bsTheta(
-  S: number,
-  K: number,
-  T: number,
-  r: number,
-  sig: number,
-  type: "call" | "put"
-): number {
-  if (T <= 0 || sig <= 0 || K <= 0) return 0;
-  const d1v = bsD1(S, K, T, r, sig);
-  const d2v = d1v - sig * Math.sqrt(T);
-  const base = -(S * normPDF(d1v) * sig) / (2 * Math.sqrt(T));
-  return type === "call"
-    ? (base - r * K * Math.exp(-r * T) * normCDF(d2v)) / 365
-    : (base + r * K * Math.exp(-r * T) * normCDF(-d2v)) / 365;
-}
-function bsVega(S: number, K: number, T: number, r: number, sig: number): number {
-  if (T <= 0 || sig <= 0 || K <= 0) return 0;
-  return (S * normPDF(bsD1(S, K, T, r, sig)) * Math.sqrt(T)) / 100;
-}
-
 /** σ for the Greeks when the chain has no ATM IV. */
 const FALLBACK_SIGMA = 0.3;
 
@@ -457,49 +398,6 @@ function buildGreeks(strat: Strategy, spot: number, T: number, sigma: number, r 
       vega: +vega.toFixed(4),
     };
   });
-}
-
-// ── Volatility surface bucketing ───────────────────────────────────────────────
-
-const MONO_BUCKETS = [-20, -15, -10, -7, -5, -3, -1, 0, 1, 3, 5, 7, 10, 15, 20];
-
-function bucketMoneyness(m: number): number {
-  return MONO_BUCKETS.reduce((best, b) => (Math.abs(b - m) < Math.abs(best - m) ? b : best));
-}
-
-function buildSurfaceGrid(
-  surfacePoints: { expiry: string; moneyness: number; iv: number; type: string }[],
-  expirations: string[]
-) {
-  type Cell = { iv: number; n: number };
-  const grid: Record<string, Record<number, Cell>> = {};
-
-  for (const pt of surfacePoints) {
-    const b = bucketMoneyness(pt.moneyness);
-    if (!grid[pt.expiry]) grid[pt.expiry] = {};
-    if (!grid[pt.expiry][b]) grid[pt.expiry][b] = { iv: 0, n: 0 };
-    grid[pt.expiry][b].iv += pt.iv;
-    grid[pt.expiry][b].n += 1;
-  }
-
-  const usedExpiries = expirations.filter((e) => grid[e]);
-  const allIVs = Object.values(grid)
-    .flatMap((row) => Object.values(row))
-    .map((c) => c.iv / c.n);
-  const minIV = Math.min(...allIVs.filter(Boolean));
-  const maxIV = Math.max(...allIVs.filter(Boolean));
-
-  return { grid, usedExpiries, minIV, maxIV };
-}
-
-function ivColor(iv: number, minIV: number, maxIV: number): string {
-  if (!iv || iv <= 0) return "transparent";
-  const t = Math.min(1, Math.max(0, (iv - minIV) / (maxIV - minIV || 1)));
-  // Blue → Cyan → Green → Yellow → Red
-  if (t < 0.25) return `hsl(${220 + t * 4 * 60}, 80%, 55%)`; // blue→cyan
-  if (t < 0.5) return `hsl(${160 - (t - 0.25) * 4 * 60}, 80%, 50%)`; // cyan→green
-  if (t < 0.75) return `hsl(${100 - (t - 0.5) * 4 * 60}, 85%, 48%)`; // green→yellow
-  return `hsl(${40 - (t - 0.75) * 4 * 40}, 90%, 48%)`; // yellow→red
 }
 
 // ── Small sub-components ───────────────────────────────────────────────────────
@@ -557,48 +455,150 @@ function StatCard({
 
 // ── Chain sub-view ─────────────────────────────────────────────────────────────
 
+/** A strike to open in the CHAIN (OPT: a click on the vol-surface heatmap). `nonce` makes the
+ *  same strike scroll again when clicked again. */
+export interface ChainFocus {
+  expiry: string;
+  strike: number;
+  /** The OTM side at that strike — its bid / ask are marked. */
+  side: "call" | "put";
+  nonce: number;
+}
+
 function ChainView({
   calls,
   puts,
   spot,
   colors,
-}: { calls: OptionRow[]; puts: OptionRow[]; spot: number; colors: typeof ceresColors.dark }) {
-  // Filter to strikes within ±18% of spot
-  const filtered = Array.from(new Set([...calls, ...puts].map((o) => o.strike)))
-    .filter((s) => Math.abs(s - spot) / spot <= 0.18)
-    .sort((a, b) => a - b);
+  focus,
+}: {
+  calls: OptionRow[];
+  puts: OptionRow[];
+  spot: number;
+  colors: typeof ceresColors.dark;
+  /** Only when it is this chain's expiry. */
+  focus?: ChainFocus | null;
+}) {
+  const all = Array.from(new Set([...calls, ...puts].map((o) => o.strike))).sort((a, b) => a - b);
+  // The listed strike nearest the one asked for (a surface column is a % of spot, not a strike).
+  const focusStrike =
+    focus && all.length
+      ? all.reduce((best, k) =>
+          Math.abs(k - focus.strike) < Math.abs(best - focus.strike) ? k : best
+        )
+      : null;
+  // Strikes within ±18% of spot — widened to reach a focused strike beyond that (the surface
+  // runs to ±40%), with a few strikes past it for context.
+  const lo = Math.min(
+    spot * 0.82,
+    focusStrike != null ? focusStrike * 0.97 : Number.POSITIVE_INFINITY
+  );
+  const hi = Math.max(spot * 1.18, focusStrike != null ? focusStrike * 1.03 : 0);
+  const filtered = all.filter((s) => s >= lo && s <= hi);
+
+  const focusRow = useRef<HTMLTableRowElement | null>(null);
+  const scrolledNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focus || focusStrike == null || scrolledNonce.current === focus.nonce) return;
+    const el = focusRow.current;
+    if (!el) return;
+    scrolledNonce.current = focus.nonce;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focus, focusStrike]);
 
   const callMap = new Map(calls.map((c) => [c.strike, c]));
   const putMap = new Map(puts.map((p) => [p.strike, p]));
 
+  // Outside US hours Yahoo zeroes bid / ask and leaves placeholder IVs (calls 0%, puts a fixed
+  // value) — drawn as numbers they read as a real 0.00 market. A side with no two-sided quote
+  // shows "—" for its bid, ask and IV; OI (the last session's count) stays.
+  const quoted = (o?: OptionRow) => !!o && o.bid > 0 && o.ask > 0;
+  const anyQuoted = filtered.some((k) => quoted(callMap.get(k)) || quoted(putMap.get(k)));
+
   const th = "text-[9px] font-bold tracking-wider py-1 px-2";
-  const td = "text-[10px] font-mono py-1 px-2";
+  const td = "text-[11px] font-mono tabular-nums py-0.5 px-2";
+  // ITM half of a row: a faint shade, not green / red text (green reads as "up" in a price).
+  const ITM_BG = "rgba(255,255,255,0.045)";
+  const strikeRule = `1px solid ${colors.border}`;
+
+  /** OI · IV · BID · ASK for calls, mirrored for puts: bid / ask sit beside the strike. */
+  const sideCells = (o: OptionRow | undefined, side: "call" | "put", hotStyle?: object) => {
+    const q = quoted(o);
+    const bg = o?.inTheMoney ? ITM_BG : undefined;
+    const dash = <span style={{ color: colors.textDimmed }}>—</span>;
+    const bid = (
+      <td
+        key="bid"
+        className={`${td} text-right`}
+        style={{ color: colors.text, backgroundColor: bg, ...hotStyle }}
+      >
+        {q && o ? fmt2(o.bid) : dash}
+      </td>
+    );
+    const ask = (
+      <td
+        key="ask"
+        className={`${td} text-left`}
+        style={{ color: colors.text, backgroundColor: bg, ...hotStyle }}
+      >
+        {q && o ? fmt2(o.ask) : dash}
+      </td>
+    );
+    const iv = (
+      <td
+        key="iv"
+        className={`${td} ${side === "call" ? "text-right" : "text-left"}`}
+        style={{ color: colors.textSecondary, backgroundColor: bg }}
+      >
+        {q && o ? `${(o.impliedVolatility * 100).toFixed(1)}%` : dash}
+      </td>
+    );
+    const oi = (
+      <td
+        key="oi"
+        className={`${td} ${side === "call" ? "text-right" : "text-left"}`}
+        style={{ color: colors.textSecondary, backgroundColor: bg }}
+      >
+        {o ? (o.openInterest ?? 0).toLocaleString() : dash}
+      </td>
+    );
+    return side === "call" ? [oi, iv, bid, ask] : [bid, ask, iv, oi];
+  };
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-xs border-collapse">
+      {!anyQuoted && filtered.length > 0 && (
+        <div className="text-[10px] font-mono mb-1" style={{ color: colors.accent }}>
+          NO QUOTES — the US market is shut (Yahoo shows no bid / ask then); OI is the last
+          session's.
+        </div>
+      )}
+      <table className="mx-auto text-xs border-collapse" style={{ width: "min(100%, 760px)" }}>
         <thead>
-          <tr style={{ backgroundColor: colors.surface, color: colors.accent }}>
-            {/* Calls */}
-            <th className={`${th} text-right`}>Bid</th>
-            <th className={`${th} text-right`}>Ask</th>
-            <th className={`${th} text-right`}>IV%</th>
+          <tr style={{ color: colors.textSecondary }}>
+            <th colSpan={4} className={`${th} text-center`} style={{ color: colors.text }}>
+              CALLS
+            </th>
+            <th className={th} style={{ borderLeft: strikeRule, borderRight: strikeRule }} />
+            <th colSpan={4} className={`${th} text-center`} style={{ color: colors.text }}>
+              PUTS
+            </th>
+          </tr>
+          <tr style={{ color: colors.textSecondary, borderBottom: `1px solid ${colors.border}` }}>
             <th className={`${th} text-right`}>OI</th>
-            {/* Strike */}
+            <th className={`${th} text-right`}>IV</th>
+            <th className={`${th} text-right`}>BID</th>
+            <th className={`${th} text-left`}>ASK</th>
             <th
               className={`${th} text-center`}
-              style={{
-                borderLeft: `1px solid ${colors.accent}`,
-                borderRight: `1px solid ${colors.accent}`,
-              }}
+              style={{ color: colors.accent, borderLeft: strikeRule, borderRight: strikeRule }}
             >
               STRIKE
             </th>
-            {/* Puts */}
-            <th className={`${th} text-right`}>Bid</th>
-            <th className={`${th} text-right`}>Ask</th>
-            <th className={`${th} text-right`}>IV%</th>
-            <th className={`${th} text-right`}>OI</th>
+            <th className={`${th} text-right`}>BID</th>
+            <th className={`${th} text-left`}>ASK</th>
+            <th className={`${th} text-left`}>IV</th>
+            <th className={`${th} text-left`}>OI</th>
           </tr>
         </thead>
         <tbody>
@@ -606,73 +606,50 @@ function ChainView({
             const c = callMap.get(strike);
             const p = putMap.get(strike);
             const isATM = Math.abs(strike - spot) / spot < 0.015;
-            const rowBg = isATM ? `${colors.accent}22` : "transparent";
-            const callITM = c?.inTheMoney;
-            const putITM = p?.inTheMoney;
+            const isFocus = strike === focusStrike;
+            const rowBg = isFocus
+              ? `${colors.accent}33`
+              : isATM
+                ? `${colors.accent}1a`
+                : "transparent";
+            // The focused side's bid / ask: what the surface cell was fitted to.
+            const hot = (side: "call" | "put") =>
+              isFocus && focus?.side === side
+                ? { fontWeight: 700, backgroundColor: `${colors.accent}55`, color: "#fff" }
+                : undefined;
 
             return (
               <tr
                 key={strike}
-                style={{ backgroundColor: rowBg, borderBottom: `1px solid ${colors.border}` }}
+                ref={isFocus ? focusRow : undefined}
+                aria-current={isFocus ? "true" : undefined}
+                style={{
+                  backgroundColor: rowBg,
+                  borderBottom: `1px solid ${colors.border}`,
+                  outline: isFocus ? `1px solid ${colors.accent}` : undefined,
+                  outlineOffset: -1,
+                }}
               >
-                {/* CALL cells */}
-                <td
-                  className={`${td} text-right`}
-                  style={{ color: callITM ? colors.positive : colors.text }}
-                >
-                  {c ? fmt2(c.bid) : "—"}
-                </td>
-                <td
-                  className={`${td} text-right`}
-                  style={{ color: callITM ? colors.positive : colors.text }}
-                >
-                  {c ? fmt2(c.ask) : "—"}
-                </td>
-                <td className={`${td} text-right`} style={{ color: colors.textSecondary }}>
-                  {c ? `${(c.impliedVolatility * 100).toFixed(1)}%` : "—"}
-                </td>
-                <td className={`${td} text-right`} style={{ color: colors.textSecondary }}>
-                  {c ? (c.openInterest ?? 0).toLocaleString() : "—"}
-                </td>
-                {/* Strike */}
+                {sideCells(c, "call", hot("call"))}
                 <td
                   className={`${td} text-center font-bold`}
                   style={{
-                    borderLeft: `1px solid ${colors.accent}`,
-                    borderRight: `1px solid ${colors.accent}`,
-                    color: isATM ? colors.accent : colors.text,
-                    backgroundColor: isATM ? `${colors.accent}11` : undefined,
+                    borderLeft: strikeRule,
+                    borderRight: strikeRule,
+                    color: isATM || isFocus ? colors.accent : colors.text,
                   }}
                 >
-                  {isATM ? `▶ ${strike}` : strike}
+                  {isFocus ? `◆ ${strike}` : isATM ? `▶ ${strike}` : strike}
                 </td>
-                {/* PUT cells */}
-                <td
-                  className={`${td} text-right`}
-                  style={{ color: putITM ? colors.negative : colors.text }}
-                >
-                  {p ? fmt2(p.bid) : "—"}
-                </td>
-                <td
-                  className={`${td} text-right`}
-                  style={{ color: putITM ? colors.negative : colors.text }}
-                >
-                  {p ? fmt2(p.ask) : "—"}
-                </td>
-                <td className={`${td} text-right`} style={{ color: colors.textSecondary }}>
-                  {p ? `${(p.impliedVolatility * 100).toFixed(1)}%` : "—"}
-                </td>
-                <td className={`${td} text-right`} style={{ color: colors.textSecondary }}>
-                  {p ? (p.openInterest ?? 0).toLocaleString() : "—"}
-                </td>
+                {sideCells(p, "put", hot("put"))}
               </tr>
             );
           })}
         </tbody>
       </table>
-      <p className="text-[9px] mt-2" style={{ color: colors.textSecondary }}>
-        ▶ = ATM (near spot ${spot.toFixed(2)}) · Green = call ITM · Red = put ITM · Showing ±18% of
-        spot
+      <p className="text-[9px] mt-2 text-center" style={{ color: colors.textSecondary }}>
+        ▶ = ATM (near spot ${spot.toFixed(2)}) · ◆ = the strike picked on the vol surface (its OTM
+        side's bid / ask marked) · shaded = in the money · — = no two-sided quote · ±18% of spot
       </p>
     </div>
   );
@@ -1052,467 +1029,6 @@ function StrategiesView({
   );
 }
 
-// ── Surface metric types & helpers ────────────────────────────────────────────
-
-type SurfaceMetric = "iv" | "call_delta" | "put_delta" | "gamma" | "theta" | "vega";
-
-const SURFACE_METRICS: { id: SurfaceMetric; label: string; desc: string }[] = [
-  { id: "iv", label: "IV%", desc: "Implied Volatility — the market's expected annual move" },
-  {
-    id: "call_delta",
-    label: "Call Δ",
-    desc: "Call Delta (0→1): how much call price moves per $1 in spot",
-  },
-  {
-    id: "put_delta",
-    label: "Put Δ",
-    desc: "Put Delta (-1→0): how much put price moves per $1 in spot",
-  },
-  {
-    id: "gamma",
-    label: "Γ",
-    desc: "Gamma: rate of delta change — peaks at ATM, near zero far OTM/ITM",
-  },
-  {
-    id: "theta",
-    label: "Θ/day",
-    desc: "Theta: daily time decay (negative = option loses value per day)",
-  },
-  {
-    id: "vega",
-    label: "ν/1%",
-    desc: "Vega: value change per +1% in IV — highest at ATM & long-dated",
-  },
-];
-
-/** Compute a surface metric value given a cell's raw avg IV, strike approx from moneyness */
-function computeSurfaceMetric(
-  metric: SurfaceMetric,
-  spot: number,
-  monoPercent: number, // moneyness bucket %
-  expiry: string,
-  avgIV: number // IV in % (e.g. 25.0)
-): number {
-  if (!avgIV || avgIV <= 0) return 0;
-  if (metric === "iv") return avgIV;
-
-  const K = spot * (1 + monoPercent / 100);
-  const T = Math.max(0.003, daysToExpiry(expiry) / 365); // min 1 day
-  const sig = Math.max(0.005, avgIV / 100);
-  const r = 0.05;
-
-  switch (metric) {
-    case "call_delta":
-      return +bsDelta(spot, K, T, r, sig, "call").toFixed(4);
-    case "put_delta":
-      return +bsDelta(spot, K, T, r, sig, "put").toFixed(4);
-    case "gamma":
-      return +bsGamma(spot, K, T, r, sig).toFixed(6);
-    case "theta":
-      return +bsTheta(spot, K, T, r, sig, "call").toFixed(4); // daily (already /365 in fn)
-    case "vega":
-      return +bsVega(spot, K, T, r, sig).toFixed(4);
-    default:
-      return 0;
-  }
-}
-
-/** Format a cell value for display (short) */
-function fmtCell(v: number, metric: SurfaceMetric): string {
-  if (!v) return "·";
-  switch (metric) {
-    case "iv":
-      return `${v.toFixed(0)}`;
-    case "call_delta":
-      return v.toFixed(2);
-    case "put_delta":
-      return v.toFixed(2);
-    case "gamma":
-      return v < 0.001 ? v.toExponential(1) : v.toFixed(4);
-    case "theta":
-      return v.toFixed(3);
-    case "vega":
-      return v.toFixed(2);
-  }
-}
-
-/** Full tooltip label */
-function fmtCellFull(v: number, metric: SurfaceMetric): string {
-  switch (metric) {
-    case "iv":
-      return `${v.toFixed(2)}%`;
-    case "call_delta":
-      return `Δ = ${v.toFixed(4)}`;
-    case "put_delta":
-      return `Δ = ${v.toFixed(4)}`;
-    case "gamma":
-      return `Γ = ${v.toFixed(6)}`;
-    case "theta":
-      return `Θ = ${v.toFixed(4)} $/day`;
-    case "vega":
-      return `ν = ${v.toFixed(4)} $/1%IV`;
-  }
-}
-
-/** Per-metric color mapping */
-function metricColor(v: number, metric: SurfaceMetric, minV: number, maxV: number): string {
-  if (!v && v !== 0) return "transparent";
-  const span = maxV - minV || 1;
-  const t = Math.min(1, Math.max(0, (v - minV) / span));
-
-  switch (metric) {
-    case "iv":
-      // Blue(low) → Cyan → Green → Yellow → Red(high)
-      if (t < 0.25) return `hsl(${220 + t * 4 * 20}, 80%, 55%)`;
-      if (t < 0.5) return `hsl(${220 - (t - 0.25) * 4 * 120}, 80%, 50%)`;
-      if (t < 0.75) return `hsl(${100 - (t - 0.5) * 4 * 60},  85%, 48%)`;
-      return `hsl(${40 - (t - 0.75) * 4 * 40},  90%, 44%)`;
-
-    case "call_delta":
-      // 0 (deep OTM) → teal (ATM ~0.5) → green (deep ITM ~1)
-      return `hsl(${160 + (1 - t) * 60}, 70%, ${42 + t * 15}%)`;
-
-    case "put_delta": {
-      // -1 (deep ITM) → -0.5 (ATM) → 0 (deep OTM)
-      // t=0 means most negative (deep ITM) → red; t=1 means near-zero (OTM) → pale
-      const tt = 1 - t; // flip: high t = OTM = pale
-      return `hsl(${10 + tt * 20}, ${50 + tt * 30}%, ${38 + tt * 24}%)`;
-    }
-
-    case "gamma":
-      // 0 (flat, OTM/ITM) → orange/yellow peak (ATM, highest gamma)
-      return `hsl(${50 - t * 50}, ${60 + t * 30}%, ${38 + t * 20}%)`;
-
-    case "theta":
-      // Theta is negative; minV is most-negative (biggest decay = ATM short-dated)
-      // t=0 → most negative → most red; t=1 → near-zero → pale
-      return `hsl(${15 + t * 15}, ${70 - t * 30}%, ${35 + t * 28}%)`;
-
-    case "vega":
-      // 0 (short-dated OTM) → deep blue/teal (long-dated ATM, highest vega)
-      return `hsl(${200 + t * 30}, ${60 + t * 25}%, ${60 - t * 22}%)`;
-  }
-}
-
-// ── Surface sub-view ───────────────────────────────────────────────────────────
-
-function SurfaceView({
-  symbol,
-  calls,
-  puts,
-  spot,
-  expirations,
-  colors,
-}: {
-  symbol: string;
-  calls: OptionRow[];
-  puts: OptionRow[];
-  spot: number;
-  expirations: string[];
-  colors: typeof ceresColors.dark;
-}) {
-  const [surfaceEnabled, setSurfaceEnabled] = useState(false);
-  const [metric, setMetric] = useState<SurfaceMetric>("iv");
-  const surfaceQuery = useOptionsSurface(symbol, surfaceEnabled);
-
-  // ── IV Smile (current expiry, calls + puts) ────────────────────────────────
-  const smileCalls = calls
-    .filter((c) => Math.abs(c.strike - spot) / spot <= 0.25 && c.impliedVolatility > 0.01)
-    .sort((a, b) => a.strike - b.strike)
-    .map((c) => ({
-      strike: c.strike,
-      callIV: +(c.impliedVolatility * 100).toFixed(2),
-      label: `$${c.strike}`,
-    }));
-
-  const putIVmap = new Map(
-    puts
-      .filter((p) => p.impliedVolatility > 0.01)
-      .map((p) => [p.strike, +(p.impliedVolatility * 100).toFixed(2)])
-  );
-
-  const smileMerged = smileCalls.map((s) => ({ ...s, putIV: putIVmap.get(s.strike) ?? null }));
-
-  // ── Surface grid (raw IV per cell) ─────────────────────────────────────────
-  const surfaceData: { expiry: string; moneyness: number; iv: number; type: string }[] =
-    surfaceQuery.data?.surface ?? [];
-
-  const { grid, usedExpiries } = useMemo(
-    () => buildSurfaceGrid(surfaceData, expirations),
-    [surfaceData, expirations]
-  );
-
-  // ── Compute metric values for every cell ───────────────────────────────────
-  const { cellValues, minV, maxV } = useMemo(() => {
-    const vals: Record<string, Record<number, number>> = {};
-    let lo = Number.POSITIVE_INFINITY;
-    let hi = Number.NEGATIVE_INFINITY;
-
-    for (const exp of usedExpiries) {
-      vals[exp] = {};
-      for (const b of MONO_BUCKETS) {
-        const cell = grid[exp]?.[b];
-        if (!cell) {
-          vals[exp][b] = 0;
-          continue;
-        }
-        const avgIV = cell.iv / cell.n;
-        const v = computeSurfaceMetric(metric, spot, b, exp, avgIV);
-        vals[exp][b] = v;
-        if (v !== 0) {
-          lo = Math.min(lo, v);
-          hi = Math.max(hi, v);
-        }
-      }
-    }
-    return {
-      cellValues: vals,
-      minV: Number.isFinite(lo) ? lo : 0,
-      maxV: Number.isFinite(hi) ? hi : 1,
-    };
-  }, [grid, usedExpiries, metric, spot]);
-
-  // metric is a SurfaceMetric, so this always matches one of SURFACE_METRICS —
-  // the fallback to [0] is just to avoid a non-null assertion, never hit in practice.
-  const currentMetricInfo = SURFACE_METRICS.find((m) => m.id === metric) ?? SURFACE_METRICS[0];
-  const panel = { backgroundColor: colors.surface, borderColor: colors.border };
-  const sec = { color: colors.textSecondary };
-
-  return (
-    <div className="space-y-4">
-      {/* ── IV Smile ──────────────────────────────────────────────────────── */}
-      <div className="p-4 border" style={panel}>
-        <h4 className="text-[10px] font-bold tracking-widest mb-3" style={{ color: colors.accent }}>
-          IV SMILE — NEAR-TERM EXPIRY
-        </h4>
-        {smileMerged.length === 0 ? (
-          <div className="py-8 text-center text-xs" style={sec}>
-            No IV data for current expiry
-          </div>
-        ) : (
-          <>
-            <ResponsiveContainer width="100%" height={210}>
-              <LineChart data={smileMerged} margin={{ top: 4, right: 12, left: 4, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="2 2" stroke={colors.border} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 8, fill: colors.textSecondary }}
-                  tickLine={false}
-                  interval="preserveStartEnd"
-                />
-                <YAxis
-                  tick={{ fontSize: 8, fill: colors.textSecondary }}
-                  tickLine={false}
-                  axisLine={false}
-                  width={34}
-                  tickFormatter={(v: number) => `${v.toFixed(0)}%`}
-                />
-                <ReferenceLine
-                  x={`$${spot.toFixed(0)}`}
-                  stroke={colors.accent}
-                  strokeDasharray="3 2"
-                  label={{ value: "ATM", fill: colors.accent, fontSize: 8, position: "top" }}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    fontSize: 10,
-                    fontFamily: "monospace",
-                  }}
-                  formatter={(v: number, name: string) => [
-                    `${v.toFixed(2)}%`,
-                    name === "callIV" ? "Call IV" : "Put IV",
-                  ]}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="callIV"
-                  stroke={colors.positive}
-                  strokeWidth={1.5}
-                  dot={false}
-                  isAnimationActive={false}
-                  name="callIV"
-                />
-                <Line
-                  type="monotone"
-                  dataKey="putIV"
-                  stroke={colors.negative}
-                  strokeWidth={1.5}
-                  dot={false}
-                  isAnimationActive={false}
-                  name="putIV"
-                />
-              </LineChart>
-            </ResponsiveContainer>
-            <p className="text-[9px] mt-1" style={sec}>
-              Green = Calls · Red = Puts · <span style={{ color: colors.text }}>Skew</span> (puts
-              pricier than calls) = market pricing in downside risk
-            </p>
-          </>
-        )}
-      </div>
-
-      {/* ── Greek / IV Surface Heatmap ─────────────────────────────────────── */}
-      <div className="p-4 border" style={panel}>
-        <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-          <h4 className="text-[10px] font-bold tracking-widest" style={{ color: colors.accent }}>
-            SURFACE HEATMAP (Strike × Expiry → Z)
-          </h4>
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Metric selector */}
-            {SURFACE_METRICS.map((m) => (
-              <button
-                aria-pressed={metric === m.id}
-                key={m.id}
-                type="button"
-                onClick={() => setMetric(m.id)}
-                className="px-2 py-0.5 text-[10px] font-bold border"
-                style={{
-                  borderColor: metric === m.id ? colors.accent : colors.border,
-                  backgroundColor: metric === m.id ? colors.accent : "transparent",
-                  color: metric === m.id ? "#000" : colors.textSecondary,
-                }}
-              >
-                {m.label}
-              </button>
-            ))}
-            {/* Load button */}
-            {!surfaceEnabled && (
-              <button
-                type="button"
-                onClick={() => setSurfaceEnabled(true)}
-                className="px-3 py-0.5 text-[10px] border font-bold"
-                style={{ borderColor: colors.positive, color: colors.positive }}
-              >
-                LOAD
-              </button>
-            )}
-            {surfaceEnabled && surfaceQuery.isLoading && (
-              <span className="flex items-center gap-1 text-[10px]" style={sec}>
-                <RefreshCw className="h-3 w-3 animate-spin" /> loading…
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Metric description */}
-        <p className="text-[9px] mb-3" style={sec}>
-          <span style={{ color: colors.accent }}>{currentMetricInfo.label}</span>
-          {" — "}
-          {currentMetricInfo.desc}
-        </p>
-
-        {surfaceEnabled && surfaceQuery.isSuccess && usedExpiries.length > 0 && (
-          <div className="overflow-x-auto">
-            {/* Colour legend */}
-            <div className="flex items-center gap-2 mb-3 text-[9px]" style={sec}>
-              <span>Low</span>
-              <div className="flex h-3 rounded overflow-hidden" style={{ width: 160 }}>
-                {Array.from({ length: 24 }, (_, i) => {
-                  const v = minV + (maxV - minV) * (i / 23);
-                  return (
-                    <div
-                      // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length decorative gradient legend, never reordered or mutated
-                      key={i}
-                      className="flex-1 h-3"
-                      style={{ backgroundColor: metricColor(v, metric, minV, maxV) }}
-                    />
-                  );
-                })}
-              </div>
-              <span>High</span>
-              <span className="ml-2 font-mono">
-                [{fmtCellFull(minV, metric)} → {fmtCellFull(maxV, metric)}]
-              </span>
-            </div>
-
-            {/* Heatmap table */}
-            <table className="text-[9px] border-collapse">
-              <thead>
-                <tr>
-                  <th className="text-right pr-2 py-1 font-normal whitespace-nowrap" style={sec}>
-                    Expiry ↓ \ Moneyness →
-                  </th>
-                  {MONO_BUCKETS.map((b) => (
-                    <th
-                      key={b}
-                      className="text-center px-0.5 py-1 font-normal w-8"
-                      style={{ color: b === 0 ? colors.accent : colors.textSecondary }}
-                    >
-                      {b > 0 ? `+${b}` : `${b}`}%
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {usedExpiries.map((exp) => (
-                  <tr key={exp}>
-                    <td className="text-right pr-2 py-0.5 font-mono whitespace-nowrap" style={sec}>
-                      {exp}
-                    </td>
-                    {MONO_BUCKETS.map((b) => {
-                      const rawCell = grid[exp]?.[b];
-                      const rawIV = rawCell ? rawCell.iv / rawCell.n : 0;
-                      const v = cellValues[exp]?.[b] ?? 0;
-                      const bg = v ? metricColor(v, metric, minV, maxV) : "transparent";
-                      const tooltip =
-                        rawIV > 0 ? `${fmtCellFull(v, metric)} | IV=${rawIV.toFixed(1)}%` : "—";
-                      return (
-                        <td
-                          key={b}
-                          className="text-center px-0.5 py-0.5 w-8 cursor-default font-bold"
-                          title={tooltip}
-                          style={{
-                            backgroundColor: bg,
-                            color: v ? "#fff" : colors.border,
-                            fontSize: 8,
-                          }}
-                        >
-                          {fmtCell(v, metric)}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <p className="text-[9px] mt-2" style={sec}>
-              X = moneyness from ATM (0%) · Y = expiration · Color intensity ={" "}
-              {currentMetricInfo.label} magnitude · Greeks computed with Black-Scholes (r=5%, IV
-              from market)
-            </p>
-          </div>
-        )}
-
-        {surfaceEnabled && surfaceQuery.isSuccess && usedExpiries.length === 0 && (
-          <p className="text-xs py-6 text-center" style={sec}>
-            No surface data available for {symbol}
-          </p>
-        )}
-        {surfaceEnabled && surfaceQuery.isError && (
-          <p className="text-xs py-6 text-center" style={{ color: colors.negative }}>
-            Failed to load surface — check backend connection
-          </p>
-        )}
-        {!surfaceEnabled && (
-          <div className="py-8 text-center space-y-2">
-            <p className="text-xs" style={sec}>
-              Surface requires fetching all expirations (~10 API calls). Click <strong>LOAD</strong>{" "}
-              to proceed.
-            </p>
-            <p className="text-[9px]" style={sec}>
-              Once loaded, switch between IV / Δ / Γ / Θ / ν to see each Greek's shape across the
-              surface
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 // ── Greeks standalone sub-view component ──────────────────────────────────────
 // (Must be a proper component so hooks are legal)
 
@@ -1672,6 +1188,8 @@ export function OptionsTab({
   onExpiryChange,
   allExpiries = false,
   refetchMs = false,
+  hideSurface = false,
+  focus = null,
 }: {
   symbol: string;
   colors: typeof ceresColors.dark;
@@ -1682,6 +1200,10 @@ export function OptionsTab({
   allExpiries?: boolean;
   /** Re-read the chain on this interval (OPT, US session only). */
   refetchMs?: number | false;
+  /** Drop the VOL SURFACE tab — OPT shows the same heatmap in its IV SMILE panel. */
+  hideSurface?: boolean;
+  /** Open the CHAIN at this strike (OPT: a vol-surface cell clicked). */
+  focus?: ChainFocus | null;
 }) {
   const [ownExpiry, setOwnExpiry] = useState<string | undefined>(undefined);
   const selectedExpiry = expiryProp ?? ownExpiry;
@@ -1690,6 +1212,11 @@ export function OptionsTab({
     onExpiryChange?.(value);
   };
   const [subView, setSubView] = useState<SubView>("chain");
+  // A surface cell picked: show the chain, whatever tab was open.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new nonce is one request
+  useEffect(() => {
+    if (focus) setSubView("chain");
+  }, [focus?.nonce]);
 
   const query = useOptions(symbol, selectedExpiry, refetchMs);
   const data = query.data as
@@ -1752,7 +1279,7 @@ export function OptionsTab({
     { id: "strategies", label: "STRATEGIES" },
     { id: "builder", label: "BUILDER" },
     { id: "greeks", label: "GREEKS" },
-    { id: "surface", label: "VOL SURFACE" },
+    ...(hideSurface ? [] : [{ id: "surface" as const, label: "VOL SURFACE" }]),
   ];
 
   return (
@@ -1852,7 +1379,13 @@ export function OptionsTab({
 
       {/* Sub-view content */}
       {subView === "chain" && (
-        <ChainView calls={data.calls} puts={data.puts} spot={data.spot} colors={colors} />
+        <ChainView
+          calls={data.calls}
+          puts={data.puts}
+          spot={data.spot}
+          colors={colors}
+          focus={focus && focus.expiry === data.expiry ? focus : null}
+        />
       )}
 
       {subView === "strategies" && (
@@ -1890,15 +1423,8 @@ export function OptionsTab({
         />
       )}
 
-      {subView === "surface" && (
-        <SurfaceView
-          symbol={symbol}
-          calls={data.calls}
-          puts={data.puts}
-          spot={data.spot}
-          expirations={data.expirations}
-          colors={colors}
-        />
+      {subView === "surface" && !hideSurface && (
+        <SviSurfaceHeatmap symbol={symbol} spot={data.spot} colors={colors} />
       )}
     </div>
   );
