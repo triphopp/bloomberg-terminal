@@ -13,6 +13,8 @@ import {
   SOURCE_LABELS,
   WL_LAYOUT_KEY,
   WL_SOURCES_KEY,
+  WL_SOURCES_KNOWN_KEY,
+  SOURCE_IDS_BEFORE_KNOWN,
   sectorAbbr,
   sectorColor,
   sourceColor,
@@ -319,7 +321,17 @@ export function WatchlistNewsTab({ colors, onMarketsChange }: Props) {
       if (raw) {
         const parsed = JSON.parse(raw) as string[];
         const valid = parsed.filter((s) => (ALL_SOURCE_IDS as readonly string[]).includes(s));
-        if (valid.length) return valid;
+        if (valid.length) {
+          let known: readonly string[] = SOURCE_IDS_BEFORE_KNOWN;
+          try {
+            const k = localStorage.getItem(WL_SOURCES_KNOWN_KEY);
+            if (k) known = JSON.parse(k) as string[];
+          } catch {
+            /* ignore */
+          }
+          const added = DEFAULT_SOURCE_IDS.filter((s) => !known.includes(s) && !valid.includes(s));
+          return [...valid, ...added];
+        }
       }
     } catch {
       /* ignore */
@@ -363,6 +375,7 @@ export function WatchlistNewsTab({ colors, onMarketsChange }: Props) {
 
   useEffect(() => {
     localStorage.setItem(WL_SOURCES_KEY, JSON.stringify(sources));
+    localStorage.setItem(WL_SOURCES_KNOWN_KEY, JSON.stringify(ALL_SOURCE_IDS));
   }, [sources]);
   useEffect(() => {
     localStorage.setItem(WL_LAYOUT_KEY, JSON.stringify(layout));
