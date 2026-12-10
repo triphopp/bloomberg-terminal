@@ -1,7 +1,14 @@
 "use client";
 
-import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
+import type { ThemeCounts, ThemeHistoryRun, ThemesStatus } from "./macro-themes";
 import type {
   Article,
   PolySearchResult,
@@ -63,7 +70,7 @@ export function useNewsFeed(topics: string[]) {
       q.state.data?.refreshing && followUps.current <= MAX_FOLLOW_UPS ? 2000 : false,
     queryFn: async ({ signal }) => {
       const data = await getJson<{ articles: Article[]; refreshing?: boolean }>(
-        `/api/news/feed?topics=${encodeURIComponent(key)}&limit=80&swr=1${fresh.take() ? "&fresh=1" : ""}`,
+        `/api/news/feed?topics=${encodeURIComponent(key)}&limit=150&swr=1${fresh.take() ? "&fresh=1" : ""}`,
         signal
       );
       followUps.current = data.refreshing ? followUps.current + 1 : 0;
@@ -216,5 +223,82 @@ export function useSectorScreen(market: "US" | "TH", group: string, enabled: boo
         `/api/rotation/screen?market=${market}&group=${encodeURIComponent(group)}&top=15`,
         signal
       ),
+  });
+}
+
+// ── MACRO themes (backend/macro_themes.py) ────────────────────────────────────
+
+/** The theme dictionary + what waits for review. Changes weekly or on a review. */
+export function useMacroThemes() {
+  return useQuery<ThemesStatus>({
+    queryKey: ["news-themes"],
+    staleTime: FIVE_MIN,
+    // A run started by switching ON goes on in the backend: ask again until it ends.
+    refetchInterval: (q) => (q.state.data?.running ? 5000 : false),
+    queryFn: ({ signal }) => getJson("/api/news/themes", signal),
+  });
+}
+
+/** MACRO headlines per day and per active theme, from the archive (for the trend arrow). */
+export function useMacroThemeCounts(days = 7) {
+  return useQuery<ThemeCounts>({
+    queryKey: ["news-themes-counts", days],
+    staleTime: 10 * 60_000,
+    queryFn: ({ signal }) => getJson(`/api/news/themes/counts?days=${days}`, signal),
+  });
+}
+
+async function postJson<T>(url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as { detail?: string }).detail || `HTTP ${res.status}`);
+  return data as T;
+}
+
+/** Past runs, newest first: what each week was about. */
+export function useMacroThemeHistory(enabled: boolean) {
+  return useQuery<{ runs: ThemeHistoryRun[] }>({
+    queryKey: ["news-themes-history"],
+    enabled,
+    staleTime: FIVE_MIN,
+    queryFn: ({ signal }) => getJson("/api/news/themes/history?limit=12", signal),
+  });
+}
+
+function useThemesWrite<B>(path: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: B) => postJson<ThemesStatus>(path, body),
+    onSuccess: (data) => {
+      qc.setQueryData(["news-themes"], data);
+      qc.invalidateQueries({ queryKey: ["news-themes-counts"] });
+    },
+  });
+}
+
+/** Drop a keyword for good (never used again), or hide a theme until the next run. */
+export function useDropTheme() {
+  return useThemesWrite<{ theme: string; keyword?: string }>("/api/news/themes/drop");
+}
+
+/** ON / OFF. OFF = no model call, no strip. ON with an old last run starts one at once. */
+export function useThemesPower() {
+  return useThemesWrite<{ on: boolean }>("/api/news/themes/power");
+}
+
+/** Design the week's themes now (one to two minutes). */
+export function useRunThemes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => postJson<ThemesStatus & { run: unknown }>("/api/news/themes/run"),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["news-themes"] });
+      qc.invalidateQueries({ queryKey: ["news-themes-counts"] });
+      qc.invalidateQueries({ queryKey: ["news-themes-history"] });
+    },
   });
 }

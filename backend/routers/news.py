@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import requests
 from fastapi import APIRouter, Query
 
+import news_archive
 import yahoo_search
 from cache import TTLCache
 from config import FACEBOOK_TOKEN, RSSHUB_URL, FB_CACHE_TTL
@@ -45,6 +46,30 @@ _RSS_FEEDS: dict[str, str] = {
     "Yahoo Finance": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC,^DJI,^IXIC&region=US&lang=en-US",
     "CNBC":          "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
     "MarketWatch":   "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+    # One feed for the whole site (~280 stories over ~10 days, full article text
+    # inline — ~1 MB); /feed, /rss and per-vertical feeds are 404 (2026-12-10).
+    "Semafor":       "https://www.semafor.com/rss.xml",
+    # Added 2026-12-10 after probing 33 free feeds. Bloomberg and FT are paywalled:
+    # the headline is the value, the link may stop at a login. WSJ's feeds.a.dj.com
+    # stopped updating (newest ~680 days old); Barron's, Guardian, IMF answer 403.
+    "Bloomberg Markets":   "https://feeds.bloomberg.com/markets/news.rss",
+    "Bloomberg Economics": "https://feeds.bloomberg.com/economics/news.rss",
+    "FT Markets":          "https://www.ft.com/markets?format=rss",
+    "NYT Economy":         "https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",
+    "SCMP Business":       "https://www.scmp.com/rss/92/feed",
+    "investingLive":       "https://investinglive.com/feed/",
+    "Federal Reserve":     "https://www.federalreserve.gov/feeds/press_all.xml",
+}
+
+#: Feeds that mix desks: only these categories reach MACRO. A story with no
+#: category at all is kept — on Semafor those include market stories (bond
+#: buybacks, retail sales, bank taxes). Politics (~30% of Semafor), Africa,
+#: Security and the rest are left out.
+_RSS_CATEGORIES: dict[str, frozenset[str]] = {
+    "Semafor": frozenset({"Business", "Technology", "Energy", "China", "Gulf", "CEO Signal"}),
+    # Statements, minutes, projections, speeches, surveys — not bank approvals,
+    # enforcement actions or consumer-regulation thresholds.
+    "Federal Reserve": frozenset({"Monetary Policy", "Other Announcements"}),
 }
 
 
@@ -184,6 +209,26 @@ def _ts_to_iso(ts: int | float) -> str:
         return ""
 
 
+#: The MACRO tab's own default topics (`DEFAULT_TOPICS` in views/news/constants.ts):
+#: the news archive's background round pulls these when no one has the tab open.
+DEFAULT_TOPICS = ("economy", "Fed")
+
+#: Price kept with every archived MACRO headline: the broad market when it was first
+#: seen, so the reaction can be measured later (Yahoo keeps 1-minute bars 7 days only).
+_ARCHIVE_PX = "SPY"
+
+
+def _archive(items: list[dict], via: str) -> None:
+    """One piece that was actually fetched (not a cache hit), kept as seen."""
+    news_archive.record_and_cover(items, origin="macro", symbol="", via=via, market="US",
+                                  relevance="macro", px_symbol=_ARCHIVE_PX)
+
+
+def _archive_failed(via: str, exc: BaseException) -> None:
+    news_archive.record_pull(origin="macro", symbol="", via=via, market="US", ok=False,
+                             error=news_archive.error_label(exc))
+
+
 def _fetch_yfinance_topic(topic: str, count: int) -> list[dict]:
     try:
         items = yahoo_search.search_news(topic, count)
@@ -202,6 +247,7 @@ def _fetch_yfinance_topic(topic: str, count: int) -> list[dict]:
                 })
         except Exception as e:
             print(f"[news/yfinance] '{topic}': {e}")
+            _archive_failed(f"topic:{topic}", e)
             return []
     out = []
     for item in items:
@@ -219,15 +265,18 @@ def _fetch_yfinance_topic(topic: str, count: int) -> list[dict]:
             # story whose tickers are all on the watchlist (WATCHLIST has it).
             "tickers":      [t for t in (item.get("relatedTickers") or []) if isinstance(t, str)],
         })
+    _archive(out, f"topic:{topic}")
     return out
 
 
 def _fetch_rss(name: str, url: str, limit: int) -> list[dict]:
+    keep = _RSS_CATEGORIES.get(name)
     try:
         _, entries = fetch_items(
             url,
             headers={"User-Agent": "Mozilla/5.0 (compatible; ceres/1.0)"},
-            limit=limit,
+            # Filtered feeds: read them whole, the limit applies to what is kept.
+            limit=None if keep else limit,
         )
         out = []
         for entry in entries:
@@ -235,6 +284,11 @@ def _fetch_rss(name: str, url: str, limit: int) -> list[dict]:
             link  = entry["link"]
             if not title or not link:
                 continue
+            cats = entry.get("categories") or []
+            if keep and cats and not keep.intersection(cats):
+                continue
+            if len(out) >= limit:
+                break
             out.append({
                 "title":        title,
                 "url":          link,
@@ -243,10 +297,12 @@ def _fetch_rss(name: str, url: str, limit: int) -> list[dict]:
                 "topic":        "general",
                 "tickers":      [],
             })
-        return out
     except Exception as e:
         print(f"[news/rss] '{name}': {e}")
+        _archive_failed(f"rss:{name}", e)
         return []
+    _archive(out, f"rss:{name}")
+    return out
 
 
 def _topic_piece(topic: str, need: int, fresh: bool) -> list[dict]:

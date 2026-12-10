@@ -272,8 +272,8 @@ _TOOLS: list[dict] = [
     {
         "name": "get_topic_news",
         "description": (
-            "Newswire by topic: yfinance search plus curated RSS (CNBC, MarketWatch, Reuters "
-            "business …). Use for themes with no single ticker — 'Fed', 'oil', 'tariffs', 'AI chips'."
+            "Newswire by topic: yfinance search plus curated RSS (Bloomberg, FT, CNBC, MarketWatch, "
+            "NYT Economy, SCMP, investingLive, Semafor, Fed press releases …). Use for themes with no single ticker — 'Fed', 'oil', 'tariffs', 'AI chips'."
         ),
         "input_schema": _obj({
             "topics": {"type": "string", "description": "Comma-separated search terms, at most 5"},
