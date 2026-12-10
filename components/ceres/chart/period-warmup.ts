@@ -48,6 +48,29 @@ export function ladderSteps(interval: BarInterval, now?: Date): LadderStep<TimeP
 }
 
 /**
+ * Widest window a zoom-out may load by itself, in days (2026-12-10).
+ *
+ * Climbing on past 1Y pulled 5Y and then MAX — on ^GSPC daily bars back to
+ * 1927, which made the chart lag for every indicator on it. 1Y is enough
+ * history to scroll into; 5Y / MAX load only when picked by hand.
+ */
+export const AUTO_EXTEND_MAX_SPAN_DAYS = 400;
+
+/**
+ * The rungs a zoom-out may climb: those no wider than 1Y, or than the window
+ * the user picked when that is wider already.
+ */
+export function autoExtendSteps(
+  interval: BarInterval,
+  picked: TimePeriod,
+  now?: Date
+): LadderStep<TimePeriod>[] {
+  const steps = ladderSteps(interval, now);
+  const cap = Math.max(AUTO_EXTEND_MAX_SPAN_DAYS, periodSpanDays(picked, now));
+  return steps.filter((s) => s.spanDays <= cap || s.period === picked);
+}
+
+/**
  * Widest window the settle-time prefetch may warm unasked, in days.
  *
  * Warming "one rung ahead" is cheap from 3M (→ YTD) but from 1Y the next rung

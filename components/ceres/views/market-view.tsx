@@ -71,6 +71,7 @@ import {
   INTERVAL_DEFAULT_RANGE,
   INTERVAL_LABEL,
   INTERVAL_VALID_RANGES,
+  IndicatorLegend,
   IndicatorPicker,
   IntervalPicker,
   ModularChart,
@@ -87,6 +88,7 @@ import type { BarInterval, IndicatorRegistryEntry, OhlcvBar, TimePeriod } from "
 import { ChartSplitArea } from "../chart/ChartSplitArea";
 import { CompareChart } from "../chart/CompareChart";
 import { FearGreedPane } from "../chart/FearGreedPane";
+import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { RegressionControls } from "../chart/RegressionControls";
@@ -1093,12 +1095,12 @@ export function KeyIndicatorsBar({
   data,
   colors,
 }: {
-  data: { americas: MarketItem[]; emea: MarketItem[]; asiaPacific: MarketItem[] };
+  data?: { americas: MarketItem[]; emea: MarketItem[]; asiaPacific: MarketItem[] } | null;
   colors: typeof ceresColors.dark;
 }) {
-  const allItems = [...data.americas, ...data.emea, ...data.asiaPacific];
+  const allItems = data ? [...data.americas, ...data.emea, ...data.asiaPacific] : [];
+  // VIX is in FooterGauges beside it (with F&G and MOVE), coloured by risk.
   const indicators = [
-    { label: "VIX", id: "VIX" },
     { label: "DXY", id: "DOLLAR" },
     { label: "US10Y", id: "US 10Y" },
     { label: "GOLD", id: "GOLD" },
@@ -1107,6 +1109,7 @@ export function KeyIndicatorsBar({
   ];
   return (
     <div className="flex items-center gap-2 px-2 text-[9px] font-mono overflow-x-hidden w-full">
+      <FooterGauges colors={colors} inline />
       {indicators.map(({ label, id }) => {
         const item = allItems.find((m) => m.id.toUpperCase().includes(id));
         if (!item) return null;
@@ -2938,19 +2941,23 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     if (compareSymbols.length >= 2 || !selectedSymbol || historyQuery.isLoading) return null;
     if (scalingUnit !== "NATIVE") {
       if (scalingLoading || scalingError || scaledOhlcv.length === 0) return null;
+      // Right-anchored and listed most important first (FitRow reverse): in a
+      // narrow split pane O goes first and C stays, none of them cut mid-number.
       return (
-        <div
-          className="ml-auto min-w-0 flex items-center gap-3 whitespace-nowrap"
+        <FitRow
+          reverse
+          height={14}
+          className="flex-1 gap-x-3"
           style={{ color: colors.textSecondary }}
         >
+          <span>C {scaledOhlcv[scaledOhlcv.length - 1]?.close.toPrecision(6)}</span>
+          <span>L {Math.min(...scaledOhlcv.map((bar) => bar.low)).toPrecision(6)}</span>
+          <span>H {Math.max(...scaledOhlcv.map((bar) => bar.high)).toPrecision(6)}</span>
+          <span>O {scaledOhlcv[0]?.open.toPrecision(6)}</span>
           <span>
             {selectedSymbol} / {scalingUnit}
           </span>
-          <span>O {scaledOhlcv[0]?.open.toPrecision(6)}</span>
-          <span>H {Math.max(...scaledOhlcv.map((bar) => bar.high)).toPrecision(6)}</span>
-          <span>L {Math.min(...scaledOhlcv.map((bar) => bar.low)).toPrecision(6)}</span>
-          <span>C {scaledOhlcv[scaledOhlcv.length - 1]?.close.toPrecision(6)}</span>
-        </div>
+        </FitRow>
       );
     }
     if (chartData.length === 0) return null;
@@ -2960,34 +2967,38 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         <span style={{ color: colors.text }}>{value}</span>
       </span>
     );
+    const o = fmtQuote(selectedSymbol, chartData[0]?.price);
+    const h = fmtQuote(
+      selectedSymbol,
+      Math.max(...chartData.map((d: { price: number }) => d.price))
+    );
+    const l = fmtQuote(
+      selectedSymbol,
+      Math.min(...chartData.map((d: { price: number }) => d.price))
+    );
+    const c = fmtQuote(selectedSymbol, chartData[chartData.length - 1]?.price);
+    const showAvgVol = heatmapChartType === "area" && showVolume && avgVolume > 0;
+    const pct = `${chartTrend ? "▲" : "▼"}${Math.abs(
+      ((chartData[chartData.length - 1].price - chartData[0].price) / chartData[0].price) * 100
+    ).toFixed(2)}%`;
+    // Right-anchored and listed most important first (FitRow reverse): a narrow
+    // split pane drops AvgVol, then O, H, L — whole — and keeps C and the %.
+    // It used to clip at the edge mid-number ("C:$5"). The tooltip has them all.
     return (
-      <div
-        className="ml-auto min-w-0 flex items-center gap-3 whitespace-nowrap overflow-hidden"
+      <FitRow
+        reverse
+        height={14}
+        className="flex-1 gap-x-3"
         style={{ color: colors.textSecondary }}
+        title={`O ${o} · H ${h} · L ${l} · C ${c}${showAvgVol ? ` · AvgVol ${fmtVolShort(avgVolume)}` : ""} · ${pct}`}
       >
-        {stat("O:", fmtQuote(selectedSymbol, chartData[0]?.price))}
-        {stat(
-          "H:",
-          fmtQuote(selectedSymbol, Math.max(...chartData.map((d: { price: number }) => d.price)))
-        )}
-        {stat(
-          "L:",
-          fmtQuote(selectedSymbol, Math.min(...chartData.map((d: { price: number }) => d.price)))
-        )}
-        {stat("C:", fmtQuote(selectedSymbol, chartData[chartData.length - 1]?.price))}
-        {heatmapChartType === "area" &&
-          showVolume &&
-          avgVolume > 0 &&
-          stat("AvgVol:", fmtVolShort(avgVolume))}
-        <span style={{ color: chartColor }}>
-          {chartTrend ? "▲" : "▼"}
-          {Math.abs(
-            ((chartData[chartData.length - 1].price - chartData[0].price) / chartData[0].price) *
-              100
-          ).toFixed(2)}
-          %
-        </span>
-      </div>
+        <span style={{ color: chartColor }}>{pct}</span>
+        {stat("C:", c)}
+        {stat("L:", l)}
+        {stat("H:", h)}
+        {stat("O:", o)}
+        {showAvgVol && stat("AvgVol:", fmtVolShort(avgVolume))}
+      </FitRow>
     );
   };
 
@@ -3003,16 +3014,19 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         >
           {collapsedLeft.map((id) => renderRestoreChip(id, "left"))}
           <div className="shrink-0 flex items-center gap-1">
-            <Search className="h-2.5 w-2.5" style={{ color: colors.accent }} />
+            {/* Split: the main pane can be ~240px wide, and a full-size search
+                left the symbol and its price ~110px — the price was cut. The
+                box is narrower there (and widens on focus as before). */}
+            {!chartIsSplit && <Search className="h-2.5 w-2.5" style={{ color: colors.accent }} />}
             <input
               ref={searchRef}
-              className="text-[10px] font-mono font-bold px-1 py-0 border outline-none w-24 focus:w-40 transition-[width] uppercase"
+              className={`text-[10px] font-mono font-bold px-1 py-0 border outline-none ${chartIsSplit ? "w-14" : "w-24"} focus:w-40 transition-[width] uppercase`}
               style={{
                 background: "#000",
                 color: colors.accent,
                 borderColor: showDropdown ? colors.accent : colors.border,
               }}
-              placeholder="SYMBOL <GO>"
+              placeholder={chartIsSplit ? "SYMBOL" : "SYMBOL <GO>"}
               value={searchInput}
               onChange={(e) => {
                 setSearchInput(e.target.value.toUpperCase());
@@ -3059,91 +3073,104 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               GO
             </button>
           </div>
-          {compareSymbols.length >= 2 ? (
-            <span
-              className="text-[11px] font-bold font-mono truncate"
-              style={{ color: colors.accent }}
-            >
-              COMPARE · {compareSymbols.join(" / ")}
-            </span>
-          ) : selectedSymbol ? (
-            <>
-              <button
-                type="button"
-                className="text-sm font-bold font-mono whitespace-nowrap shrink-0 cursor-pointer"
+          {/* Symbol, price and what follows, most important first. In a narrow
+              split pane the last ones drop out whole (FitRow) — the row used to
+              clip at the edge mid-number ("+1.38 ("). */}
+          <FitRow height={21} className="flex-1 gap-x-2">
+            {compareSymbols.length >= 2 ? (
+              <span
+                className="text-[11px] font-bold font-mono truncate"
                 style={{ color: colors.accent }}
-                title={`Open EQUITY ANALYSIS — ${selectedSymbol} (F)`}
-                onClick={handleGoToEquity}
               >
-                {selectedLabel || displaySymbol({ symbol: selectedSymbol })}
-              </button>
-              {quote && (
-                <>
-                  <span
-                    className="text-sm font-bold font-mono whitespace-nowrap shrink-0"
-                    style={{ color: colors.text }}
+                COMPARE · {compareSymbols.join(" / ")}
+              </span>
+            ) : selectedSymbol ? (
+              <>
+                {/* Name and price are one item: in a pane too narrow for both the
+                    NAME shortens ("DOW JO…", never under ~4 letters — with several
+                    charts open it says which one this is), the price never. As
+                    separate items the price was the one that dropped out. */}
+                <span className="flex min-w-0 max-w-full items-center gap-2">
+                  <button
+                    type="button"
+                    className="text-sm font-bold font-mono whitespace-nowrap min-w-[2.5rem] truncate cursor-pointer"
+                    style={{ color: colors.accent }}
+                    title={`Open EQUITY ANALYSIS — ${selectedSymbol} (F)`}
+                    onClick={handleGoToEquity}
                   >
-                    {fmtQuote(selectedSymbol, quote.regularMarketPrice)}
-                  </span>
-                  <span
-                    className="text-xs font-bold font-mono whitespace-nowrap shrink-0"
-                    style={{
-                      color: (quote.regularMarketChangePercent ?? 0) >= 0 ? "#00FF00" : "#FF0000",
-                    }}
-                  >
-                    {(quote.regularMarketChangePercent ?? 0) >= 0 ? "▲" : "▼"}
-                    {fmtPct(quote.regularMarketChangePercent ?? 0)}
-                  </span>
-                  {/* Session, then the pre/after-hours price — right beside the
+                    {selectedLabel || displaySymbol({ symbol: selectedSymbol })}
+                  </button>
+                  {quote && (
+                    <span
+                      className="text-sm font-bold font-mono whitespace-nowrap shrink-0"
+                      style={{ color: colors.text }}
+                    >
+                      {fmtQuote(selectedSymbol, quote.regularMarketPrice)}
+                    </span>
+                  )}
+                </span>
+                {quote && (
+                  <>
+                    <span
+                      className="text-xs font-bold font-mono whitespace-nowrap shrink-0"
+                      style={{
+                        color: (quote.regularMarketChangePercent ?? 0) >= 0 ? "#00FF00" : "#FF0000",
+                      }}
+                    >
+                      {(quote.regularMarketChangePercent ?? 0) >= 0 ? "▲" : "▼"}
+                      {fmtPct(quote.regularMarketChangePercent ?? 0)}
+                    </span>
+                    {/* Session, then the pre/after-hours price — right beside the
                       close it moves from. It sat after CHECK and was squeezed to
                       0px on a full row, leaving only the PRE badge on screen.
                       Folded into the header rather than a row of its own, which
                       sat empty most of the trading day. */}
-                  <MarketSessionBadge state={quote.marketState as string | undefined} compact />
-                  <ExtendedHoursPrice
-                    quote={quote}
-                    positiveColor="#00FF00"
-                    negativeColor="#FF0000"
-                    hideLabel
-                  />
-                  {/* The live quote fields (CHG, VOL) — the only ones that move
+                    <MarketSessionBadge state={quote.marketState as string | undefined} compact />
+                    <ExtendedHoursPrice
+                      quote={quote}
+                      positiveColor="#00FF00"
+                      negativeColor="#FF0000"
+                      hideLabel
+                    />
+                    {/* The live quote fields (CHG, VOL) — the only ones that move
                       intraday, so the only ones worth permanent space. Clips
                       rather than pushing the row wider. */}
-                  <span className="flex items-center gap-2 text-[9px] font-mono min-w-0 overflow-hidden">
-                    {quoteFields.live.map((f) => (
-                      <FieldChip key={f.label} field={f} colors={colors} />
-                    ))}
-                  </span>
-                  <QuoteStatsPopover fields={quoteFields.stat} colors={colors} />
-                  {/* Pre-buy CHECK of the chart symbol — opens STRUCTURE → CHECK
+                    <span className="flex items-center gap-2 text-[9px] font-mono min-w-0 overflow-hidden">
+                      {quoteFields.live.map((f) => (
+                        <FieldChip key={f.label} field={f} colors={colors} />
+                      ))}
+                    </span>
+                    <QuoteStatsPopover fields={quoteFields.stat} colors={colors} />
+                    {/* Pre-buy CHECK of the chart symbol — opens STRUCTURE → CHECK
                       (the STRUCTURE panel lives under the watchlist). */}
-                  <CheckChip
-                    symbol={selectedSymbol}
-                    onOpen={() => {
-                      requestStructureMode("check");
-                      if (layout.collapsedPanels.includes("watchlist"))
-                        toggleCollapsed("watchlist");
-                    }}
-                  />
-                  {/* Gives up width first (flexShrink far above the default 1) and
+                    <CheckChip
+                      symbol={selectedSymbol}
+                      onOpen={() => {
+                        requestStructureMode("check");
+                        if (layout.collapsedPanels.includes("watchlist"))
+                          toggleCollapsed("watchlist");
+                      }}
+                    />
+                    {/* Gives up width first (flexShrink far above the default 1) and
                       truncates — the one field cheap enough to lose characters.
                       Everything left of it keeps its digits intact. */}
-                  {quote.shortName && (
-                    <span
-                      className="text-[9px] truncate flex-1 min-w-0"
-                      style={{ color: colors.textSecondary, flexShrink: 100 }}
-                    >
-                      {displayName({ symbol: selectedSymbol, shortname: quote.shortName })}
-                    </span>
-                  )}
-                </>
-              )}
-            </>
-          ) : (
-            <span className="text-[10px]" style={{ color: colors.textSecondary }}>
-              Select an index or search a symbol
-            </span>
-          )}
+                    {quote.shortName && (
+                      <span
+                        className="text-[9px] truncate flex-1 min-w-0"
+                        style={{ color: colors.textSecondary, flexShrink: 100 }}
+                      >
+                        {displayName({ symbol: selectedSymbol, shortname: quote.shortName })}
+                      </span>
+                    )}
+                  </>
+                )}
+              </>
+            ) : (
+              <span className="text-[10px]" style={{ color: colors.textSecondary }}>
+                Select an index or search a symbol
+              </span>
+            )}
+          </FitRow>
           {/* Split: the main pane is only the top-left share of the chart area,
               so its header ends mid-screen — the right-hand restore chips go to
               a strip on the chart area's right edge instead (panelRenderers). */}
@@ -3701,25 +3728,17 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           /* ── Candlestick (Modular Chart) ── */
           <div className="h-full flex flex-col">
             <div className="flex-1 min-h-0 relative">
-              {/* Indicator legend: invisible until the pointer enters the chart's
-                  top-right corner (left of the VRVP strip and price scale), so the
-                  plot keeps the whole area. The hover zone swallows pan/crosshair
-                  only inside that small corner. */}
+              {/* Indicator legend: an IND·n handle on the top edge (left of the
+                  VRVP strip and price scale); the chips open under it on hover.
+                  Nothing invisible lies over the plot to catch a stray click. */}
               {scalingUnit === "NATIVE" && heatmapIndicators.length > 0 && (
-                <div
-                  className="group absolute top-1 z-20 flex justify-end"
-                  style={{
-                    right: heatmapShowVP ? 132 : 72,
-                    minWidth: 180,
-                    minHeight: 18 * Math.min(heatmapIndicators.length, 4) + 8,
-                  }}
-                >
-                  <div
-                    ref={setIndicatorLegendEl}
-                    className="flex flex-col items-end gap-0.5 p-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-                    style={{ background: "rgba(5,5,5,0.85)" }}
-                  />
-                </div>
+                <IndicatorLegend
+                  count={heatmapIndicators.length}
+                  right={heatmapShowVP ? 132 : 72}
+                  muted={colors.textSecondary}
+                  accent={colors.accent}
+                  panelRef={setIndicatorLegendEl}
+                />
               )}
               <ModularChart
                 data={scaledOhlcv}
@@ -3750,6 +3769,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 onLogicalRange={onChartLogicalRange}
                 viewportKey={chartViewportKey}
                 fitFromIndex={scaledFitFrom}
+                // Split: the main chart is one pane of several — fit like them.
+                fitPanes={chartIsSplit}
               />
               {mktSelectedEvent && (
                 <EventDetailPopover
@@ -4047,16 +4068,21 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         className="shrink-0 flex flex-nowrap items-center gap-2 px-1 py-0.5 text-[9px] font-mono overflow-hidden"
         style={{ background: "#050505", borderTop: `1px solid ${colors.border}` }}
       >
-        <TimeframeControls
-          colors={colors}
-          timePeriod={timePeriod as TimePeriod}
-          barInterval={barInterval as BarInterval}
-          chartType={heatmapChartType}
-          onPeriodChange={(p) => handleHeatmapPeriod(p, heatmapChartType)}
-          onIntervalChange={(iv) => handleHeatmapInterval(iv)}
-        />
-        <FooterGauges colors={colors} />
-        {renderChartFooterStats()}
+        {/* Narrower than the buttons (a 300px split pane): scroll sideways
+            rather than run under the edge. The TF menu is fixed-positioned, so
+            this scroll box does not clip it. */}
+        <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <TimeframeControls
+            colors={colors}
+            timePeriod={timePeriod as TimePeriod}
+            barInterval={barInterval as BarInterval}
+            chartType={heatmapChartType}
+            onPeriodChange={(p) => handleHeatmapPeriod(p, heatmapChartType)}
+            onIntervalChange={(iv) => handleHeatmapInterval(iv)}
+          />
+        </div>
+        {/* F&G · VIX · MOVE moved to the app header (KeyIndicatorsBar). */}
+        {renderChartFooterStats() ?? <div className="flex-1 min-w-0" />}
       </div>
     </div>
   );

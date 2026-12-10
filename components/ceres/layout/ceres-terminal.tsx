@@ -401,7 +401,7 @@ function CeresTerminal() {
         showYTD={showYTD}
         onYTDToggle={() => setShowYTD((v) => !v)}
         centerSlot={
-          currentView === "market" && data ? (
+          currentView === "market" ? (
             <KeyIndicatorsBar data={data} colors={headerColors} />
           ) : VIEW_SUBTITLES[currentView] ? (
             <span
