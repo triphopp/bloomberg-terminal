@@ -41,9 +41,19 @@ EVENT_DAYS_AHEAD = 45    # the month strip + the list below it
 
 
 def applicable(symbol: str) -> bool:
-    """Indices, FX, crypto and futures have no sector, earnings or thesis to check."""
+    """Indices, FX, crypto and futures have no sector, earnings or thesis to check
+    (an index or future with a fund in config.INDEX_PROXY is checked on the fund)."""
     s = symbol.upper()
     return not (s.startswith("^") or "=" in s or s.endswith("-USD"))
+
+
+def resolve(symbol: str) -> tuple[str, Optional[str]]:
+    """(symbol the check runs on, the index / future it stands in for or None)."""
+    from config import INDEX_PROXY
+
+    s = symbol.strip().upper()
+    p = INDEX_PROXY.get(s)
+    return (p, s) if p else (s, None)
 
 
 # ── Facts ────────────────────────────────────────────────────────────────────
@@ -71,6 +81,7 @@ def _rotation_fact(symbol: str, quote: Optional[dict]) -> tuple[Optional[dict], 
         if row is None:
             return ({"unknown": "ROT has no data for the TH sectors right now"} if table.get("rows") else None), code
         return {"sector": row.get("name") or code, "group_id": code, "quadrant": row.get("quadrant"),
+                "returns": _returns(row),
                 "mom_dir": row.get("mom_dir"), "m1_vs_bench": row.get("m1_vs_bench"),
                 "bench": table.get("bench"), "market": "TH"}, code
 
@@ -101,7 +112,14 @@ def _rotation_fact(symbol: str, quote: Optional[dict]) -> tuple[Optional[dict], 
             "bench": table.get("bench"), "market": "US"}
     if approx:
         fact["approx"] = "not in the S&P 500 — sector ≈ Yahoo's (Morningstar), not GICS"
+    fact["returns"] = _returns(row)
     return fact, gics
+
+
+def _returns(row: dict) -> dict:
+    """The ROT table row's return columns, as ROT shows them: 1D · 1W · 1M · 3M %
+    and 1M vs the benchmark (pp). Context beside the quadrant — never a state."""
+    return {k: row.get(k) for k in ("d1", "w1", "m1", "m3", "m1_vs_bench")}
 
 
 def _spdr_of(symbol: str) -> Optional[str]:
@@ -261,9 +279,11 @@ def _thesis_fact(symbol: str) -> tuple[dict, set[str]]:
 # ── Route ────────────────────────────────────────────────────────────────────
 
 def build(symbol: str) -> dict[str, Any]:
-    sym = symbol.strip().upper()
+    sym, proxy_of = resolve(symbol)
     started = time.monotonic()
     out: dict[str, Any] = {"symbol": sym, "as_of": date.today().isoformat(), "applicable": applicable(sym)}
+    if proxy_of:
+        out["proxy_of"] = proxy_of
     if not out["applicable"]:
         out.update({"reason": "index, FX, crypto or futures — no sector, earnings or thesis to check",
                     "tier": None, "checks": [], "events": [], "pending": [], "rules": prebuy_check.RULES})

@@ -76,10 +76,11 @@ def check_rotation(rot: Optional[dict]) -> dict:
     detail = " · ".join(bits)
     if q is None:
         return _check("rotation", "TIMING", OPEN, f"{name}: no quadrant", detail or "too little history",
-                      view="ROT", group_id=rot.get("group_id"))
+                      view="ROT", group_id=rot.get("group_id"), sector=name, returns=rot.get("returns"))
     state = CONFLICT if q in RULES["conflict_quadrants"] else PASS
+    # `returns` (ROT's 1D/1W/1M/3M/1MvB) ride along as context — never the state.
     return _check("rotation", "TIMING", state, f"Sector {q.lower()} ({name})", detail, view="ROT",
-                  group_id=rot.get("group_id"), quadrant=q)
+                  group_id=rot.get("group_id"), quadrant=q, sector=name, returns=rot.get("returns"))
 
 
 def check_trend(tr: Optional[dict]) -> dict:
@@ -153,7 +154,7 @@ def check_macro(macro: Optional[list[dict]]) -> dict:
         when = "today" if e["days_until"] == 0 else f"in {e['days_until']} day{'s' if e['days_until'] != 1 else ''}"
         more = f" · +{len(near) - 1} more" if len(near) > 1 else ""
         return _check("macro", "EVENTS", CONFLICT, f"{e['title']} {when}", f"{e['date']} · high impact{more}",
-                      view="CAL", date=e["date"])
+                      view="CAL", date=e["date"], impact="high", days_until=e["days_until"])
     nxt = next((e for e in macro if e["days_until"] >= 0), None)
     detail = f"next: {nxt['title']} {nxt['date']} ({nxt['days_until']} days)" if nxt else "none in the window"
     return _check("macro", "EVENTS", PASS, f"No high-impact macro in {RULES['macro_days']} days", detail,
@@ -185,7 +186,7 @@ def check_book(book: Optional[dict]) -> list[dict]:
         state = CONFLICT if sa > scap else PASS
         title = f"{sec} {sa:.1f}% after buy" + (f" — over the {scap:.0f}% cap" if state == CONFLICT else "")
         out.append(_check("sector", "BOOK", state, title, f"now {book.get('sector_pct') or 0:.1f}%",
-                          view="RISK"))
+                          view="RISK", sector=sec))
     return out
 
 
@@ -244,6 +245,12 @@ def evaluate(facts: dict) -> dict:
     checks.append(check_macro(facts.get("macro")))
     checks += check_book(facts.get("book"))
     checks += check_thesis(facts.get("thesis"))
+    # The book's sector is the one ROT just placed: give it the same quadrant so
+    # the panel tints both rows alike.
+    quad = checks[0].get("quadrant")
+    for c in checks:
+        if c["id"] == "sector" and quad:
+            c["quadrant"] = quad
 
     order = {CONFLICT: 0, OPEN: 1, PENDING: 2, PASS: 3}
     checks.sort(key=lambda c: (order[c["state"]], GROUPS.index(c["group"])))

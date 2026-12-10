@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 
+import { proxyFor } from "../lib/index-proxy";
 import type { ToneArticle } from "../views/news/tone-summary";
 
 /** One row of MKT → STRUCTURE → CHECK (backend prebuy_check.py). */
@@ -16,6 +17,25 @@ export interface PrebuyCheckItem {
   thesis_id?: string;
   date?: string;
   group_id?: string;
+  /** Macro release impact (the macro check) — the panel badges it by level. */
+  impact?: "high" | "medium" | "low";
+  days_until?: number;
+  /** Sector / industry-group name in the title (rotation + book-sector checks). */
+  sector?: string;
+  /** ROT quadrant of that sector (rotation + book-sector checks). */
+  quadrant?: "Leading" | "Improving" | "Weakening" | "Lagging";
+  /** The sector's ROT row returns — context, never a conflict (rotation only). */
+  returns?: SectorReturns | null;
+}
+
+/** MKT → STRUCTURE → ROT's return columns for the sector's row: % over 1D · 1W
+ *  · 1M · 3M, and 1M vs the benchmark (SPY / SET) in points. */
+export interface SectorReturns {
+  d1: number | null;
+  w1: number | null;
+  m1: number | null;
+  m3: number | null;
+  m1_vs_bench: number | null;
 }
 
 export interface PrebuyEvent {
@@ -35,6 +55,8 @@ export interface PrebuyEvent {
 
 export interface PrebuyCheck {
   symbol: string;
+  /** The index / future the check stands in for (symbol = its fund). */
+  proxy_of?: string;
   as_of: string;
   applicable: boolean;
   reason?: string;
@@ -53,10 +75,19 @@ export interface PrebuyCheck {
   rules: Record<string, unknown>;
 }
 
-/** Indices, FX, crypto, futures: nothing to check — same rule as the backend. */
+/** The symbol CHECK runs on: the fund for an index / future that has one
+ *  (`^GSPC` → SPY, lib/index-proxy.ts — the backend resolves the same way),
+ *  else the symbol itself. */
+export function checkTarget(symbol: string | null | undefined): string | null {
+  if (!symbol) return null;
+  return proxyFor(symbol) ?? symbol.toUpperCase();
+}
+
+/** Indices, FX, crypto, futures with no fund standing in: nothing to check —
+ *  same rule as the backend. */
 export function checkApplies(symbol: string | null | undefined): boolean {
-  if (!symbol) return false;
-  const s = symbol.toUpperCase();
+  const s = checkTarget(symbol);
+  if (!s) return false;
   return !(s.startsWith("^") || s.includes("=") || s.endsWith("-USD"));
 }
 

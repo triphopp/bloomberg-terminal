@@ -117,6 +117,28 @@ def test_book_caps():
     assert [c["state"] for c in at_cap] == [pc.PASS, pc.PASS]
 
 
+def test_sector_checks_name_their_sector():
+    # The CHECK panel colours this name inside the title — it must be there verbatim.
+    rot = pc.check_rotation(ROT_LEAD)
+    assert rot["sector"] == "Utilities (XLU)" and rot["sector"] in rot["title"]
+    sec = pc.check_book(BOOK_OK)[1]
+    assert sec["sector"] == "Utilities" and sec["sector"] in sec["title"]
+
+
+def test_book_sector_takes_the_rotation_quadrant():
+    out = pc.evaluate(facts())
+    by_id = {c["id"]: c for c in out["checks"]}
+    assert by_id["rotation"]["quadrant"] == "Leading"
+    assert by_id["sector"]["quadrant"] == "Leading"
+
+
+def test_returns_are_context_never_a_conflict():
+    down = {"d1": -3.0, "w1": -6.0, "m1": -12.0, "m3": -20.0, "m1_vs_bench": -9.0}
+    lead = pc.check_rotation({**ROT_LEAD, "returns": down})
+    assert lead["state"] == pc.PASS and lead["returns"] == down
+    assert pc.evaluate(facts(rotation={**ROT_LEAD, "returns": down}))["tier"] == "A"
+
+
 def test_guard_caps_size_but_is_not_a_conflict():
     out = pc.evaluate(facts(guard={"light": "RED", "size_multiplier": 0.5, "why": ["DD"]}))
     assert out["tier"] == "A"

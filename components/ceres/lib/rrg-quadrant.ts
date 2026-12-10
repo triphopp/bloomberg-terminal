@@ -22,6 +22,15 @@ export const QUAD_COLOR: Record<Quadrant, string> = {
 
 export const QUADRANTS: Quadrant[] = ["Leading", "Improving", "Weakening", "Lagging"];
 
+/** What each quadrant means, for tooltips — RS = strength vs the benchmark
+ *  (SPY / SET), momentum = whether that strength is rising. Never a buy/sell. */
+export const QUAD_MEANING: Record<Quadrant, string> = {
+  Leading: "Leading — แข็งกว่าตลาด และยังแข็งขึ้นต่อ (RS > 100, momentum > 100)",
+  Improving: "Improving — ยังอ่อนกว่าตลาด แต่กำลังฟื้น (RS < 100, momentum > 100) · มักเป็นทางเข้า Leading",
+  Weakening: "Weakening — ยังแข็งกว่าตลาด แต่เริ่มแผ่ว (RS > 100, momentum < 100) · มักเป็นทางลง Lagging",
+  Lagging: "Lagging — อ่อนกว่าตลาด และยังอ่อนลง (RS < 100, momentum < 100)",
+};
+
 /** A ROT table row, as far as this module needs it. */
 export interface QuadrantRow {
   id: string;
