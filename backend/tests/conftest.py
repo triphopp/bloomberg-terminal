@@ -18,6 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["SYNC_ENABLED"] = "false"
 os.environ["SYNC_AUTODETECT"] = "false"
 os.environ["SYNC_DIR"] = ""  # empty, not unset: backend/.env sets it and would fill a gap
+# The monthly fact-sheet builder (main.py starts it) must not write a real PDF during a long run.
+os.environ["FACT_SHEET_AUTO"] = "0"
 # Op-log mode turns the snapshot sync off (sync.config.enabled), so a machine
 # whose backend/.env sets OPLOG_ENABLED=true failed every sync test with
 # status "disabled". Tests that want op-log mode set it themselves.

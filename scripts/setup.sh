@@ -202,6 +202,16 @@ check_tools() {
     fi
   fi
 
+  # Optional: the monthly fund fact sheet (backend/fact_sheet) is typeset by XeLaTeX with
+  # Laksaman (TLWG, Thai) + Times New Roman. Not installed here — a TeX distribution is
+  # gigabytes; without it the fact sheet is skipped and everything else runs.
+  if have xelatex; then
+    if have kpsewhich && kpsewhich Laksaman.otf >/dev/null 2>&1; then ok "xelatex + Laksaman (fact sheet)"
+    else warn "xelatex found but not the Laksaman font — install the TeX package fonts-tlwg (MiKTeX: on first use; TeX Live: tlmgr install fonts-tlwg)"; fi
+  else
+    info "xelatex not found — the monthly fact sheet is off (optional: MiKTeX on Windows, MacTeX on macOS, texlive-xetex on Linux)"
+  fi
+
   if [ "$WINDOWS_REOPEN" = 1 ]; then
     warn "Windows: close this terminal, open a new Git Bash (so PATH has the new tools) and run this script again"
   fi
