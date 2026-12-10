@@ -164,3 +164,23 @@ def test_american_inputs_failure_is_cached(monkeypatch):
     second = po.american_inputs("NOPE", EXPIRY)
     assert first[0] is None and "RuntimeError" in first[2]
     assert second == first and len(calls) == 1
+
+
+def test_yahoo_placeholder_iv_is_dropped_and_the_mark_gives_the_iv(market):
+    # Market shut: no tree IV, no bid/ask, Yahoo leaves a placeholder IV.
+    market["american"] = (None, {}, "index option")
+    market["chain"] = {("call", 110.0): {"last": 3.0, "bid": 0.0, "ask": 0.0, "iv": 0.0625}}
+    (lot,) = po.value_option_rows([_lot(kind="call")], "USD")
+    assert lot["iv_source"] == "mark"
+    assert lot["implied_volatility"] and lot["implied_volatility"] > 0.05
+    assert lot["delta"] and lot["delta"] > 0.05
+    assert lot["gamma_exp_usd"] and lot["gamma_exp_usd"] > 0
+
+
+def test_iv_from_mark_round_trips_black76():
+    from datetime import date as _d
+    from analytics.american_iv import black76
+    price = float(black76(100.0, 110.0, 31 / 365.0, 0.45, True))
+    iv = po._iv_from_mark(price, 100.0, 110.0, "2027-01-07", "call", on=_d(2026, 12, 8))
+    assert iv == pytest.approx(0.45, abs=1e-6)
+    assert po._iv_from_mark(0.0, 100.0, 110.0, "2027-01-07", "call") is None

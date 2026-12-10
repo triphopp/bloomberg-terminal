@@ -97,6 +97,23 @@ def test_refusals(env):
             of.plan(conn, fill(executed_at="2026-04-08T20:43:54"))
 
 
+def test_trade_date_must_be_a_new_york_trading_day(env):
+    """The 2026-12-05 SNDK close: a slip read on a Thai Saturday morning was
+    dated Saturday. US fills are dated in New York and only on open days."""
+    db, of, ac = env
+    with db.get_db() as conn:
+        with pytest.raises(of.FillError, match="Saturday"):
+            of.plan(conn, fill(trade_date="2026-04-11"))
+        with pytest.raises(of.FillError, match="NYSE holiday"):
+            of.plan(conn, fill(trade_date="2026-04-03"))          # Good Friday
+        with pytest.raises(of.FillError, match="does not match"):
+            of.plan(conn, fill(trade_date="2026-04-09", executed_at="2026-04-08T20:43:54+07:00"))
+        with pytest.raises(of.FillError, match="after today"):
+            of.plan(conn, fill(trade_date="2099-01-05", expiry="2099-02-20"))
+        # 02:30 Thai Thursday = 15:30 New York Wednesday: the Wednesday date is right.
+        of.plan(conn, fill(trade_date="2026-04-08", executed_at="2026-04-09T02:30:00+07:00"))
+
+
 def test_expired_close_defaults_to_zero_and_realizes_the_whole_cost(env):
     db, of, ac = env
     with db.get_db() as conn:

@@ -11,6 +11,7 @@ import type { OptionEntryPrefill } from "../ui/OptionEntryForm";
 import { type OptionTrade, OptionTradeLog } from "../ui/OptionTradeLog";
 import { PayoffCalculator } from "../ui/PayoffCalculator";
 import { PayoffChart } from "../ui/PayoffChart";
+import { LEFT_HEADERS, byCostDesc } from "../ui/option-order";
 import { type PayoffCalcFill, fillFromLot } from "../ui/payoff-fill";
 import { type PayoffLeg, usePayoff } from "../ui/usePayoff";
 import { usePortfolioNav } from "../ui/usePortfolioNav";
@@ -448,6 +449,8 @@ export function OptionsTab({
       info.set(l.id, r.info);
       return r.lot;
     });
+    // Largest cost first — what the book put in, not what it is worth now.
+    out.sort((a, b) => byCostDesc(a, b));
     return { lots: out, liveInfo: info };
   }, [rawLots, optSym, ticks]);
   // Ages in the mark column count up without a tick.
@@ -540,8 +543,10 @@ export function OptionsTab({
   return (
     <div className="p-2">
       {/* Header */}
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-[10px] font-bold" style={{ color: colors.accent }}>
+      {/* Wraps on a phone: the buttons go under the title instead of squeezing
+          it into a column of fragments. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
+        <div className="text-[10px] font-bold whitespace-nowrap" style={{ color: colors.accent }}>
           DERIVATIVES · OPTIONS
           {lots.length > 0 && (
             <span className="ml-2 text-[9px] font-normal" style={{ color: colors.textSecondary }}>
@@ -549,7 +554,7 @@ export function OptionsTab({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(["lots", "trades"] as const).map((v) => (
             <button
               aria-pressed={view === v}
@@ -755,9 +760,11 @@ export function OptionsTab({
         </div>
       ) : view !== "lots" ? null : (
         <div className="overflow-x-auto">
-          <table className="w-full text-[10px] font-mono">
+          {/* nowrap: a narrow screen scrolls sideways instead of breaking an
+              expiry over three lines */}
+          <table className="w-full whitespace-nowrap text-[10px] font-mono">
             <thead>
-              <tr className="text-left border-b" style={{ borderColor: colors.border }}>
+              <tr className="border-b" style={{ borderColor: colors.border }}>
                 {[
                   "Underlying",
                   "Type",
@@ -779,7 +786,7 @@ export function OptionsTab({
                 ].map((h) => (
                   <th
                     key={h}
-                    className="px-2 py-1 font-bold text-[9px]"
+                    className={`px-2 py-1 font-bold text-[9px] ${LEFT_HEADERS.has(h) ? "text-left" : "text-right"}`}
                     style={{ color: colors.textSecondary }}
                   >
                     {h}

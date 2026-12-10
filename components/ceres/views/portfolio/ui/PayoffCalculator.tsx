@@ -27,10 +27,12 @@ export type { PayoffCalcFill } from "./payoff-fill";
 // the T+0 line and POP arrive from `/api/options/payoff` when the contract
 // is quoted on the chain.
 //
-// Beside the legs sits the underlying's own chart — the MKT chart panel
+// Beside the legs sits one chart area with two views, switched by its header:
+// PAYOFF (default) and PRICE — the underlying's own chart, the MKT chart panel
 // (same indicators, same timeframe control) with the strikes and breakevens
 // drawn on it — so the trade can be read against the price without opening
-// MKT in a second window.
+// MKT in a second window. The stats row stays on top in both views. The price
+// chart is mounted only while shown, so the payoff view fetches no history.
 
 const STORAGE_KEY = "bloomberg_payoff_calc";
 
@@ -41,11 +43,16 @@ const DEFAULT_TF: { timePeriod: TimePeriod; barInterval: BarInterval } = {
   timePeriod: "3m",
   barInterval: "1d",
 };
-/** Underlying chart body. The payoff chart beside it is sized to end level. */
+/** Chart area body — the payoff chart and the price chart take the same height,
+ *  so switching between them does not move the page. */
 const UNDERLYING_CHART_H = 340;
 const STRIKE_COLOR = "#38bdf8";
-/** Left column (legs + underlying chart) as % of the width — the divider moves it. */
-const SPLIT: SplitSpec = { key: `${STORAGE_KEY}_split`, def: 62, min: 25, max: 80 };
+/** Which chart the right column shows. */
+type ChartView = "payoff" | "price";
+const VIEW_KEY = `${STORAGE_KEY}_view`;
+/** Left column (the legs) as % of the width — the divider moves it. A new key:
+ *  the old one held a share sized for legs + the price chart (62%). */
+const SPLIT: SplitSpec = { key: `${STORAGE_KEY}_split_v2`, def: 42, min: 25, max: 75 };
 
 const num = (v: string) => {
   const n = Number.parseFloat(v);
@@ -141,6 +148,21 @@ export function PayoffCalculator({
       /* ignore */
     }
   }, [chartTf]);
+  const [view, setView] = useState<ChartView>(() => {
+    if (typeof window === "undefined") return "payoff";
+    try {
+      return localStorage.getItem(VIEW_KEY) === "price" ? "price" : "payoff";
+    } catch {
+      return "payoff";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      /* ignore */
+    }
+  }, [view]);
   const setLeg = (id: string, patch: Partial<LegInput>) =>
     setSt((s) => ({ ...s, legs: s.legs.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
 
@@ -236,11 +258,13 @@ export function PayoffCalculator({
         aria-pressed={open}
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-1 px-2 py-1 text-[10px] font-bold"
+        // flex-wrap + text-left: on a phone the note goes under the title
+        // instead of squeezing it into two centred lines.
+        className="w-full flex flex-wrap items-center gap-1 px-2 py-1 text-left text-[10px] font-bold"
         style={{ color: colors.accent }}
       >
         {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        PAYOFF CALCULATOR
+        <span className="whitespace-nowrap">PAYOFF CALCULATOR</span>
         <span className="font-normal text-[9px]" style={{ color: colors.textSecondary }}>
           · กรอกข้อมูล option แล้วดู payoff ก่อนเทรด — ไม่บันทึกเป็นเทรด
         </span>
@@ -451,28 +475,6 @@ export function PayoffCalculator({
                 ยังไม่นับในกราฟ
               </div>
             )}
-
-            <div
-              className="mt-2 border rounded overflow-hidden"
-              style={{ borderColor: colors.border, height: UNDERLYING_CHART_H }}
-            >
-              {chartSymbol ? (
-                <ChartPanel
-                  symbol={chartSymbol}
-                  timePeriod={chartTf.timePeriod}
-                  barInterval={chartTf.barInterval}
-                  onTimeframeChange={setChartTf}
-                  priceLines={chartSymbol === underlying ? chartLines : undefined}
-                />
-              ) : (
-                <div
-                  className="h-full flex items-center justify-center text-[10px]"
-                  style={{ color: colors.textSecondary }}
-                >
-                  กรอก UNDERLYING เพื่อดูกราฟราคา — strike และ breakeven จะขึ้นเป็นเส้นบนกราฟ
-                </div>
-              )}
-            </div>
           </div>
 
           <div className="hidden lg:flex">
@@ -482,13 +484,63 @@ export function PayoffCalculator({
               rowRef={gridRef}
               colors={colors}
               spec={SPLIT}
-              label="ปรับความกว้างกราฟหุ้น / กราฟ option"
+              label="ปรับความกว้างช่องกรอก / กราฟ"
             />
           </div>
 
-          {/* Payoff */}
+          {/* Chart area — PAYOFF or the underlying's PRICE chart */}
           <div className="min-w-0">
-            <PayoffChart data={payoff} colors={colors} height={UNDERLYING_CHART_H - 20} narrow />
+            <div className="flex items-center gap-3 mb-1.5 text-[9px] font-mono font-bold">
+              {(
+                [
+                  ["payoff", "PAYOFF", "Profit / loss of the legs against the underlying's price"],
+                  [
+                    "price",
+                    underlying ? `PRICE · ${underlying}` : "PRICE",
+                    "The underlying's chart, with the strikes and breakevens drawn on it",
+                  ],
+                ] as const
+              ).map(([v, label, title]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                  title={title}
+                  style={{ color: view === v ? colors.accent : colors.textSecondary }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {view === "payoff" ? (
+              <PayoffChart data={payoff} colors={colors} height={UNDERLYING_CHART_H - 20} narrow />
+            ) : (
+              <>
+                <PayoffChart data={payoff} colors={colors} narrow statsOnly />
+                <div
+                  className="border rounded overflow-hidden"
+                  style={{ borderColor: colors.border, height: UNDERLYING_CHART_H }}
+                >
+                  {chartSymbol ? (
+                    <ChartPanel
+                      symbol={chartSymbol}
+                      timePeriod={chartTf.timePeriod}
+                      barInterval={chartTf.barInterval}
+                      onTimeframeChange={setChartTf}
+                      priceLines={chartSymbol === underlying ? chartLines : undefined}
+                    />
+                  ) : (
+                    <div
+                      className="h-full flex items-center justify-center text-[10px]"
+                      style={{ color: colors.textSecondary }}
+                    >
+                      กรอก UNDERLYING เพื่อดูกราฟราคา — strike และ breakeven จะขึ้นเป็นเส้นบนกราฟ
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
             {error && !loading && (
               <div className="text-[9px] mt-1" style={{ color: "#f59e0b" }}>
                 {payoff

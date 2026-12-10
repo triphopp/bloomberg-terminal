@@ -79,6 +79,7 @@ export function PayoffChart({
   height = 220,
   compact = false,
   narrow = false,
+  statsOnly = false,
 }: {
   data: PayoffResult | null;
   colors: Colors;
@@ -86,8 +87,12 @@ export function PayoffChart({
   compact?: boolean;
   /** Every stat, three to a row — for a column too narrow for six across. */
   narrow?: boolean;
+  /** The stats row alone (no chart, no legend) — when another chart takes the
+   *  space, as the calculator's PRICE view does. Nothing at all until priced. */
+  statsOnly?: boolean;
 }) {
   if (!data || data.error || data.curve.length === 0) {
+    if (statsOnly) return null;
     return (
       <div
         className="flex items-center justify-center text-[10px]"
@@ -118,63 +123,68 @@ export function PayoffChart({
     </div>
   );
 
+  const stats = (
+    <div
+      className={`grid gap-x-2 gap-y-1 mb-2 font-mono ${compact || narrow ? "grid-cols-3" : "grid-cols-3 md:grid-cols-6"}`}
+    >
+      {stat(
+        "BREAKEVEN",
+        data.breakevens.length === 0
+          ? "none"
+          : data.breakevens.map((b) => fmt(b.price, 2)).join(" / "),
+        colors.accent,
+        data.breakevens.length === 0
+          ? "This position never crosses zero at expiry — it is a guaranteed profit or a guaranteed loss over every price."
+          : `Underlying must move ${data.breakevens
+              .map((b) => `${b.move_pct >= 0 ? "+" : ""}${fmt(b.move_pct, 1)}%`)
+              .join(" or ")} to break even at expiry. Fees are included.`
+      )}
+      {stat(
+        "TO BE",
+        data.breakevens.length === 0
+          ? "—"
+          : data.breakevens
+              .map((b) => `${b.move_pct >= 0 ? "+" : ""}${fmt(b.move_pct, 1)}%`)
+              .join(" / "),
+        colors.text,
+        "Move in the underlying needed to reach breakeven"
+      )}
+      {stat(
+        "MAX PROFIT",
+        data.max_profit.unbounded ? "unlimited" : money(data.max_profit.value),
+        data.max_profit.unbounded ? "#4ade80" : pnlColor(data.max_profit.value ?? 0),
+        data.max_profit.note ?? "Best case at expiry"
+      )}
+      {stat(
+        "MAX LOSS",
+        data.max_loss.unbounded ? "UNLIMITED" : money(data.max_loss.value),
+        data.max_loss.unbounded ? "#FF4444" : pnlColor(data.max_loss.value ?? 0),
+        data.max_loss.note ?? "Worst case at expiry"
+      )}
+      {!compact &&
+        stat(
+          "POP",
+          data.pop === null ? "—" : `${fmt(data.pop * 100, 1)}%`,
+          colors.textSecondary,
+          "Probability of finishing profitable, under a lognormal terminal price at today's " +
+            "implied vol with a risk-neutral drift. A rough ordering device, not odds — and " +
+            "note it FALLS as vol rises for an out-of-the-money option, because the median " +
+            "outcome drops even as the tails widen."
+        )}
+      {!compact &&
+        stat(
+          "DTE",
+          `${data.dte_days}d`,
+          colors.textSecondary,
+          data.iv_used ? `IV used: ${fmt(data.iv_used * 100, 1)}%` : "No implied vol available"
+        )}
+    </div>
+  );
+  if (statsOnly) return stats;
+
   return (
     <div>
-      <div
-        className={`grid gap-x-2 gap-y-1 mb-2 font-mono ${compact || narrow ? "grid-cols-3" : "grid-cols-3 md:grid-cols-6"}`}
-      >
-        {stat(
-          "BREAKEVEN",
-          data.breakevens.length === 0
-            ? "none"
-            : data.breakevens.map((b) => fmt(b.price, 2)).join(" / "),
-          colors.accent,
-          data.breakevens.length === 0
-            ? "This position never crosses zero at expiry — it is a guaranteed profit or a guaranteed loss over every price."
-            : `Underlying must move ${data.breakevens
-                .map((b) => `${b.move_pct >= 0 ? "+" : ""}${fmt(b.move_pct, 1)}%`)
-                .join(" or ")} to break even at expiry. Fees are included.`
-        )}
-        {stat(
-          "TO BE",
-          data.breakevens.length === 0
-            ? "—"
-            : data.breakevens
-                .map((b) => `${b.move_pct >= 0 ? "+" : ""}${fmt(b.move_pct, 1)}%`)
-                .join(" / "),
-          colors.text,
-          "Move in the underlying needed to reach breakeven"
-        )}
-        {stat(
-          "MAX PROFIT",
-          data.max_profit.unbounded ? "unlimited" : money(data.max_profit.value),
-          data.max_profit.unbounded ? "#4ade80" : pnlColor(data.max_profit.value ?? 0),
-          data.max_profit.note ?? "Best case at expiry"
-        )}
-        {stat(
-          "MAX LOSS",
-          data.max_loss.unbounded ? "UNLIMITED" : money(data.max_loss.value),
-          data.max_loss.unbounded ? "#FF4444" : pnlColor(data.max_loss.value ?? 0),
-          data.max_loss.note ?? "Worst case at expiry"
-        )}
-        {!compact &&
-          stat(
-            "POP",
-            data.pop === null ? "—" : `${fmt(data.pop * 100, 1)}%`,
-            colors.textSecondary,
-            "Probability of finishing profitable, under a lognormal terminal price at today's " +
-              "implied vol with a risk-neutral drift. A rough ordering device, not odds — and " +
-              "note it FALLS as vol rises for an out-of-the-money option, because the median " +
-              "outcome drops even as the tails widen."
-          )}
-        {!compact &&
-          stat(
-            "DTE",
-            `${data.dte_days}d`,
-            colors.textSecondary,
-            data.iv_used ? `IV used: ${fmt(data.iv_used * 100, 1)}%` : "No implied vol available"
-          )}
-      </div>
+      {stats}
 
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">

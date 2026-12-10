@@ -406,14 +406,15 @@ export function RiskTab({
 
   return (
     <div className="overflow-y-auto px-2 py-1" style={{ maxHeight: "calc(100vh - 220px)" }}>
-      {/* Sub-tabs */}
-      <div className="flex items-center gap-1 mb-2">
+      {/* Sub-tabs — one line that scrolls sideways on a phone; wrapped, each
+          label broke in two ("BUDGET ·" / "FACTOR"). */}
+      <div className="flex items-center gap-1 mb-2 overflow-x-auto">
         {SUB_TABS.map((t) => (
           <button
             aria-pressed={subTab === t.id}
             type="button"
             key={t.id}
-            className="text-[9px] px-2 py-0.5 font-bold"
+            className="shrink-0 whitespace-nowrap text-[9px] px-2 py-0.5 font-bold"
             style={{
               color: subTab === t.id ? colors.accent : colors.textSecondary,
               borderBottom:
