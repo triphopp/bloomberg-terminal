@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  FIT_MAIN_SHARE,
   MAIN_PANE_MIN,
   PANE_SEPARATOR,
   SUB_PANE_MAX,
@@ -210,6 +211,54 @@ test("omitting preferences entirely behaves exactly as before", () => {
   const without = computePaneLayout(600, ["rsi", "macd"], {});
   assert.equal(withArg.chartHeight, without.chartHeight);
   assert.equal(withArg.heightFor("rsi"), without.heightFor("rsi"));
+});
+
+// ── fit: dragged heights yield to a small chart ────────────────────────────
+//
+// A stored height is per indicator family and shared by every chart. Dragged
+// tall on the big MKT chart, it took half of a 300px split pane and pushed the
+// time axis below the fold (2026-12-08). Split panes and windows ask to fit.
+
+test("fit: a dragged height that fits is still honoured verbatim", () => {
+  const l = computePaneLayout(536, ["volume"], { volume: 130 }, {}, { fit: true });
+  assert.equal(l.heightFor("volume"), 130);
+  assert.equal(l.chartHeight, 536);
+});
+
+test("fit: a dragged height too tall for a small chart shrinks so nothing scrolls", () => {
+  const l = computePaneLayout(260, ["volume"], { volume: 200 }, {}, { fit: true });
+  // The price pane keeps its share — volume no longer takes half the pane.
+  assert.equal(l.heightFor("volume"), 260 - Math.round(260 * FIT_MAIN_SHARE));
+  assert.ok(l.heightFor("volume") >= SUB_PANE_MIN);
+  assert.equal(l.chartHeight, 260, "fits — no scrollbar, the time axis stays in view");
+});
+
+test("fit: several dragged panes shrink in proportion, auto panes keep their minimum", () => {
+  const l = computePaneLayout(
+    600,
+    ["volume", "rsi", "macd"],
+    { volume: 200, rsi: 100 },
+    {},
+    { fit: true }
+  );
+  const room = 600 - Math.round(600 * FIT_MAIN_SHARE) - SUB_PANE_MIN; // macd is auto
+  assert.ok(l.heightFor("volume") + l.heightFor("rsi") <= room);
+  assert.ok(l.heightFor("volume") > l.heightFor("rsi"), "the proportion is kept");
+  assert.ok(l.heightFor("macd") >= SUB_PANE_MIN);
+  assert.equal(l.chartHeight, 600);
+});
+
+test("fit: never below the minimum — when even that does not fit, the chart overflows", () => {
+  const l = computePaneLayout(200, ["volume", "rsi"], { volume: 200, rsi: 200 }, {}, { fit: true });
+  assert.equal(l.heightFor("volume"), SUB_PANE_MIN);
+  assert.equal(l.heightFor("rsi"), SUB_PANE_MIN);
+  assert.ok(l.chartHeight > 200);
+});
+
+test("without fit the MKT chart keeps a tall drag and scrolls (unchanged)", () => {
+  const l = computePaneLayout(260, ["volume"], { volume: 200 });
+  assert.equal(l.heightFor("volume"), 200);
+  assert.ok(l.chartHeight > 260);
 });
 
 // ── paneStretchFactors ─────────────────────────────────────────────────────

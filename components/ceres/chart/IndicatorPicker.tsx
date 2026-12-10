@@ -349,25 +349,28 @@ export function IndicatorPicker({
               {hidden ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
             </button>
           )}
-          <button
-            key={ind.id}
-            type="button"
-            className="flex items-center gap-1 px-1.5 py-0.5 text-[8px] font-mono font-normal border cursor-pointer transition-colors hover:opacity-70"
+          {/* Only the × removes — the name is a label. A click that lands on the
+              chip by accident (it sits over the chart) must not take it off. */}
+          <div
+            className="flex items-center gap-1 px-1.5 py-0.5 text-[8px] font-mono font-normal border"
             style={{
               borderColor: `${accent}44`,
               backgroundColor: `${accent}11`,
               color: accent,
             }}
-            onClick={() => onRemove(ind.id)}
-            title={
-              keyText && !chipsElsewhere
-                ? `Remove ${ind.name}\n\nColours:\n${keyText}`
-                : `Remove ${ind.name}`
-            }
+            title={keyText && !chipsElsewhere ? `${ind.name}\n\nColours:\n${keyText}` : ind.name}
           >
-            {label}
-            <X className="h-2.5 w-2.5" />
-          </button>
+            <span>{label}</span>
+            <button
+              type="button"
+              onClick={() => onRemove(ind.id)}
+              className="flex items-center hover:opacity-70"
+              aria-label={`Remove ${ind.name}`}
+              title={`Remove ${ind.name}`}
+            >
+              <X className="h-2.5 w-2.5" />
+            </button>
+          </div>
           {editableEntry(ind) && (
             <button
               type="button"

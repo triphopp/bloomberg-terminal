@@ -133,6 +133,24 @@ export interface PaneLayout {
   heightFor: (key: string) => number;
 }
 
+/** In `fit` mode the price pane keeps at least this share of the chart. */
+export const FIT_MAIN_SHARE = 2 / 3;
+
+export interface PaneLayoutOptions {
+  /**
+   * Let heights the user dragged yield to a small chart. Off (the MKT chart
+   * alone): a dragged height is kept verbatim and the chart scrolls. On (a split
+   * pane, a floating window): a stored height is per indicator family and shared
+   * by EVERY chart, so a volume pane dragged to 200px on the big chart took half
+   * of a 300px pane and pushed its time axis below the fold (2026-12-08). There
+   * the dragged heights shrink in proportion — never under SUB_PANE_MIN — until,
+   * with every auto pane at its minimum, the price pane keeps FIT_MAIN_SHARE of
+   * the chart (and MAIN_PANE_MIN); only when even the minimums do not fit does
+   * the chart overflow, as before.
+   */
+  fit?: boolean;
+}
+
 /**
  * Auto-size a pane, honouring what the indicator says it needs.
  *
@@ -147,7 +165,8 @@ export function computePaneLayout(
   available: number,
   paneKeys: string[],
   overrides: Record<string, number>,
-  preferred: Record<string, number> = {}
+  preferred: Record<string, number> = {},
+  options: PaneLayoutOptions = {}
 ): PaneLayout {
   const paneCount = paneKeys.length;
   if (paneCount === 0) {
@@ -157,7 +176,21 @@ export function computePaneLayout(
   // theirs and are simply subtracted from the space the rest get to share.
   const custom = paneKeys.filter((k) => overrides[k] != null);
   const autoCount = paneCount - custom.length;
-  const customTotal = custom.reduce((sum, k) => sum + clampPaneHeight(overrides[k]), 0);
+  const customHeight: Record<string, number> = {};
+  for (const k of custom) customHeight[k] = clampPaneHeight(overrides[k]);
+  let customTotal = custom.reduce((sum, k) => sum + customHeight[k], 0);
+  if (options.fit && customTotal > 0) {
+    // Room for the dragged panes once the price pane has its share and every
+    // auto pane its minimum.
+    const mainFloor = Math.max(MAIN_PANE_MIN, Math.round(available * FIT_MAIN_SHARE));
+    const room = available - mainFloor - autoCount * SUB_PANE_MIN;
+    if (customTotal > room) {
+      const scale = Math.max(0, room) / customTotal;
+      for (const k of custom)
+        customHeight[k] = Math.max(SUB_PANE_MIN, Math.floor(customHeight[k] * scale));
+      customTotal = custom.reduce((sum, k) => sum + customHeight[k], 0);
+    }
+  }
 
   const autoKeys = paneKeys.filter((k) => overrides[k] == null);
   const share =
@@ -174,7 +207,7 @@ export function computePaneLayout(
   const subPaneHeight = autoCount > 0 ? Math.max(SUB_PANE_MIN, Math.min(SUB_PANE_MAX, share)) : 0;
 
   const heightFor = (key: string) =>
-    overrides[key] != null ? clampPaneHeight(overrides[key]) : autoHeight(key);
+    customHeight[key] != null ? customHeight[key] : autoHeight(key);
 
   // Below this the panes would have to shrink past their minimum, so scroll instead.
   const autoTotal = autoKeys.reduce((sum, k) => sum + autoHeight(k), 0);

@@ -272,7 +272,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
 
   // ── Price Range (measure): two clicks, never saved ──
   // Same ref + state split as the trend line. `rangeEnd` set = a finished
-  // measurement on screen until the next chart click / Esc / the button.
+  // measurement on screen until Esc / the button / a symbol or interval change.
   const [rangeArmed, setRangeArmed] = useState(false);
   const rangeStartRef = useRef<TrendPoint | null>(null);
   const [rangeStart, setRangeStartState] = useState<TrendPoint | null>(null);
@@ -719,11 +719,11 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
         setRangeArmed(false);
         return;
       }
-      // A finished measurement goes away on the next click, which does nothing else.
-      if (rangeStartRef.current) {
-        clearRange();
-        return;
-      }
+      // A finished measurement is NOT cleared by a chart click (2026-12-10): a
+      // grab that moves under lightweight-charts' 5 px click threshold — how a
+      // pan often starts — arrived here as a click and wiped it while the user
+      // was only moving the chart. It goes with Esc, the button, or a symbol /
+      // interval change; the click carries on to the other tools.
       // Trend line: two clicks on the price pane. A click off the price pane
       // (indicator sub-panes) has no price and is ignored while armed.
       if (trendArmed) {
@@ -802,7 +802,6 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     },
     [
       rangeArmed,
-      clearRange,
       trendArmed,
       setTrendPending,
       saveDrawing,

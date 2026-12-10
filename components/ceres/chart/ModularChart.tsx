@@ -213,6 +213,12 @@ export interface ModularChartProps {
    * Read at fit time through a ref, so it never rebuilds the chart.
    */
   fitFromIndex?: number;
+  /**
+   * Small chart (a split pane, a window): pane heights the user dragged on
+   * another chart shrink to fit this one instead of making it scroll
+   * (`PaneLayoutOptions.fit`). Applied in place, never a rebuild.
+   */
+  fitPanes?: boolean;
 }
 
 // ── Pane sizing ──────────────────────────────────────────────────────────────
@@ -304,6 +310,7 @@ export function ModularChart({
   onLogicalRange,
   viewportKey,
   fitFromIndex = 0,
+  fitPanes = false,
 }: ModularChartProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -485,7 +492,8 @@ export function ModularChart({
     availableHeight > 0 ? availableHeight : height,
     paneKeys,
     paneHeights,
-    preferredHeights
+    preferredHeights,
+    { fit: fitPanes }
   );
   // Serialised layout — the effect must rebuild when a restored height changes,
   // and `heightFor` is a fresh closure every render so it cannot be a dep itself.
@@ -1064,13 +1072,28 @@ export function ModularChart({
       return n > 0 ? { time: bars[bars.length - 1].time, futureBars: n } : null;
     };
 
+    /**
+     * Where the last press went down. lightweight-charts calls a press a click
+     * unless it moved 5 px or more, so the first few pixels of a pan — or a hand
+     * that twitched while grabbing — reached the tools as a click: it set a
+     * Price Range end point, or wiped a finished one (2026-12-10). A press that
+     * moved more than CLICK_SLOP_PX is a drag here, for every tool.
+     */
+    let pressAt: { x: number; y: number } | null = null;
+    const CLICK_SLOP_PX = 2;
+
     const clickHandler = (param: {
       time?: unknown;
       logical?: number;
       point?: { x: number; y: number };
       paneIndex?: number;
-      sourceEvent?: { shiftKey?: boolean };
+      sourceEvent?: { shiftKey?: boolean; clientX?: number; clientY?: number };
     }) => {
+      const src = param.sourceEvent;
+      if (pressAt && src?.clientX != null && src.clientY != null) {
+        const moved = Math.abs(src.clientX - pressAt.x) + Math.abs(src.clientY - pressAt.y);
+        if (moved > CLICK_SLOP_PX) return;
+      }
       const events = param.point ? eventRail?.hitTest(param.point) : undefined;
       const future = events?.length ? null : futureOf(param);
       if (param.time === undefined && !events?.length && !future) return;
@@ -1176,6 +1199,7 @@ export function ModularChart({
       if (Object.keys(dragged).length > 0) setPaneHeights((prev) => ({ ...prev, ...dragged }));
     };
     const onPointerDown = (e: PointerEvent) => {
+      pressAt = { x: e.clientX, y: e.clientY };
       const target = e.target as HTMLElement | null;
       if (builtPanes.length > 0 && target?.style?.cursor === "row-resize") {
         dragStart = readPaneHeights();

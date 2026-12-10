@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type LogicalRange, buildLadder, nextWider, planExtend, planPrefetch } from "../chartkit";
 import {
   SETTLE_PREFETCH_MAX_SPAN_DAYS,
+  autoExtendSteps,
   ladderSteps,
   periodSpanDays,
   periodStartIndex,
@@ -131,7 +132,8 @@ export function useAutoExtendRange({
 
   const warmPeriod = enabled ? warmupPeriod(period, interval) : null;
   const effectivePeriod = extendedPeriod ?? warmPeriod ?? period;
-  const atMaxHistory = nextWider(buildLadder(ladderSteps(interval)), effectivePeriod) === null;
+  const atMaxHistory =
+    nextWider(buildLadder(autoExtendSteps(interval, period)), effectivePeriod) === null;
 
   /**
    * Keep one window ahead, always.
@@ -143,7 +145,7 @@ export function useAutoExtendRange({
    */
   useEffect(() => {
     if (!enabled || !symbol || barCount <= 0) return;
-    const steps = ladderSteps(interval);
+    const steps = autoExtendSteps(interval, period);
     const ahead = planPrefetch({ current: effectivePeriod, steps });
     if (!ahead) return;
     const aheadSpan = steps.find((s) => s.period === ahead)?.spanDays ?? Number.POSITIVE_INFINITY;
@@ -159,13 +161,14 @@ export function useAutoExtendRange({
       if (idle) cancelIdleCallback(handle as number);
       else clearTimeout(handle as ReturnType<typeof setTimeout>);
     };
-  }, [enabled, symbol, interval, effectivePeriod, barCount]);
+  }, [enabled, symbol, interval, period, effectivePeriod, barCount]);
 
   // Read inside the callback so a stale closure cannot fire a request against
   // last render's window (the callback is handed to a chart subscription that
   // outlives individual renders).
   const stateRef = useRef({
     symbol,
+    period,
     effectivePeriod,
     interval,
     barCount,
@@ -175,6 +178,7 @@ export function useAutoExtendRange({
   });
   stateRef.current = {
     symbol,
+    period,
     effectivePeriod,
     interval,
     barCount,
@@ -187,7 +191,8 @@ export function useAutoExtendRange({
     const s = stateRef.current;
     if (!s.enabled || s.isLoading || pendingRef.current) return;
 
-    const steps = ladderSteps(s.interval);
+    // Never past 1Y by itself — see AUTO_EXTEND_MAX_SPAN_DAYS.
+    const steps = autoExtendSteps(s.interval, s.period);
     const sample = { range, barCount: s.barCount };
 
     const next = planExtend({ sample, current: s.effectivePeriod, steps });

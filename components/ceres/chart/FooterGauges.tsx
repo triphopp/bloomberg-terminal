@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * FooterGauges — Fear & Greed · VIX · MOVE in the spare middle of the MKT chart
- * footer, in the same dress as the O/H/L/C stats at its right end: label, value,
- * then ▲/▼ and the % change from the previous close.
+ * FooterGauges — Fear & Greed · VIX · MOVE: label, value, then ▲/▼ and the %
+ * change from the previous close. Lives in the app header on MKT (`inline`,
+ * 2026-12-08) — in the chart footer it was squeezed out of sight once the chart
+ * area split into several charts.
  *
  * Colour follows what the move means for risk, not its sign: a rising VIX or
  * MOVE is stress (red), a rising Fear & Greed is appetite (green). The arrow
@@ -14,7 +15,9 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { useSetAtom } from "jotai";
 import { memo } from "react";
+import { currentViewAtom, marketSearchSymbolAtom, stockSearchSymbolAtom } from "../atoms";
 import type { MarketItem } from "../types";
 
 interface GaugeColors {
@@ -52,6 +55,7 @@ function Gauge({
   riskUp,
   title,
   colors,
+  onOpen,
 }: {
   label: string;
   value: number | null;
@@ -60,31 +64,43 @@ function Gauge({
   riskUp: boolean;
   title?: string;
   colors: GaugeColors;
+  /** Click opens this gauge's own chart. */
+  onOpen?: () => void;
 }) {
-  if (value == null || !Number.isFinite(value)) {
-    return (
-      <span title={title}>
-        {label}:<span style={{ color: colors.text }}>—</span>
-      </span>
-    );
-  }
   const up = pct != null && pct >= 0;
   const good = riskUp ? !up : up;
+  const body =
+    value == null || !Number.isFinite(value) ? (
+      <>
+        {label}:<span style={{ color: colors.text }}>—</span>
+      </>
+    ) : (
+      <>
+        {label}:<span style={{ color: colors.text }}>{value.toFixed(2)}</span>
+        {pct != null && (
+          <span style={{ color: good ? colors.positive : colors.negative }}>
+            {" "}
+            {up ? "▲" : "▼"}
+            {Math.abs(pct).toFixed(2)}%
+          </span>
+        )}
+      </>
+    );
+  if (!onOpen) return <span title={title}>{body}</span>;
   return (
-    <span title={title}>
-      {label}:<span style={{ color: colors.text }}>{value.toFixed(2)}</span>
-      {pct != null && (
-        <span style={{ color: good ? colors.positive : colors.negative }}>
-          {" "}
-          {up ? "▲" : "▼"}
-          {Math.abs(pct).toFixed(2)}%
-        </span>
-      )}
-    </span>
+    <button
+      type="button"
+      onClick={onOpen}
+      className="cursor-pointer hover:underline"
+      style={{ color: "inherit", font: "inherit" }}
+      title={title ? `${title} · click to open its chart` : "Click to open its chart"}
+    >
+      {body}
+    </button>
   );
 }
 
-function FooterGaugesImpl({ colors }: { colors: GaugeColors }) {
+function FooterGaugesImpl({ colors, inline = false }: { colors: GaugeColors; inline?: boolean }) {
   const { data: vol } = useQuery<{ items?: MarketItem[] }>({
     queryKey: ["volatility"],
     queryFn: () => fetch("/api/volatility").then((r) => r.json()),
@@ -102,11 +118,33 @@ function FooterGaugesImpl({ colors }: { colors: GaugeColors }) {
   const move = items.find((i) => i.symbol === "^MOVE");
   const fgValue = typeof fg?.value === "number" ? fg.value : null;
 
+  // VIX / MOVE → the MKT chart (marketSearchSymbolAtom, as PORT does); F&G has
+  // no price series the chart can draw, so it opens its own page — the one
+  // global search's FEAR-GREED opens (composite + its components).
+  const setChartSymbol = useSetAtom(marketSearchSymbolAtom);
+  const setStockSymbol = useSetAtom(stockSearchSymbolAtom);
+  const setView = useSetAtom(currentViewAtom);
+  const openChart = (sym: string) => {
+    setChartSymbol(sym);
+    // biome-ignore lint/suspicious/noExplicitAny: "market" is a valid view atom value
+    setView("market" as any);
+  };
+  const openFearGreed = () => {
+    setStockSymbol("FEAR-GREED");
+    // biome-ignore lint/suspicious/noExplicitAny: "stock" is a valid view atom value
+    setView("stock" as any);
+  };
+
   return (
     <div
-      // One line high and wrapping: a gauge that does not fit drops to a second
-      // line the box clips, so the footer shows whole gauges, never half of one.
-      className="flex-1 min-w-0 h-[14px] flex flex-wrap content-start justify-center gap-x-3 whitespace-nowrap overflow-hidden"
+      // inline: the app header's centre slot (MKT) — fixed width, never squeezed
+      // by a split chart. Otherwise one line high and wrapping: a gauge that does
+      // not fit drops to a second line the box clips, so whole gauges only.
+      className={
+        inline
+          ? "shrink-0 flex items-center gap-x-3 px-2 text-[9px] font-mono whitespace-nowrap"
+          : "flex-1 min-w-0 h-[14px] flex flex-wrap content-start justify-center gap-x-3 whitespace-nowrap overflow-hidden"
+      }
       style={{ color: colors.textSecondary }}
     >
       <Gauge
@@ -120,6 +158,7 @@ function FooterGaugesImpl({ colors }: { colors: GaugeColors }) {
             : "Fear & Greed"
         }
         colors={colors}
+        onOpen={openFearGreed}
       />
       <Gauge
         label="VIX"
@@ -128,6 +167,7 @@ function FooterGaugesImpl({ colors }: { colors: GaugeColors }) {
         riskUp
         title="CBOE VIX · % vs previous close"
         colors={colors}
+        onOpen={() => openChart("^VIX")}
       />
       <Gauge
         label="MOVE"
@@ -136,6 +176,7 @@ function FooterGaugesImpl({ colors }: { colors: GaugeColors }) {
         riskUp
         title="ICE BofA MOVE (bond volatility) · % vs previous close"
         colors={colors}
+        onOpen={() => openChart("^MOVE")}
       />
     </div>
   );

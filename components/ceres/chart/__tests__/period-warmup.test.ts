@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { periodStartIndex, warmupPeriod } from "../period-warmup.ts";
+import { autoExtendSteps, periodStartIndex, warmupPeriod } from "../period-warmup.ts";
 
 const DEC = new Date(Date.UTC(2026, 11, 1));
 
@@ -31,4 +31,16 @@ test("periodStartIndex reads intraday unix seconds", () => {
   const last = Date.UTC(2026, 11, 1) / 1000;
   const bars = [last - 40 * 86_400, last - 20 * 86_400, last];
   assert.equal(periodStartIndex(bars, "1m"), 1);
+});
+
+test("zoom-out never climbs past 1Y by itself; a hand-picked 5Y/MAX stays", () => {
+  const rungs = (
+    p: Parameters<typeof autoExtendSteps>[1],
+    iv: Parameters<typeof autoExtendSteps>[0] = "1d"
+  ) => autoExtendSteps(iv, p, DEC).map((s) => s.period);
+  assert.deepEqual(rungs("3m"), ["1m", "3m", "ytd", "1y"]);
+  assert.deepEqual(rungs("1y"), ["1m", "3m", "ytd", "1y"]);
+  assert.deepEqual(rungs("5y"), ["1m", "3m", "ytd", "1y", "5y"]);
+  assert.deepEqual(rungs("max"), ["1m", "3m", "ytd", "1y", "5y", "max"]);
+  assert.deepEqual(rungs("1y", "1wk"), ["1y"]);
 });

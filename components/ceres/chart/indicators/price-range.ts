@@ -7,8 +7,8 @@
  * measuring a drop from a high reads negative), and the bars in between.
  *
  * Nothing is saved: a measurement is a question asked of the chart, not a
- * drawing. It stays on screen until the next click on the chart, Escape, the
- * button, or a symbol / interval change.
+ * drawing. It stays on screen — through pans, zooms and clicks on the chart —
+ * until Escape, the button, or a symbol / interval change.
  *
  * Shares `TrendPoint` with the trend line, so a point may sit in the future
  * whitespace right of the last bar (`futureBars`).

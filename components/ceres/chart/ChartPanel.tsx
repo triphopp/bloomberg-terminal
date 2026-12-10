@@ -22,6 +22,8 @@ import { fmtPriceStd } from "../lib/number-format";
 import { ceresColors } from "../lib/theme-config";
 import { EventDetailPopover } from "./EventDetailPopover";
 import { FearGreedPane } from "./FearGreedPane";
+import { FitRow } from "./FitRow";
+import { IndicatorLegend } from "./IndicatorLegend";
 import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
 import { PriceRangeControls } from "./PriceRangeControls";
@@ -294,50 +296,66 @@ export function ChartPanel({
         }}
         onPointerDown={onHeaderPointerDown}
       >
-        <span className="text-[11px] font-mono font-bold" style={{ color: colors.accent }}>
-          {symbol}
-        </span>
-        {label && label !== symbol && (
-          <span
-            className="text-[9px] font-mono truncate max-w-[160px]"
-            style={{ color: colors.textSecondary }}
-          >
-            {label}
+        {/* Most important first: in a narrow split pane the last ones drop out
+            whole (FitRow) instead of the row running under the ↖ / × buttons. */}
+        <FitRow height={18} className="flex-1 gap-x-1.5">
+          <span className="text-[11px] font-mono font-bold" style={{ color: colors.accent }}>
+            {symbol}
           </span>
-        )}
-        <span className="text-[11px] font-mono" style={{ color: colors.text }}>
-          {fmtPrice(price)}
-        </span>
-        {changePct != null && (
-          <span className="text-[9px] font-mono" style={{ color: tone }}>
-            {change != null ? `${change >= 0 ? "+" : ""}${fmtPrice(change)} ` : ""}
-            {changePct >= 0 ? "+" : ""}
-            {changePct.toFixed(2)}%
+          <span className="text-[11px] font-mono" style={{ color: colors.text }}>
+            {fmtPrice(price)}
           </span>
-        )}
-        {/* Outside regular hours the price above is the last close; this is
-            the number still moving (PRE / AH), same as the watchlist shows. */}
-        <ExtendedHoursPrice
-          quote={quote}
-          positiveColor={colors.positive}
-          negativeColor={colors.negative}
-        />
-        {!paused && (historyQuery.isFetching || quoteQuery.isFetching) && (
-          <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.accent }} />
-        )}
-        {/* The timeframe buttons still show what the user picked; this says how
-            far the chart has actually loaded after zooming out past it. */}
-        {extended && (
-          <span
-            className="text-[8px] font-mono px-0.5 border"
-            title={`Zoomed out past ${timePeriod.toUpperCase()} — history auto-extended to ${effectivePeriod.toUpperCase()}`}
-            style={{ borderColor: colors.border, color: colors.textSecondary }}
-          >
-            {effectivePeriod.toUpperCase()}·AUTO
-          </span>
-        )}
-        <span className="flex-1" />
-        {headerRight}
+          {changePct != null && (
+            <span className="text-[9px] font-mono" style={{ color: tone }}>
+              {change != null ? `${change >= 0 ? "+" : ""}${fmtPrice(change)} ` : ""}
+              {changePct >= 0 ? "+" : ""}
+              {changePct.toFixed(2)}%
+            </span>
+          )}
+          {/* Outside regular hours the price above is the last close; this is
+              the number still moving (PRE / AH), same as the watchlist shows. */}
+          <ExtendedHoursPrice
+            quote={quote}
+            positiveColor={colors.positive}
+            negativeColor={colors.negative}
+          />
+          {!paused && (historyQuery.isFetching || quoteQuery.isFetching) && (
+            <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.accent }} />
+          )}
+          {/* The timeframe buttons still show what the user picked; this says how
+              far the chart has actually loaded after zooming out past it. */}
+          {extended && (
+            <span
+              className="text-[8px] font-mono px-0.5 border"
+              title={`Zoomed out past ${timePeriod.toUpperCase()} — history auto-extended to ${effectivePeriod.toUpperCase()}`}
+              style={{ borderColor: colors.border, color: colors.textSecondary }}
+            >
+              {effectivePeriod.toUpperCase()}·AUTO
+            </span>
+          )}
+          {/* Yahoo sent a cut-short daily / weekly series; these bars were
+              rebuilt from hourly ones — close = last hourly trade, not the
+              official close. */}
+          {historyQuery.data?.resampled_from && (
+            <span
+              className="text-[8px] font-mono"
+              title={`Yahoo sent too few ${barInterval || "daily"} bars — rebuilt from ${historyQuery.data.resampled_from.toUpperCase()} bars (close = last hourly trade, not the official close)`}
+              style={{ color: colors.textSecondary }}
+            >
+              FROM {historyQuery.data.resampled_from.toUpperCase()}
+            </span>
+          )}
+          {/* The name gives way first — the figures matter more in a small pane. */}
+          {label && label !== symbol && (
+            <span
+              className="text-[9px] font-mono truncate max-w-[160px]"
+              style={{ color: colors.textSecondary }}
+            >
+              {label}
+            </span>
+          )}
+        </FitRow>
+        <span className="shrink-0 flex items-center">{headerRight}</span>
       </div>
 
       {paused ? null : (
@@ -475,23 +493,16 @@ export function ChartPanel({
           <div className="flex-1 min-h-0 overflow-hidden">
             <div className="h-full flex flex-col" style={{ height: frozenBodyHeight ?? "100%" }}>
               <div className="flex-1 min-h-0 relative">
-                {/* Indicator legend: invisible until the pointer enters the
-                    chart's top-right corner (left of VRVP and the price scale). */}
+                {/* Indicator legend: an IND·n handle on the top edge (left of
+                    VRVP and the price scale); the chips open under it on hover. */}
                 {indicators.length > 0 && ohlcv.length > 0 && (
-                  <div
-                    className="group absolute top-1 z-20 flex justify-end"
-                    style={{
-                      right: showVolumeProfile && hasVolume ? 132 : 72,
-                      minWidth: 180,
-                      minHeight: 18 * Math.min(indicators.length, 4) + 8,
-                    }}
-                  >
-                    <div
-                      ref={setLegendEl}
-                      className="flex flex-col items-end gap-0.5 p-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-                      style={{ background: "rgba(5,5,5,0.85)" }}
-                    />
-                  </div>
+                  <IndicatorLegend
+                    count={indicators.length}
+                    right={showVolumeProfile && hasVolume ? 132 : 72}
+                    muted={colors.textSecondary}
+                    accent={colors.accent}
+                    panelRef={setLegendEl}
+                  />
                 )}
                 {historyQuery.isLoading ? (
                   <div className="flex items-center justify-center h-full">
@@ -523,6 +534,7 @@ export function ChartPanel({
                       onLogicalRange={onLogicalRange}
                       viewportKey={viewportKey}
                       fitFromIndex={displayFrom}
+                      fitPanes
                     />
                     {selectedEvent && (
                       <EventDetailPopover
@@ -568,43 +580,55 @@ export function ChartPanel({
             className="shrink-0 flex items-center gap-2 text-[9px] font-mono px-1 py-0.5"
             style={{ borderTop: `1px solid ${colors.border}`, color: colors.textSecondary }}
           >
-            <TimeframeControls
-              colors={colors}
-              timePeriod={timePeriod}
-              barInterval={barInterval}
-              onPeriodChange={(p) => {
-                handPeriodRef.current = p;
-                changeTf(applyPeriod(p, barInterval));
-              }}
-              onIntervalChange={(iv) =>
-                changeTf(applyInterval(iv, timePeriod, handPeriodRef.current))
-              }
-            />
-            <div className="ml-auto min-w-0 flex items-center gap-2 overflow-hidden whitespace-nowrap">
-              <span>
-                O:<span style={{ color: colors.text }}>{fmtPrice(first?.open)}</span>
-              </span>
-              <span>
-                H:<span style={{ color: colors.text }}>{fmtPrice(periodHigh)}</span>
-              </span>
-              <span>
-                L:<span style={{ color: colors.text }}>{fmtPrice(periodLow)}</span>
-              </span>
-              <span>
-                C:<span style={{ color: colors.text }}>{fmtPrice(last?.close)}</span>
-              </span>
-              {avgVolume != null && (
-                <span>
-                  AVG VOL:<span style={{ color: colors.text }}>{fmtVol(avgVolume)}</span>
-                </span>
-              )}
+            {/* Narrower than the buttons (a 300px split pane): scroll sideways,
+                never overflow the pane. The TF menu is fixed-positioned, so the
+                scroll box does not clip it. */}
+            <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <TimeframeControls
+                colors={colors}
+                timePeriod={timePeriod}
+                barInterval={barInterval}
+                onPeriodChange={(p) => {
+                  handPeriodRef.current = p;
+                  changeTf(applyPeriod(p, barInterval));
+                }}
+                onIntervalChange={(iv) =>
+                  changeTf(applyInterval(iv, timePeriod, handPeriodRef.current))
+                }
+              />
+            </div>
+            {/* Right-anchored, listed most important first: % and C stay longest,
+                AVG VOL and O go first. The tooltip has all of them. */}
+            <FitRow
+              reverse
+              height={14}
+              className="flex-1 gap-x-2"
+              title={`O ${fmtPrice(first?.open)} · H ${fmtPrice(periodHigh)} · L ${fmtPrice(periodLow)} · C ${fmtPrice(last?.close)}${avgVolume != null ? ` · AVG VOL ${fmtVol(avgVolume)}` : ""}${periodPct != null ? ` · ${periodTrend ? "▲" : "▼"}${Math.abs(periodPct).toFixed(2)}%` : ""}`}
+            >
               {periodPct != null && (
                 <span style={{ color: periodTrend ? colors.positive : colors.negative }}>
                   {periodTrend ? "▲" : "▼"}
                   {Math.abs(periodPct).toFixed(2)}%
                 </span>
               )}
-            </div>
+              <span>
+                C:<span style={{ color: colors.text }}>{fmtPrice(last?.close)}</span>
+              </span>
+              <span>
+                L:<span style={{ color: colors.text }}>{fmtPrice(periodLow)}</span>
+              </span>
+              <span>
+                H:<span style={{ color: colors.text }}>{fmtPrice(periodHigh)}</span>
+              </span>
+              <span>
+                O:<span style={{ color: colors.text }}>{fmtPrice(first?.open)}</span>
+              </span>
+              {avgVolume != null && (
+                <span>
+                  AVG VOL:<span style={{ color: colors.text }}>{fmtVol(avgVolume)}</span>
+                </span>
+              )}
+            </FitRow>
           </div>
         </>
       )}

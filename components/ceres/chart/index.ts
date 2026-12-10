@@ -24,6 +24,7 @@ export type { EventChipStyle } from "./event-rail-overlay";
 
 // Indicator picker UI
 export { IndicatorPicker } from "./IndicatorPicker";
+export { IndicatorLegend } from "./IndicatorLegend";
 
 // Floating chart windows (multi-chart popups)
 export { ChartPanel } from "./ChartPanel";
