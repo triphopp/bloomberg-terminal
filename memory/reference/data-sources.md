@@ -61,7 +61,7 @@
 | `/api/tail-risk/signals` · `/macro-context` · `/vix-term` | risk composite, market events, VIX term | FRED / CBOE | |
 | `/api/cot/snapshot` · `/history` · `/basis` | CFTC positioning (weekly, as-of Tue) | CFTC | เร็ว |
 | `/api/fear-greed/history` | CNN Fear & Greed | CNN | เร็ว |
-| `/api/polymarket/signals` | ความน่าจะเป็นจากตลาดทำนาย (Fed, recession, …) | Polymarket | ~5s |
+| `/api/polymarket/board` · `/api/polymarket/search?q=` | ความน่าจะเป็นจากตลาดทำนาย — Fed/rates, macro, trade, geo, companies, AI, politics, crypto ทุก outcome + Δ1d/1w | Polymarket | ~4s cold, 2 min cache |
 
 ### ประเทศ / ธนาคารกลาง / global
 | Endpoint | ได้อะไร | แหล่งต้นทาง |
@@ -116,6 +116,9 @@
 | **BLS v2** | `https://api.bls.gov/publicAPI/v2` | CPI, การจ้างงานสหรัฐ | `/timeseries/data/CUUR0000SA0?latest=true` | ไม่มี key = 25 req/วัน |
 | **DBnomics** (สำรอง) | `https://api.db.nomics.world/v22` | รวม >80 หน่วยงาน | `/series/IMF/WEO:latest/THA.NGDP_RPCH.pcent_change?observations=1` | ⚠️ `WEO:latest` = 2025-04 (ช้ากว่า IMF 1 รอบ) — ใช้เมื่อต้นทางล่มเท่านั้น |
 | **SEC EDGAR** | `https://data.sec.gov` · `efts.sec.gov` | filings, XBRL companyfacts | | มีใน backend + MCP แล้ว — ต้องส่ง User-Agent พร้อมอีเมลติดต่อ |
+| **Semafor RSS** | `https://www.semafor.com/rss.xml` | พาดหัวข่าวโลก/ธุรกิจ/เทค/พลังงาน/จีน/อ่าวอาหรับ ~280 ข่าว ย้อน ~10 วัน มี `<category>` | — (feed เดียวทั้งเว็บ) | ✅ ตรวจ 2026-12-10 · อยู่ใน NEWS → MACRO แล้ว (`_RSS_FEEDS` + กรองหมวดด้วย `_RSS_CATEGORIES`, `routers/news.py`) · ไฟล์ ~1 MB เพราะมีบทความเต็มใน `content:encoded` — ใช้แค่พาดหัว/ลิงก์ ไม่เก็บตัวบทความ · `/feed`, `/rss`, feed รายหมวด → 404 |
+| **RSS ข่าวมหภาค (อยู่ใน MACRO แล้ว)** | `feeds.bloomberg.com/{markets,economics}/news.rss` · `ft.com/markets?format=rss` · `rss.nytimes.com/services/xml/rss/nyt/Economy.xml` · `scmp.com/rss/92/feed` · `investinglive.com/feed/` · `federalreserve.gov/feeds/press_all.xml` | พาดหัวตลาด/เศรษฐกิจ/Fed — Bloomberg, FT ได้แค่พาดหัว (paywall) · NYT, investingLive, Fed มี `<category>` | — | ✅ ตรวจ 2026-12-10 · ❌ WSJ `feeds.a.dj.com` หยุดอัปเดต (ข่าวล่าสุดเก่า ~680 วัน) · Barron's, Guardian, IMF → 403 · Calculated Risk Blogger feed เก่าเกือบปี · Nikkei Asia RSS ไม่มีวันที่ · Axios ~1 MB ไม่มีหมวด |
+| **Polymarket Perps** | `https://api.perpetuals.polymarket.com` (WS `wss://ws.perpetuals.polymarket.com/v1/ws`) | perpetual futures 24/7 ~99 สัญญา: crypto 41 · หุ้นสหรัฐ/เกาหลี 40 (NVDA MU TSM SKHYNIX SAMSUNG …) · index 6 (SP500 NAS100 EWY SOXL DRAM) · commodity 7 (ทอง เงิน WTI Brent, ค่าเช่า GPU H100/B200/B300) · pre-IPO 5 (OPENAI DATABRICKS PERPLEXITY COGNITION ANDURIL). ต่อสัญญา: mark / index / last, **funding รายชั่วโมง**, OI, **long_count / short_count** (จำนวนบัญชี) · book, trades, klines, book-depth history · `exchange-stats` = volume / OI / fees ทั้งตลาด | `/v1/info/instruments` · `/v1/info/tickers` (ทุกตัวในครั้งเดียว) · `/v1/info/funding?instrument_id=6&start_timestamp=<ms>` · `/v1/info/klines?instrument_id=6&interval=1d&start_timestamp=0` · `/v1/info/book?instrument_id=6&depth=10` · `/v1/info/exchange-stats?start_timestamp=&end_timestamp=` (≤31 วัน) | ✅ ตรวจ 2026-12-10 · ไม่ต้องมี key, ~130 ms · rate limit 1,000 weight/นาที/IP (book 2–20 ตามความลึก) · ตัวเลขเป็น string (บางตัวมี 0 ต่อท้ายยาว → `Decimal`) · `instrument_id` ≠ ลำดับในเอกสาร (BTC = 6 ไม่ใช่ 1) — อ่านจาก instruments เสมอ · funding เรียงใหม่→เก่า, ≤100 แถว, `more` = เลื่อนด้วย `end_timestamp` · klines ≤1000 แถว (1m 5m 1h 1d ใช้ได้), ย้อนถึง 2026-05-29 · book-history เริ่ม 2026-05-05 · funding หลายตัวติดค่าพื้น 0.00000625/ชม. (equity/commodity) หรือ 0.0000125 (crypto) = ค่าตั้งต้น ไม่ใช่แรงซื้อ · ใน backend แล้ว: `/api/perps/*` (`polymarket_perps.py`) — PERP ในช่องค้นหา + แถบบนหน้าหุ้น |
 
 ### 3.1 เอเชีย — ข่าวภาษาท้องถิ่น / เงินของนักลงทุนแต่ละประเทศ (ทดสอบ 2026-09-30)
 
@@ -225,6 +228,7 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 |---|---|---|
 | **Tavily / Brave Search** | ⬜ ยังไม่มี key — ใส่ `TAVILY_API_KEY` หรือ `BRAVE_API_KEY` ใน `backend/.env` (free tier) | ค้นเว็บทั่วไปสำหรับ NEWS → ASK (`web_search` tool) — ไม่มี key ก็ยังค้นข่าว + เปิดอ่านหน้าเว็บได้ |
 | **ธปท. (BOT API Portal)** | ✅ มี `BOT_*_TOKEN` ใน `backend/.env` — rates / auctions / statistics ใช้ได้; **FX ยังไม่ได้ subscribe** | ข้อมูลเศรษฐกิจไทยทั้งหมด → ใช้ผ่าน §2 |
+| **federalreserve.gov — FOMC** | ✅ ไม่ต้องใช้ key | ผลประชุมแต่ละรอบ: แถลงการณ์ `newsevents/pressreleases/monetary<YYYYMMDD>a.htm` (target range, ขึ้น/ลด/คง, โหวต, ผู้ค้าน) · **dot plot รายคน** Figure 2 ของ `monetarypolicy/fomcprojtabl<YYYYMMDD>.htm` (มีถึงปี 2012; วันต้องตรงวันประชุมจริง). ระบบอ่านแล้วใน `backend/fomc_decisions.py` → CAL. FRED มีแค่สรุป SEP (`FEDTARMD` median · `FEDTARMDLR` · `FEDTARRH/RL` · `FEDTARCTH/CTL/CTM` · `FEDTARRM`) และลงช้ากว่าเว็บ Fed หลายวัน (ตรวจ 2026-12-10) |
 | **FRED** | ✅ `FRED_API_KEY` | series สหรัฐเกือบทั้งหมด — ผ่าน §2. วันประกาศของ release ใดๆ (รวมวันในอนาคต): `fred/release/dates?release_id=…&include_release_dates_with_no_data=true`; series อยู่ release ไหน: `fred/series/release?series_id=…` — ตาราง series → release ที่ backend อ่านอยู่ใน `backend/fred_release_dates.py` (ขึ้น CAL) |
 | **ก.ล.ต. (SEC TH)** | ✅ `SEC_*` keys | กองทุน, หุ้นกู้, One Report — ผ่าน §2 |
 | **Fiscal.ai** | ✅ `FISCAL_AI_API_KEY` (โควตารายวัน) | fundamentals, transcripts — ผ่าน MCP |
@@ -250,7 +254,7 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 | ทุนสำรองโลก / สกุลเงินทุนสำรอง | IMF COFER | — |
 | การค้าระหว่างประเทศรายคู่ค้า | UN Comtrade | IMF IMTS |
 | Yield / curve | `/api/rates/curve` · `/api/macro/global-yields` | ECB / FRED |
-| Positioning / sentiment | `/api/cot/*` · `/api/fear-greed` · `/api/polymarket/signals` | — |
+| Positioning / sentiment | `/api/cot/*` · `/api/fear-greed` · `/api/polymarket/board` | — |
 | ข้อมูลบริษัท | MCP `get_stock_data` · `get_filings` | `/api/company/*` · Fiscal.ai |
 | หุ้นในหมวด / sector ETF / หมวดของ SET | `/api/rotation/constituents?market=US|TH&id=<ETF หรือรหัส SET>` | State Street xlsx · หน้า SET ใน browser (§3.7) |
 
@@ -282,6 +286,7 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 - **ข้อมูลของ Yahoo ช้ากว่าไฟลิ่งได้หนึ่งไตรมาส** — 2026-10-10 งบของ AMZN ยังเป็นไตรมาสสิ้น มี.ค. ทั้งที่ 10-Q ไตรมาส 2 ยื่นแล้วตั้งแต่ 31 ก.ค. — ตรวจ `endDate` ทุกครั้งก่อนรวมหลายบริษัท
 - **Kabutan หน้า信用残** (`kabutan.jp/stock/kabuka?code=285A&ashi=shin`) → WebFetch ได้ 403 (ตรวจ 2026-10-07) — ยอด margin รายหุ้นของญี่ปุ่นยังไม่มีแหล่งที่ดึงเองได้ ตัวเลขที่ใช้มาจากข่าว (Nikkei / Seoul Economic Daily)
 - **forbes.com → 403** และ **investor.sandisk.com ข่าวแจก → timeout 60s** กับ WebFetch (ตรวจ 2026-10-07) — ใช้ TrendForce News / EE Times ที่รายงานต่อแทน และติดป้ายแหล่งรอง
+- **TrendForce News แบบ JSON** (ตรวจ 2026-12-10): `https://www.trendforce.com/news/wp-json/wp/v2/posts?per_page=100&_fields=date_gmt,title,link,excerpt,categories` — ข่าวสด ฟรี ไม่ต้องใช้ key; RSS `/news/feed/` ค้างที่ 2026-07-01 อย่าใช้; `search=` โดน 403; UA แบบ `python-requests` โดน 403 (ใช้ UA ของ `backend/rss.py`); หมวด `/wp-json/wp/v2/categories` (DRAM 12 · NAND 13 · AI 62 · 1727 = ฉบับภาษาจีน). ใน NEWS → WATCHLIST เป็นแหล่ง `TF`
 - **invezz.com → 403** และ **barchart.com/story/news/… คืนหน้าว่าง** กับ WebFetch (ตรวจ 2026-10-07)
 - **cnbc.com transcript → 403**, **amd.com/en/blogs/… → timeout 60s**, **news.futunn.com คืนหน้าว่าง** กับ WebFetch (ตรวจ 2026-10-09) — คำพูดของ CFO OpenAI ใน Mad Money และบล็อก CPU:GPU ของ AMD จึงยังเป็นแหล่งรองผ่านสรุปของสื่ออื่น
 - **Option chain นอกเวลาตลาดสหรัฐ: Yahoo ให้ OI = 0, bid/ask = 0, IV เป็นค่าหลอก** (ตรวจ 2026-12-02 04:40 ET: SPY 288/288, INTC 182/182 สัญญา) — OI ใช้ได้เฉพาะ 09:30–16:00 ET; ของที่ต้องใช้ OI ทั้งวันอ่านจาก snapshot ของรอบตลาดล่าสุด (`backend/option_oi.py`, `/api/options/{symbol}/gex`)

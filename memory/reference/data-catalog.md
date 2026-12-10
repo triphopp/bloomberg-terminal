@@ -293,10 +293,12 @@ observations (time series) with date + value
 
 ## หมวดที่ 12 — Prediction Markets (Polymarket)
 
-**Source:** Polymarket Gamma API (3,000 active markets)
-**Cache:** signals 5min · pool 10min
+**Source:** Polymarket Gamma API — `/events` by tag, ordered by 24h volume (2026-12-10)
+**Cache:** board 2min · search 90s
 
-**Endpoint:** `GET /api/polymarket/signals`
+**Endpoint:** `GET /api/polymarket/board` (themes RATES · TRADE · MACRO · GEO · COMPANIES · AI · CRYPTO · POLITICS, every outcome, 1d/1w change, movers) · `GET /api/polymarket/search?q=`
+
+*(Legacy below: `/api/polymarket/signals` — sees only the ~2,100 oldest markets; not read by the app.)*
 
 **Signal types:**
 

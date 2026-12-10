@@ -56,6 +56,8 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [Fund fact sheet → annual report](plans/fund-fact-sheet.md) | 📋 planned 2026-12-09 — fact-sheet metrics (period / calendar-year returns, SD, MDD, recovering period, Sharpe, TE, PTR, TER, top 5, allocation) from the NAV series, monthly frozen export, then annual report statements; step 0 = user policy (scope, inception, FX source, benchmark) |
+| [Trade journal](plans/trade-journal.md) | 🔄 step 1 done 2026-12-09 (heatmap day → DAY panel, `/api/v2/journal/day/{day}`) — click a day on PORT → ANALYTICS heatmap → DAY panel (trades, decisions, CAL, market) + journal entries with images (files under `<SYNC_DIR>/trade-journal/`, no table), frozen after day+1 (hindsight = REVIEW entry), TOOLS → JOURNAL insights by tag |
 | [Rust stream sidecar](plans/rust-stream-sidecar.md) | 🔄 started 2026-12-08 — `ceres-stream` Rust binary (port 9319) serving the same SSE quote wire as `routers/stream.py`; Python hub stays as fallback; Yahoo first, Webull later |
 | [News tone archive](plans/news-tone-archive.md) | 🔄 started 2026-12-04 — NEWS headlines (watchlist + ROT) + price when seen + coverage kept as jsonl.gz pieces under `<SYNC_DIR>/news-tone/`, joined per day; base for developing the sentiment model (scores per model, labels, eval = phase 2) |
 | [Dealer sign inference](plans/dealer-sign-inference.md) | 🔄 started 2026-12-04 — A flow-signed dealer inventory (`option_flow.py`, `dealer_inventory.py`, `?sign=flow`) + B power Monte Carlo of the tape hedge test (Rust `bt_native.hedgesim`, `hedge_power.py`, TAPE → POWER) coded; C Bayes P(dealers long Γ) per day (`dealer_posterior.py`, TAPE → DEALER SIGN) coded; waiting on data; Rust primary from 2026-12-04 |
