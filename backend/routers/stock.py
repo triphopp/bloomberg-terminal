@@ -16,6 +16,8 @@ from fastapi.concurrency import run_in_threadpool
 from cache import TTLCache
 from config import STOCK_CACHE_TTL, MAX_HISTORY_CACHE_TTL, PERIOD_TO_YF, HISTORY_PERIOD_MAP, VALID_INTERVALS
 from earnings_deadlines import set_filing_deadline
+import history_fallback
+import upstream_health
 from market_session import is_today_at, local_date_of
 from market_snapshots import get_quote, get_history, history_future
 from sector_map import classify
@@ -748,6 +750,31 @@ async def stock_history_route(symbol: str, period: str = "1y", interval: str = "
     return await run_in_threadpool(stock_history, symbol, period, interval)
 
 
+def _fill_short_history(symbol: str, hist: pd.DataFrame, yf_period: str,
+                        yf_interval: str) -> tuple[pd.DataFrame, str | None]:
+    """Daily / weekly bars rebuilt from hourly ones when Yahoo sent far too few
+    (`history_fallback`). Returns (bars, "1h" when rebuilt else None). Any
+    failure keeps Yahoo's answer: this is a repair, never a new way to fail."""
+    stale_key = f"history-short:{symbol.upper()}:{yf_interval}"
+    if not history_fallback.is_short(len(hist), yf_period, yf_interval):
+        upstream_health.clear_stale(stale_key)
+        return hist, None
+    try:
+        hourly = get_history(symbol, history_fallback.hourly_period(yf_period), "1h", ttl=300)
+        rebuilt = history_fallback.rebuild(hourly, yf_interval)
+    except Exception:
+        return hist, None
+    if len(rebuilt) <= len(hist):
+        return hist, None
+    upstream_health.mark_stale(
+        stale_key,
+        f"{symbol.upper()} {yf_interval}: Yahoo sent {len(hist)} bar(s) for {yf_period}; "
+        f"served {len(rebuilt)} rebuilt from 1h bars",
+        0, source="yfinance",
+    )
+    return history_fallback.merge(hist, rebuilt), "1h"
+
+
 def stock_history(symbol: str, period: str = "1y", interval: str = ""):
     """Sync body of `/api/stock/history` (also called directly by tests)."""
     period, interval, yf_period, yf_interval, resample_rule, is_intraday, ttl, cache_key = (
@@ -791,6 +818,12 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
             except Exception:
                 pass
 
+        # Yahoo sometimes sends a daily / weekly series cut to a bar or two
+        # while the hourly one is whole (^SET.BK, 2026-12-10) — rebuild it.
+        resampled_from = None
+        if yf_interval in ("1d", "1wk"):
+            hist, resampled_from = _fill_short_history(yf_symbol, hist, yf_period, yf_interval)
+
         # ── Resample 1h -> 2h or 4h ──────────────────────────────────────────
         if resample_rule:
             hist = (
@@ -832,9 +865,13 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
             "interval": interval,
             "utc_offset_min": utc_offset_min,
         }
+        if resampled_from:
+            data["resampled_from"] = resampled_from
         # A partial last row may become recoverable as soon as the quote or raw
         # chart catches up. Do not pin the truncated response in this cache.
-        if not hist.empty and not pd.isna(hist.iloc[-1].get("Close")):
+        # Nor a rebuilt one: a 5y / max answer is kept 12 h, long past the
+        # moment Yahoo's own bars come back (the fetches under it stay cached).
+        if not resampled_from and not hist.empty and not pd.isna(hist.iloc[-1].get("Close")):
             _stock_cache.set(cache_key, data)
         return data
 
