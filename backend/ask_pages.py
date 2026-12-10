@@ -191,8 +191,14 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                       "gross (x convention, xFlow flow-signed, posterior mean), chi = lambda (bp of a bar's return "
                       "per unit of its flow imbalance, Kyle's lambda) and vr (5-bar variance ratio: > 1 moves run "
                       "on, < 1 reverse), noise = flow noise (T), toZero = spot's distance from the zero-gamma "
-                      "level; relation = slope of lambda on M across days. H (customer gamma demand) not built. "
-                      "Never a direction"),
+                      "level (where the hedging feedback changes sign — NOT a critical point); lambdaNorm = "
+                      "lambda ÷ sigma (sd of the same bars' returns, takes out the day's volatility); distance = "
+                      "D = 1 + lambda·gamma, the linear feedback model's distance to its singularity "
+                      "(lambda_eff = lambda / D; gamma = hedging that reaches this tape from the dealer-sign "
+                      "posterior; lo/hi band; convention = D if all the convention's gamma were hedged on this "
+                      "tape): > 1 damps, < 1 amplifies, 0 = the model blows up — not a forecast of a squeeze; "
+                      "relation / relationNorm = slope of lambda / lambdaNorm on M across days. H (customer "
+                      "gamma demand) not built. Never a direction"),
         "gex-map": ("/api/options/{symbol}/gex", {"cells": "true", "sign": "flow"},
                     "OPT GEX → PHASE dealer map: cells = dealers' net and gross GEX per (expiry, strike) inside "
                     "±15% of spot, flow-signed where the record has a side, else the convention (USD per 1% move)"),

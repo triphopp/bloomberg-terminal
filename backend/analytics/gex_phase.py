@@ -11,8 +11,21 @@ read with the Ising analogy the user proposed — measured, never simulated.
                                > 1 moves run on, < 1 they reverse
                           Theory: higher on short-gamma days (hedging goes with
                           the move), highest near the flip.
+                          λ/σ = λ ÷ the sd of the same bars' returns: a high-volatility
+                          day has a high λ whatever the gamma, so the relation is also
+                          read on λ/σ (`relationNorm`).
     T  noise              the day's flow noise: residual sd of f[k+1] on (r[k], f[k])
-    critical point        the zero-gamma level: distance of spot from it per reading
+    zero-gamma            distance of spot from the zero-gamma level per reading —
+                          where the feedback changes sign (J = 0), NOT a critical point
+    D  distance to the    D = 1 + λ·γ, the denominator of λ_eff = λ / (1 + λ·γ) in the
+       singularity        linear feedback model (Kyle impact + delta hedging): γ = the
+                          hedging that reaches this tape (dealer_posterior: reach·x·g_day,
+                          the bar model's units), λ = the day's measured impact. D > 1
+                          long gamma damps, D < 1 short gamma amplifies, D → 0 the model
+                          blows up. Band = λ ± 1.96 se × γ's 5–95 %; `convention` = D if
+                          ALL the convention's gamma were hedged on this tape (reach 1).
+                          λ is the slope on ALL signed flow, hedging included, so it is
+                          the base λ of the model, not λ_eff.
     H  external field     net customer gamma demand — not built yet (needs the option
                           flow logs summed with gamma per day)
 
@@ -50,7 +63,7 @@ def impact(r: np.ndarray, f: np.ndarray) -> dict | None:
     lam = float(ff @ rr) / sff
     e = rr - lam * ff
     se = math.sqrt(float((ff * ff) @ (e * e)) / sff ** 2 * n / (n - 2))
-    return {"lambda": lam, "se": se, "n": n}
+    return {"lambda": lam, "se": se, "n": n, "sdR": float(np.std(r, ddof=1))}
 
 
 def variance_ratio(r: np.ndarray, block: int = VR_BLOCK) -> dict | None:
@@ -74,6 +87,25 @@ def variance_ratio(r: np.ndarray, block: int = VR_BLOCK) -> dict | None:
     if v1 <= 0:
         return None
     return {"vr": float(np.var(blocks, ddof=1)) / (block * v1), "blocks": len(blocks)}
+
+
+def distance(lam: float, lam_se: float, gamma: dict) -> dict:
+    """D = 1 + λ·γ with a band from λ ± 1.96 se and γ's 5–95 % (corners of the product)."""
+    lams = (lam - 1.96 * lam_se, lam + 1.96 * lam_se)
+    corners = [lv * g for lv in lams for g in (gamma["q05"], gamma["q95"])]
+    return {"mean": 1.0 + lam * gamma["mean"], "lo": 1.0 + min(corners), "hi": 1.0 + max(corners),
+            "convention": 1.0 + lam * gamma["convention"], "loopGain": -lam * gamma["mean"]}
+
+
+def _relation(pts: list[tuple[float, float]]) -> dict | None:
+    """Slope of y on M across days (≥ 5 days and a spread of M)."""
+    if len(pts) < 5:
+        return None
+    m, y = np.array(pts).T
+    if m.std() <= 0 or y.std() <= 0:
+        return None
+    slope, icpt = np.polyfit(m, y, 1)
+    return {"days": len(pts), "slope": float(slope), "intercept": float(icpt), "corr": float(np.corrcoef(m, y)[0, 1])}
 
 
 def _returns(db: tape_flow.DayBars) -> np.ndarray:
@@ -126,6 +158,9 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             "xFlow": readings[0]["xFlow"] if readings else None,
             "toZero": readings[0]["toZero"] if readings else None,
             "lambda": imp["lambda"] if imp else None, "lambdaSe": imp["se"] if imp else None,
+            "sigma": imp["sdR"] if imp else None,
+            "lambdaNorm": imp["lambda"] / imp["sdR"] if imp and imp["sdR"] > 0 else None,
+            "distance": None,
             "vr": vr["vr"] if vr else None, "vrBlocks": vr["blocks"] if vr else None,
             "noise": noise, "posterior": None,
         })
@@ -139,30 +174,35 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
         for row, pd in zip(rows_out, post["days"]):
             if pd.get("posterior"):
                 row["posterior"] = pd["posterior"]
+            if pd.get("gamma") and row["lambda"] is not None:
+                row["distance"] = {**distance(row["lambda"], row["lambdaSe"], pd["gamma"]), "gamma": pd["gamma"]}
     else:
         notes.append("Too few bars stored to calibrate — no posterior M yet.")
-    # χ against M across days: the slope of λ on M (needs a spread of M)
-    pts = [(r["posterior"]["mean"] if r["posterior"] else r["x"], r["lambda"]) for r in rows_out
-           if r["lambda"] is not None and (r["posterior"] or r["x"] is not None)]
-    relation = None
-    if len(pts) >= 5:
-        m, lam = np.array(pts).T
-        if m.std() > 0:
-            slope, icpt = np.polyfit(m, lam, 1)
-            relation = {"days": len(pts), "slope": float(slope), "intercept": float(icpt),
-                        "corr": float(np.corrcoef(m, lam)[0, 1])}
-    else:
+    # χ against M across days: the slope of λ (and of λ/σ) on M (needs a spread of M)
+    def m_of(r):
+        return r["posterior"]["mean"] if r["posterior"] else r["x"]
+    has_m = [r for r in rows_out if r["posterior"] or r["x"] is not None]
+    relation = _relation([(m_of(r), r["lambda"]) for r in has_m if r["lambda"] is not None])
+    relation_norm = _relation([(m_of(r), r["lambdaNorm"]) for r in has_m if r["lambdaNorm"] is not None])
+    if relation is None:
         notes.append("χ against M needs at least 5 days with both.")
     notes.append("H (net customer gamma demand) is not measured yet.")
+    notes.append("D is the linear model's distance to its singularity, not a forecast: it says how strongly "
+                 "hedging feeds back today, never whether or when a squeeze comes.")
     return {
         "symbol": symbol, "barSeconds": bar_s, "flow": kind, "daysUsed": len(stored),
-        "days": list(reversed(rows_out)), "relation": relation, "notes": notes,
+        "days": list(reversed(rows_out)), "relation": relation, "relationNorm": relation_norm, "notes": notes,
         "legend": {
             "M": "dealers' net gamma ÷ gross (≤ 60 DTE), −1 … 1 — convention, flow-signed, posterior mean",
             "chi": "λ = bp of the bar's return per unit of its flow imbalance (Kyle's lambda); "
-                   "VR = Var(5-bar) ÷ 5·Var(1-bar): > 1 moves run on, < 1 reverse",
+                   "VR = Var(5-bar) ÷ 5·Var(1-bar): > 1 moves run on, < 1 reverse; "
+                   "λ/σ = λ ÷ the sd of the same bars' returns (takes out the day's volatility)",
             "T": "flow noise: residual sd of next-bar flow after the last move and the last flow",
-            "critical": "distance of spot from the zero-gamma level, per GEX reading",
+            "critical": "distance of spot from the zero-gamma level, per GEX reading — where the hedging "
+                        "feedback changes sign, not a critical point",
+            "D": "1 + λ·γ, the denominator of λ_eff = λ/(1 + λ·γ): γ = hedging that reaches this tape "
+                 "(reach × dealers' net share × gross ÷ spot ÷ volume, per bp, posterior); > 1 damps, < 1 "
+                 "amplifies, → 0 the linear model's singularity. CONV = all the convention's gamma on this tape",
             "H": "net customer gamma demand — not built yet",
         },
         "reading": ("An analogy, measured: the Ising model predicts susceptibility χ highest where M crosses 0 "
