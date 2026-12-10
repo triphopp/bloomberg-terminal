@@ -108,6 +108,7 @@ import iv_scheduler
 import option_oi
 import tape_store
 import series_scheduler
+import fact_sheet_scheduler
 import tail_snapshots
 import news_archive
 import macro_themes
@@ -221,6 +222,10 @@ tape_store.start_background_recorder()
 # reason as the IV recorder above: the publishers show only today's number and
 # sell the history, so the series exists only if something writes it down daily.
 series_scheduler.start_background_recorder()
+
+# Fund fact sheet: last month-end's PDF, built once the month has closed
+# (fact_sheet_scheduler.py, output outside the repo). FACT_SHEET_AUTO=0 disables.
+fact_sheet_scheduler.start_background()
 
 # TAIL board, one row per market date: credit / DCC / regime / events / the
 # composite have no history upstream, so a day nobody records is lost for good.
