@@ -94,9 +94,15 @@ def _text(el) -> str:
 
 def _item(el) -> dict:
     title = link = summary = content = published = updated = thumbnail = video_id = ""
+    categories: list[str] = []
     for child in el:
         name = _local(child.tag)
-        if name == "title":
+        if name == "category":
+            # RSS: the text; Atom: the `term` attribute.
+            cat = (child.get("term") or _text(child)).strip()
+            if cat:
+                categories.append(cat)
+        elif name == "title":
             # `media:title` sits inside media:group, not here — this is the item's own.
             title = title or _text(child)
         elif name == "link":
@@ -130,6 +136,7 @@ def _item(el) -> dict:
         "published": to_iso(published) or to_iso(updated),
         "thumbnail": thumbnail,
         "video_id": video_id,
+        "categories": categories,
     }
 
 
@@ -158,6 +165,7 @@ def _via_feedparser(content: bytes, limit: int | None) -> tuple[str, list[dict]]
             "published": iso(struct) if struct else "",
             "thumbnail": (thumbs[0].get("url") or "") if thumbs else "",
             "video_id": entry.get("yt_videoid") or "",
+            "categories": [t.get("term") for t in entry.get("tags") or [] if t.get("term")],
         })
     return (feed.feed.get("title") or "").strip(), items
 
@@ -166,7 +174,7 @@ def parse_items(content: bytes, limit: int | None = None) -> tuple[str, list[dic
     """(feed title, items) from RSS 2.0, RSS 1.0 (RDF) or Atom bytes.
 
     Each item: title, link, summary, published (ISO UTC or ""), thumbnail,
-    video_id. Text has entities resolved; tags inside it are left for the
+    video_id, categories (list, may be empty). Text has entities resolved; tags inside it are left for the
     caller. Stops after `limit` items. Raises ValueError when the bytes are
     not a feed at all (an HTML error page, an empty body).
     """

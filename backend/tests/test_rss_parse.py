@@ -117,6 +117,59 @@ def test_not_a_feed_raises(body):
         rss.parse_items(body)
 
 
+CATEGORIZED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Desk</title>
+  <item><title>Senate vote</title><link>https://example.com/p</link><category>Politics</category></item>
+  <item><title>Chip exports</title><link>https://example.com/t</link>
+    <category>Politics</category><category>Technology</category>
+    <content:encoded><![CDATA[<p>Full article body</p>]]></content:encoded></item>
+  <item><title>Bond buyback</title><link>https://example.com/n</link></item>
+  <item><title>Oil deal</title><link>https://example.com/e</link><category> Energy </category></item>
+</channel></rss>"""
+
+
+def test_categories_rss_and_atom():
+    _, items = rss.parse_items(CATEGORIZED)
+    assert [i["categories"] for i in items] == [["Politics"], ["Politics", "Technology"], [], ["Energy"]]
+    # content:encoded (the full article) never becomes the summary.
+    assert items[1]["summary"] == ""
+    atom = ATOM.replace(b"<title>Older</title>", b'<title>Older</title><category term="Markets"/>')
+    _, entries = rss.parse_items(atom)
+    assert [e["categories"] for e in entries] == [[], ["Markets"]]
+
+
+def test_categories_via_feedparser():
+    broken = CATEGORIZED.replace(b"Senate vote", b"R&D vote")
+    _, items = rss.parse_items(broken)
+    assert items[1]["categories"] == ["Politics", "Technology"]
+    assert items[2]["categories"] == []
+
+
+def test_news_feed_keeps_only_listed_categories(monkeypatch):
+    from routers import news
+
+    monkeypatch.setattr(news, "fetch_items", lambda url, **kw: rss.parse_items(CATEGORIZED, kw.get("limit")))
+    monkeypatch.setitem(news._RSS_CATEGORIES, "Desk", frozenset({"Technology", "Energy"}))
+    got = news._fetch_rss("Desk", "https://example.com/rss", 20)
+    # Politics alone is dropped; a mixed story and one with no category stay.
+    assert [a["title"] for a in got] == ["Chip exports", "Bond buyback", "Oil deal"]
+    assert all(a["source"] == "Desk" for a in got)
+    # The limit counts kept stories, not the ones read.
+    assert [a["title"] for a in news._fetch_rss("Desk", "https://example.com/rss", 2)] == [
+        "Chip exports", "Bond buyback"]
+    # An unfiltered feed is untouched.
+    assert len(news._fetch_rss("Other", "https://example.com/rss", 20)) == 4
+
+
+def test_every_category_filter_names_a_curated_feed():
+    from routers import news
+
+    assert set(news._RSS_CATEGORIES) <= set(news._RSS_FEEDS)
+    fed = news._RSS_CATEGORIES["Federal Reserve"]
+    assert "Monetary Policy" in fed
+    assert not fed & {"Enforcement Actions", "Orders on Banking Applications"}
+
+
 @pytest.mark.parametrize("raw,want", [
     ("Mon, 05 Oct 2026 14:30:00 GMT", "2026-10-05T14:30:00Z"),
     ("Mon, 05 Oct 2026 14:30:00 +0700", "2026-10-05T07:30:00Z"),

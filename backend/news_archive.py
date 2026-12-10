@@ -5,7 +5,8 @@ nothing: watchlist pulls live in a 72-hour cache, ROTATION pulls in memory. A
 model cannot be built or replaced on that. This module keeps what the
 pulls brought, apart from any model's opinion of it:
 
-    raw       one row per sighting: headline × symbol × origin, with the price
+    raw       one row per sighting: headline × symbol × origin (watchlist · rotation ·
+              macro — the NEWS → MACRO newswire, symbol "", priced on SPY), with the price
               of that symbol when the headline was first seen (`px`). Yahoo keeps
               1-minute bars for 7 days only, so the reaction to a headline
               cannot be measured later unless this price is taken now.
@@ -617,10 +618,13 @@ def _watchlist_symbols() -> list[str]:
 
 
 def pull_once() -> dict:
-    """One background round: the watchlist and the default ROT groups, through the
-    routes' own caches (a pull still fresh is not repeated)."""
-    from routers import news_rotation, news_watchlist
+    """One background round: the watchlist, the default ROT groups and the MACRO
+    newswire (its default topics + every curated RSS feed), through the routes' own
+    caches (a pull still fresh is not repeated)."""
+    from routers import news, news_rotation, news_watchlist
     done: dict = {}
+    news._build_feed(list(news.DEFAULT_TOPICS), 150)
+    done["macro"] = len(news._RSS_FEEDS) + len(news.DEFAULT_TOPICS)
     symbols = _watchlist_symbols()
     if symbols:
         news_watchlist.watchlist_news(

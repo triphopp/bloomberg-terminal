@@ -224,6 +224,8 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                       "WATCHLIST tab: the latest headlines of every watchlist ticker"),
         "feed": ("/api/news/feed", {"topics": "economy,Fed", "limit": 60},
                  "MACRO tab: the general market newswire — RSS front pages plus topic searches (the tab's own topics and its hiding of watchlist-only stories are what the screen shows)"),
+        "themes": ("/api/news/themes/counts", {"days": 7},
+                   "MACRO tab THEMES strip: MACRO headlines per UTC day and how many each theme's keywords find (themes designed from nothing by a model each week; the user can drop words or switch it off) — what the newswire is busy with, never a signal"),
         "polymarket": ("/api/polymarket/signals", {},
                        "Polymarket column: macro prediction markets (Fed, inflation, recession …) with their YES probability"),
         "rotation_us": ("/api/news/rotation", {"market": "US", "kind": "sector"},

@@ -176,3 +176,41 @@ def test_status_route_refuses_a_bad_day():
     client = TestClient(app)
     assert client.get("/api/news/archive/status?day=yesterday").status_code == 422
     assert client.get("/api/news/archive/status").status_code == 200
+
+
+def test_macro_pieces_are_kept_with_the_market_price(arch, monkeypatch):
+    from routers import news
+
+    feed = (b'<?xml version="1.0"?><rss version="2.0"><channel><title>W</title>'
+            b"<item><title>Fed raises rates</title><link>https://example.com/f</link></item>"
+            b"<item><title>Oil slides</title><link>https://example.com/o</link></item>"
+            b"</channel></rss>")
+    import rss
+    monkeypatch.setattr(news, "fetch_items", lambda url, **kw: rss.parse_items(feed, kw.get("limit")))
+    monkeypatch.setattr(news.yahoo_search, "search_news", lambda q, n: [
+        {"title": "Fed raises rates", "link": "https://y.example/f", "publisher": "Reuters",
+         "providerPublishTime": 1765300000}])
+
+    news._fetch_rss("CNBC", "https://example.com/rss", 20)
+    news._fetch_yfinance_topic("Fed", 30)
+    na.flush()
+    day = na._utcnow().date().isoformat()
+    raw = na.read_day("raw", day)
+    # One row per headline: the topic search saw "Fed raises rates" again and adds nothing.
+    assert sorted(r["title"] for r in raw) == ["Fed raises rates", "Oil slides"]
+    assert {r["origin"] for r in raw} == {"macro"}
+    assert {r["px_symbol"] for r in raw} == {"SPY"} and all(r["px"] is not None for r in raw)
+    cov = na.read_day("coverage", day)
+    assert {(r["via"], r["n"], r["new"]) for r in cov} == {("rss:CNBC", 2, 2), ("topic:Fed", 1, 0)}
+
+
+def test_macro_failure_is_a_coverage_row(arch, monkeypatch):
+    from routers import news
+
+    def boom(url, **kw):
+        raise RuntimeError("https://x.test/?apikey=SECRET")
+    monkeypatch.setattr(news, "fetch_items", boom)
+    assert news._fetch_rss("CNBC", "https://example.com/rss", 20) == []
+    na.flush()
+    (row,) = na.read_day("coverage", na._utcnow().date().isoformat())
+    assert (row["origin"], row["via"], row["ok"], row["error"]) == ("macro", "rss:CNBC", False, "RuntimeError")
