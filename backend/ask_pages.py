@@ -168,6 +168,12 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                      "capture), the convention where nothing was signed; flow.signedShare = how much of the gross "
                      "gamma rests on signed flow, flow.conventionNet = the convention's net beside it. Coarse, "
                      "an estimate of dealer books, never a direction"),
+        "iv-min": ("/api/options/{symbol}/iv-minimum", {},
+                   "OPT VOL SURFACE → SVI SURFACE · LOWEST IV: one raw SVI fit per expiry (within 180 days) on OTM "
+                   "quotes, log(K/F), CRR (B-76 for index) IV of the mid; per expiry the strike where the fitted IV "
+                   "is lowest (closed form), that IV, ATM IV, fit RMSE, EXTRAP when the bottom lies outside the "
+                   "quoted strikes, CAL when a later expiry has less total variance; `lowest` = the lowest covered "
+                   "one; the highest IV inside each expiry's quoted strikes (an end of the quotes) and `highest` over all. Where vol is set lowest / highest — never that an option is cheap or dear"),
         "dte": ("/api/options/{symbol}/dte-buckets", {},
                 "OPT 0DTE · 30-45D: 0-1 DTE against 30-45 DTE expiries from the last OI snapshot — GEX by open "
                 "interest (net under the dealers-long-calls convention, gross, share of every expiry within 60 "
@@ -567,7 +573,35 @@ def _rotation_members(data: Any, points: int) -> Any:
     }
 
 
+def _iv_minimum(data: Any, points: int) -> Any:
+    """Per expiry one row (fit parameters dropped — the minimum and its quality are the answer)."""
+    if not isinstance(data, dict) or not isinstance(data.get("slices"), list):
+        return data
+    rows = []
+    for s in data["slices"]:
+        m, fit, cal = s.get("minimum") or {}, s.get("fit") or {}, s.get("calendar") or {}
+        row = {"expiry": s.get("expiry"), "days": s.get("days"), "forward": s.get("forward")}
+        if m:
+            row.update(strikeLowest=m.get("strike"), vsForwardPct=m.get("distancePct"),
+                       ivLowestPct=m.get("ivPct"), atmIvPct=m.get("atmIvPct"),
+                       quotedRange=m.get("inRange"), rmseIvPct=fit.get("rmseIvPct"),
+                       points=fit.get("usedPoints"))
+            top = s.get("maximum") or {}
+            if top:
+                row.update(strikeHighest=top.get("strike"), ivHighestPct=top.get("ivPct"),
+                           highestWing=top.get("wing"))
+            if cal and not cal.get("ok"):
+                row["calendarArbitrageVs"] = cal.get("vs")
+        else:
+            row["unavailable"] = s.get("reason")
+        rows.append(row)
+    return {**{k: data[k] for k in ("symbol", "spot", "ivModel", "sample", "coordinate", "rangePct",
+                                    "lowest", "highest", "fitted", "calendarFlags") if k in data},
+            "slices": rows}
+
+
 _SHAPES: dict[tuple[str, str], Shape] = {
+    ("options", "iv-min"): _iv_minimum,
     ("market", "rotation_us"): _rotation,
     ("market", "rotation_th"): _rotation,
     ("market", "rotation_members"): _rotation_members,

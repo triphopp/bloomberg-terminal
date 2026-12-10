@@ -26,8 +26,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 /// Bumped whenever this module's Python-facing call changes (analytics/svi.py
-/// `SVI_KERNEL_VERSION`).
-pub const KERNEL_VERSION: u32 = 1;
+/// `SVI_KERNEL_VERSION`). v2 (2026-12-09): `fit_batch` (every slice of a vol
+/// surface in one call, over threads) and `calendar` (analytics/svi_surface.py).
+pub const KERNEL_VERSION: u32 = 2;
 
 const P: usize = 5;
 /// Same tolerances as the scipy call (ftol = xtol = gtol = 1e-9).
@@ -310,27 +311,210 @@ fn fit<'py>(
         return Err(PyValueError::new_err("bounds must satisfy lower < upper and |rho| < 1"));
     }
     let data = Data { k, y, u, c2: f_scale * f_scale, inv_c2: 1.0 / (f_scale * f_scale) };
-    let out = py.allow_threads(|| {
-        let mut best: Option<([f64; P], f64)> = None;
-        let mut converged = 0;
-        for chunk in st.chunks_exact(P) {
-            let start: [f64; P] = chunk.try_into().expect("chunk of 5");
-            let (x, cost, ok) = minimise(&data, start, &lo, &hi, max_eval);
-            if ok && cost.is_finite() {
-                converged += 1;
-                if best.map_or(true, |(_, c)| cost < c) {
-                    best = Some((x, cost));
-                }
+    let out = py.allow_threads(|| fit_one(&data, st, &lo, &hi, max_eval).map(|(x, c, conv)| (x.to_vec(), c, conv)));
+    Ok(out)
+}
+
+/// Best start of one problem: (x, cost, converged starts), None when none converged.
+fn fit_one(data: &Data, starts: &[f64], lo: &[f64; P], hi: &[f64; P], max_eval: usize) -> Option<([f64; P], f64, usize)> {
+    let mut best: Option<([f64; P], f64)> = None;
+    let mut converged = 0;
+    for chunk in starts.chunks_exact(P) {
+        let start: [f64; P] = chunk.try_into().expect("chunk of 5");
+        let (x, cost, ok) = minimise(data, start, lo, hi, max_eval);
+        if ok && cost.is_finite() {
+            converged += 1;
+            if best.map_or(true, |(_, c)| cost < c) {
+                best = Some((x, cost));
             }
         }
-        best.map(|(x, c)| (x.to_vec(), c, converged))
+    }
+    best.map(|(x, c)| (x, c, converged))
+}
+
+fn offsets(v: &[i64], what: &str, total: usize) -> PyResult<Vec<usize>> {
+    if v.is_empty() || v[0] != 0 || v.windows(2).any(|w| w[1] < w[0]) || *v.last().unwrap() as usize != total {
+        return Err(PyValueError::new_err(format!("{what} must rise from 0 to the data length")));
+    }
+    Ok(v.iter().map(|&x| x as usize).collect())
+}
+
+/// Every slice of a vol surface in one call (svi_surface.build).
+///
+/// Slice i owns points `k[pts[i]..pts[i+1]]` (y, unit alike), starts
+/// `starts[5·st[i]..5·st[i+1]]`, bounds `lower/upper[5i..5i+5]` and `f_scale[i]` —
+/// exactly what `fit` takes for one slice, so each result equals `fit` on that
+/// slice bit for bit (same minimiser, same order of starts). The slices are
+/// independent: they run over up to `available_parallelism` threads with the GIL
+/// released, one slice per task, so the answer does not depend on the thread count.
+/// Returns one entry per slice: (q, b, ρ, m, σ), cost, converged starts — or None.
+#[pyfunction]
+#[pyo3(signature = (k, y, unit, pts, lower, upper, starts, st, f_scale, max_eval))]
+#[allow(clippy::too_many_arguments)]
+fn fit_batch<'py>(
+    py: Python<'py>,
+    k: PyReadonlyArray1<'py, f64>,
+    y: PyReadonlyArray1<'py, f64>,
+    unit: PyReadonlyArray1<'py, f64>,
+    pts: PyReadonlyArray1<'py, i64>,
+    lower: PyReadonlyArray1<'py, f64>,
+    upper: PyReadonlyArray1<'py, f64>,
+    starts: PyReadonlyArray1<'py, f64>,
+    st: PyReadonlyArray1<'py, i64>,
+    f_scale: PyReadonlyArray1<'py, f64>,
+    max_eval: usize,
+) -> PyResult<Vec<Option<(Vec<f64>, f64, usize)>>> {
+    let (k, y, u) = (k.as_slice()?, y.as_slice()?, unit.as_slice()?);
+    if y.len() != k.len() || u.len() != k.len() {
+        return Err(PyValueError::new_err("k, y and unit must have the same length"));
+    }
+    let (lo, hi, st_all, fs) = (lower.as_slice()?, upper.as_slice()?, starts.as_slice()?, f_scale.as_slice()?);
+    if st_all.len() % P != 0 {
+        return Err(PyValueError::new_err("starts must be a multiple of 5 long"));
+    }
+    let pts = offsets(pts.as_slice()?, "pts", k.len())?;
+    let st = offsets(st.as_slice()?, "st", st_all.len() / P)?;
+    let n = pts.len() - 1;
+    if st.len() != n + 1 || lo.len() != n * P || hi.len() != n * P || fs.len() != n {
+        return Err(PyValueError::new_err("pts, st, lower, upper and f_scale must describe the same slices"));
+    }
+    let mut bounds = Vec::with_capacity(n);
+    for i in 0..n {
+        let l: [f64; P] = lo[i * P..i * P + P].try_into().expect("5");
+        let h: [f64; P] = hi[i * P..i * P + P].try_into().expect("5");
+        if (0..P).any(|j| !(l[j] < h[j])) || l[2] <= -1.0 || h[2] >= 1.0 {
+            return Err(PyValueError::new_err("bounds must satisfy lower < upper and |rho| < 1"));
+        }
+        if !(fs[i].is_finite() && fs[i] > 0.0) {
+            return Err(PyValueError::new_err("f_scale must be positive"));
+        }
+        bounds.push((l, h));
+    }
+    let out = py.allow_threads(|| {
+        let run = |i: usize| {
+            let c = fs[i];
+            let data = Data {
+                k: &k[pts[i]..pts[i + 1]],
+                y: &y[pts[i]..pts[i + 1]],
+                u: &u[pts[i]..pts[i + 1]],
+                c2: c * c,
+                inv_c2: 1.0 / (c * c),
+            };
+            fit_one(&data, &st_all[st[i] * P..st[i + 1] * P], &bounds[i].0, &bounds[i].1, max_eval)
+        };
+        let mut res: Vec<Option<([f64; P], f64, usize)>> = vec![None; n];
+        let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(1).min(n).max(1);
+        if threads == 1 {
+            for (i, slot) in res.iter_mut().enumerate() {
+                *slot = run(i);
+            }
+        } else {
+            // Work queue: slices differ in size (a far expiry has fewer strikes), so a
+            // thread takes the next slice when it is free rather than a fixed block.
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let slots: Vec<std::sync::Mutex<Option<([f64; P], f64, usize)>>> = (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= n {
+                            break;
+                        }
+                        let r = run(i);
+                        *slots[i].lock().expect("slot") = r;
+                    });
+                }
+            });
+            for (slot, cell) in res.iter_mut().zip(slots) {
+                *slot = cell.into_inner().expect("slot");
+            }
+        }
+        res.into_iter().map(|r| r.map(|(x, c, conv)| (x.to_vec(), c, conv))).collect()
     });
     Ok(out)
 }
 
-/// Adds this module's function and version to the `svi` submodule.
+#[inline]
+fn raw_w(k: f64, p: &[f64; P]) -> f64 {
+    let [a, b, rho, m, sig] = *p;
+    let x = k - m;
+    a + b * (rho * x + x.hypot(sig))
+}
+
+/// Calendar check of consecutive fitted slices (svi_surface.calendar_check).
+///
+/// Pair j compares slice `earlier[j]` (raw a, b, ρ, m, σ at params[5i..]) with
+/// slice `later[j]` on `grid` points of log(K/F) from lo[j] to hi[j] (numpy's
+/// linspace: lo + i·step, the last point exactly hi). gap = w_later − w_earlier,
+/// tolerance = max(2√(w/T)·T·rmse of each slice summed, floor). Returns per pair
+/// (index of the worst point, its k, gap, tolerance, share of points under);
+/// lo ≥ hi pairs are the caller's to skip.
+#[pyfunction]
+#[pyo3(signature = (params, t, rmse, earlier, later, lo, hi, grid, floor))]
+#[allow(clippy::too_many_arguments)]
+fn calendar<'py>(
+    params: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    rmse: PyReadonlyArray1<'py, f64>,
+    earlier: PyReadonlyArray1<'py, i64>,
+    later: PyReadonlyArray1<'py, i64>,
+    lo: PyReadonlyArray1<'py, f64>,
+    hi: PyReadonlyArray1<'py, f64>,
+    grid: usize,
+    floor: f64,
+) -> PyResult<Vec<(usize, f64, f64, f64, f64)>> {
+    let (params, t, rmse) = (params.as_slice()?, t.as_slice()?, rmse.as_slice()?);
+    let (earlier, later, lo, hi) = (earlier.as_slice()?, later.as_slice()?, lo.as_slice()?, hi.as_slice()?);
+    let n = t.len();
+    if params.len() != n * P || rmse.len() != n {
+        return Err(PyValueError::new_err("params, t and rmse must describe the same slices"));
+    }
+    let pairs = earlier.len();
+    if later.len() != pairs || lo.len() != pairs || hi.len() != pairs {
+        return Err(PyValueError::new_err("earlier, later, lo and hi must have the same length"));
+    }
+    if grid < 2 {
+        return Err(PyValueError::new_err("grid must be at least 2"));
+    }
+    let slice = |i: i64| -> PyResult<usize> {
+        if i < 0 || i as usize >= n {
+            return Err(PyValueError::new_err("slice index out of range"));
+        }
+        Ok(i as usize)
+    };
+    let err_w = |i: usize, w: f64| 2.0 * (w.max(0.0) / t[i]).sqrt() * t[i] * (rmse[i] / 100.0);
+    let mut out = Vec::with_capacity(pairs);
+    for j in 0..pairs {
+        let (e, l) = (slice(earlier[j])?, slice(later[j])?);
+        let pe: [f64; P] = params[e * P..e * P + P].try_into().expect("5");
+        let pl: [f64; P] = params[l * P..l * P + P].try_into().expect("5");
+        let step = (hi[j] - lo[j]) / (grid - 1) as f64;
+        let (mut worst, mut worst_beyond, mut under) = (0usize, f64::INFINITY, 0usize);
+        let (mut wk, mut wgap, mut wtol) = (lo[j], 0.0, 0.0);
+        for i in 0..grid {
+            let k = if i == grid - 1 { hi[j] } else { lo[j] + i as f64 * step };
+            let (we, wl) = (raw_w(k, &pe), raw_w(k, &pl));
+            let gap = wl - we;
+            let tol = (err_w(e, we) + err_w(l, wl)).max(floor);
+            let beyond = gap + tol;
+            if beyond < 0.0 {
+                under += 1;
+            }
+            // First strict minimum, as numpy's argmin.
+            if beyond < worst_beyond {
+                (worst, worst_beyond, wk, wgap, wtol) = (i, beyond, k, gap, tol);
+            }
+        }
+        out.push((worst, wk, wgap, wtol, under as f64 / grid as f64));
+    }
+    Ok(out)
+}
+
+/// Adds this module's functions and version to the `svi` submodule.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("KERNEL_VERSION", KERNEL_VERSION)?;
     m.add_function(wrap_pyfunction!(fit, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(calendar, m)?)?;
     Ok(())
 }

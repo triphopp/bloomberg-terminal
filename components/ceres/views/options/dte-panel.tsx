@@ -184,7 +184,7 @@ export function DtePanel({
       style={{ background: "#000" }}
     >
       <div
-        className="flex items-center gap-2 px-2 py-1 shrink-0 border-b whitespace-nowrap overflow-hidden"
+        className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 shrink-0 border-b whitespace-nowrap"
         style={{ borderColor: colors.border }}
       >
         <span className="font-bold" style={{ color: ACCENT }}>

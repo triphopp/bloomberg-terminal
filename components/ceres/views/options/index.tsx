@@ -25,6 +25,7 @@ import { useAskContext } from "../../ask";
 import { isDarkModeAtom, optionsSymbolAtom } from "../../atoms";
 import { useIvSmile } from "../../hooks/useIvSmile";
 import { useStockQuote } from "../../hooks/useStockData";
+import { optionsUnderlying } from "../../lib/index-proxy";
 import { fmtPriceStd } from "../../lib/number-format";
 import {
   OPT_REFRESH_MS,
@@ -34,9 +35,10 @@ import {
 } from "../../lib/options-live";
 import { ceresColors } from "../../lib/theme-config";
 import { IvSmilePanel } from "../iv-smile-panel";
-import { OptionsTab } from "../options-tab";
+import { type ChainFocus, OptionsTab } from "../options-tab";
 import { DtePanel } from "./dte-panel";
 import { GexPanel } from "./gex-panel";
+import { PanelTabs } from "./opt-controls";
 import { SPLIT_V, SplitDivider, useSplitShare } from "./split-divider";
 import { TapePanel } from "./tape-panel";
 import { TermPanel, useTermStructure } from "./term-panel";
@@ -44,6 +46,12 @@ import { TermPanel, useTermStructure } from "./term-panel";
 const ACCENT = "#FF9800";
 type RightPane = "term" | "gex" | "dte" | "tape";
 const RIGHT_PANES: readonly RightPane[] = ["term", "gex", "dte", "tape"];
+const RIGHT_TABS: readonly (readonly [RightPane, string])[] = [
+  ["term", "TERM · MOVE"],
+  ["gex", "GEX · DEALER Γ"],
+  ["dte", "0DTE · 30–45D"],
+  ["tape", "TAPE · HEDGE CHECK"],
+];
 const LS_RIGHT = "bloomberg_opt_right";
 const LIVE_COLOR = "#4CAF50";
 
@@ -60,9 +68,15 @@ function useNow(): number {
 export function OptionsView() {
   const isDarkMode = useAtomValue(isDarkModeAtom);
   const colors = isDarkMode ? ceresColors.dark : ceresColors.light;
-  const [symbol, setSymbol] = useAtom(optionsSymbolAtom);
-  const [draft, setDraft] = useState(symbol);
-  useEffect(() => setDraft(symbol), [symbol]);
+  const [picked, setSymbol] = useAtom(optionsSymbolAtom);
+  const [draft, setDraft] = useState(picked);
+  useEffect(() => setDraft(picked), [picked]);
+  // An index or future with no chain of its own (^GSPC, ES=F …) is read through
+  // the fund that tracks it (SPY) — lib/index-proxy.ts. The field keeps what was
+  // typed; everything below runs on `symbol`.
+  const { symbol, proxyOf } = picked
+    ? optionsUnderlying(picked)
+    : { symbol: "", proxyOf: null as string | null };
 
   // Smile │ right panel split, draggable (split-divider.tsx).
   const [split, setSplit] = useSplitShare();
@@ -94,6 +108,11 @@ export function OptionsView() {
   const live = usRegularSessionOpen(new Date(now));
   const chainMs = liveInterval(live, OPT_REFRESH_MS.chain);
   const smile = useIvSmile(symbol || null, !!symbol, chainMs);
+  // A surface cell clicked → the CHAIN below opens at that strike (nonce: the same cell again
+  // scrolls again). Cleared with the symbol.
+  const [chainFocus, setChainFocus] = useState<ChainFocus | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: symbol is the trigger
+  useEffect(() => setChainFocus(null), [symbol]);
   const term = useTermStructure(
     symbol || null,
     smile.quotedOnly,
@@ -132,7 +151,7 @@ export function OptionsView() {
 
   const submit = () => {
     const next = draft.trim().toUpperCase();
-    if (next && next !== symbol) setSymbol(next);
+    if (next && next !== picked) setSymbol(next);
   };
   const sec = { color: colors.textSecondary };
 
@@ -163,6 +182,15 @@ export function OptionsView() {
             style={{ color: colors.text, borderColor: colors.border }}
           />
         </form>
+        {proxyOf && (
+          <span
+            className="whitespace-nowrap -ml-2"
+            style={sec}
+            title={`${proxyOf} has no option chain on Yahoo — showing ${symbol}, the fund that tracks it. Its price, strikes and GEX are the fund's, not the index's.`}
+          >
+            → <span style={{ color: colors.text, fontWeight: 700 }}>{symbol}</span> PROXY
+          </span>
+        )}
         <Stat
           colors={colors}
           label="SPOT"
@@ -249,33 +277,23 @@ export function OptionsView() {
             style={{ height: `${vsplit}%`, minHeight: 160 }}
           >
             <div className="min-w-0 shrink-0" style={{ width: `${split}%` }}>
-              <IvSmilePanel model={smile} colors={colors} liveSpot={livePx} />
+              <IvSmilePanel
+                model={smile}
+                colors={colors}
+                liveSpot={livePx}
+                withSurface
+                surfaceRefetchMs={chainMs}
+                onSelectSurfaceCell={(cell) => {
+                  // The cell's expiry drives the page; the chain below scrolls to its strike.
+                  if (cell.expiry !== expiry) smile.selectExpiry(cell.expiry);
+                  if (smile.compare) smile.setCompare(false);
+                  setChainFocus((prev) => ({ ...cell, nonce: (prev?.nonce ?? 0) + 1 }));
+                }}
+              />
             </div>
             <SplitDivider share={split} onChange={setSplit} rowRef={topRow} colors={colors} />
             <div className="flex-1 min-w-0 flex flex-col">
-              <div
-                className="flex items-center gap-3 px-2 py-0.5 shrink-0 border-b text-[10px] font-bold"
-                style={{ borderColor: colors.border }}
-              >
-                {(
-                  [
-                    ["term", "TERM · MOVE"],
-                    ["gex", "GEX · DEALER Γ"],
-                    ["dte", "0DTE · 30–45D"],
-                    ["tape", "TAPE · HEDGE CHECK"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={right === id}
-                    onClick={() => setRight(id)}
-                    style={{ color: right === id ? ACCENT : colors.textSecondary }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <PanelTabs tabs={RIGHT_TABS} value={right} onPick={setRight} colors={colors} />
               <div className="flex-1 min-h-0">
                 {right === "gex" ? (
                   <GexPanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
@@ -318,6 +336,8 @@ export function OptionsView() {
               onExpiryChange={smile.selectExpiry}
               allExpiries
               refetchMs={chainMs}
+              hideSurface
+              focus={chainFocus}
             />
           </div>
         </div>
