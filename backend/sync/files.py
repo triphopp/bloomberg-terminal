@@ -214,9 +214,28 @@ def push_files(root: Path, slugs: list[str], device: str) -> dict:
         manifest["pages"] = entries
         manifest["updated_at"] = _now()
         _write_manifest(root, manifest)
-    if skipped:
-        logger.info("sync: %d graph page(s) skipped on push", len(skipped))
+    _log_skipped(skipped)
     return {"sent": sent, "skipped": skipped}
+
+
+#: The skips logged last. A push runs every ~20 s and a skip lasts until someone
+#: resolves it, so logging every pass filled backend.log with one line 2,000+
+#: times (2026-12-10). Logged when the set changes; the push result still
+#: carries every skip on every pass.
+_last_skipped: frozenset = frozenset()
+
+
+def _log_skipped(skipped: list[dict]) -> None:
+    global _last_skipped
+    now = frozenset((s["slug"], s["why"]) for s in skipped)
+    if now == _last_skipped:
+        return
+    _last_skipped = now
+    if now:
+        logger.info("sync: %d graph page(s) skipped on push: %s", len(now),
+                    "; ".join(f"{slug} ({why})" for slug, why in sorted(now)))
+    else:
+        logger.info("sync: graph pages no longer skipped on push")
 
 
 def pull_files(root: Path, slugs: list[str], device: str | None = None) -> dict:
