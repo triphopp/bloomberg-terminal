@@ -48,6 +48,38 @@ def _num(v) -> Optional[float]:
     return None if math.isnan(f) else f
 
 
+def split_factor(splits: Iterable[tuple[str, float]], entry: str) -> float:
+    """Product of the ratios of every split AFTER `entry` (a buy on the split
+    day itself is already in the new units)."""
+    f = 1.0
+    for d, ratio in splits:
+        if d > entry:
+            f *= ratio
+    return f
+
+
+def lot_in_current_units(t: dict, splits: Iterable[tuple[str, float]]) -> dict:
+    """A trades row restated in the units the stored closes are in.
+
+    Yahoo rewrites every close before a split into the new units (SNDK 8-for-1
+    on 2026-11-20: the 2026-08-12 close reads 168.04, the shares traded at
+    ~1,394), while `trades` keeps what the broker booked. Valuing booked shares
+    at rewritten closes put SNDK at 1/8 of its value on every day it was held.
+    So the quantity is multiplied and the entry price divided by the same
+    factor: cost (quantity × price), amounts and realized P&L do not move, and
+    quantity × close is the money the position was worth that day. The row in
+    `trades` is never changed — this copy exists only for the replay."""
+    entry = str(t.get("date_entry") or "")[:10]
+    f = split_factor(splits, entry)
+    if f == 1.0:
+        return t
+    out = dict(t)
+    vol, px = _num(t.get("volume")), _num(t.get("price_entry"))
+    out["volume"] = None if vol is None else vol * f
+    out["price_entry"] = None if px is None else px / f
+    return out
+
+
 def lot_json(t: dict, yf_symbol: Optional[str]) -> dict:
     """A trades row as bt_core::Lot."""
     out = {"id": str(t["id"]), "account_id": str(t["account_id"]), "symbol": str(t["symbol"]),

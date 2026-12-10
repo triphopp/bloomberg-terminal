@@ -281,3 +281,183 @@ def test_last_session_skips_weekends():
     import price_bars
     assert price_bars.last_session(date(2026, 12, 7)) == "2026-12-04"  # Monday → Friday
     assert price_bars.last_session(date(2026, 12, 8)) == "2026-12-07"
+
+
+# ── splits: closes in the new units, lots as the broker booked them ──────────
+
+def test_lot_in_current_units_keeps_cost_and_converts_quantity(env):
+    nc = env["nav_core"]
+    lot = {"id": "x", "date_entry": "2026-08-12", "volume": 2.0, "price_entry": 1394.0, "amount": 2788.0}
+    fwd = nc.lot_in_current_units(lot, [("2026-11-20", 8.0)])
+    assert fwd["volume"] == 16.0 and fwd["price_entry"] == pytest.approx(174.25)
+    assert fwd["volume"] * fwd["price_entry"] == pytest.approx(2 * 1394.0)
+    assert fwd["amount"] == 2788.0 and lot["volume"] == 2.0  # the booked row is not touched
+    rev = nc.lot_in_current_units(lot, [("2026-11-19", 0.25)])
+    assert rev["volume"] == 0.5 and rev["price_entry"] == pytest.approx(5576.0)
+    # Bought on the split day or after: already in the new units.
+    assert nc.lot_in_current_units({**lot, "date_entry": "2026-11-20"}, [("2026-11-20", 8.0)]) is not None
+    assert nc.split_factor([("2026-11-20", 8.0)], "2026-11-20") == 1.0
+    assert nc.split_factor([("2025-06-01", 2.0), ("2026-11-20", 8.0)], "2025-01-02") == 16.0
+
+
+def test_restate_values_a_lot_held_before_a_split_at_its_real_worth(env):
+    db, pipe = env["db"], env["pipe"]
+    with db.get_db() as conn:
+        # Booked before an 8-for-1 split; the stored closes are already in the new units.
+        conn.execute("""INSERT INTO trades (id, account_id, symbol, resolved_symbol, currency, market,
+                        date_entry, win_loss, price_entry, volume, exchange_rate)
+                        VALUES ('s1','th','SPLT','SPLT.BK','THB','TH','2026-01-05','P',800.0,10,1.0)""")
+        for d, c in [("2026-01-05", 100.0), ("2026-01-06", 101.0), ("2026-01-07", 102.0),
+                     ("2026-01-08", 103.0), ("2026-01-09", 104.0)]:
+            conn.execute("INSERT INTO price_bars_daily (symbol, date, close) VALUES ('SPLT.BK', ?, ?)", (d, c))
+    pipe.restate_if_stale("test")
+    with db.get_db() as conn:
+        wrong, cost_before = conn.execute("""SELECT total_value, open_cost_basis FROM nav_restated
+                                             WHERE book='th' AND snapshot_date='2026-01-07'""").fetchone()
+        conn.execute("INSERT INTO price_splits (symbol, date, ratio) VALUES ('SPLT.BK','2026-03-02',8.0)")
+    log = pipe.restate_if_stale("test")  # a new split changes the inputs → rebuilt
+    assert log and log["splits_applied"] == {"th:SPLT.BK": 8.0}
+    assert "th:SPLT.BK:2026-01-05 ×8.00" not in log["price_mismatch"]
+    with db.get_db() as conn:
+        right, cost = conn.execute("""SELECT total_value, open_cost_basis FROM nav_restated
+                                      WHERE book='th' AND snapshot_date='2026-01-07'""").fetchone()
+        booked = conn.execute("SELECT volume, price_entry FROM trades WHERE id='s1'").fetchone()
+    assert right - wrong == pytest.approx(80 * 102.0 - 10 * 102.0)  # 80 shares at 102, not 10
+    assert cost == pytest.approx(cost_before)  # cost = what was paid, in any units
+    assert tuple(booked) == (10, 800.0)
+
+
+def test_restate_reports_a_lot_far_from_its_close(env):
+    db, pipe = env["db"], env["pipe"]
+    with db.get_db() as conn:
+        conn.execute("""INSERT INTO trades (id, account_id, symbol, resolved_symbol, currency, market,
+                        date_entry, win_loss, price_entry, volume, exchange_rate)
+                        VALUES ('s2','us','NVDA','NVDA','USD','US','2026-01-06','P',1116.0,1,34.3)""")
+    log = pipe.restate_if_stale("test")
+    assert "us:NVDA:2026-01-06 ×8.00" in log["price_mismatch"]
+
+
+def test_ensure_bars_records_a_split_and_refetches_bars_in_the_old_units(env, monkeypatch):
+    bars, db = env["bars"], env["db"]
+    calls = []
+
+    def fake(symbols, start, end):
+        calls.append((tuple(symbols), start))
+        if start == "2026-01-12":  # incremental: the split day is in this span
+            df = pd.DataFrame({s: [12.5] for s in symbols}, index=[date(2026, 1, 13)])
+            df.attrs["splits"] = {"AAA": [("2026-01-13", 8.0)]}
+            return df
+        return pd.DataFrame({s: [12.5, 12.5] for s in symbols}, index=[date(2026, 1, 12), date(2026, 1, 13)])
+
+    monkeypatch.setattr(bars, "_download", fake)
+    with db.get_db() as conn:
+        # Stored before the split, in the old units.
+        conn.execute("""INSERT INTO price_bars_daily (symbol, date, close, fetched_at)
+                        VALUES ('AAA','2026-01-12',100.0,'2026-01-12T22:00:00')""")
+        conn.execute("""INSERT INTO price_bars_coverage (symbol, covered_from, checked_through, checked_at)
+                        VALUES ('AAA','2026-01-05','2026-01-12','2026-01-12T22:00:00')""")
+        r = bars.ensure_bars(conn, ["AAA"], "2026-01-05", today=date(2026, 1, 14))
+        rows = conn.execute("SELECT date, close FROM price_bars_daily WHERE symbol='AAA' ORDER BY date").fetchall()
+        split = conn.execute("SELECT date, ratio FROM price_splits WHERE symbol='AAA'").fetchall()
+        again = bars.ensure_bars(conn, ["AAA"], "2026-01-05", today=date(2026, 1, 14))
+    assert [tuple(s) for s in split] == [("2026-01-13", 8.0)]
+    assert r["refetched"] == ["AAA"] and calls[-1] == (("AAA",), "2026-01-05")
+    assert [tuple(x) for x in rows] == [("2026-01-12", 12.5), ("2026-01-13", 12.5)]
+    assert again["requests"] == 0
+
+
+def test_refresh_splits_reads_each_symbol_once_and_retries_failures_later(env, monkeypatch):
+    bars, db = env["bars"], env["db"]
+    asked = []
+
+    def fake(sym):
+        asked.append(sym)
+        if sym == "BAD":
+            raise RuntimeError("boom")
+        return [("2026-11-20", 8.0)] if sym == "SNDK" else []
+
+    monkeypatch.setattr(bars, "_ticker_splits", fake)
+    with db.get_db() as conn:
+        r1 = bars.refresh_splits(conn, ["SNDK", "NVDA", "BAD"])
+        r2 = bars.refresh_splits(conn, ["SNDK", "NVDA", "BAD"])
+        got = bars.splits_for(conn, ["SNDK", "NVDA"])
+    assert r1["checked"] == 2 and r1["errors"] == ["BAD: RuntimeError"]
+    assert r2["checked"] == 0 and sorted(asked) == ["BAD", "NVDA", "SNDK"]  # BAD waits a day
+    assert got == {"SNDK": [("2026-11-20", 8.0)]}
+
+
+# ── options: lots of their own, priced from fills and stored marks ───────────
+
+def _option_book(conn):
+    conn.execute("""INSERT INTO option_contracts (contract_id, occ_symbol, underlying, expiry, strike,
+                    option_type, multiplier, currency)
+                    VALUES ('k1','NVDA  260220C00150000','NVDA','2026-02-20',150,'call',100,'USD')""")
+    conn.executemany(
+        """INSERT INTO option_trades (trade_id, contract_id, account_id, trade_date, action, side,
+               quantity, price, fees, close_reason) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        [("o1", "k1", "us", "2026-01-05", "OPEN", "BUY", 2, 5.0, 0.0, None),
+         ("c1", "k1", "us", "2026-01-07", "CLOSE", "SELL", 1, 8.0, 0.0, "TRADE")])
+    conn.execute("""INSERT INTO option_trade_matches (close_trade_id, open_trade_id, quantity, fees_alloc,
+                    realized_pnl) VALUES ('c1','o1',1,0,300.0)""")
+    # Stored Bangkok 2026-01-07, read 16:00 New York on 01-06 → the 01-06 session.
+    conn.execute("""INSERT INTO option_greeks_snapshots (position_id, snapshot_date, account_id, underlying,
+                    expiry, strike, option_type, quantity, multiplier, currency, mark, created_at, updated_at)
+                    VALUES ('o1','2026-01-07','us','NVDA','2026-02-20',150,'call',2,100,'USD',6.0,
+                            '2026-01-06 21:00:00','2026-01-06 21:00:00')""")
+
+
+def test_mark_session_reads_the_new_york_session():
+    import nav_options
+    assert nav_options.mark_session("2026-12-08", "2026-12-07 17:02:06.433") == "2026-12-07"  # 12:02 ET
+    assert nav_options.mark_session("2026-12-07", "2026-12-07 03:40:02") == "2026-12-04"  # Sun night → Fri
+    assert nav_options.mark_session("2026-12-09", "2026-12-08 13:00:00") == "2026-12-07"  # 08:00 ET, pre-open
+    assert nav_options.mark_session("2026-12-09", None) == "2026-12-09"
+
+
+def test_restated_carries_options_like_observed(env):
+    db, pipe = env["db"], env["pipe"]
+    pipe.restate_if_stale("test")
+    q = "SELECT snapshot_date, total_value, open_cost_basis, realized_pnl FROM nav_restated WHERE book='us' ORDER BY 1"
+    with db.get_db() as conn:
+        before = {r[0]: r[1:] for r in conn.execute(q)}
+        _option_book(conn)
+    log = pipe.restate_if_stale("test")  # an option fill changes the inputs → rebuilt
+    assert log is not None
+    with db.get_db() as conn:
+        after = {r[0]: r[1:] for r in conn.execute(q)}
+        fx = dict(conn.execute("SELECT date, rate FROM fx_rates WHERE base='USD' AND quote='THB'").fetchall())
+
+    def delta(day):
+        return tuple(a - b for a, b in zip(after[day], before[day]))
+
+    cost2 = 2 * 100 * 5.0 * fx["2026-01-05"]  # premium at the entry-date rate
+    # Entry day: worth what was paid.
+    assert delta("2026-01-05") == pytest.approx((2 * 100 * 5.0 * fx["2026-01-05"], cost2, 0.0))
+    # 01-06: the stored mark of that session.
+    assert delta("2026-01-06") == pytest.approx((2 * 100 * 6.0 * fx["2026-01-06"], cost2, 0.0))
+    # 01-07: one contract sold at 8 (realized at the exit-date rate), one still held at that fill's price.
+    assert delta("2026-01-07") == pytest.approx(
+        (1 * 100 * 8.0 * fx["2026-01-07"], cost2 / 2, 300.0 * fx["2026-01-07"]))
+    # 01-08: no newer price → the last known one carries.
+    assert delta("2026-01-08")[0] == pytest.approx(1 * 100 * 8.0 * fx["2026-01-08"])
+
+
+def test_option_lots_keep_rust_equal_to_the_python_twin(env):
+    _need_rust(env)
+    db, nc = env["db"], env["nav_core"]
+    import nav_options
+    with db.get_db() as conn:
+        _option_book(conn)
+        lots, series = nav_options.lots_and_marks(conn)
+        fx = [(r[0], r[1]) for r in conn.execute(
+            "SELECT date, rate FROM fx_rates WHERE base='USD' AND quote='THB' ORDER BY date")]
+        closes = {k: v for k, v in series.items()}
+        closes["NVDA"] = [(r[0], r[1]) for r in conn.execute(
+            "SELECT date, close FROM price_bars_daily WHERE symbol='NVDA' ORDER BY date")]
+        ysym = {t["id"]: t["resolved_symbol"] for t in lots}
+        books = [("all", ["us"])]
+        rust = nc.replay(conn, books, lots, ysym, closes, fx, "2026-01-05", "2026-01-09", LIVE)
+        twin = nc.replay(conn, books, lots, ysym, closes, fx, "2026-01-05", "2026-01-09", LIVE, force_twin=True)
+    assert rust["days"] == twin["days"]
+    for a, b in zip(rust["books"]["all"]["rows"], twin["books"]["all"]["rows"]):
+        assert a[:2] == b[:2] and a[2:] == pytest.approx(b[2:], abs=1e-6)

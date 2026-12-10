@@ -1,3 +1,101 @@
+/** Ranges of the INDEX chart. Days are counted back from the last point, not
+ *  today (a book last opened a week ago still shows a full month); YTD starts
+ *  on 1 January of the last point's year; ALL is what the endpoint returned. */
+export const INDEX_RANGES = [
+  ["1M", 31],
+  ["3M", 92],
+  ["6M", 183],
+  ["YTD", -1],
+  ["ALL", 0],
+] as const;
+export type IndexRange = (typeof INDEX_RANGES)[number][0];
+
+export interface IndexWindowPoint {
+  date: string;
+  port_index: number;
+  bench_index: number | null;
+  suspect?: boolean;
+  observed?: boolean;
+  restate_gap_pct?: number | null;
+}
+
+export interface IndexWindowData<P extends IndexWindowPoint> {
+  points: P[];
+  start: string | null;
+  end: string | null;
+  n_days: number;
+  suspect_days: number;
+  port_twr_pct: number | null;
+  bench_pct: number | null;
+  excess_pct: number | null;
+  observed_days?: number;
+  gap_days?: number;
+}
+
+/** First date kept by `range`, or null when nothing is cut. */
+export function indexRangeCutoff(lastIso: string, range: IndexRange): string | null {
+  const days = INDEX_RANGES.find(([r]) => r === range)?.[1] ?? 0;
+  if (days === 0 || !lastIso) return null;
+  if (days < 0) return `${lastIso.slice(0, 4)}-01-01`;
+  const t = Date.parse(lastIso);
+  if (!Number.isFinite(t)) return null;
+  return new Date(t - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/** The curve over a shorter window, as if it had started there.
+ *
+ *  Both lines are rebased to 100 on the window's first point (the benchmark on
+ *  its first priced point) and the headline figures are recomputed over the
+ *  window only: TWR = last ÷ first of the chained index, which is exactly the
+ *  geometric link of the daily returns inside it — the flows were netted out of
+ *  each day by the backend, so cutting the chain does not bring them back.
+ *  `gapFlagPct` must match the backend's RESTATE_GAP_FLAG_PCT. */
+export function windowIndex<P extends IndexWindowPoint, D extends IndexWindowData<P>>(
+  data: D,
+  range: IndexRange,
+  gapFlagPct = 0.5
+): D {
+  const pts = data.points;
+  if (pts.length === 0) return data;
+  const cutoff = indexRangeCutoff(pts[pts.length - 1].date, range);
+  if (!cutoff || pts[0].date >= cutoff) return data;
+  const kept = pts.filter((p) => p.date >= cutoff);
+  const p0 = kept[0]?.port_index;
+  if (!(p0 > 0)) return data;
+  const b0 = kept.find((p) => p.bench_index != null && p.bench_index > 0)?.bench_index ?? null;
+
+  const points = kept.map((p) => ({
+    ...p,
+    port_index: (p.port_index / p0) * 100,
+    bench_index: p.bench_index == null || b0 == null ? null : (p.bench_index / b0) * 100,
+  }));
+  const last = points[points.length - 1];
+  const lastBench = [...points].reverse().find((p) => p.bench_index != null)?.bench_index ?? null;
+  const port = r2(last.port_index - 100);
+  const bench = lastBench == null ? null : r2(lastBench - 100);
+  return {
+    ...data,
+    points,
+    start: points[0].date,
+    end: last.date,
+    n_days: points.length,
+    suspect_days: points.filter((p) => p.suspect).length,
+    port_twr_pct: port,
+    bench_pct: bench,
+    excess_pct: bench == null ? null : r2(port - bench),
+    ...(data.observed_days === undefined
+      ? {}
+      : { observed_days: points.filter((p) => p.observed).length }),
+    ...(data.gap_days === undefined
+      ? {}
+      : {
+          gap_days: points.filter((p) => Math.abs(p.restate_gap_pct ?? 0) > gapFlagPct).length,
+        }),
+  };
+}
+
 /** Risk statistics for the observations plotted by the INDEX chart. */
 export function runningDrawdownPct(values: (number | null)[]): (number | null)[] {
   let peak = 0;

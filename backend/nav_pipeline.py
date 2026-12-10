@@ -2,7 +2,8 @@
 
     daily()            the scheduled job (scripts/capture_nav.py, the guard tick):
                          1. USD/THB rows since the last one          (network, gated)
-                         2. daily closes of every held symbol         (network, gated)
+                         2. split history of newly held symbols, then
+                            daily closes of every held symbol         (network, gated)
                          3. today's OBSERVED snapshot                 (live quotes)
                          4. today's option greeks                     (option chains)
                          5. RESTATED history, if anything changed     (no network)
@@ -52,14 +53,19 @@ def inputs_fingerprint(conn) -> str:
     each on every write, an in-place edit too; a key lookup each), else a
     scan of both."""
     import change_feed
+    # Splits and the option layer: small tables, so plain scans.
+    import nav_options
+    sp = conn.execute(
+        "SELECT COUNT(*) || ':' || TOTAL(ratio) || ':' || COALESCE(MAX(date), '') FROM price_splits"
+    ).fetchone()[0] + "#o" + nav_options.fingerprint(conn)
     bars, fx = change_feed.seq(conn, "price_bars_daily"), change_feed.seq(conn, "fx_rates")
     if bars is not None and fx is not None:
-        return f"{trades_fingerprint(conn)}#v{bars}#v{fx}#{RESTATE_START}"
+        return f"{trades_fingerprint(conn)}#v{bars}#v{fx}#s{sp}#{RESTATE_START}"
     r = conn.execute("""
         SELECT (SELECT COUNT(*) || ':' || COALESCE(MAX(fetched_at), '') FROM price_bars_daily),
                (SELECT COUNT(*) || ':' || COALESCE(MAX(date), '') FROM fx_rates)
     """).fetchone()
-    return f"{trades_fingerprint(conn)}#{r[0]}#{r[1]}#{RESTATE_START}"
+    return f"{trades_fingerprint(conn)}#{r[0]}#{r[1]}#s{sp}#{RESTATE_START}"
 
 
 def _books(conn) -> list[tuple[str, list[str]]]:
@@ -97,6 +103,37 @@ def held_symbols(conn) -> list[str]:
     return sorted(out)
 
 
+#: Booked price ÷ that day's close outside this band is reported (not changed):
+#: a split the provider has not listed shows as ~8× or ~0.25×. A broker's
+#: average cost on a later buy (Dime books every lot at the pooled average)
+#: also lands here, so it is a pointer to look, not an error.
+MISMATCH_BAND = (0.6, 1.6)
+
+
+def _price_mismatch(lots: list[dict], ysym: dict, closes: dict) -> list[str]:
+    """'account:symbol:date ×ratio' for stock lots whose entry price (in the
+    closes' units) is far from the close of their entry day."""
+    lo, hi = MISMATCH_BAND
+    by_sym = {s: dict(v) for s, v in closes.items()}
+    out = []
+    for t in lots:
+        s = ysym.get(str(t["id"]))
+        if not s or str(t["symbol"]).upper().startswith(("PUT_", "CALL_")):
+            continue
+        d = str(t.get("date_entry") or "")[:10]
+        close = by_sym.get(s, {}).get(d)
+        try:
+            px = float(t.get("price_entry") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not close or px <= 0:
+            continue
+        r = px / close
+        if r < lo or r > hi:
+            out.append(f'{t["account_id"]}:{s}:{d} ×{r:.2f}')
+    return out
+
+
 def restate(conn, trigger: str = "manual", *, today: Optional[date] = None) -> dict:
     """Rebuild every book's history from today's trades. Returns the log row."""
     import nav_core
@@ -113,6 +150,30 @@ def restate(conn, trigger: str = "manual", *, today: Optional[date] = None) -> d
                       and not str(t["symbol"]).upper().startswith(("PUT_", "CALL_"))})
     fetch_from = (date.fromisoformat(RESTATE_START) - timedelta(days=10)).isoformat()
     closes = price_bars.closes_for(conn, symbols, fetch_from)
+    # Closes are in the units after every split; each lot is put in the same
+    # units (nav_core.lot_in_current_units) — a copy, `trades` is untouched.
+    splits = price_bars.splits_for(conn, symbols)
+    applied: dict[str, float] = {}
+    if splits:
+        converted = []
+        for t in lots:
+            s = ysym[str(t["id"])]
+            c = nav_core.lot_in_current_units(t, splits.get(s, ())) if s in splits else t
+            if c is not t:
+                applied[f'{t["account_id"]}:{s}'] = nav_core.split_factor(
+                    splits[s], str(t.get("date_entry") or "")[:10])
+            converted.append(c)
+        lots = converted
+    mismatch = _price_mismatch(lots, ysym, closes)
+    # Options: their own lots and price series, valued by the same replay.
+    import nav_options
+    opt_lots, opt_series = nav_options.lots_and_marks(conn)
+    lots = lots + opt_lots
+    ysym.update({str(t["id"]): t["resolved_symbol"] for t in opt_lots})
+    closes.update(opt_series)
+    if mismatch:
+        logger.info("NAV restatement: %d lot(s) booked far from that day's close: %s",
+                    len(mismatch), ", ".join(mismatch[:8]))
     usd = [(r[0], r[1]) for r in conn.execute(
         "SELECT date, rate FROM fx_rates WHERE base = 'USD' AND quote = 'THB' AND date >= ? ORDER BY date",
         (fetch_from,))]
@@ -162,6 +223,7 @@ def restate(conn, trigger: str = "manual", *, today: Optional[date] = None) -> d
         "date_to": days[-1] if days else None, "rows": len(new_rows), "changed_rows": changed,
         "max_abs_change": round(max_change, 2), "trades_version": key, "engine": res["engine"],
         "elapsed_ms": round(elapsed, 1), "unpriced": unpriced_all,
+        "splits_applied": applied, "price_mismatch": mismatch,
     }
     conn.execute("""
         INSERT INTO nav_restatement_log
@@ -207,7 +269,11 @@ def daily(who: str = "scheduled") -> dict:
     try:
         with get_db() as conn:
             report["fx"] = price_bars.refresh_fx(conn, who=who)
-            report["bars"] = price_bars.ensure_bars(conn, held_symbols(conn), start, who=who)
+            held = held_symbols(conn)
+            # Splits first: one that finds bars in the old units drops them,
+            # and ensure_bars below fetches them again in the new units.
+            report["splits"] = price_bars.refresh_splits(conn, held, who=who)
+            report["bars"] = price_bars.ensure_bars(conn, held, start, who=who)
     except Exception as exc:  # noqa: BLE001
         logger.exception("NAV pipeline: market data step failed")
         report["market_data_error"] = type(exc).__name__

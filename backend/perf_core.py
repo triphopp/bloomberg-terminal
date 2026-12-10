@@ -93,8 +93,28 @@ def _dumps(payload: Any) -> str:
 
 # ── GET /analytics ─────────────────────────────────────────────────────────────
 
+def _year_of(row: dict) -> str:
+    """The year the REALIZED P&L heatmap files a closed trade under."""
+    return str(row.get("date_exit") or row.get("date_entry") or "")[:4]
+
+
 def analytics(closed_rows: list[dict], open_rows: list[dict], base_currency: str,
               *, force_twin: bool = False) -> dict:
+    """`_analytics` + `trade_stats_by_year` (2026-12-09, ANALYTICS → REALIZED
+    P&L → TRADE STATS per year): the same engine run on each year's closes, so
+    the per-year figures come from the one trade-stats code on either engine."""
+    out = _analytics(closed_rows, open_rows, base_currency, force_twin=force_twin)
+    years = sorted({y for y in (_year_of(r) for r in closed_rows) if y}, reverse=True)
+    out["trade_stats_by_year"] = {
+        y: _analytics([r for r in closed_rows if _year_of(r) == y], [], base_currency,
+                      force_twin=force_twin)["trade_stats"]
+        for y in years
+    }
+    return out
+
+
+def _analytics(closed_rows: list[dict], open_rows: list[dict], base_currency: str,
+               *, force_twin: bool = False) -> dict:
     native = _native()
     if native is not None and not force_twin:
         try:
