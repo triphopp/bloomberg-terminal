@@ -240,10 +240,47 @@ static BOOL findExe(const wchar_t *name, wchar_t *out, DWORD cch)
     return n > 0 && n < cch;
 }
 
+/* Logs are capped (2026-12-10: backend.log and frontend.log had reached 57 MB
+ * each, appended to since the first run). Past LOG_MAX_BYTES a log is copied to
+ * <name>.1, replacing the previous one, and emptied in place. In place, not
+ * renamed: a running server writes through an inherited append-only handle,
+ * and an append-only write always lands at the current end of the file, so
+ * after the truncation it carries on at the top of the same, live log. A line
+ * written between the copy and the truncation is lost — a window of a few ms.
+ * Checked when a log is opened and every LOG_CHECK_TICKS health ticks. */
+#define LOG_MAX_BYTES   (20LL * 1024 * 1024)
+#define LOG_CHECK_TICKS 600   /* health timer is 1 s → every 10 min */
+static const wchar_t *const LOG_FILES[] = { L"backend.log", L"frontend.log", L"stream.log" };
+
+static void capLog(const wchar_t *file)
+{
+    wchar_t path[MAX_PATH], prev[MAX_PATH];
+    _snwprintf(path, MAX_PATH, L"%s\\%s", g_logDir, file);
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &fa)) return;
+    LONGLONG size = ((LONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
+    if (size < LOG_MAX_BYTES) return;
+    _snwprintf(prev, MAX_PATH, L"%s.1", path);
+    if (!CopyFileW(path, prev, FALSE)) return;   /* keep the log whole rather than lose it */
+    HANDLE h = CreateFileW(path, GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    SetFilePointer(h, 0, NULL, FILE_BEGIN);
+    SetEndOfFile(h);
+    CloseHandle(h);
+}
+
+static void capLogs(void)
+{
+    for (size_t i = 0; i < ARRAYSIZE(LOG_FILES); i++) capLog(LOG_FILES[i]);
+}
+
 static HANDLE openLog(const wchar_t *file)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     wchar_t path[MAX_PATH];
+    capLog(file);
     _snwprintf(path, MAX_PATH, L"%s\\%s", g_logDir, file);
     HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -800,6 +837,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_HEALTH) {
             DWORD now = GetTickCount();
+            static int logTicks = 0;
+            if (++logTicks >= LOG_CHECK_TICKS) { logTicks = 0; capLogs(); }
 
             /* Notice a child that exited on its own. The servers run hidden, so
              * the tray is the only place this could ever be reported. */
