@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { type KeyboardEvent, useMemo, useState } from "react";
 import type { Colors } from "../helpers";
 
 export interface DayPnl {
@@ -17,23 +17,79 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const iso = (d: Date) =>
   `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 
+/** `day` moved by `n` calendar days (YYYY-MM-DD in, YYYY-MM-DD out). */
+export function shiftDay(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return iso(d);
+}
+
+/** Today on this machine's clock (the book's days are local, not UTC). */
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+// The grid's rows are weekdays and its columns weeks: ↑/↓ = a day, ←/→ = a week.
+const KEY_STEP: Record<string, number> = {
+  ArrowUp: -1,
+  ArrowDown: 1,
+  ArrowLeft: -7,
+  ArrowRight: 7,
+};
+
 /** GitHub-style contribution grid of realized P&L per close day.
- * Colour = sign, opacity = |pnl| / p95(|pnl|) so one outlier day can't wash out the rest. */
+ * Colour = sign, opacity = |pnl| / p95(|pnl|) so one outlier day can't wash out the rest.
+ * Every day of the year is a button (a day with no close can still be opened):
+ * `onSelect` gets the day, ↑/↓/←/→ move it, Esc clears it. */
 export function DailyPnlHeatmap({
   data,
   colors,
   money,
+  selected = null,
+  onSelect,
+  onYearChange,
 }: {
   data: DayPnl[];
   colors: Colors;
   money: (v: number, signed?: boolean) => string;
+  selected?: string | null;
+  onSelect?: (day: string | null) => void;
+  /** A year button was clicked (ANALYTICS → TRADE STATS follows it). */
+  onYearChange?: (year: string) => void;
 }) {
   const years = useMemo(
     () => [...new Set(data.map((d) => d.date.slice(0, 4)))].sort().reverse(),
     [data]
   );
   const [year, setYear] = useState<string | null>(null);
-  const y = year && years.includes(year) ? year : (years[0] ?? String(new Date().getFullYear()));
+  // The selected day's year wins, so stepping past New Year turns the page.
+  const y =
+    selected && years.includes(selected.slice(0, 4))
+      ? selected.slice(0, 4)
+      : year && years.includes(year)
+        ? year
+        : (years[0] ?? String(new Date().getFullYear()));
+
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!onSelect || !selected) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onSelect(null);
+      return;
+    }
+    const step = KEY_STEP[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = shiftDay(selected, step);
+    if (next <= localToday()) {
+      onSelect(next);
+      // keep keyboard focus on the moved-to cell
+      requestAnimationFrame(() =>
+        (document.querySelector(`[data-pnl-day="${next}"]`) as HTMLElement | null)?.focus()
+      );
+    }
+  };
 
   const model = useMemo(() => {
     const byDate = new Map(data.filter((d) => d.date.startsWith(y)).map((d) => [d.date, d]));
@@ -72,6 +128,7 @@ export function DailyPnlHeatmap({
       redDays: days.filter((d) => d.pnl < 0).length,
     };
   }, [data, y]);
+  const today = localToday();
 
   return (
     <div className="font-mono text-[9px]" style={{ color: colors.textSecondary }}>
@@ -80,7 +137,11 @@ export function DailyPnlHeatmap({
           <button
             type="button"
             key={yr}
-            onClick={() => setYear(yr)}
+            onClick={() => {
+              setYear(yr);
+              onYearChange?.(yr);
+              if (selected && !selected.startsWith(yr)) onSelect?.(null);
+            }}
             aria-pressed={yr === y}
             className="text-[8px] font-bold"
             style={{ color: yr === y ? colors.accent : "#666" }}
@@ -96,7 +157,7 @@ export function DailyPnlHeatmap({
           </span>
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" onKeyDown={onKey}>
         <div className="flex" style={{ gap: GAP }}>
           <div className="flex flex-col" style={{ gap: GAP, paddingTop: 12, marginRight: 2 }}>
             {DOW.map((l, i) => (
@@ -115,30 +176,43 @@ export function DailyPnlHeatmap({
               {col.map((c, ri) => {
                 const k = c ? c.date : `pad-${ci}-${ri}`;
                 if (!c) return <div key={k} style={{ width: CELL, height: CELL }} />;
-                if ("empty" in c)
+                const isSel = c.date === selected;
+                const future = c.date > today;
+                let background = "rgba(128,128,128,0.12)";
+                let title = c.date;
+                if (!("empty" in c)) {
+                  const a = 0.25 + 0.75 * Math.min(1, Math.abs(c.pnl) / model.p95);
+                  const base = c.pnl > 0 ? "34,197,94" : c.pnl < 0 ? "239,68,68" : "128,128,128";
+                  background = `rgba(${base},${c.pnl === 0 ? 0.4 : a})`;
+                  title = `${c.date}\nP&L ${money(c.pnl, true)}\n${c.wins}W / ${c.cnt - c.wins}L (${c.cnt} closed)`;
+                }
+                if (!onSelect || future)
                   return (
                     <div
                       key={k}
-                      title={c.date}
-                      style={{
-                        width: CELL,
-                        height: CELL,
-                        borderRadius: 2,
-                        background: "rgba(128,128,128,0.12)",
-                      }}
+                      title={title}
+                      style={{ width: CELL, height: CELL, borderRadius: 2, background }}
                     />
                   );
-                const a = 0.25 + 0.75 * Math.min(1, Math.abs(c.pnl) / model.p95);
-                const base = c.pnl > 0 ? "34,197,94" : c.pnl < 0 ? "239,68,68" : "128,128,128";
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={k}
-                    title={`${c.date}\nP&L ${money(c.pnl, true)}\n${c.wins}W / ${c.cnt - c.wins}L (${c.cnt} closed)`}
+                    data-frame
+                    data-pnl-day={c.date}
+                    title={`${title}\nclick to open the day`}
+                    aria-label={`open ${c.date}`}
+                    aria-pressed={isSel}
+                    onClick={() => onSelect(isSel ? null : c.date)}
                     style={{
                       width: CELL,
                       height: CELL,
+                      padding: 0,
                       borderRadius: 2,
-                      background: `rgba(${base},${c.pnl === 0 ? 0.4 : a})`,
+                      background,
+                      cursor: "pointer",
+                      outline: isSel ? `2px solid ${colors.accentSelected}` : undefined,
+                      outlineOffset: isSel ? 1 : undefined,
                     }}
                   />
                 );
@@ -164,7 +238,7 @@ export function DailyPnlHeatmap({
             style={{ width: 9, height: 9, borderRadius: 2, background: `rgba(34,197,94,${o})` }}
           />
         ))}
-        profit · hover a day for P&L and W/L
+        profit · hover a day for P&L and W/L{onSelect ? " · click to open it" : ""}
       </div>
     </div>
   );

@@ -124,8 +124,14 @@ def list_decisions(
     kind: Optional[str] = None,
     symbol: Optional[str] = None,
     limit: int = 200,
+    day: Optional[str] = None,
 ) -> list[dict]:
+    """`day` (YYYY-MM-DD) = only the decisions written that day — `created_at`
+    is this machine's local clock (`record`), so the prefix is the local day."""
     clauses, params = [], []
+    if day:
+        clauses.append("substr(created_at, 1, 10) = ?")
+        params.append(day)
     if account_scope.account_of(account_id):
         # Book-wide rows (no account) belong to every account's view.
         clauses.append("(account_id = ? OR account_id IS NULL OR account_id = 'all')")  # scope-ok: stored label

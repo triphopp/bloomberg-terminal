@@ -260,3 +260,199 @@ export interface TradeEditState {
   pnl_percent: string;
   exit_trigger: string;
 }
+
+// PORT → ANALYTICS → DAY (GET /api/v2/journal/day/{day}, backend/trade_journal.py)
+export interface JournalClosed {
+  id: string | null;
+  instrument: "stock" | "option";
+  symbol: string;
+  label: string;
+  account_id: string;
+  account: string;
+  currency: string | null;
+  date_entry: string | null;
+  date_exit: string | null;
+  held_days: number | null;
+  price_entry: number | null;
+  price_exit: number | null;
+  price_stoploss: number | null;
+  price_target: number | null;
+  volume: number | null;
+  pnl: number; // report currency
+  pnl_native: number | null;
+  pnl_percent: number | null;
+  win_loss: string | null;
+  strategy_name: string | null;
+  entry_trigger: string | null;
+  exit_trigger: string | null;
+  note: string | null;
+}
+
+export interface JournalOpened {
+  id: string;
+  instrument: "stock" | "option";
+  symbol: string;
+  label: string;
+  account_id: string;
+  account: string | null;
+  currency: string | null;
+  status?: "OPEN" | "CLOSED";
+  side?: "BUY" | "SELL";
+  price_entry: number | null;
+  volume: number | null;
+  multiplier?: number | null;
+  price_stoploss?: number | null;
+  price_target?: number | null;
+  strategy_name?: string | null;
+  entry_trigger?: string | null;
+  note: string | null;
+}
+
+export interface JournalDecision {
+  id: string;
+  kind: string;
+  decision: string;
+  symbol: string | null;
+  reason: string;
+  account_id: string | null;
+  created_at: string;
+  review_on: string | null;
+  source: string;
+}
+
+export interface JournalThesisItem {
+  type: "note" | "event";
+  id: string;
+  thesis_id: string;
+  symbol: string;
+  thesis_title: string;
+  kind: string;
+  title: string;
+  body: string;
+  watch_date: string | null;
+  at: string;
+}
+
+export interface JournalCalendarEvent {
+  id: string;
+  date: string;
+  category: "MACRO" | "COMPANY" | "THESIS" | "PORT";
+  kind: string;
+  tag?: string | null;
+  title: string;
+  symbol?: string | null;
+  impact?: string | null;
+  detail?: string | null;
+  estimated?: boolean | null;
+  source?: string | null;
+}
+
+export interface JournalMarketRow {
+  symbol: string;
+  label: string;
+  close: number | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  status: "ok" | "closed" | "missing";
+}
+
+export interface JournalDay {
+  day: string;
+  weekday: string;
+  account_id: string;
+  base_currency: "THB" | "USD";
+  summary: {
+    pnl: number;
+    closed: number;
+    wins: number;
+    losses: number;
+    opened: number;
+    decisions: number;
+    thesis: number;
+  };
+  closed: JournalClosed[];
+  opened: JournalOpened[];
+  decisions: JournalDecision[];
+  thesis: JournalThesisItem[];
+  calendar: JournalCalendarEvent[];
+  market: JournalMarketRow[];
+  market_pending: boolean;
+  notes: string[];
+}
+
+// ── Reinvested dividends — GET /api/v2/portfolio/dividends/reinvest (backend/dividend_reinvest.py)
+export interface ReinvestLot {
+  id: string;
+  account_id: string;
+  symbol: string;
+  currency: string;
+  date_entry: string;
+  date_exit: string | null;
+  open: boolean;
+  volume: number;
+  buy_price: number;
+  cost: number;
+  price: number | null;
+  price_date: string | null;
+  value: number | null;
+  price_gain: number | null;
+  dividends: number;
+  dividends_ttm: number;
+  paid: { ex_date: string; pay_date: string; amount: number; share: number }[];
+  total_gain: number | null;
+  total_return_pct: number | null;
+  yield_on_cost_pct: number | null;
+  benchmark: string | null;
+  benchmark_name: string | null;
+  benchmark_from: string | null;
+  benchmark_to: string | null;
+  benchmark_value: number | null;
+  benchmark_gain: number | null;
+  benchmark_return_pct: number | null;
+  excess_vs_benchmark: number | null;
+}
+
+export interface ReinvestTotals {
+  currency: string;
+  lots: number;
+  open_lots: number;
+  cost: number;
+  priced_cost: number;
+  value: number;
+  dividends: number;
+  dividends_ttm: number;
+  open_cost: number;
+  bench_cost: number;
+  bench_gain: number;
+  excess_cost: number;
+  excess: number;
+  unpriced: number;
+  benchmark: string | null;
+  benchmark_name: string | null;
+  price_gain: number;
+  total_gain: number;
+  total_return_pct: number | null;
+  yield_on_cost_ttm_pct: number | null;
+  benchmark_return_pct: number | null;
+  excess_pct: number | null;
+}
+
+export interface ReinvestYear {
+  currency: string;
+  year: string;
+  received: number;
+  from_reinvested: number;
+  from_original: number;
+  reinvested: number;
+  from_reinvested_pct: number | null;
+  reinvest_rate_pct: number | null;
+}
+
+export interface DividendReinvest {
+  scope: string;
+  as_of: string;
+  lots: ReinvestLot[];
+  totals: ReinvestTotals[];
+  years: ReinvestYear[];
+  pending: string[];
+}

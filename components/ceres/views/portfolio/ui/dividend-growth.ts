@@ -87,8 +87,18 @@ export interface DividendGrowth {
   prior: DateWindow;
   totalCurrent: number;
   totalPrior: number;
-  /** null when nothing was paid in the prior window. */
+  /** All dividends now ÷ all before − 1 — the change in INCOME, which counts
+   *  stocks bought or taken over in between. null when nothing was paid before.
+   *  Not dividend growth: see `organicPct`. */
   growthPct: number | null;
+  /** Stocks paid in BOTH windows (2026-12-09): their dividends before / now. */
+  sameStocks: number;
+  samePrior: number;
+  sameCurrent: number;
+  /** Dividend growth proper: the DPS part of the same stocks' change ÷ what
+   *  those stocks paid before — units bought and FX held out. null when no
+   *  stock paid in both windows. */
+  organicPct: number | null;
   payersCurrent: number;
   payersPrior: number;
   /** Assets paid in both windows whose dividend per unit rose / fell / held (±0.5%). */
@@ -275,7 +285,17 @@ export function dividendGrowth(
   let dpsRaised = 0;
   let dpsCut = 0;
   let dpsHeld = 0;
+  let sameStocks = 0;
+  let samePrior = 0;
+  let sameCurrent = 0;
+  let sameDps = 0;
   for (const a of assets) {
+    if (a.prior > 0 && a.current > 0) {
+      sameStocks++;
+      samePrior += a.prior;
+      sameCurrent += a.current;
+      sameDps += a.dpsEffect;
+    }
     bridge.prior += a.prior;
     bridge.current += a.current;
     bridge.newPayers += a.newEffect;
@@ -298,6 +318,10 @@ export function dividendGrowth(
     totalCurrent: bridge.current,
     totalPrior: bridge.prior,
     growthPct: bridge.prior > 0 ? (bridge.current / bridge.prior - 1) * 100 : null,
+    sameStocks,
+    samePrior,
+    sameCurrent,
+    organicPct: samePrior > 0 ? (sameDps / samePrior) * 100 : null,
     payersCurrent: assets.filter((a) => a.current > 0).length,
     payersPrior: assets.filter((a) => a.prior > 0).length,
     dpsRaised,
@@ -320,21 +344,42 @@ export interface TtmPoint {
   /** Fewer than 12 months of ledger behind this point: the sum is still filling
    *  in, so a rise here is history being added, not dividends growing. */
   partial: boolean;
+  /** Which assets paid this month (base), largest first — sums to `paid`. */
+  paidBy: AssetAmount[];
+  /** Which assets make up `ttm` (base), largest first — sums to `ttm`. */
+  ttmBy: AssetAmount[];
 }
+
+export interface AssetAmount {
+  asset: string;
+  amount: number;
+}
+
+const ranked = (m: Map<string, number>): AssetAmount[] =>
+  [...m.entries()]
+    .filter(([, v]) => Math.abs(v) > 1e-9)
+    .map(([asset, amount]) => ({ asset, amount }))
+    .sort((a, b) => b.amount - a.amount || a.asset.localeCompare(b.asset));
 
 /** Trailing-twelve-month dividends at each month end, from the first payout to `asOf`. */
 export function rollingTtm(rows: DividendRow[], asOf: string): TtmPoint[] {
   const paid = rows.filter((r) => r.pay_date && r.total_received > 0 && r.pay_date <= asOf);
   if (paid.length === 0) return [];
   const byMonth = new Map<string, number>();
+  const assetsByMonth = new Map<string, Map<string, number>>();
   let first = asOf.slice(0, 7);
   for (const r of paid) {
     const m = r.pay_date.slice(0, 7);
     if (m < first) first = m;
     byMonth.set(m, (byMonth.get(m) ?? 0) + baseOf(r));
+    const am = assetsByMonth.get(m) ?? new Map<string, number>();
+    am.set(r.asset, (am.get(r.asset) ?? 0) + baseOf(r));
+    assetsByMonth.set(m, am);
   }
   const out: TtmPoint[] = [];
   const months: number[] = [];
+  const monthAssets: Map<string, number>[] = [];
+  const window = new Map<string, number>();
   let running = 0;
   let y = Number(first.slice(0, 4));
   let m = Number(first.slice(5, 7));
@@ -343,10 +388,25 @@ export function rollingTtm(rows: DividendRow[], asOf: string): TtmPoint[] {
     const key = `${y}-${pad(m)}`;
     if (key > last) break;
     const v = byMonth.get(key) ?? 0;
+    const am = assetsByMonth.get(key) ?? new Map<string, number>();
     months.push(v);
+    monthAssets.push(am);
     running += v;
-    if (months.length > 12) running -= months[months.length - 13];
-    out.push({ month: key, paid: v, ttm: running, partial: out.length < 11 });
+    for (const [a, x] of am) window.set(a, (window.get(a) ?? 0) + x);
+    if (months.length > 12) {
+      running -= months[months.length - 13];
+      for (const [a, x] of monthAssets[monthAssets.length - 13]) {
+        window.set(a, (window.get(a) ?? 0) - x);
+      }
+    }
+    out.push({
+      month: key,
+      paid: v,
+      ttm: running,
+      partial: out.length < 11,
+      paidBy: ranked(am),
+      ttmBy: ranked(window),
+    });
     m++;
     if (m > 12) {
       m = 1;
@@ -354,4 +414,89 @@ export function rollingTtm(rows: DividendRow[], asOf: string): TtmPoint[] {
     }
   }
   return out;
+}
+
+// ── DIVIDENDS by period, stacked by asset (2026-12-09) ────────────────────────
+
+export type DivPeriod = "M" | "Q" | "Y";
+
+export interface PeriodPayout {
+  asset: string;
+  amount: number;
+  /** Native currency per unit, summed over the period's payouts. */
+  dps: number;
+  currency: string;
+  payments: number;
+  lastPay: string;
+}
+
+export interface PeriodBar {
+  period: string;
+  total: number;
+  /** Amount per stacked key (a top asset, or OTHER). */
+  stack: Record<string, number>;
+  payouts: PeriodPayout[];
+}
+
+export const OTHER_KEY = "OTHER";
+
+export function periodKey(date: string, period: DivPeriod): string | null {
+  if (!date || date.length < 7) return null;
+  if (period === "Y") return date.slice(0, 4);
+  if (period === "Q") {
+    const m = Number.parseInt(date.slice(5, 7), 10);
+    return m ? `${date.slice(0, 4)}-Q${Math.ceil(m / 3)}` : null;
+  }
+  return date.slice(0, 7);
+}
+
+/** Dividends per period, each bar split by asset. The `top` assets by total
+ *  paid get a band of their own, the rest share OTHER — a stack of 20 colours
+ *  cannot be read. Every period also carries its payouts for the drill-down. */
+export function dividendsByPeriod(
+  rows: DividendRow[],
+  period: DivPeriod,
+  top = 8
+): { bars: PeriodBar[]; keys: string[] } {
+  const byPeriod = new Map<string, Map<string, PeriodPayout>>();
+  const totals = new Map<string, number>();
+  for (const r of rows) {
+    const key = periodKey(r.pay_date, period);
+    if (!key || !(r.total_received > 0)) continue;
+    const v = baseOf(r);
+    totals.set(r.asset, (totals.get(r.asset) ?? 0) + v);
+    const m = byPeriod.get(key) ?? new Map<string, PeriodPayout>();
+    const p = m.get(r.asset) ?? {
+      asset: r.asset,
+      amount: 0,
+      dps: 0,
+      currency: r.currency,
+      payments: 0,
+      lastPay: r.pay_date,
+    };
+    p.amount += v;
+    p.dps += r.amount_per_unit || 0;
+    p.payments += 1;
+    if (r.pay_date > p.lastPay) p.lastPay = r.pay_date;
+    m.set(r.asset, p);
+    byPeriod.set(key, m);
+  }
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const named = ranked.slice(0, top).map(([a]) => a);
+  const keys = ranked.length > top ? [...named, OTHER_KEY] : named;
+  const inTop = new Set(named);
+  const bars = [...byPeriod.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, m]) => {
+      const payouts = [...m.values()].sort(
+        (a, b) => b.amount - a.amount || a.asset.localeCompare(b.asset)
+      );
+      const stack: Record<string, number> = {};
+      for (const p of payouts) {
+        const k = inTop.has(p.asset) ? p.asset : OTHER_KEY;
+        stack[k] = (stack[k] ?? 0) + p.amount;
+      }
+      return { period: key, total: payouts.reduce((t, p) => t + p.amount, 0), stack, payouts };
+    });
+  return { bars, keys };
 }
