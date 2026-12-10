@@ -272,3 +272,9 @@ export const SECTOR_COLORS: Record<string, string> = {
   dime: "#a855f7",
   innovestx: "#ef4444",
 };
+
+/** ANALYTICS page layout (2026-12-09): the one pattern every section follows —
+ *  its picture on the left, its own figures in a fixed right column (the same
+ *  width everywhere, so the right edges line up down the page). */
+export const ANALYTICS_SIDE_COLS =
+  "grid grid-cols-1 gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_340px]";

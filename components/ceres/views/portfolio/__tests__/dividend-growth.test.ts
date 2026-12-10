@@ -3,7 +3,9 @@ import test from "node:test";
 import {
   type DividendRow,
   dividendGrowth,
+  dividendsByPeriod,
   growthWindows,
+  OTHER_KEY,
   rollingTtm,
 } from "../ui/dividend-growth.ts";
 
@@ -128,4 +130,74 @@ test("rolling TTM: monthly sums, 12-month window, first 11 points partial", () =
   assert.equal(pts[11].ttm, 200); // 2025-12: Jan + Jul 2025
   assert.equal(pts[12].ttm, 220); // 2026-01: Jan 2025 dropped, Jan 2026 added
   assert.equal(pts[12].paid, 120);
+});
+
+test("rollingTtm says which assets each month and each 12-month sum came from", () => {
+  const rows = [
+    row("AOT", "2025-01-15", 1, 100),
+    row("GULF", "2025-01-20", 1, 50),
+    row("AOT", "2026-02-10", 1, 30),
+  ];
+  const pts = rollingTtm(rows, "2026-02-28");
+  const jan25 = pts.find((p) => p.month === "2025-01");
+  assert.deepEqual(jan25?.paidBy, [
+    { asset: "AOT", amount: 100 },
+    { asset: "GULF", amount: 50 },
+  ]);
+  const last = pts.at(-1);
+  // Jan 2025 has left the 12-month window by Feb 2026.
+  assert.deepEqual(last?.ttmBy, [{ asset: "AOT", amount: 30 }]);
+  for (const p of pts) {
+    assert.equal(
+      Math.round(p.ttmBy.reduce((a, x) => a + x.amount, 0) * 100),
+      Math.round(p.ttm * 100)
+    );
+  }
+});
+
+test("organic growth counts only stocks paid in both windows, DPS only", () => {
+  // 2026-12-09: the book took over a Thai portfolio; the income jump is new
+  // holdings, not dividend growth. UNH raised DPS 10% and the owner bought
+  // twice the shares; TASCO paid nothing before.
+  const rows = [
+    row("UNH", "2025-03-01", 1.0, 10),
+    row("UNH", "2026-03-01", 1.1, 20),
+    row("TASCO", "2026-05-01", 0.5, 1000),
+  ];
+  const g = dividendGrowth(rows, "TTM", "2026-06-30");
+  assert.equal(g.sameStocks, 1);
+  assert.ok(close(g.samePrior, 10));
+  assert.ok(close(g.sameCurrent, 22));
+  // DPS effect on the old units (10 × 0.1) over 10 before = 10%, not 120%.
+  assert.ok(close(g.organicPct ?? 0, 10));
+  // INCOME change is the whole jump, new stock included.
+  assert.ok(close(g.growthPct ?? 0, ((22 + 500) / 10 - 1) * 100));
+  assert.equal(
+    dividendGrowth([row("A", "2026-03-01", 1, 1)], "TTM", "2026-06-30").organicPct,
+    null
+  );
+});
+
+test("dividends by period stack the top assets and fold the rest into OTHER", () => {
+  const rows = [
+    row("A", "2026-01-10", 1, 100),
+    row("B", "2026-01-20", 1, 50),
+    row("C", "2026-02-05", 1, 10),
+    row("A", "2026-04-02", 1, 100),
+  ];
+  const { bars, keys } = dividendsByPeriod(rows, "Q", 2);
+  assert.deepEqual(keys, ["A", "B", OTHER_KEY]);
+  assert.deepEqual(
+    bars.map((b) => b.period),
+    ["2026-Q1", "2026-Q2"]
+  );
+  assert.deepEqual(bars[0].stack, { A: 100, B: 50, [OTHER_KEY]: 10 });
+  assert.equal(bars[0].total, 160);
+  assert.deepEqual(
+    bars[0].payouts.map((p) => p.asset),
+    ["A", "B", "C"]
+  );
+  const monthly = dividendsByPeriod(rows, "M");
+  assert.equal(monthly.bars.length, 3);
+  assert.equal(monthly.keys.includes(OTHER_KEY), false);
 });

@@ -2475,6 +2475,19 @@ def dividends_auto_run(body: DividendAutoRun = DividendAutoRun()):
     return dividend_auto.run_once(dry_run=body.dry_run)
 
 
+# ── Reinvested dividends (backend/dividend_reinvest.py) ───────────────────────
+# PORT → ANALYTICS → DIVIDEND GROWTH → REINVEST. Static path, same reason as above.
+
+@router.get("/dividends/reinvest")
+def get_dividend_reinvest(account_id: Optional[str] = Query(None)):
+    """What the lots tagged REINVEST cost, are worth, paid since, and what the
+    same money in a benchmark would be — per lot, per currency, per year."""
+    import dividend_reinvest
+
+    with get_db() as conn:
+        return dividend_reinvest.build(conn, account_id)
+
+
 # ── Dividend Suggestions (from yfinance) ─────────────────────────────────────
 
 @router.get("/dividend-suggestions")

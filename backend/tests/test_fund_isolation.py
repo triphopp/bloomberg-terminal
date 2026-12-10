@@ -41,7 +41,7 @@ def book(tmp_path, monkeypatch):
     import db
     importlib.reload(db)
     db.init_db(); db.init_portfolio_v2(); db.init_thesis_schema()
-    db.init_alerts_schema(); db.init_sync_layer()
+    db.init_alerts_schema(); db.init_sync_layer(); db.init_guard_schema()
     import portfolio_currency
     importlib.reload(portfolio_currency)
     # No market: one fixed USD/THB for every date, so two readings are comparable.
@@ -55,6 +55,8 @@ def book(tmp_path, monkeypatch):
     importlib.reload(th)
     import routers.risk as risk
     importlib.reload(risk)
+    import trade_journal
+    importlib.reload(trade_journal)
     monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
     monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {})
     monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: None, raising=False)
@@ -67,7 +69,8 @@ def book(tmp_path, monkeypatch):
     importlib.reload(ledger)
     import routers.ledger as ledger_router
     importlib.reload(ledger_router)
-    return {"db": db, "pv2": pv2, "th": th, "risk": risk, "ledger": ledger, "ledger_router": ledger_router}
+    return {"db": db, "pv2": pv2, "th": th, "risk": risk, "ledger": ledger, "ledger_router": ledger_router,
+            "journal": trade_journal}
 
 
 def _account(conn, account_id, currency, fund_id=None):
@@ -126,6 +129,7 @@ def _probes(mods):
         "cash": lambda s: _call(pv2.list_cash, account_id=s),
         "cash_adjustments": lambda s: _call(pv2.list_cash_adjustments, account_id=s),
         "dividends": lambda s: _call(pv2.list_dividends, account_id=s),
+        "dividend_reinvest": lambda s: _call(pv2.get_dividend_reinvest, account_id=s),
         "takeover": lambda s: _call(pv2.get_takeover, account_id=s),
         "cost_overrides": lambda s: _call(pv2.get_cost_overrides, account_id=s),
         "audit_log": lambda s: _call(pv2.get_recent_audit_log, account_id=s),
@@ -146,6 +150,11 @@ def _probes(mods):
         "ledger_balances": lambda s: _with_conn(mods, lambda c: mods["ledger"].balances(c, s)),
         "ledger_closes": lambda s: _with_conn(mods, lambda c: mods["ledger"].closes(c, s)),
         "ledger_rules": lambda s: _with_conn(mods, lambda c: mods["ledger"].wallet_rules(c, s)),
+        # PORT → ANALYTICS → DAY: a day with closes, and a day with openings only.
+        "journal_day_closed": lambda s: mods["journal"].day(
+            "2026-02-06", s, "THB", with_calendar=False, fetch_market=False),
+        "journal_day_opened": lambda s: mods["journal"].day(
+            "2026-01-05", s, "THB", with_calendar=False, fetch_market=False),
         "risk_positions": lambda s: [
             {k: p.get(k) for k in ("account_id", "symbol", "volume")}
             for p in risk._open_positions_priced(s)],
