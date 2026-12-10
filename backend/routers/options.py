@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 import account_scope
 from book_guard import book_guard
+import period_lock
 
 from analytics.svi import fit_raw_svi
 from analytics import american_iv as american_iv_engine
@@ -1701,6 +1702,7 @@ async def add_option_position(body: OptionPositionIn):
 
     trade_id = str(uuid.uuid4())
     with get_db() as conn:
+        period_lock.check_days(conn, body.account_id, (str(body.entry_date)[:10],), "an option trade")
         contract_id = _upsert_contract(
             conn, underlying, body.expiry, body.strike, body.option_type,
             body.multiplier, body.currency,
@@ -1776,6 +1778,7 @@ async def close_option_position(position_id: str, body: OptionCloseIn | None = N
         if not lot:
             raise HTTPException(404, "Open lot not found")
         lot = dict(lot)
+        period_lock.check_days(conn, lot["account_id"], (exit_date,), "an option close")
 
         remaining = abs(float(lot["quantity"]))
         qty = abs(float(body.quantity)) if body.quantity else remaining
@@ -1860,6 +1863,7 @@ async def close_option_fifo(body: OptionCloseFifoIn):
         ).fetchall()]
         if not lots:
             raise HTTPException(404, "No open lots for that contract")
+        period_lock.check_days(conn, body.account_id, (exit_date,), "an option close")
 
         available = sum(abs(float(l["quantity"])) for l in lots)
         want = abs(float(body.quantity)) if body.quantity else available
@@ -1943,6 +1947,9 @@ async def delete_option_position(position_id: str):
                 "trades first, or the realized P&L they produced would lose its "
                 "other half.",
             )
+        row = conn.execute("SELECT * FROM option_trades WHERE trade_id = ?", (position_id,)).fetchone()
+        if row:
+            period_lock.check_option_write(conn, dict(row), None)
         conn.execute("DELETE FROM option_trades WHERE trade_id = ?", (position_id,))
     return {"ok": True}
 
@@ -2144,6 +2151,7 @@ async def edit_option_trade(trade_id: str, body: OptionTradeEditIn):
             "close_reason": new_reason,
             "note": body.note if body.note is not None else old["note"],
         }
+        period_lock.check_option_write(conn, old, {**new_values, "contract_id": contract_id})
         with audit_reason(conn, body.reason):
             conn.execute(
                 """UPDATE option_trades
@@ -2195,10 +2203,11 @@ async def delete_option_trade(trade_id: str):
     which reopens the quantity it had consumed."""
     with get_db() as conn:
         row = conn.execute(
-            "SELECT action FROM option_trades WHERE trade_id = ?", (trade_id,)
+            "SELECT * FROM option_trades WHERE trade_id = ?", (trade_id,)
         ).fetchone()
         if not row:
             raise HTTPException(404, "Trade not found")
+        period_lock.check_option_write(conn, dict(row), None)
         if row["action"] == "OPEN":
             matched = conn.execute(
                 "SELECT COUNT(*) c FROM option_trade_matches WHERE open_trade_id = ?",

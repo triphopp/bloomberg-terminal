@@ -60,7 +60,7 @@ def test_backdated_buy_reprices_a_booked_sale(book):
     sold = next(r for r in _rows() if r["win_loss"] != "P")
     assert sold["pnl_amount"] == 100
 
-    _buy(20, 100, "2026-01-10")                      # typed later, dated before the sale
+    _buy(20, 100, "2026-01-09")                      # typed later, dated before the sale
     rows = _rows()
     sold = next(r for r in rows if r["win_loss"] != "P")
     # avg at the sale = (100×10 + 100×20) / 200 = 15 → (12 − 15) × 50
@@ -78,7 +78,7 @@ def test_backdated_buy_reprices_a_booked_sale(book):
 def test_buy_dated_after_the_sale_does_not_touch_it(book):
     a = _buy(10, 100, "2026-01-05")
     _sell(a, 50, 12, "2026-01-20")
-    _buy(20, 100, "2026-02-01")
+    _buy(20, 100, "2026-02-02")
     rows = _rows()
     sold = next(r for r in rows if r["win_loss"] != "P")
     assert sold["pnl_amount"] == 100
@@ -119,7 +119,7 @@ def test_note_edit_does_not_replay(book):
 
 def test_delete_of_a_buy_reprices(book):
     a = _buy(10, 100, "2026-01-05")
-    b = _buy(20, 100, "2026-01-10")
+    b = _buy(20, 100, "2026-01-09")
     _sell(a, 50, 12, "2026-01-20")                   # avg 15 → −150
     sold = next(r for r in _rows() if r["win_loss"] != "P")
     assert sold["pnl_amount"] == -150
@@ -144,7 +144,7 @@ def test_history_that_oversells_is_not_rewritten(book):
     _sell(a, 0, 12, "2026-01-20")
     with db.get_db() as conn:
         # buy moved after the sale → the sale sold shares not yet held
-        conn.execute("UPDATE trades SET date_entry = '2026-02-01' WHERE id = ?", (a,))
+        conn.execute("UPDATE trades SET date_entry = '2026-02-02' WHERE id = ?", (a,))
         out = avco_replay.replay(conn, "fin", "PTT")
     assert out["skipped"]
     assert out["rows_changed"] == 0
@@ -153,7 +153,7 @@ def test_history_that_oversells_is_not_rewritten(book):
 def test_lot_price_backfilled_from_audit_for_old_rows(book):
     import avco_replay
     a = _buy(10, 100, "2026-01-05")
-    b = _buy(20, 100, "2026-01-10")
+    b = _buy(20, 100, "2026-01-09")
     _sell(a, 50, 12, "2026-01-20")
     with db.get_db() as conn:
         conn.execute("UPDATE trades SET lot_price = NULL")   # rows from before the column

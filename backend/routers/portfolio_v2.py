@@ -26,7 +26,9 @@ from sources import market_data
 from cache import TTLCache
 from db import audit_reason, get_db
 import ledger
+import period_lock
 import perf_core
+import trade_dates
 from sub_port import pool_of, sub_port_of, sub_port_segment
 from market_session import is_current_session, is_today_at, local_date_of, session_date_for
 from portfolio_options import (
@@ -367,6 +369,14 @@ def _batch_fetch_prices(symbols: list[str]) -> dict[str, dict]:
 
 def _get_thb_per_usd() -> float:
     return live_usd_thb()
+
+
+def _guard_trade_dates(row: dict, only: Optional[set[str]] = None) -> None:
+    """422 when a stock / ETF trade is dated on a day its exchange was shut
+    (trade_dates.py — NYSE calendar for US, weekends only for TH)."""
+    why = trade_dates.check_trade_row(row, only=only)
+    if why:
+        raise HTTPException(status_code=422, detail=why)
 
 
 def _capture_thb_rate(
@@ -998,6 +1008,13 @@ def create_trade(body: TradeIn):
                            (body.account_id,)).fetchone()
         if not acc:
             raise HTTPException(status_code=404, detail="Unknown account")
+        _guard_trade_dates({"symbol": body.symbol, "resolved_symbol": body.resolved_symbol,
+                            "market": body.market, "currency": body.currency,
+                            "date_entry": body.date_entry, "date_exit": body.date_exit})
+        period_lock.check_trade_insert(conn, {"account_id": body.account_id, "symbol": body.symbol,
+                                              "date_entry": body.date_entry,
+                                              "date_exit": body.date_exit,
+                                              "executed_at": executed_at})
         dup = slip_evidence.booked(conn, body.account_id, order_ref)
         if dup:
             d = dup[0]
@@ -1191,6 +1208,11 @@ def patch_trade(trade_id: str, body: TradePatch):
             delta = float(updates["fee_exit"] or 0) - float(old_dict.get("fee_exit") or 0)
             if delta:
                 updates["pnl_amount"] = round(float(old_dict["pnl_amount"]) - delta, 2)
+        # Only a date being changed is checked: an old row's date stays editable around.
+        _guard_trade_dates({**old_dict, **updates},
+                           only={c for c in ("date_entry", "date_exit")
+                                 if c in updates and updates[c] != old_dict.get(c)})
+        period_lock.check_trade_update(conn, old_dict, updates)
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         with audit_reason(conn, reason):
             cur = conn.execute(f"UPDATE trades SET {set_clause} WHERE id = ?",
@@ -1250,6 +1272,7 @@ def delete_trade(trade_id: str):
         old = conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
         if not old:
             raise HTTPException(status_code=404, detail="Trade not found")
+        period_lock.check_trade_delete(conn, dict(old))
         _write_audit_log(conn, trade_id, "DELETE", dict(old), None, "")
         conn.execute("DELETE FROM trades WHERE id = ?", (trade_id,))
         import slip_evidence
@@ -1810,6 +1833,8 @@ def sell_position(body: SellIn):
         pos = dict(row)
         total_volume = float(pos["volume"])
         sell_vol = float(body.sell_volume) if body.sell_volume > 0 else total_volume
+        _guard_trade_dates({**pos, "date_exit": body.sell_date}, only={"date_exit"})
+        period_lock.check_days(conn, pos["account_id"], (body.sell_date,), f"a {pos['symbol']} sale")
 
         if sell_vol > total_volume:
             raise HTTPException(status_code=400, detail=f"Sell volume ({sell_vol}) exceeds position volume ({total_volume})")
@@ -2001,6 +2026,8 @@ def sell_all_lots(body: SellAllLotsIn):
             lots = [l for l in lots if l["_pool"] == body.sub_port]
         if not lots:
             raise HTTPException(status_code=404, detail="No open positions found")
+        _guard_trade_dates({**lots[0], "date_exit": body.sell_date}, only={"date_exit"})
+        period_lock.check_days(conn, body.account_id, (body.sell_date,), f"a {body.symbol} sale")
 
         total_vol = sum(float(l["volume"]) for l in lots)
         pool_avg = {}
@@ -4941,6 +4968,7 @@ async def import_excel(file: UploadFile = File(...)):
 
     # ── Upsert into DB ────────────────────────────────────────────────────────
     inserted = {"trades": 0, "cash": 0, "dividends": 0}
+    bad_dates: list[str] = []
     with get_db() as conn:
         for t in all_trades:
             existing = conn.execute(
@@ -4951,6 +4979,11 @@ async def import_excel(file: UploadFile = File(...)):
                 (t["id"], t["account_id"], t["symbol"], t["date_entry"], t["volume"], t["price_entry"]),
             ).fetchone()
             if not existing:
+                why = trade_dates.check_trade_row(t)
+                if why:
+                    bad_dates.append(f"{t['account_id']} {t['symbol']}: {why}")
+                    continue
+                period_lock.check_trade_insert(conn, t)
                 entry_fx = _capture_thb_rate(
                     t["currency"], t["date_entry"], t["exchange_rate"], conn=conn
                 )
@@ -4977,6 +5010,11 @@ async def import_excel(file: UploadFile = File(...)):
                       t["factor_based"], t["fear_greed_index"], t["vix_index"],
                       t["note"], t["created_at"]))
                 inserted["trades"] += 1
+        if bad_dates:
+            # Nothing is imported: a half import would be harder to fix than a refusal.
+            raise HTTPException(status_code=422, detail=(
+                f"{len(bad_dates)} new trade(s) are dated on a day the exchange was shut — fix "
+                "the sheet and import again: " + "; ".join(bad_dates[:10])))
 
         for c in all_cash:
             dup = conn.execute(

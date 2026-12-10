@@ -58,3 +58,33 @@ function defaultAsk(detail: string): string | null {
     `${detail}\n\nเหตุผลของการแก้ไข — จะลงเป็นรายการแก้ไขวันนี้ ยอดที่ปิดงวดแล้วไม่เปลี่ยน (เว้นว่าง = ยกเลิก)`
   );
 }
+
+// A trade inside a period closed against the broker statement that no reason
+// can unlock (backend/period_lock.py): the period has to be reopened first.
+export const PERIOD_LOCKED = "PERIOD_LOCKED";
+
+/**
+ * The message a PORT form shows for a failed write: the backend's `detail`
+ * (a sentence) rather than the raw JSON body; a closed period gets a Thai lead.
+ */
+export function apiErrorMessage(status: number, bodyText: string): string {
+  let body: { code?: unknown; detail?: unknown; error?: unknown } | null = null;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return bodyText || `HTTP ${status}`;
+  }
+  const detail = body?.detail ?? body?.error;
+  const text =
+    typeof detail === "string" ? detail : detail != null ? JSON.stringify(detail) : bodyText;
+  if (body?.code === PERIOD_LOCKED) {
+    return `แก้ไม่ได้ — งวดนี้ปิดบัญชีกับ statement ของโบรกแล้ว ต้อง reopen งวดก่อน
+${text}`;
+  }
+  return text || `HTTP ${status}`;
+}
+
+/** `apiErrorMessage` of a Response (reads its body). */
+export async function apiErrorText(r: Response): Promise<string> {
+  return apiErrorMessage(r.status, await r.text());
+}

@@ -71,8 +71,8 @@ def test_parser_takes_only_the_leading_tag():
 
 
 def test_open_lots_keep_their_own_sub_port_average(book):
-    _buy(13.8, 6900, "2026-02-08", B)
-    _buy(13.8, 4500, "2026-02-08", A)
+    _buy(13.8, 6900, "2026-02-09", B)   # a weekday: create_trade checks SET days
+    _buy(13.8, 4500, "2026-02-09", A)
     _buy(13.0, 3000, "2026-07-16", A)
     by_sub = {}
     for r in _rows():

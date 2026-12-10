@@ -84,7 +84,7 @@ def test_same_order_twice_is_refused(env):
 def test_partial_sell_keeps_the_order_on_both_pieces(env):
     mod, db, _, out = env
     r = _save(mod, out)
-    mod.sell_position(mod.SellIn(trade_id=r["id"], sell_volume=1, sell_price=950, sell_date="2026-09-26"))
+    mod.sell_position(mod.SellIn(trade_id=r["id"], sell_volume=1, sell_price=950, sell_date="2026-09-25"))
     with db.get_db() as conn:
         refs = [x[0] for x in conn.execute("SELECT broker_order_ref FROM trades").fetchall()]
     assert refs == [REF, REF]

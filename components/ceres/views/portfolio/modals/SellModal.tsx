@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorText } from "@/lib/ledger-correction";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
@@ -120,7 +121,7 @@ export function SellModal({
               ...walletBody,
             }),
           });
-          if (!r.ok) throw new Error(await r.text());
+          if (!r.ok) throw new Error(await apiErrorText(r));
         }
       } else if (isMultiLot && sellPartial) {
         // Partial sell across multiple lots: consume lot by lot until the
@@ -142,7 +143,7 @@ export function SellModal({
               ...walletBody,
             }),
           });
-          if (!r.ok) throw new Error(await r.text());
+          if (!r.ok) throw new Error(await apiErrorText(r));
           remaining -= consume;
         }
       } else {
@@ -159,7 +160,7 @@ export function SellModal({
             ...walletBody,
           }),
         });
-        if (!r.ok) throw new Error(await r.text());
+        if (!r.ok) throw new Error(await apiErrorText(r));
       }
       invalidateLedger();
       onSold();
