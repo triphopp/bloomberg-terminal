@@ -50,6 +50,8 @@ export interface WatchlistMarket {
   probability: number | null;
   volume: number;
   end_date: string;
+  /** The whole event (every outcome) — present since 2026-12-10. */
+  event?: PolyEvent;
 }
 
 export interface WatchlistNewsResponse {
@@ -74,33 +76,88 @@ export interface NewsSource {
 
 // ── Polymarket ────────────────────────────────────────────────────────────────
 
-export interface PolySignal {
-  signal_type: string;
+/** One outcome of a Polymarket event (GET /api/polymarket → board). */
+export interface PolyOutcome {
   label: string;
-  color: string;
   question: string;
-  probability: number;
-  volume: number;
-  liquidity: number;
-  description: string;
-  end_date: string;
   slug: string;
-  event_slug: string;
-  status: "LIKELY" | "UNCERTAIN" | "UNLIKELY";
-  direction: "UP" | "DOWN" | "STABLE";
-  implied_odds: number | null;
-  regime_flag: "HIGH_CONVICTION" | "UNCERTAIN";
-  delta_24h: number | null;
+  /** YES price as polymarket.com shows it: midpoint, or last trade past a 10¢ spread. */
+  p: number;
+  /** Gamma's own 1-day / 1-week change of this outcome's price (0–1 units). */
+  d1: number | null;
+  d7: number | null;
+  bid: number | null;
+  ask: number | null;
+  vol24: number;
+  threshold: number | null;
+  end: string;
 }
 
-export interface PolySearchResult {
+export type PolyThemeId =
+  | "RATES"
+  | "TRADE"
+  | "MACRO"
+  | "GEO"
+  | "COMPANIES"
+  | "AI"
+  | "CRYPTO"
+  | "POLITICS";
+
+/** A Polymarket event: its question and every open outcome. */
+export interface PolyEvent {
+  id: string;
   slug: string;
-  event_slug: string;
-  question: string;
-  probability: number | null;
+  title: string;
+  /** null only in search results (an event off every theme, asked for by name). */
+  theme: PolyThemeId | null;
+  tags: string[];
+  tickers: string[];
+  /** One of N happens (outcomes sorted most likely first); else a ladder in its own order. */
+  neg_risk: boolean;
+  end: string;
+  vol24: number;
+  vol1wk: number;
   volume: number;
-  end_date: string;
-  image: string | null;
+  liquidity: number;
+  n_outcomes: number;
+  outcomes: PolyOutcome[];
+  /** Indexes into `outcomes` a one-line card shows. */
+  headline: number[];
+  /** The outcome that moved most in 24 h. */
+  move: { label: string; d1: number; p: number } | null;
+  url: string;
+  /** Gamma's recurring series ("fomc"); the board shows one card per series. */
+  series: string | null;
+  /** The series' other events, soonest first (their lead outcome only). */
+  siblings: PolySibling[];
+}
+
+export interface PolySibling {
+  title: string;
+  slug: string;
+  url: string;
+  end: string;
+  vol24: number;
+  label: string;
+  p: number;
+  d1: number | null;
+  n_outcomes: number;
+}
+
+export interface PolyBoard {
+  themes: { id: PolyThemeId; label: string; count: number; events: PolyEvent[] }[];
+  movers: PolyEvent[];
+  total: number;
+  as_of: string | null;
+  age_s: number | null;
+  refreshing: boolean;
+  error?: string;
+}
+
+export interface PolySearchResponse {
+  query: string;
+  events: PolyEvent[];
+  count: number;
 }
 
 // ── Rotation news (GET /api/news/rotation) ───────────────────────────────────

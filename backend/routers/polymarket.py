@@ -1,5 +1,18 @@
 """
-Polymarket Signal Extraction Pipeline.
+Polymarket endpoints.
+
+**The board (`/api/polymarket/board`) is what the app reads** — events by
+Polymarket's own tags, every outcome, Gamma's own 1d / 1w moves; see
+`backend/polymarket_board.py`. `/api/polymarket/search` goes through Gamma's
+`/public-search`, which sees every open market.
+
+LEGACY below (2026-12-10): the 8 keyword "signals" (`/signals`, `/latest`,
+`/history`, `/mcp`, `/discover`, `/registry`). They scan a pool of `/markets` in
+id order, and Gamma refuses an offset past 2,000 — so they only ever see the
+~2,100 OLDEST active markets and miss every recent one (the next FOMC decision
+included). No UI or agent reads them any more; do not build on them.
+
+Original description of the legacy pipeline:
 
 Two-layer architecture:
   Layer 1 — Market Discovery: Gamma API full-pool fetch → phrase keyword match (client-side)
@@ -720,40 +733,54 @@ def get_signal(signal_type: str):
     return data
 
 
+_search_cache = TTLCache(ttl=90, maxsize=200)
+
+
+@router.get("/api/polymarket/board")
+def get_board(force: bool = Query(default=False)):
+    """Prediction markets that bear on the stock market, by theme (Polymarket's
+    own tags), each event with every open outcome and Gamma's 1d / 1w moves,
+    plus the events whose outcomes moved most in 24 h. Rebuilt every 2 min; a
+    board past that is answered at once with `refreshing: true`."""
+    import polymarket_board as pmb
+    return pmb.get_board(force=force)
+
+
 @router.get("/api/polymarket/search")
 def search_markets(q: str = Query(..., min_length=2)):
-    """
-    Search Polymarket markets by keyword against the market pool.
-    Returns top 20 results sorted by volume.
-    """
-    cache_key = f"search:{q.lower()}"
-    cached = _cached_answer(cache_key)
-    if cached is not None:
-        return cached
-
-    _refresh_market_pool()
-    stamp = _pool_stamp()
-    # Search pool by question + description text
-    markets = _keyword_search_pool([q], limit=20)
+    """Open Polymarket events matching `q` (Gamma `/public-search`, every open
+    market — new ones included). `events` = board rows (all outcomes);
+    `results` = one line per event, its leading outcome, for older callers."""
+    import polymarket_board as pmb
+    key = q.strip().lower()
+    hit = _search_cache.get(key)
+    if hit is not None:
+        return hit
+    try:
+        events = pmb.search_events(q.strip(), limit=20)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=f"Polymarket search failed: {exc}") from exc
+    events.sort(key=lambda r: -r["vol24"])
     results = []
-    for m in markets:
-        prob = _extract_probability(m)
-        events = m.get("events") or []
-        event_slug = events[0].get("slug", "") if events else ""
+    for ev in events:
+        lead = ev["outcomes"][ev["headline"][0]]
+        single = ev["n_outcomes"] == 1
         results.append({
-            "slug": m.get("slug", ""),
-            "event_slug": event_slug,
-            "question": m.get("question", ""),
-            "probability": prob,
-            "volume": float(m.get("volume", 0) or 0),
-            "liquidity": float(m.get("liquidity", 0) or 0),
-            "end_date": m.get("endDate", ""),
-            "active": m.get("active", True),
-            "image": m.get("image", ""),
+            "slug": ev["slug"],
+            "event_slug": ev["slug"],
+            "question": ev["title"] if single else f'{ev["title"]} — {lead["label"]}',
+            "probability": lead["p"],
+            "d1": lead["d1"],
+            "volume": ev["volume"],
+            "volume_24h": ev["vol24"],
+            "liquidity": ev["liquidity"],
+            "end_date": ev["end"],
+            "active": True,
+            "url": ev["url"],
         })
-
-    data = {"query": q, "results": results, "count": len(results), **stamp}
-    _pm_cache.set(cache_key, data)
+    data = {"query": q, "results": results, "events": events, "count": len(results),
+            "as_of": datetime.now(timezone.utc).isoformat()}
+    _search_cache.set(key, data)
     return data
 
 

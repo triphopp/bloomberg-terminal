@@ -14,6 +14,8 @@ export const NEWS_TAB_KEY = "bloomberg_news_tab";
 /** WATCHLIST → NEWS PULSE: open/closed and its time window. */
 export const PULSE_KEY = "bloomberg_news_pulse";
 export const SIDE_TAB_KEY = "bloomberg_news_side_tab";
+/** NEWS → POLYMARKET board filter (ALL or one theme). */
+export const POLY_THEME_KEY = "bloomberg_news_poly_theme";
 /** ROTATION tab: market, group kind and sort. */
 export const ROT_NEWS_KEY = "bloomberg_news_rotation";
 

@@ -2,26 +2,18 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { PYTHON_API } from "@/lib/constants";
 
-// GET /api/polymarket          → /api/polymarket/signals (all 8 types)
-// GET /api/polymarket?type=X   → /api/polymarket/signals/{type}
-// GET /api/polymarket?q=X      → /api/polymarket/search?q=X
+// GET /api/polymarket          → /api/polymarket/board (themes · movers, every outcome)
+// GET /api/polymarket?force=1  → /api/polymarket/board?force=true (pull Gamma now)
+// GET /api/polymarket?q=X      → /api/polymarket/search?q=X (Gamma /public-search)
+// The legacy keyword signals (/signals, /mcp) are not proxied: they only see
+// the ~2,100 oldest markets (see backend/routers/polymarket.py).
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
-  const type = searchParams.get("type");
   const q = searchParams.get("q");
 
-  const mcp = searchParams.get("mcp");
-
-  let path: string;
-  if (mcp !== null) {
-    path = "/api/polymarket/mcp";
-  } else if (q) {
-    path = `/api/polymarket/search?q=${encodeURIComponent(q)}`;
-  } else if (type) {
-    path = `/api/polymarket/signals/${encodeURIComponent(type)}`;
-  } else {
-    path = "/api/polymarket/signals";
-  }
+  const path = q
+    ? `/api/polymarket/search?q=${encodeURIComponent(q)}`
+    : `/api/polymarket/board${searchParams.get("force") ? "?force=true" : ""}`;
 
   try {
     const res = await fetch(`${PYTHON_API}${path}`, {
@@ -41,11 +33,10 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/polymarket → force refresh all signals
+// POST /api/polymarket → pull the board from Gamma now
 export async function POST() {
   try {
-    const res = await fetch(`${PYTHON_API}/api/polymarket/refresh`, {
-      method: "POST",
+    const res = await fetch(`${PYTHON_API}/api/polymarket/board?force=true`, {
       signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) {
