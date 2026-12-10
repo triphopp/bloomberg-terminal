@@ -82,6 +82,28 @@ def test_dated_fx_uses_nearest_prior_trading_day():
     assert fx_rate("USD", "THB", "2026-01-04", conn=conn) == 32.25
 
 
+def test_booked_rate_refuses_a_stale_row(monkeypatch):
+    """USD trades carried the 2026-07-14 rate for five months because the
+    nearest prior row had no age limit. A rate frozen onto a trade must be
+    within FX_MAX_GAP_DAYS of its date, else the trade is stored without one."""
+    import portfolio_currency as pc
+
+    fetched = []
+    monkeypatch.setattr(pc, "backfill_fx_rates", lambda **kw: fetched.append(kw) or 0)
+    monkeypatch.setattr(pc, "_last_refetch", 0.0)
+    conn = _conn()
+    conn.execute(
+        "CREATE TABLE fx_rates(date TEXT, base TEXT, quote TEXT, rate REAL, "
+        "source TEXT, updated_at TEXT, PRIMARY KEY(date,base,quote))"
+    )
+    conn.execute("INSERT INTO fx_rates(date,base,quote,rate) VALUES ('2026-07-14','USD','THB',33.51)")
+    assert pc.booked_thb_rate("USD", "2026-07-17", conn=conn) == 33.51       # 3 days: a weekend
+    assert pc.booked_thb_rate("USD", "2026-09-01", conn=conn) is None        # 7 weeks: stopped
+    assert len(fetched) == 1                                                 # one refetch, then cooldown
+    assert pc.booked_thb_rate("THB", "2026-09-01", conn=conn) == 1.0
+    assert portfolio_v2._capture_thb_rate("USD", "2026-09-01", 32.9, conn=conn) == 32.9
+
+
 def test_currency_backfill_corrects_trade_and_seeds_dividend():
     conn = _conn()
     conn.executescript(

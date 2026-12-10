@@ -1442,6 +1442,30 @@ def _init_nav_store(conn: sqlite3.Connection) -> None:
             checked_at      TEXT NOT NULL DEFAULT (datetime('now'))
         )
     """)
+    # Stock splits as the provider reports them (ratio 8.0 = 8-for-1, 0.25 =
+    # 1-for-4). Yahoo rewrites every close before a split into the new units,
+    # while `trades` keeps what the broker booked — a restatement converts each
+    # lot to the closes' units with these rows (nav_core.lot_in_current_units).
+    # Local market data like the bars: not synced.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_splits (
+            symbol     TEXT NOT NULL,
+            date       TEXT NOT NULL,
+            ratio      REAL NOT NULL,
+            source     TEXT NOT NULL DEFAULT 'yfinance',
+            fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (symbol, date)
+        )
+    """)
+    # Which symbols had their whole split history read once (later splits
+    # arrive with the daily bars). ok = 0: the read failed, retried after a day.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_splits_checked (
+            symbol     TEXT PRIMARY KEY,
+            checked_at TEXT NOT NULL,
+            ok         INTEGER NOT NULL DEFAULT 1
+        )
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS upstream_cooldown (
             source TEXT PRIMARY KEY,

@@ -51,6 +51,20 @@ def _rust(perf):
         pytest.skip(f"bt_native acct not current ({perf.nav_core.ENGINE})")
 
 
+def test_trade_stats_by_year_split_the_closes(env):
+    """Each year's stats are the closes of that year (exit date, as the heatmap
+    files them), and the years add up to the whole book."""
+    perf = env["perf"]
+    out = perf.analytics(env["closed"], env["open"], "THB", force_twin=True)
+    by_year = out["trade_stats_by_year"]
+    assert by_year and list(by_year) == sorted(by_year, reverse=True)
+    assert sum(s["closed"] for s in by_year.values()) == out["trade_stats"]["closed"]
+    assert sum(s["wins"] for s in by_year.values()) == out["trade_stats"]["wins"]
+    yr = next(iter(by_year))
+    only = [r for r in env["closed"] if perf._year_of(r) == yr]
+    assert by_year[yr] == perf._analytics(only, [], "THB", force_twin=True)["trade_stats"]
+
+
 @pytest.mark.parametrize("base", ["THB", "USD"])
 def test_analytics_rust_equals_twin(env, base):
     perf = env["perf"]
@@ -150,7 +164,7 @@ def test_the_fx_table_crosses_once_and_again_only_when_it_changes(env):
     after = perf._call(spy, {"base_currency": "USD", "closed": [perf._stat_row(r) for r in closed],
                              "open": [perf._stat_row(r) for r in open_]})
     assert sent == [False, True]                  # miss, then the rows
-    perf_twin = perf.analytics(closed, open_, "USD", force_twin=True)
+    perf_twin = perf._analytics(closed, open_, "USD", force_twin=True)  # the kernel's own dict
     for field, key in perf.GROUP_KEYS.items():
         for g in after[field]:
             g[key] = g.pop("key")

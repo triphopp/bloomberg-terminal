@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { indexRiskMetrics, runningDrawdownPct } from "../ui/nav-index-metrics.ts";
+import { indexRiskMetrics, runningDrawdownPct, windowIndex } from "../ui/nav-index-metrics.ts";
 
 test("underwater series resets at a new high and preserves missing benchmark dates", () => {
   const values = runningDrawdownPct([100, 120, 90, null, 110, 130, 117]);
@@ -41,4 +41,89 @@ test("missing benchmark and short series display unavailable values", () => {
     stdAnnualPct: null,
   });
   assert.equal(indexRiskMetrics([null, 100, 110, 99]).maxDrawdownPct, 10);
+});
+
+// ── windowIndex: the INDEX chart's range ─────────────────────────────────────
+
+const curve = (
+  rows: [string, number, number | null, Partial<{ suspect: boolean; restate_gap_pct: number }>?][]
+) => ({
+  points: rows.map(([date, port_index, bench_index, extra]) => ({
+    date,
+    port_index,
+    bench_index,
+    suspect: false,
+    observed: true,
+    ...extra,
+  })),
+  start: rows[0][0],
+  end: rows[rows.length - 1][0],
+  n_days: rows.length,
+  suspect_days: 0,
+  port_twr_pct: rows[rows.length - 1][1] - 100,
+  bench_pct: (rows[rows.length - 1][2] ?? 100) - 100,
+  excess_pct: null,
+  observed_days: rows.length,
+  gap_days: 0,
+});
+
+test("ALL and a range wider than the data leave the curve untouched", () => {
+  const d = curve([
+    ["2026-11-20", 100, 100],
+    ["2026-12-07", 110, 105],
+  ]);
+  assert.equal(windowIndex(d, "ALL"), d);
+  assert.equal(windowIndex(d, "3M"), d);
+});
+
+test("a window rebases both lines to 100 and recomputes the headline figures", () => {
+  const d = curve([
+    ["2026-01-02", 100, 100],
+    ["2026-10-01", 120, 110],
+    ["2026-11-10", 132, 121, { suspect: true, restate_gap_pct: 3 }],
+    ["2026-12-07", 125.4, 133.1],
+  ]);
+  const w = windowIndex(d, "1M");
+  assert.deepEqual(
+    w.points.map((p) => p.date),
+    ["2026-11-10", "2026-12-07"]
+  );
+  assert.equal(w.points[0].port_index, 100);
+  assert.equal(w.points[0].bench_index, 100);
+  assert.ok(Math.abs(w.points[1].port_index - 95) < 1e-9);
+  assert.equal(w.port_twr_pct, -5);
+  assert.equal(w.bench_pct, 10);
+  assert.equal(w.excess_pct, -15);
+  assert.equal(w.start, "2026-11-10");
+  assert.equal(w.n_days, 2);
+  assert.equal(w.suspect_days, 1);
+  assert.equal(w.gap_days, 1);
+  // The window's TWR is the chained daily returns inside it: 132 → 125.4.
+  assert.equal(w.port_twr_pct, Math.round((125.4 / 132 - 1) * 10000) / 100);
+});
+
+test("YTD starts on 1 January of the last point's year", () => {
+  const d = curve([
+    ["2025-12-30", 90, 95],
+    ["2026-01-02", 100, 100],
+    ["2026-06-01", 108, 104],
+  ]);
+  const w = windowIndex(d, "YTD");
+  assert.equal(w.start, "2026-01-02");
+  assert.equal(w.port_twr_pct, 8);
+  assert.equal(w.bench_pct, 4);
+});
+
+test("the benchmark rebases on its first priced day inside the window", () => {
+  const d = curve([
+    ["2026-01-02", 100, 100],
+    ["2026-11-10", 100, null],
+    ["2026-11-11", 102, 200],
+    ["2026-12-07", 104, 210],
+  ]);
+  const w = windowIndex(d, "1M");
+  assert.equal(w.points[0].bench_index, null);
+  assert.equal(w.points[1].bench_index, 100);
+  assert.equal(w.bench_pct, 5);
+  assert.equal(w.port_twr_pct, 4);
 });

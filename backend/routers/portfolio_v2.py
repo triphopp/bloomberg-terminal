@@ -42,6 +42,7 @@ from portfolio_options import (
     realized_option_pnl,
 )
 from portfolio_currency import (
+    booked_thb_rate,
     convert_amount,
     fx_rate as _fx,
     infer_instrument_currency,
@@ -385,8 +386,12 @@ def _capture_thb_rate(
     provided: Optional[float] = None,
     *,
     conn=None,
-) -> float:
-    """THB per one native-currency unit for a transaction date."""
+) -> Optional[float]:
+    """THB per one native-currency unit for a transaction date.
+
+    None when no rate within a few days of the date exists: the row is then
+    read with a dated lookup later rather than carrying a stale rate for good
+    (`portfolio_currency.booked_thb_rate`)."""
     if currency == "THB":
         return 1.0
     try:
@@ -395,7 +400,7 @@ def _capture_thb_rate(
         explicit = 0.0
     if explicit > 1:
         return explicit
-    return _fx(currency, "THB", date=date, conn=conn)
+    return booked_thb_rate(currency, date, conn=conn)
 
 
 # ── Audit helpers ────────────────────────────────────────────────────────────
@@ -4371,8 +4376,10 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
     holdings into cash, so charting holdings alone dips on every sell and jumps
     back on the next buy. Each row therefore also carries `cash_balance` —
     invested + realized + dividends − open cost, the same derivation as
-    /summary, plus reconciliation offsets dated on or before that day — and
-    `nav_with_cash`, the number that should NOT move when you trade.
+    /summary, plus reconciliation offsets dated on or before that day, plus
+    `cash_fx_reval` (the FX gain on foreign-currency wallet cash since the
+    ledger cutover, `cash_fx.py`) — and `nav_with_cash`, the number that should
+    NOT move when you trade.
     """
     aid = account_scope.label(account_id)
     one = account_scope.account_of(account_id)
@@ -4431,6 +4438,10 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
             ).fetchall()
             if r["account_id"] in active
         ]
+        # USD (any non-THB) cash revalued at each day's rate — the derived cash
+        # below holds every amount at the rate of the day it moved (cash_fx.py).
+        import cash_fx
+        fx_reval = cash_fx.nav_revaluation(conn, active, [str(r["snapshot_date"])[:10] for r in rows])
     # Invested capital is re-derived from TODAY's cash_ledger by date, for the
     # same reason as dividends below. The snapshot froze whatever the ledger
     # said at capture: a withdrawal typed in after today's capture never showed
@@ -4470,16 +4481,24 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
         row["invested_before_day"] = round(sum(v for d, v in flow_events if d and d < day), 2)
         row["dividends_stored"] = row.get("dividends")
         row["dividends"] = round(sum(v for d, v in dividend_events if d and d <= day), 2)
+        # Each offset at the rate of its own date, like every other amount in
+        # this sum. At the snapshot's date it was revalued daily, and /nav-index
+        # read that drift as a deposit or withdrawal (±฿10–130 flows on days
+        # nothing moved); the FX on cash is `cash_fx_reval` below.
         adj = sum(
-            convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB", "THB", date=day)
+            convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB", "THB",
+                           date=str(a.get("date") or "")[:10] or day)
             for a in adjustments if str(a.get("date") or "")[:10] <= day
         )
+        reval = fx_reval.get(day, 0.0)
+        row["cash_fx_reval"] = reval
         cash = (
             _to_float_or_zero(row.get("invested_capital"))
             + _to_float_or_zero(row.get("realized_pnl"))
             + _to_float_or_zero(row.get("dividends"))
             - _to_float_or_zero(row.get("open_cost_basis"))
             + adj
+            + reval
         )
         row["cash_balance"] = round(cash, 2)
         row["nav_with_cash"] = round(_to_float_or_zero(row.get("total_value")) + cash, 2)
@@ -4604,6 +4623,15 @@ def get_analytics(account_id: Optional[str] = Query(None), base_currency: str = 
     threading.Thread(target=_maybe_capture_nav, daemon=True).start()
     threading.Thread(target=capture_daily_greeks, daemon=True).start()
     base_currency = report_currency(base_currency)
+    closed_rows, open_rows = analytics_rows(account_id, base_currency)
+    return perf_core.analytics(closed_rows, open_rows, base_currency)
+
+
+def analytics_rows(account_id: Optional[str], base_currency: str) -> tuple[list[dict], list[dict]]:
+    """The closed and open rows PORT → ANALYTICS aggregates (trades + options
+    folded in). Shared with the journal's DAY panel (`trade_journal.day`) so a
+    day there sums to exactly the heatmap cell it was opened from."""
+    base_currency = report_currency(base_currency)
     where, params = ["t.win_loss != 'P'"], []
     _scope_sql, _scope_params = account_scope.where(account_id, "t.account_id")
     where.append(_scope_sql)
@@ -4648,6 +4676,9 @@ def get_analytics(account_id: Optional[str] = Query(None), base_currency: str = 
             under = str(o.get("underlying") or "").upper()
             closed_rows.append({
                 "instrument": "option",
+                "option_trade_id": o.get("close_trade_id"),
+                "option_label": _option_label(o),
+                "price_exit": o.get("exit_price"),
                 "account_id": o.get("account_id"),
                 "acc_name": o.get("acc_name") or o.get("account_id"),
                 "acc_currency": o.get("acc_currency"),
@@ -4680,7 +4711,15 @@ def get_analytics(account_id: Optional[str] = Query(None), base_currency: str = 
     except Exception:
         logger.exception("option valuation failed; analytics reports equities only")
 
-    return perf_core.analytics(closed_rows, open_rows, base_currency)
+    return closed_rows, open_rows
+
+
+def _option_label(o: dict) -> str:
+    """`NVDA 2026-12-19 180C` — one option contract in one line."""
+    kind = "C" if str(o.get("option_type") or "").lower() == "call" else "P"
+    strike = o.get("strike")
+    k = "" if strike is None else f"{float(strike):g}"
+    return f"{str(o.get('underlying') or '').upper()} {str(o.get('expiry') or '')[:10]} {k}{kind}".strip()
 
 
 # ── Allocation History ────────────────────────────────────────────────────────

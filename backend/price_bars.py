@@ -50,15 +50,151 @@ def _download(symbols: list[str], start: str, end: str):
     import yfinance as yf
     import pandas as pd
 
+    # actions=True rides the same request and adds the "Stock Splits" column.
     raw = yf.download(symbols, start=start, end=end, interval="1d", auto_adjust=False,
-                      progress=False, group_by="column", threads=False)
+                      actions=True, progress=False, group_by="column", threads=False)
     if raw is None or len(raw) == 0:
         return pd.DataFrame()
     closes = raw["Close"]
     if isinstance(closes, pd.Series):
         closes = closes.to_frame(name=symbols[0])
     closes.index = pd.to_datetime(closes.index).date
+    fields = raw.columns.get_level_values(0) if isinstance(raw.columns, pd.MultiIndex) else raw.columns
+    splits: dict[str, list[tuple[str, float]]] = {}
+    if "Stock Splits" in set(fields):
+        sp = raw["Stock Splits"]
+        if isinstance(sp, pd.Series):
+            sp = sp.to_frame(name=symbols[0])
+        for sym in sp.columns:
+            for d, v in sp[sym].items():
+                r = _ratio(v)
+                if r is not None:
+                    splits.setdefault(str(sym), []).append((pd.Timestamp(d).date().isoformat(), r))
+    # Carried on the frame so callers (and the test stubs, which return a
+    # plain frame) keep one return value.
+    closes.attrs["splits"] = splits
     return closes
+
+
+def _ratio(v) -> Optional[float]:
+    """A split ratio worth storing, else None (0 / NaN / 1 = no split)."""
+    try:
+        r = float(v)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(r) or r <= 0 or abs(r - 1.0) < 1e-12:
+        return None
+    return r
+
+
+def _ticker_splits(symbol: str) -> list[tuple[str, float]]:
+    """Every split Yahoo lists for `symbol`, oldest first. Patched in tests."""
+    import yahoo_gate  # noqa: F401
+    import yfinance as yf
+
+    out = []
+    for ts, v in yf.Ticker(symbol).splits.items():
+        r = _ratio(v)
+        if r is not None:
+            out.append((ts.date().isoformat(), r))
+    return out
+
+
+def _record_splits(conn, found: dict[str, list[tuple[str, float]]], now: str) -> list[str]:
+    """Store splits. Returns the symbols holding bars stored in the units
+    before a split seen here for the first time: Yahoo applies a split to the
+    history only from its date on, so a bar fetched before then is in the old
+    units while later fetches are in the new — such a symbol is re-fetched
+    whole (`_drop_bars`) so its closes are in one unit again."""
+    stale = set()
+    for sym, items in found.items():
+        for d, ratio in items:
+            known = conn.execute(
+                "SELECT 1 FROM price_splits WHERE symbol = ? AND date = ?", (sym, d)).fetchone()
+            conn.execute(
+                """INSERT INTO price_splits (symbol, date, ratio, source, fetched_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(symbol, date) DO UPDATE SET
+                       ratio = excluded.ratio, fetched_at = excluded.fetched_at""",
+                (sym, d, ratio, SOURCE, now))
+            if known:
+                continue
+            if conn.execute(
+                    """SELECT 1 FROM price_bars_daily
+                       WHERE symbol = ? AND date < ? AND substr(fetched_at, 1, 10) <= ? LIMIT 1""",
+                    (sym, d, d)).fetchone():
+                stale.add(sym)
+    return sorted(stale)
+
+
+def _drop_bars(conn, symbols: Iterable[str]) -> None:
+    for sym in symbols:
+        conn.execute("DELETE FROM price_bars_daily WHERE symbol = ?", (sym,))
+        conn.execute("DELETE FROM price_bars_coverage WHERE symbol = ?", (sym,))
+
+
+def refresh_splits(conn, symbols: Iterable[str], *, who: str = "price_bars",
+                   retry_after_h: int = 24) -> dict:
+    """Read the whole split history of each symbol once. Splits after that
+    arrive with the daily bars (`_download`, actions=True), so this makes one
+    request per symbol the first time it is held and none afterwards; a failed
+    read is retried after `retry_after_h`. Never raises for a network failure."""
+    report: dict = {"checked": 0, "found": 0, "refetch": [], "skipped": None, "errors": []}
+    retry_before = (datetime.now() - timedelta(hours=retry_after_h)).isoformat(timespec="seconds")
+    todo = []
+    for sym in sorted({s for s in symbols if s}):
+        row = conn.execute(
+            "SELECT checked_at, ok FROM price_splits_checked WHERE symbol = ?", (sym,)).fetchone()
+        if row is None or (not row[1] and row[0] < retry_before):
+            todo.append(sym)
+    if not todo:
+        return report
+    until = cooldown.active(cooldown.YAHOO, conn)
+    if until:
+        report["skipped"] = f"cooldown until {until}"
+        return report
+
+    from sources.errors import is_rate_limit
+
+    stale: set[str] = set()
+    for sym in todo:
+        now = datetime.now().isoformat(timespec="seconds")
+        try:
+            items = _ticker_splits(sym)
+        except Exception as exc:  # noqa: BLE001
+            if is_rate_limit(exc):
+                cooldown.trip(cooldown.YAHOO, reason=str(exc)[:120], set_by=who, conn=conn)
+                report["skipped"] = "rate limited"
+                break
+            report["errors"].append(f"{sym}: {type(exc).__name__}")
+            conn.execute(
+                """INSERT INTO price_splits_checked (symbol, checked_at, ok) VALUES (?, ?, 0)
+                   ON CONFLICT(symbol) DO UPDATE SET checked_at = excluded.checked_at, ok = 0""",
+                (sym, now))
+            continue
+        stale.update(_record_splits(conn, {sym: items}, now))
+        conn.execute(
+            """INSERT INTO price_splits_checked (symbol, checked_at, ok) VALUES (?, ?, 1)
+               ON CONFLICT(symbol) DO UPDATE SET checked_at = excluded.checked_at, ok = 1""",
+            (sym, now))
+        report["checked"] += 1
+        report["found"] += len(items)
+    if stale:
+        _drop_bars(conn, stale)
+        report["refetch"] = sorted(stale)
+    return report
+
+
+def splits_for(conn, symbols: Iterable[str]) -> dict[str, list[tuple[str, float]]]:
+    """Stored splits per symbol, oldest first (symbols with none are left out)."""
+    out: dict[str, list[tuple[str, float]]] = {}
+    syms = sorted({s for s in symbols if s})
+    for sym in syms:
+        rows = [(r[0], float(r[1])) for r in conn.execute(
+            "SELECT date, ratio FROM price_splits WHERE symbol = ? ORDER BY date", (sym,))]
+        if rows:
+            out[sym] = rows
+    return out
 
 
 def plan(conn, symbols: Iterable[str], start: str, today: Optional[date] = None) -> dict[str, str]:
@@ -85,10 +221,12 @@ def plan(conn, symbols: Iterable[str], start: str, today: Optional[date] = None)
 
 
 def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[date] = None,
-                who: str = "price_bars") -> dict:
+                who: str = "price_bars", _refetch: bool = True) -> dict:
     """Fetch what is missing for `symbols` since `start`. Returns a report;
-    never raises for a network failure."""
+    never raises for a network failure. A split first seen in a download whose
+    symbol has bars stored in the old units re-fetches that symbol whole, once."""
     report = {"requested": 0, "requests": 0, "stored": 0, "skipped": None, "errors": []}
+    stale: set[str] = set()
     todo = plan(conn, symbols, start, today)
     report["requested"] = len(todo)
     if not todo:
@@ -141,6 +279,9 @@ def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[dat
                 rows,
             )
             report["stored"] += len(rows)
+            found = getattr(closes, "attrs", {}).get("splits") if closes is not None else None
+            if found:
+                stale.update(_record_splits(conn, found, now))
             # A chunk that answered (even with no rows: holiday, delisted)
             # counts as checked, so it is not asked again until the next session.
             for sym in chunk:
@@ -153,6 +294,14 @@ def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[dat
                            checked_at      = excluded.checked_at""",
                     (sym, s, target, now),
                 )
+    if stale and _refetch:
+        _drop_bars(conn, stale)
+        again = ensure_bars(conn, sorted(stale), start, today=today, who=who, _refetch=False)
+        report["refetched"] = sorted(stale)
+        report["requests"] += again["requests"]
+        report["stored"] += again["stored"]
+        report["errors"] += again["errors"]
+        report["skipped"] = report["skipped"] or again["skipped"]
     return report
 
 

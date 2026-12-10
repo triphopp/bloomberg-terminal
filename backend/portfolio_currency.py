@@ -187,6 +187,74 @@ def _ensure_history_once(conn=None) -> None:
             _history_attempted = True
 
 
+# A rate frozen onto a trade must be that day's. The nearest prior row is fine
+# across a weekend and a holiday; past this gap the series has stopped, and the
+# old row would be stamped on every trade until someone noticed — USD trades
+# carried the 2026-07-14 rate (33.51) for five months that way.
+FX_MAX_GAP_DAYS = 5
+_REFETCH_COOLDOWN_S = 600
+_last_refetch = 0.0
+
+
+def _dated_row(conn, base: str, quote: str, day: str):
+    return conn.execute(
+        "SELECT date, rate FROM fx_rates WHERE base = ? AND quote = ? AND date <= ? "
+        "ORDER BY date DESC LIMIT 1",
+        (base, quote, day),
+    ).fetchone()
+
+
+def _fresh(row, day: str) -> Optional[float]:
+    if not row:
+        return None
+    from datetime import date as _date
+    try:
+        gap = (_date.fromisoformat(day) - _date.fromisoformat(str(row["date"])[:10])).days
+        rate = float(row["rate"])
+    except (TypeError, ValueError):
+        return None
+    return rate if rate > 0 and gap <= FX_MAX_GAP_DAYS else None
+
+
+def booked_thb_rate(currency: object, date: Optional[str], conn=None) -> Optional[float]:
+    """THB per one unit of `currency` to store on a trade dated `date`, or None.
+
+    None when the history has no row within FX_MAX_GAP_DAYS of the date even
+    after one refetch: the trade is then stored without a rate and read with a
+    dated lookup later, instead of freezing a stale one into the row for good.
+    """
+    import time
+
+    global _last_refetch
+    ccy = normalize_currency(currency, "THB") or "THB"
+    if ccy == "THB":
+        return 1.0
+    if ccy not in USD_EQUIVALENTS:
+        return None
+    day = str(date or "")[:10]
+    if not day:
+        return None
+
+    def look() -> Optional[float]:
+        if conn is not None:
+            return _fresh(_dated_row(conn, "USD", "THB", day), day)
+        with get_db() as owned:
+            return _fresh(_dated_row(owned, "USD", "THB", day), day)
+
+    rate = look()
+    if rate is None and time.time() - _last_refetch > _REFETCH_COOLDOWN_S:
+        _last_refetch = time.time()
+        try:
+            backfill_fx_rates(period="3mo", conn=conn)
+        except Exception:
+            logger.warning("FX refetch for %s failed", day, exc_info=True)
+        rate = look()
+    if rate is None:
+        logger.warning("no USD/THB rate within %d days of %s — trade stored without a rate",
+                       FX_MAX_GAP_DAYS, day)
+    return rate
+
+
 def fx_rate(from_ccy: object, to_ccy: object, date: Optional[str] = None, conn=None) -> float:
     """Return quote units per one base unit.
 
