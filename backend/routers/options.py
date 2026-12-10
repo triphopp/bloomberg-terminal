@@ -43,6 +43,18 @@ from providers.yahoo_options import YahooOptionsProvider
 from sources import market_data
 from sources.errors import UpstreamRateLimited, recently_rate_limited
 import us_session
+from us_trading_days import check_us_trade_date, et_today
+
+
+def _refuse_bad_us_day(day: str) -> None:
+    """400 when a US option trade is dated on a day the exchange was shut."""
+    try:
+        bad = check_us_trade_date(day)
+    except ValueError as exc:
+        raise HTTPException(400, "date must be YYYY-MM-DD") from exc
+    if bad:
+        raise HTTPException(400, bad)
+
 
 router = APIRouter(dependencies=[Depends(book_guard)])
 
@@ -1807,6 +1819,7 @@ async def add_option_position(body: OptionPositionIn):
         raise HTTPException(400, "option_type must be 'call' or 'put'")
     if body.quantity == 0:
         raise HTTPException(400, "quantity must not be zero")
+    _refuse_bad_us_day(str(body.entry_date)[:10])
 
     underlying = body.underlying.strip().upper()
     # Verify the contract exists upstream before writing anything.
@@ -1884,7 +1897,8 @@ async def close_option_position(position_id: str, body: OptionCloseIn | None = N
     short in the opposite direction.
     """
     body = body or OptionCloseIn()
-    exit_date = (body.exit_date or date.today().isoformat())[:10]
+    exit_date = (body.exit_date or et_today())[:10]
+    _refuse_bad_us_day(exit_date)
 
     with get_db() as conn:
         lot = conn.execute(
@@ -1965,7 +1979,8 @@ async def close_option_fifo(body: OptionCloseFifoIn):
     follow the order they were actually recorded in, not whatever order SQLite
     happens to return.
     """
-    exit_date = (body.exit_date or date.today().isoformat())[:10]
+    exit_date = (body.exit_date or et_today())[:10]
+    _refuse_bad_us_day(exit_date)
     occ = occ_symbol(body.underlying, body.expiry, body.strike, body.option_type)
 
     with get_db() as conn:
@@ -2258,8 +2273,20 @@ async def edit_option_trade(trade_id: str, body: OptionTradeEditIn):
         elif new_price is None:
             raise HTTPException(400, "An OPEN trade must have a price")
 
+        new_date = str(body.trade_date)[:10] if body.trade_date else old["trade_date"]
+        if new_date != old["trade_date"]:
+            # A corrected date must be one the exchange was open on — and the
+            # New York day of the fill time, when that is known. Only a change
+            # is checked, so fixing the fee of an old row never blocks on its date.
+            try:
+                bad_day = check_us_trade_date(new_date, old.get("executed_at"))
+            except ValueError as exc:
+                raise HTTPException(400, "trade date must be YYYY-MM-DD") from exc
+            if bad_day:
+                raise HTTPException(400, bad_day)
+
         new_values = {
-            "trade_date": (str(body.trade_date)[:10] if body.trade_date else old["trade_date"]),
+            "trade_date": new_date,
             "price": new_price,
             "quantity": new_qty,
             "fees": float(body.fees) if body.fees is not None else float(old["fees"] or 0),

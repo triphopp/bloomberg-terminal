@@ -2,16 +2,19 @@
 import { Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type Colors, FLAG, fmt, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
+import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
 import { TradeEditModal } from "../modals/TradeEditModal";
 import { TRANSFER_PX, transferCostHint } from "../takeover-hint";
 import type { Trade } from "../types";
 import { WLBadge } from "../ui/AccBadge";
 import {
   OPTION_TRADE_HEADERS,
+  type OptionLeg,
   type OptionRoundTrip,
   OptionRoundTripRows,
   optionWinLoss,
 } from "../ui/OptionRoundTripTable";
+import type { OptionTrade } from "../ui/OptionTradeLog";
 
 // STOCKS = the `trades` table (stocks, ETFs, crypto), one row per lot.
 // OPTIONS = closed options, one row per close matched to an open.
@@ -38,6 +41,8 @@ export function TradeLogTab({
   });
   const [optionRows, setOptionRows] = useState<OptionRoundTrip[] | null>(null);
   const [optionLoading, setOptionLoading] = useState(false);
+  const [optionEdit, setOptionEdit] = useState<OptionTrade | null>(null);
+  const [optionEditErr, setOptionEditErr] = useState("");
 
   useEffect(() => {
     try {
@@ -102,6 +107,25 @@ export function TradeLogTab({
     loadOptions(ac.signal);
     return () => ac.abort();
   }, [kind, loadOptions]);
+
+  // A round trip is two fills; EDIT opens the one asked for. The row carries
+  // only ids, so the fill itself (contract terms, fees, note, matched size)
+  // is read from the execution list of that account.
+  const editOptionLeg = useCallback(async (row: OptionRoundTrip, leg: OptionLeg) => {
+    setOptionEditErr("");
+    const id = leg === "IN" ? row.open_trade_id : row.close_trade_id;
+    try {
+      const qs = new URLSearchParams({ account_id: row.account_id, limit: "5000" });
+      const r = await fetch(`/api/options/trades?${qs}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const list: OptionTrade[] = await r.json();
+      const t = Array.isArray(list) ? list.find((x) => x.trade_id === id) : undefined;
+      if (!t) throw new Error("trade not found");
+      setOptionEdit(t);
+    } catch (e) {
+      setOptionEditErr(`Could not open the ${leg} fill: ${(e as Error).message}`);
+    }
+  }, []);
 
   const trades = data?.trades ?? [];
   const thb_per_usd = data?.thb_per_usd ?? 33.5;
@@ -222,12 +246,15 @@ export function TradeLogTab({
           )}
         </button>
       </div>
+      {isOptions && optionEditErr && (
+        <div className="px-3 py-1 text-[9px] text-red-400">{optionEditErr}</div>
+      )}
       {isOptions ? (
         <div className="overflow-x-auto" style={{ maxHeight: "calc(100vh - 280px)" }}>
           <table className="w-full text-[10px] font-mono" style={{ borderCollapse: "collapse" }}>
             <thead className="sticky top-0">
               <tr style={{ background: "#0a0a0a", borderBottom: `1px solid ${colors.border}` }}>
-                {OPTION_TRADE_HEADERS.map((h) => (
+                {[...OPTION_TRADE_HEADERS, "EDIT"].map((h) => (
                   <th
                     key={h}
                     className="px-2 py-1 text-left whitespace-nowrap text-[9px] font-bold tracking-wider"
@@ -239,7 +266,7 @@ export function TradeLogTab({
               </tr>
             </thead>
             <tbody>
-              <OptionRoundTripRows rows={filteredOptions} colors={colors} />
+              <OptionRoundTripRows rows={filteredOptions} colors={colors} onEdit={editOptionLeg} />
             </tbody>
           </table>
           {filteredOptions.length === 0 && !optionLoading && (
@@ -382,6 +409,14 @@ export function TradeLogTab({
           colors={colors}
           onClose={() => setEditTarget(null)}
           onSaved={load}
+        />
+      )}
+      {optionEdit && (
+        <OptionTradeEditModal
+          trade={optionEdit}
+          colors={colors}
+          onClose={() => setOptionEdit(null)}
+          onSaved={() => loadOptions()}
         />
       )}
     </div>

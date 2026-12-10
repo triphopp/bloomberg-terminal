@@ -66,7 +66,19 @@ export const OPTION_TRADE_HEADERS = [
   "W/L",
 ] as const;
 
-export function OptionRoundTripRows({ rows, colors }: { rows: OptionRoundTrip[]; colors: Colors }) {
+/** Which leg of a round trip to correct: the opening fill or the closing one. */
+export type OptionLeg = "IN" | "OUT";
+
+export function OptionRoundTripRows({
+  rows,
+  colors,
+  onEdit,
+}: {
+  rows: OptionRoundTrip[];
+  colors: Colors;
+  /** Given → an EDIT cell with IN / OUT, each opening that leg's trade. */
+  onEdit?: (row: OptionRoundTrip, leg: OptionLeg) => void;
+}) {
   return (
     <>
       {rows.map((r) => {
@@ -127,6 +139,26 @@ export function OptionRoundTripRows({ rows, colors }: { rows: OptionRoundTrip[];
               {pnl != null ? `${csym}${fmtAmt(Math.abs(pnl))} ${pnl >= 0 ? "▲" : "▼"}` : "—"}
             </td>
             <td className="px-2 py-0.5">{wl ? <WLBadge wl={wl} /> : "—"}</td>
+            {onEdit && (
+              <td className="px-1 py-0.5 whitespace-nowrap text-[8px] font-bold">
+                {(["IN", "OUT"] as const).map((leg) => (
+                  <button
+                    key={leg}
+                    type="button"
+                    onClick={() => onEdit(r, leg)}
+                    className="px-1 hover:opacity-80"
+                    style={{ color: "#ff9900" }}
+                    title={
+                      leg === "IN"
+                        ? `Correct the opening fill (${r.entry_date})`
+                        : `Correct the closing fill (${r.exit_date})`
+                    }
+                  >
+                    {leg}
+                  </button>
+                ))}
+              </td>
+            )}
           </tr>
         );
       })}

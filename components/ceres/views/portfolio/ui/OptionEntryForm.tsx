@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { nyDate, nyDateOfBangkok, usClosedReason } from "../../../lib/us-trade-date";
 import { type Colors, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { portfolioQueries } from "../queries";
 import type { OptionLot } from "../tabs/OptionsTab";
@@ -40,7 +41,9 @@ const FEES: { key: string; label: string; hint: string }[] = [
   { key: "TAF", label: "TAF", hint: "ฝั่งขายเท่านั้น" },
 ];
 
-const today = () => new Date().toISOString().slice(0, 10);
+// A US option is dated by the New York calendar. `toISOString()` (UTC) dated a
+// slip read on a Thai Saturday morning as Saturday (SNDK close, 2026-12-05).
+const today = () => nyDate();
 const BKK = "+07:00";
 
 type Form = {
@@ -214,7 +217,7 @@ export function OptionEntryForm({
       multiplier: s.multiplier || "100",
       contracts: s.contracts,
       price: s.price,
-      trade_date: s.trade_date || today(),
+      trade_date: s.trade_date || nyDateOfBangkok(toLocal(s.executed_at)) || today(),
       executed_local: toLocal(s.executed_at),
       submitted_local: toLocal(s.submitted_at),
       settle_date: s.settle_date ?? "",
@@ -370,6 +373,19 @@ export function OptionEntryForm({
 
   const set = (k: keyof Form) => (e: { target: { value: string } }) =>
     setF((x) => ({ ...x, [k]: e.target.value }));
+  // The fill time decides the US trade date: typing one moves the date with it.
+  const setFillTime = (e: { target: { value: string } }) => {
+    const v = e.target.value;
+    const ny = nyDateOfBangkok(v);
+    setF((x) => ({ ...x, executed_local: v, trade_date: ny || x.trade_date }));
+  };
+  const closedReason = f.trade_date ? usClosedReason(f.trade_date) : null;
+  const fillDay = nyDateOfBangkok(f.executed_local);
+  const dateWarning =
+    closedReason ??
+    (fillDay && f.trade_date && fillDay !== f.trade_date
+      ? `เวลา fill เป็นวันที่ ${fillDay} ตามเวลา New York`
+      : null);
   const iField = "text-[10px] font-mono px-2 py-1 border outline-none w-full";
   const iStyle = { background: "#0a0a0a", color: colors.text, borderColor: colors.border };
   const feeTotal = Object.values(f.fees).reduce((s, v) => s + (Number.parseFloat(v) || 0), 0);
@@ -519,6 +535,11 @@ export function OptionEntryForm({
             value={f.trade_date}
             onChange={set("trade_date")}
           />
+          {dateWarning && (
+            <div className="text-[8px] mt-0.5" style={{ color: "#f59e0b" }}>
+              {dateWarning}
+            </div>
+          )}
         </div>
         <div>
           <Label colors={colors}>FILL TIME (เวลาไทย)</Label>
@@ -527,7 +548,7 @@ export function OptionEntryForm({
             style={iStyle}
             type="datetime-local"
             value={f.executed_local}
-            onChange={set("executed_local")}
+            onChange={setFillTime}
           />
         </div>
         <div>

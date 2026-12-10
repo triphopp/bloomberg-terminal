@@ -41,18 +41,25 @@ export const portfolioColsAtom = atomWithStorage<ColName[]>(
 
 // ── Group colors (for OpenPositionsTab) ─────────────────────────────────────
 
+// No red or green in either palette (2026-12-08): those are P&L, and a red
+// account name over red losses read as one more loss. Account and sub-port
+// headers are painted solid in a dark shade of these (OpenPositionsTab).
 export const GROUP_COLORS: Record<string, string> = {
-  Finansia: "#3b82f6",
-  Dime: "#a855f7",
-  InnovestX: "#ef4444",
+  Finansia: "#3b82f6", // blue
+  Dime: "#f59e0b", // amber
+  InnovestX: "#06b6d4", // cyan
 };
 
-// Distinct accent per Finansia sub-port badge
+// Distinct accent per Finansia sub-port — none shared with an account above.
 export const SUBPORT_COLORS: Record<string, string> = {
-  "0153717": "#3b82f6",
-  "6065157": "#f59e0b",
-  "6065151": "#22c55e",
+  "0153717": "#38bdf8", // sky
+  "6065157": "#d946ef", // fuchsia
+  "6065151": "#8b5cf6", // violet
 };
+
+/** Solid header background: the colour mixed into black (pct = how much colour). */
+export const headerShade = (color: string, pct: number) =>
+  `color-mix(in srgb, ${color} ${pct}%, #000)`;
 
 // ── Sector lists ─────────────────────────────────────────────────────────────
 

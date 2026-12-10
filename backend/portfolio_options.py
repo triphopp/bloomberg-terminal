@@ -104,6 +104,26 @@ def _day(v) -> Optional[str]:
     return s or None
 
 
+# A Yahoo IV under this is a market-shut placeholder, not a volatility.
+_YAHOO_IV_FLOOR = 0.01
+
+
+def _iv_from_mark(mark: float, spot: float, strike: float, expiry: str,
+                  opt_type: str, on: Optional[date] = None) -> Optional[float]:
+    """Black-76 IV of `mark` with forward = spot, None when the mark sits on or
+    outside the no-arbitrage bounds (or the contract has no time left)."""
+    try:
+        exp = datetime.strptime(str(expiry)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    days = (exp - (on or date.today())).days + 1  # expires at that day's close
+    if days <= 0 or not (spot > 0 and strike > 0 and mark > 0):
+        return None
+    from analytics.american_iv import black76_iv
+    v = float(black76_iv(mark, spot, strike, days / 365.0, opt_type == "call"))
+    return v if v == v and v > 0 else None
+
+
 def _is_expired(expiry: str, on: Optional[date] = None) -> bool:
     ref = on or date.today()
     try:
@@ -285,8 +305,20 @@ def value_option_rows(
         # the fallback when the contract has no two-sided quote (market shut).
         iv = american_ivs.get((opt_type, round(strike, 4)))
         iv_source = "crr_american" if iv else None
+        two_sided = bool(quote) and _f(quote.get("bid")) > 0 and _f(quote.get("ask")) > 0
+        if not iv and not two_sided and with_greeks and spot and mark > 0 \
+                and not _is_expired(e):
+            # Market shut: Yahoo zeroes bid/ask and leaves placeholder IVs
+            # (0.25 / 0.125 / 0.0625 / ~0 seen on INTC calls 2026-12-08) — a call
+            # worth $2.53 read Δ = Γ = 0. The IV the mark itself implies
+            # (Black-76, forward ≈ spot, no rate or dividend) keeps the greeks
+            # in step with the price shown.
+            iv = _iv_from_mark(mark, spot, strike, e, opt_type)
+            iv_source = "mark" if iv else None
         if not iv:
             iv = quote.get("iv") if quote else None
+            if iv is not None and _f(iv) < _YAHOO_IV_FLOOR:
+                iv = None  # a placeholder, not a volatility
             iv_source = "yahoo" if iv and _f(iv) > 0 else None
         if with_greeks and spot and iv and _f(iv) > 0 and not _is_expired(e):
             g = leg_greeks(

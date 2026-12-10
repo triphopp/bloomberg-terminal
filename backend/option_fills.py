@@ -21,6 +21,7 @@ import uuid
 from db import occ_symbol
 from option_history import FEE_COMPONENTS, NS, _EV_COLS, _FEE_COLS, _insert, _usd_thb
 from portfolio_options import match_realized
+from us_trading_days import check_us_trade_date
 
 CLOSE_REASONS = ("TRADE", "EXPIRED", "EXERCISED", "ASSIGNED", "UNKNOWN")
 
@@ -107,6 +108,11 @@ def normalize(body: dict) -> dict:
         raise FillError("filled before it was submitted — check the times")
     f["executed_at"] = executed.isoformat() if executed else None
     f["submitted_at"] = submitted.isoformat() if submitted else None
+    # A US option trades on New York days only. A slip read on a Thai Saturday
+    # morning is Friday's fill; dating it Saturday put a trade on a shut day.
+    bad_day = check_us_trade_date(f["trade_date"], f["executed_at"])
+    if bad_day:
+        raise FillError(bad_day)
     f["settle_date"] = str(f["settle_date"])[:10] if f.get("settle_date") else None
     f["broker_order_ref"] = (str(f.get("broker_order_ref") or "").strip().upper()) or None
 
