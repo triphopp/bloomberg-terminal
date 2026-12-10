@@ -11,6 +11,9 @@ import routers.stock as stock
 @pytest.fixture
 def frames(monkeypatch):
     monkeypatch.setattr(stock, "_stock_cache", TTLCache(ttl=300))
+    # Two bars for "1m" is a short series by construction: keep the hourly rebuild
+    # (history_fallback) out of these last-bar tests.
+    monkeypatch.setattr(stock.history_fallback, "is_short", lambda *a, **k: False)
     dates = pd.DatetimeIndex(["2026-09-21", "2026-09-22"], tz="America/New_York")
     raw = pd.DataFrame(
         {

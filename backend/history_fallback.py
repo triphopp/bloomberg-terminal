@@ -1,0 +1,106 @@
+"""Daily / weekly bars rebuilt from hourly ones when Yahoo sends too few.
+
+2026-12-10: Yahoo's chart API answered ^SET.BK and ^SET50.BK with ONE daily
+bar for every range (5d … 1y, explicit period1/period2, query1 and query2
+alike), one weekly bar too, while the same symbols' hourly series was whole
+(148 bars a month) and Thai stocks' daily series were fine (PTT.BK 242 a
+year). The chart then drew one candle. Nothing on our side cut it — yfinance
+called directly got the same single row.
+
+What this does: when a daily / weekly series has far fewer bars than its range
+holds, the hourly series of the same symbol is grouped into days (or weeks)
+by exchange-local date, and Yahoo's own bars are kept for the dates it did
+send. It is used only when it yields MORE bars than Yahoo's answer, so a new
+listing with a short history is left alone in effect.
+
+What it is not: an hourly close is the last trade of the last hourly bar, not
+the exchange's official close (SET 2026-12-09: 1456.11 by the hour vs 1455.44
+official), and Yahoo keeps hourly bars for ~730 days only. The response says
+it was rebuilt (`resampled_from`) so the chart can say so.
+
+Pure functions — the fetch is the caller's (`routers/stock.py`).
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Optional
+
+import pandas as pd
+
+OHLCV = ["Open", "High", "Low", "Close", "Volume"]
+
+#: Business days a yfinance period holds (approximate — holidays are absorbed
+#: by MIN_SHARE). "max" has no fixed length: one year is asked of it.
+_PERIOD_DAYS = {
+    "5d": 5, "1mo": 21, "3mo": 63, "6mo": 126,
+    "1y": 250, "2y": 500, "5y": 1250, "10y": 2500, "max": 250,
+}
+
+#: A series is short when it has fewer than this share of the days its range holds.
+MIN_SHARE = 0.25
+#: Ranges holding fewer days than this are never judged (a ytd on 2 January).
+MIN_EXPECTED = 3
+
+#: Yahoo serves hourly bars for the last 730 days only.
+_HOURLY_PERIODS = {"5d", "1mo", "3mo", "6mo", "ytd", "1y"}
+
+
+def expected_bars(yf_period: str, yf_interval: str, today: Optional[date] = None) -> Optional[int]:
+    """Roughly how many bars the range holds at this interval; None = unknown."""
+    if yf_period == "ytd":
+        today = today or date.today()
+        days = int(pd.bdate_range(date(today.year, 1, 1), today).size)
+    else:
+        days = _PERIOD_DAYS.get(yf_period)
+        if days is None:
+            return None
+    if yf_interval == "1wk":
+        return days // 5
+    if yf_interval == "1d":
+        return days
+    return None
+
+
+def is_short(n_bars: int, yf_period: str, yf_interval: str, today: Optional[date] = None) -> bool:
+    """True when a daily / weekly answer has far fewer bars than its range."""
+    expected = expected_bars(yf_period, yf_interval, today)
+    if expected is None or expected < MIN_EXPECTED:
+        return False
+    return n_bars < expected * MIN_SHARE
+
+
+def hourly_period(yf_period: str) -> str:
+    """The hourly range to ask for: the same one when Yahoo has it, else all it keeps."""
+    return yf_period if yf_period in _HOURLY_PERIODS else "730d"
+
+
+def _bucket(index: pd.DatetimeIndex, yf_interval: str) -> pd.DatetimeIndex:
+    """Exchange-local midnight of each bar's day (or of its week's Monday —
+    where Yahoo stamps a weekly bar)."""
+    day = index.normalize()
+    if yf_interval == "1wk":
+        day = day - pd.to_timedelta(day.weekday, unit="D")
+    return day
+
+
+def rebuild(hourly: pd.DataFrame, yf_interval: str) -> pd.DataFrame:
+    """Hourly bars → daily (`1d`) or weekly (`1wk`) OHLCV, index at local midnight."""
+    if hourly is None or hourly.empty:
+        return pd.DataFrame(columns=OHLCV)
+    frame = hourly[OHLCV].dropna(subset=["Close"])
+    if frame.empty:
+        return pd.DataFrame(columns=OHLCV)
+    grouped = frame.groupby(_bucket(frame.index, yf_interval))
+    out = grouped.agg({"Open": "first", "High": "max", "Low": "min",
+                       "Close": "last", "Volume": "sum"})
+    out.index.name = frame.index.name
+    return out
+
+
+def merge(upstream: pd.DataFrame, rebuilt: pd.DataFrame) -> pd.DataFrame:
+    """Rebuilt bars, with Yahoo's own bar wherever Yahoo sent one."""
+    own = upstream[OHLCV].dropna(subset=["Close"]) if not upstream.empty else upstream
+    if own is None or own.empty:
+        return rebuilt
+    rest = rebuilt.drop(index=own.index, errors="ignore")
+    return pd.concat([rest, own[OHLCV]]).sort_index()

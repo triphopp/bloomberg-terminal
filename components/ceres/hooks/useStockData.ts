@@ -85,6 +85,9 @@ interface StockHistory {
   interval?: string;
   /** Exchange UTC offset: bar dates are exchange-local with no zone. */
   utc_offset_min?: number | null;
+  /** Set when Yahoo sent far too few daily / weekly bars and the backend
+   *  rebuilt them from this interval (`backend/history_fallback.py`). */
+  resampled_from?: string;
 }
 
 export function useStockHistory(
