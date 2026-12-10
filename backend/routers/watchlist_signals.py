@@ -289,8 +289,9 @@ def get_watchlist_quotes(symbols: str = Query(...), fields: str = Query("full"))
     (market_snapshots.LITE_QUOTE_KEYS); the client keeps names/fundamentals from
     its last full quote and asks for a full one every 30 min."""
     syms = parse_symbols(symbols, limit=MAX_SYMBOLS)
-    v7_quotes(syms)  # one batched request; each quote future below reads it
-    overnight_quotes.quotes(syms)  # same for the overnight print: no call outside 20:00–04:00 ET or while off
+    yahoo = [s for s in syms if not s.upper().endswith(".PERP")]  # perps are built by polymarket_perps
+    v7_quotes(yahoo)  # one batched request; each quote future below reads it
+    overnight_quotes.quotes(yahoo)  # same for the overnight print: no call outside 20:00–04:00 ET or while off
     loader = lite_quote_future if fields == "price" else quote_future
     quotes, statuses = collect({s: loader(s) for s in syms})
     return {"quotes": quotes, "statuses": statuses, "requestedCount": len(syms), "count": len(quotes)}

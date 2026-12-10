@@ -41,6 +41,8 @@ def clean(monkeypatch):
 
     monkeypatch.setattr(st.market_data, "search", fake_search)
     monkeypatch.setattr(st.requests, "get", lambda *a, **k: calls.__setitem__("rest", calls["rest"] + 1) or _Resp())
+    import polymarket_perps
+    monkeypatch.setattr(polymarket_perps, "search", lambda q: [])  # no perps call in these tests
     yield calls
 
 
@@ -106,3 +108,13 @@ def test_resolve_bare_thai_ticker(clean, monkeypatch):
     assert st.resolve_symbol("PTT.BK") == "PTT.BK"  # explicit suffix is left alone
     assert st.resolve_symbol("^GSPC") == "^GSPC"
     assert st.resolve_symbol("NOPE") == "NOPE"
+
+
+def test_perps_follow_yahoo_rows_and_are_not_cached(monkeypatch):
+    import polymarket_perps
+    perp = {"symbol": "NVDA.PERP", "typeDisp": "PERP"}
+    monkeypatch.setattr(polymarket_perps, "search", lambda q: [perp] if q == "nvda" else [])
+    rows = st.stock_search("nvda")
+    assert rows[0]["symbol"] == "NVDA" and rows[-1] == perp
+    assert all(r["symbol"] != "NVDA.PERP" for r in st._search_cache.get("nvda"))
+    assert st.stock_search("nvda")[-1] == perp   # from cache, perps added again
