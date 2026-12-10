@@ -7,15 +7,19 @@
  *               (the "spins": colour = side, depth = size; SIGN CONV / FLOW applies)
  *   M           dealers' net gamma ÷ gross per day: convention, flow-signed, posterior
  *   χ           how far price answers flow that day: Kyle λ, variance ratio
- *   critical    distance of spot from the zero-gamma level
+ *   zero Γ      distance of spot from the zero-gamma level (feedback changes sign — not critical)
+ *   D           1 + λ·γ, the linear model's distance to its singularity (λ_eff = λ / D):
+ *               γ = hedging that reaches this tape (posterior), band = λ ± 1.96 se × γ 5–95 %
  * Series from `/api/tape/{symbol}/phase` (`backend/analytics/gex_phase.py`).
  * Context for how moves may behave — never a direction or a trade.
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Area,
   CartesianGrid,
+  ComposedChart,
   Line,
   LineChart,
   ReferenceLine,
@@ -26,6 +30,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { readDistance } from "../../lib/gex-phase-read";
 import { fmtPriceStd } from "../../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
 import type { ceresColors } from "../../lib/theme-config";
@@ -58,14 +63,32 @@ interface PhaseDay {
   vr: number | null;
   vrBlocks: number | null;
   noise: number | null;
+  sigma?: number | null;
+  lambdaNorm?: number | null;
   posterior: { mean: number; sd: number; pLong: number } | null;
+  distance?: {
+    mean: number;
+    lo: number;
+    hi: number;
+    convention: number;
+    loopGain: number;
+    gamma: { mean: number; q05: number; q95: number; convention: number };
+  } | null;
 }
+
+type Relation = {
+  days: number;
+  slope: number;
+  intercept: number;
+  corr: number;
+} | null;
 
 interface Phase {
   symbol: string;
   daysUsed: number;
   days: PhaseDay[];
-  relation: { days: number; slope: number; intercept: number; corr: number } | null;
+  relation: Relation;
+  relationNorm?: Relation;
   notes: string[];
   legend: Record<string, string>;
   reading: string;
@@ -75,7 +98,12 @@ function useGexCells(symbol: string, maxDte: number, sign: GexSign) {
   return useQuery<GexPayload & { cells?: Cells }, Error>({
     queryKey: ["options", "gex-cells", symbol, maxDte, sign],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol, maxDte: String(maxDte), sign, cells: "1" });
+      const qs = new URLSearchParams({
+        symbol,
+        maxDte: String(maxDte),
+        sign,
+        cells: "1",
+      });
       const res = await fetch(`/api/options/gex?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `GEX map failed (${res.status})`);
@@ -106,7 +134,15 @@ const sgn = (v: number | null | undefined, dp = 2) =>
 const pct = (v: number | null | undefined, dp = 1) =>
   v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(dp)}%`;
 
-function DealerMap({ cells, spot, colors }: { cells: Cells; spot?: number; colors: Colors }) {
+function DealerMap({
+  cells,
+  spot,
+  colors,
+}: {
+  cells: Cells;
+  spot?: number;
+  colors: Colors;
+}) {
   const { strikes, net, days } = cells;
   const nK = strikes.length;
   const nE = net.length;
@@ -191,11 +227,109 @@ function DealerMap({ cells, spot, colors }: { cells: Cells; spot?: number; color
   );
 }
 
+const HELP_KEY = "bloomberg_opt_phase_help";
+
+/** How to read the page — short, plain Thai. Context, never a direction. */
+const GUIDE: [string, string][] = [
+  [
+    "ภาพรวม",
+    "dealer hedge ได้ 2 แบบ: โช้ค (long Γ — ราคาขึ้นเขาขาย ลงเขาซื้อ ราคานิ่งลง) หรือคันเร่ง (short Γ — ซื้อตามขาย ขายตามลง ราคาวิ่งแรงขึ้น) หน้านี้วัดว่าวันนั้นเป็นแบบไหน แรงแค่ไหน",
+  ],
+  [
+    "M",
+    "−1 คันเร่งล้วน · 0 หักล้างกัน · +1 โช้คล้วน — CONV = กฎหยาบ call/put, flow = จากการซื้อขายออปชันจริง, post = หลังดูเทปหุ้น (เชื่อตัวนี้ที่สุด)",
+  ],
+  ["λ", "ราคาขยับกี่ bp ถ้า 1 แท่งมีแต่คนซื้อ — ยิ่งสูงราคายิ่งวิ่งง่าย; λ/σ = ตัดความผันผวนของวันออก ใช้เทียบข้ามวัน"],
+  [
+    "VR",
+    "> 1 ราคาวิ่งต่อ (แบบคันเร่ง) · < 1 เด้งกลับ (แบบโช้ค) · = 1 สุ่ม — แท่ง 1 นาทีอาจต่ำกว่า 1 จาก bid-ask เด้งไปมา",
+  ],
+  ["T", "order สุ่มที่ไม่มีรูปแบบ — ยิ่งสูง แรงของ dealer ยิ่งจมในเสียงรบกวน"],
+  ["TO ZERO Γ", "ระยะถึงเส้นที่ dealer สลับจากโช้คเป็นคันเร่ง (ลบ = อยู่ฝั่งคันเร่ง) — แค่เส้นสลับฝั่ง ไม่ใช่จุดอันตราย"],
+  [
+    "D",
+    "ตัวคูณ: ราคาตอบสนองต่อแรงซื้อขาย × 1/D · 1 = dealer ไม่มีผล · > 1 โช้ค · < 1 คันเร่ง (0.5 = แรงสองเท่า, → 0 แบบจำลองระเบิด) · ช่วง [ ] คร่อม 1 = ยังบอกไม่ได้",
+  ],
+  [
+    "CONV",
+    "D ถ้าเชื่อกฎ call/put 100% และ hedge ลงเทปนี้ทั้งหมด — ห่างจาก D มาก = กฎหยาบใช้กับหุ้นนี้ไม่ได้ (เช่น SPY hedge ใน futures)",
+  ],
+  [
+    "χ AGAINST M",
+    "ทฤษฎี: วันที่ M ติดลบ λ ควรสูงกว่า → เส้นเอียงลง (slope ลบ) · ดู λ/σ เป็นหลัก · ต้องมี ≥ 20 วันถึงจะเริ่มเชื่อได้",
+  ],
+  [
+    "ข้อจำกัด",
+    "เห็นเฉพาะ hedge ที่ลงเทปหุ้นนี้ · ใช้ OI ตอนเปิดตลาด (ไม่รวม 0DTE ระหว่างวัน) · ไม่ใช่ทิศทาง ไม่ใช่สัญญาณซื้อขาย ไม่ได้พยากรณ์ว่าจะเกิด squeeze",
+  ],
+];
+
+function ReadingBox({ phase, colors }: { phase: Phase; colors: Colors }) {
+  const [open, setOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      const v = localStorage.getItem(HELP_KEY);
+      if (v != null) return v === "1";
+    } catch {
+      /* ignore */
+    }
+    return true;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(HELP_KEY, open ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [open]);
+  const last = phase.days[0];
+  const lines = readDistance(last?.distance ?? null, phase.daysUsed);
+  const sec = { color: colors.textSecondary };
+  return (
+    <div
+      className="px-2 py-1 text-[10px] border-b space-y-0.5"
+      style={{ borderColor: colors.border }}
+    >
+      <div className="flex items-baseline gap-2">
+        <span style={{ color: ACCENT }}>อ่านวันล่าสุด</span>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-pressed={open}
+          style={{ ...sec, marginLeft: "auto" }}
+          title="แสดง / ซ่อนคำอธิบายแต่ละตัวแปร"
+        >
+          {open ? "▾ วิธีอ่าน" : "▸ วิธีอ่าน"}
+        </button>
+      </div>
+      {lines.map((l) => (
+        <div key={l} style={{ color: colors.text }}>
+          · {l}
+        </div>
+      ))}
+      {open && (
+        <dl className="pt-1 grid gap-x-2 gap-y-0.5" style={{ gridTemplateColumns: "auto 1fr" }}>
+          {GUIDE.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt style={{ color: ACCENT, whiteSpace: "nowrap" }}>{k}</dt>
+              <dd style={sec}>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
 function Tip({ colors, lines }: { colors: Colors; lines: string[] }) {
   return (
     <div
       className="px-2 py-1 text-[10px] tabular-nums font-mono"
-      style={{ background: "#0a0a0a", border: `1px solid ${colors.border}`, color: colors.text }}
+      style={{
+        background: "#0a0a0a",
+        border: `1px solid ${colors.border}`,
+        color: colors.text,
+      }}
     >
       {lines.map((l) => (
         <div key={l}>{l}</div>
@@ -226,8 +360,12 @@ export function GexPhase({
         xFlow: d.xFlow,
         post: d.posterior?.mean ?? null,
         lambda: d.lambda,
+        lambdaNorm: d.lambdaNorm ?? null,
         vr: d.vr,
         toZero: d.toZero,
+        d: d.distance?.mean ?? null,
+        dBand: d.distance ? ([d.distance.lo, d.distance.hi] as [number, number]) : null,
+        dConv: d.distance?.convention ?? null,
       })),
     [ph.data]
   );
@@ -235,10 +373,16 @@ export function GexPhase({
     () =>
       (ph.data?.days ?? [])
         .filter((d) => d.lambda != null && (d.posterior || d.x != null))
-        .map((d) => ({ m: d.posterior?.mean ?? d.x, lambda: d.lambda, date: d.date })),
+        .map((d) => ({
+          m: d.posterior?.mean ?? d.x,
+          lambda: d.lambda,
+          lambdaNorm: d.lambdaNorm ?? null,
+          date: d.date,
+        })),
     [ph.data]
   );
   const last = ph.data?.days[0];
+  const hasD = series.some((p) => p.d != null);
   const axis = { fill: colors.textSecondary, fontSize: 9 };
 
   return (
@@ -298,8 +442,10 @@ export function GexPhase({
                 {last.lambda == null ? "—" : last.lambda.toFixed(2)}
                 <span style={sec}>
                   {" "}
-                  ±{last.lambdaSe == null ? "—" : last.lambdaSe.toFixed(2)} bp · VR{" "}
+                  ±{last.lambdaSe == null ? "—" : last.lambdaSe.toFixed(2)} bp · λ/σ{" "}
                 </span>
+                {last.lambdaNorm == null ? "—" : last.lambdaNorm.toFixed(2)}
+                <span style={sec}> · VR </span>
                 {last.vr == null ? "—" : last.vr.toFixed(2)}
               </span>
               <span title={ph.data.legend.T}>
@@ -310,8 +456,27 @@ export function GexPhase({
                 <span style={sec}>TO ZERO Γ </span>
                 <span style={{ color: ACCENT }}>{pct(last.toZero)}</span>
               </span>
+              <span title={ph.data.legend.D}>
+                <span style={sec}>D </span>
+                {last.distance ? (
+                  <>
+                    <span style={{ color: last.distance.mean >= 1 ? POS : NEG }}>
+                      {last.distance.mean.toFixed(3)}
+                    </span>
+                    <span style={sec}>
+                      {" "}
+                      [{last.distance.lo.toFixed(2)} – {last.distance.hi.toFixed(2)}] · CONV{" "}
+                    </span>
+                    {last.distance.convention.toFixed(2)}
+                  </>
+                ) : (
+                  "—"
+                )}
+              </span>
             </div>
           )}
+
+          <ReadingBox phase={ph.data} colors={colors} />
 
           {/* M over time */}
           <div className="px-2 pt-1" style={sec}>
@@ -401,11 +566,75 @@ export function GexPhase({
             </ResponsiveContainer>
           </div>
 
+          {/* D: distance to the linear model's singularity */}
+          <div className="px-2 pt-1" style={sec}>
+            D = 1 + λ·γ · distance to the singularity of λ_eff = λ / D ·{" "}
+            <span style={{ color: POSTC }}>posterior</span>
+            {" with its band · "}&gt; 1 hedging damps, &lt; 1 amplifies, 0 = the model blows up ·
+            CONV (all the convention&apos;s gamma on this tape) in the tooltip
+          </div>
+          {hasD ? (
+            <div
+              style={{ height: 110 }}
+              role="img"
+              aria-label="Distance to the feedback singularity by day"
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={series} margin={{ top: 4, right: 10, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke="#1a1a1a" vertical={false} />
+                  <XAxis dataKey="date" tick={axis} stroke="#333" />
+                  <YAxis
+                    width={36}
+                    tick={axis}
+                    stroke="#333"
+                    domain={[(lo: number) => Math.min(lo, 0.8), (hi: number) => Math.max(hi, 1.2)]}
+                    tickFormatter={(v: number) => v.toFixed(2)}
+                  />
+                  <ReferenceLine y={1} stroke="#444" strokeDasharray="2 2" />
+                  <ReferenceLine y={0} stroke={NEG} strokeDasharray="4 2" ifOverflow="hidden" />
+                  <Tooltip
+                    isAnimationActive={false}
+                    content={({ active, payload }) => {
+                      const p = active ? payload?.[0]?.payload : null;
+                      return p ? (
+                        <Tip
+                          colors={colors}
+                          lines={[
+                            p.date,
+                            `D ${p.d == null ? "—" : p.d.toFixed(4)}`,
+                            `band ${p.dBand ? `${p.dBand[0].toFixed(3)} – ${p.dBand[1].toFixed(3)}` : "—"}`,
+                            `CONV ${p.dConv == null ? "—" : p.dConv.toFixed(2)}`,
+                          ]}
+                        />
+                      ) : null;
+                    }}
+                  />
+                  <Area
+                    dataKey="dBand"
+                    stroke="none"
+                    fill={POSTC}
+                    fillOpacity={0.15}
+                    isAnimationActive={false}
+                    connectNulls
+                  />
+                  <Line dataKey="d" stroke={POSTC} dot isAnimationActive={false} connectNulls />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="px-2 pb-1" style={sec}>
+              No D yet — needs a calibrated posterior and λ on the same day.
+            </div>
+          )}
+
           {/* χ against M */}
           <div className="px-2 pt-1" style={sec}>
             χ AGAINST M · one dot a day · theory: χ highest near M = 0, higher on the short side
             {ph.data.relation
-              ? ` · slope ${ph.data.relation.slope.toFixed(2)} (corr ${ph.data.relation.corr.toFixed(2)}, ${ph.data.relation.days} days)`
+              ? ` · λ slope ${ph.data.relation.slope.toFixed(2)} (corr ${ph.data.relation.corr.toFixed(2)}, ${ph.data.relation.days} days)`
+              : ""}
+            {ph.data.relationNorm
+              ? ` · λ/σ slope ${ph.data.relationNorm.slope.toFixed(2)} (corr ${ph.data.relationNorm.corr.toFixed(2)})`
               : ""}
           </div>
           <div
@@ -441,7 +670,12 @@ export function GexPhase({
                     return p ? (
                       <Tip
                         colors={colors}
-                        lines={[p.date, `M ${sgn(p.m)}`, `λ ${p.lambda.toFixed(2)} bp`]}
+                        lines={[
+                          p.date,
+                          `M ${sgn(p.m)}`,
+                          `λ ${p.lambda.toFixed(2)} bp`,
+                          `λ/σ ${p.lambdaNorm == null ? "—" : p.lambdaNorm.toFixed(2)}`,
+                        ]}
                       />
                     ) : null;
                   }}
@@ -464,8 +698,8 @@ export function GexPhase({
             )}
             <div>{ph.data.reading}</div>
             <div>
-              M = {ph.data.legend.M}. χ = {ph.data.legend.chi}. T = {ph.data.legend.T}. Critical
-              point = {ph.data.legend.critical}. H = {ph.data.legend.H}.
+              M = {ph.data.legend.M}. χ = {ph.data.legend.chi}. T = {ph.data.legend.T}. Zero Γ ={" "}
+              {ph.data.legend.critical}. D = {ph.data.legend.D}. H = {ph.data.legend.H}.
             </div>
           </div>
         </>

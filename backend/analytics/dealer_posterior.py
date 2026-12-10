@@ -28,7 +28,9 @@ LIKELIHOOD (what the tape says): the day's own b (next-bar flow on the last move
 
 REACH is not known either, so it is a grid of its own (0 … 100 %, flat prior) whose
 posterior comes from all the days together (each day's evidence = its prior times
-its likelihood, summed over x); each day's posterior then averages over it.
+its likelihood, summed over x); each day's posterior then averages over it. The
+day's `gamma` = reach·x·g_day over that joint posterior (mean, 5–95 %), the hedging
+that reaches the tape in the bar model's units — gex_phase turns it into D = 1 + λ·γ.
 
 What it is not: the day's posterior uses that day's b, so it must never sort the
 days of the tape hedge test (that would build the result into the test). The
@@ -115,6 +117,16 @@ def moments_of(p: np.ndarray, grid=X_GRID) -> tuple[float, float]:
     return m, math.sqrt(max(float((p * (grid - m) ** 2).sum()), 0.0))
 
 
+def weighted_quantiles(values: np.ndarray, weights: np.ndarray, qs=(0.05, 0.95)) -> list[float]:
+    """Quantiles of a discrete distribution (values with weights): the smallest value
+    whose cumulative weight reaches q — never a value between two far-apart atoms."""
+    v, w = np.ravel(values), np.ravel(weights)
+    o = np.argsort(v, kind="stable")
+    v, w = v[o], w[o]
+    c = np.cumsum(w) / w.sum()
+    return [float(v[min(int(np.searchsorted(c, q - 1e-12)), len(v) - 1)]) for q in qs]
+
+
 # ── likelihood table ───────────────────────────────────────────────────────────
 
 def gamma_grid(g_max: float, points: int = GAMMA_POINTS, span: float = GAMMA_SPAN) -> np.ndarray:
@@ -152,7 +164,7 @@ def posterior(days: list[DayIn], cal: dict, bar_s: int = 60, reach=REACH, conv_w
         row = {"date": d.date, "gexNet": d.net, "gexGross": d.gross, "flowNet": d.flow_net,
                "signedShare": d.signed_share if d.flow_net is not None else None,
                "flowPairs": d.flow_pairs, "rows": int(len(d.rows[0])),
-               "b": None, "seB": None, "prior": None, "posterior": None, "gFull": None}
+               "b": None, "seB": None, "prior": None, "posterior": None, "gFull": None, "gamma": None}
         rows_out.append(row)
         if not (d.net is not None and d.gross and d.spot and d.volume > 0):
             continue
@@ -199,6 +211,18 @@ def posterior(days: list[DayIn], cal: dict, bar_s: int = 60, reach=REACH, conv_w
         out["days"][idx]["posterior"] = {"mean": m, "sd": sd, "pLong": p_long(post, grid)}
         lo, hi = float(bf[grid > 0].mean()), float(bf[grid < 0].mean())
         out["days"][idx]["tapeLongVsShort"] = lo / hi if hi > 0 else None
+        # γ = reach·x·g_day — the hedging that reaches this tape, as the bar model's γ
+        # (share of a bar's volume per bp of the last move), over the joint (reach, x) posterior
+        g = g_days[i]
+        joint = w[:, None] * L[i] * p0[None, :]
+        jt = joint.sum()
+        if np.isfinite(jt) and jt > 0:
+            vals = reach[:, None] * grid[None, :] * g
+            q05, q95 = weighted_quantiles(vals, joint / jt)
+            out["days"][idx]["gamma"] = {
+                "mean": float((joint / jt * vals).sum()), "q05": q05, "q95": q95,
+                "convention": out["days"][idx]["xConvention"] * g,     # all of it, convention's sign
+            }
     return out
 
 

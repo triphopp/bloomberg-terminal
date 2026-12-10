@@ -81,6 +81,28 @@ def test_tape_finds_the_sign_when_hedging_reaches_it():
     assert sum(r["posterior"] for r in res["reach"]) == pytest.approx(1.0)
 
 
+def test_weighted_quantiles():
+    v = np.array([3.0, 1.0, 2.0])
+    assert dp.weighted_quantiles(v, np.array([1, 1, 1]) / 3, (0.5,)) == [pytest.approx(2.0)]
+    lo, hi = dp.weighted_quantiles(np.array([0.0, 10.0]), np.array([0.99, 0.01]))
+    assert lo == 0.0 and hi < 1.0                           # 95% is still inside the mass at 0
+
+
+def test_gamma_follows_reach_and_sign():
+    # full reach, dealers long on even days / short on odd: γ ≈ x·G on each, sign right
+    days = [_day(i, 0.8 if i % 2 == 0 else -0.8) for i in range(30)]
+    res = dp.posterior(days, _cal(days), n_days=200)
+    for i, d in enumerate(res["days"]):
+        g = d["gamma"]
+        assert g["q05"] <= g["mean"] <= g["q95"]
+        assert g["convention"] == pytest.approx(0.3 * G)                     # x_c = 0.3, reach 1
+        assert (g["mean"] > 0) == (i % 2 == 0)
+    # no hedging reaches the tape: γ collapses towards 0 whatever the prior says
+    days = [_day(i, 0.8, reach=0.0) for i in range(30)]
+    res = dp.posterior(days, _cal(days), n_days=200)
+    assert max(abs(d["gamma"]["mean"]) for d in res["days"]) < 0.05 * G
+
+
 def test_without_hedging_reach_goes_to_zero_and_the_prior_stands():
     days = [_day(i, 0.8 if i % 2 == 0 else -0.8, reach=0.0, flow_net=-0.8e8, share=1.0, pairs=3)
             for i in range(30)]

@@ -98,7 +98,30 @@ def test_phase_reads_m_chi_and_the_flip(fake_tape):
     assert d["vr"] is not None and d["noise"] > 0
     assert d["posterior"] is not None and -1 <= d["posterior"]["mean"] <= 1
     assert out["relation"]["days"] == 6 and math.isfinite(out["relation"]["slope"])
+    assert out["relationNorm"]["days"] == 6 and math.isfinite(out["relationNorm"]["slope"])
+    assert d["sigma"] > 0 and d["lambdaNorm"] == pytest.approx(d["lambda"] / d["sigma"])
+    dist = d["distance"]
+    assert dist is not None and dist["lo"] <= dist["mean"] <= dist["hi"]
+    assert dist["mean"] == pytest.approx(1 + d["lambda"] * dist["gamma"]["mean"])
+    assert dist["loopGain"] == pytest.approx(1 - dist["mean"])
     assert any("H" in n for n in out["notes"])
+
+
+def test_distance_is_one_plus_lambda_gamma_with_a_corner_band():
+    g = {"mean": -0.1, "q05": -0.3, "q95": 0.05, "convention": -0.5}
+    out = gex_phase.distance(2.0, 0.5, g)
+    assert out["mean"] == pytest.approx(0.8) and out["convention"] == pytest.approx(0.0)
+    lams = (2.0 - 0.98, 2.0 + 0.98)
+    assert out["lo"] == pytest.approx(1 + lams[1] * -0.3) and out["hi"] == pytest.approx(1 + lams[1] * 0.05)
+    assert out["loopGain"] == pytest.approx(0.2)                       # short gamma: positive feedback
+    assert gex_phase.distance(2.0, 0.0, {"mean": 0.0, "q05": 0.0, "q95": 0.0, "convention": 0.0})["mean"] == 1.0
+
+
+def test_impact_reports_the_return_sd():
+    rng = np.random.default_rng(4)
+    f = rng.uniform(-1, 1, 500)
+    r = 3.0 * f + rng.normal(0, 1, 500)
+    assert gex_phase.impact(r, f)["sdR"] == pytest.approx(np.std(r, ddof=1))
 
 
 def test_endpoint(fake_tape):
