@@ -11,14 +11,14 @@
  */
 
 import { Loader2 } from "lucide-react";
-import { type PointerEvent, type ReactNode, memo, useRef } from "react";
+import { type PointerEvent, type ReactNode, memo, useEffect, useRef } from "react";
 import type { useDepth } from "../hooks/useDepth";
 import { DEPTH_CHOICES, type DepthLadder, type DepthRow, SPLIT } from "../lib/depth-book";
 import { fmtPriceStd, numberFormat } from "../lib/number-format";
 import { SCROLLBAR_THIN } from "../lib/style-constants";
 import type { ceresColors } from "../lib/theme-config";
 import type { TapeTotals, Trade } from "../lib/trade-tape";
-import type { ProfileRow, VolumeProfile } from "../lib/volume-by-price";
+import type { DayProfile, ProfileRow } from "../lib/volume-by-price";
 
 export interface DepthPanelProps {
   model: ReturnType<typeof useDepth>;
@@ -254,49 +254,145 @@ const Tape = memo(function Tape({
 
 const PROFILE = "#00A0C8";
 
+const VWAP = "#C77DFF";
+const fmtVol = (n: number) => numberFormat(0, 0).format(Math.round(n));
+
+/** Where a price sits against the day's value area — the one-word read of the profile. */
+function vaRead(
+  px: number | null,
+  day: DayProfile
+): { text: string; color: string; title: string } | null {
+  if (px == null) return null;
+  if (px > day.vah)
+    return {
+      text: "ABOVE VA",
+      color: BID,
+      title: `Price is above the value area (${fmtPrint(day.val)}–${fmtPrint(day.vah)}): trading where little volume has been done today.`,
+    };
+  if (px < day.val)
+    return {
+      text: "BELOW VA",
+      color: ASK,
+      title: `Price is below the value area (${fmtPrint(day.val)}–${fmtPrint(day.vah)}): trading where little volume has been done today.`,
+    };
+  return {
+    text: "IN VA",
+    color: "#8a8a8a",
+    title: `Price is inside the value area (${fmtPrint(day.val)}–${fmtPrint(day.vah)}), where 70% of today's volume traded.`,
+  };
+}
+
 /**
- * Volume by price beside the tape: how much traded at each price since the
- * panel was opened on this symbol — every print, whatever its side. The widest
- * bar is the price the market spent most volume at (POC); the brighter rows
- * hold 70% of it (value area); ◄ is where the mid is now.
+ * Volume by price beside the tape. Two modes:
+ *   DAY   the whole session from 1-minute bars (every venue's volume, from the
+ *         open — routers/volume_profile.py), any of the last few sessions;
+ *   LIVE  the Nasdaq prints since this panel was opened on the symbol.
+ * The widest bar is the price the market spent most volume at (POC, orange);
+ * the brighter rows hold 70% of it (value area); V = the row holding VWAP;
+ * ◄ is where the mid is now.
  */
-// Memoised: it changes when a pull lands (every 15 s) or the mid crosses a row.
+// Memoised: it changes when a pull lands, a minute's bars arrive or the mid crosses a row.
 const VolumeByPrice = memo(function VolumeByPrice({
-  rows,
-  profile,
+  model,
   mid,
-  error,
   colors,
   compact,
 }: {
-  error: string | null;
-  rows: ProfileRow[];
-  profile: VolumeProfile;
+  model: DepthPanelProps["model"];
   mid: number | null;
   colors: DepthPanelProps["colors"];
   compact: boolean;
 }) {
   const row = `${compact ? "px-1 text-[8px] leading-[13px]" : "px-3 text-[12px] leading-5"} font-mono tabular-nums`;
   const head = `${compact ? "px-1 text-[6px] leading-3" : "px-3 text-[9px] leading-5"} font-mono font-bold tracking-wide`;
-  const step = rows.length > 1 ? rows[0].price - rows[1].price : 0.01;
+  const isDay = model.vbpMode === "day";
+  const day = model.dayProfile;
+  const profile = model.profile;
+  const rows: ProfileRow[] = isDay ? model.dayRows : model.profileLevels;
+  const error = isDay ? model.dayError : model.tapeError;
+  const step = rows.length > 1 ? rows[0].price - rows[1].price : (day?.step ?? 0.01);
+  const days = day?.days ?? [];
+  const at = day ? days.indexOf(day.day) : -1;
+  const read = day ? vaRead(mid ?? day.last, day) : null;
+  // A session spans more rows than fit: open the list on the price (else the
+  // POC) — once per symbol / day / mode, never while the user is scrolling it.
+  const list = useRef<HTMLDivElement>(null);
+  const centred = useRef<string | null>(null);
+  const anchorKey = `${model.symbol}|${model.vbpMode}|${day?.day ?? ""}|${rows.length > 0}`;
+  useEffect(() => {
+    const box = list.current;
+    if (!box || rows.length === 0 || centred.current === anchorKey) return;
+    const el =
+      box.querySelector<HTMLElement>('[data-anchor="mid"]') ??
+      box.querySelector<HTMLElement>('[data-anchor="poc"]');
+    if (!el) return;
+    centred.current = anchorKey;
+    const at = el.getBoundingClientRect();
+    const frame = box.getBoundingClientRect();
+    box.scrollTop += at.top - frame.top - box.clientHeight / 2 + at.height / 2;
+  });
+  const modeBtn = (m: "day" | "live", label: string, title: string) => (
+    <button
+      type="button"
+      aria-pressed={model.vbpMode === m}
+      className="hover:opacity-70"
+      title={title}
+      style={{ color: model.vbpMode === m ? ACCENT : "#5a5a5a" }}
+      onClick={() => model.setVbpMode(m)}
+    >
+      {label}
+    </button>
+  );
+  const dayBtn = (to: string | undefined, label: string) => (
+    <button
+      type="button"
+      disabled={!to}
+      className="hover:opacity-70 disabled:opacity-20"
+      title={to ? `Show ${to}` : undefined}
+      onClick={() => to && model.setVbpDay(to === days[days.length - 1] ? null : to)}
+    >
+      {label}
+    </button>
+  );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
-        className={`flex items-center gap-2 shrink-0 ${head}`}
+        className={`flex items-center gap-1.5 shrink-0 whitespace-nowrap overflow-hidden ${head}`}
         style={{ background: "#0c0c0c", color: "#8a8a8a" }}
-        title={`Volume traded at each price, from ${profile.prints} prints${profile.from ? ` since ${clock(profile.from)}` : ""} — since this panel was opened on the symbol, not the whole day. Nasdaq prints only. Rows are ${fmtPrint(step)} wide.`}
       >
-        <span>VOL BY PRICE</span>
-        <span className="ml-auto font-normal">
-          {profile.from ? `${clock(profile.from).slice(0, 5)}→ ` : ""}
-          {fmtSize(profile.total)}
+        <span
+          title={
+            isDay
+              ? day
+                ? `${day.source}. ${day.bars} one-minute bars ${day.from.slice(11, 16)}–${day.to.slice(11, 16)}. Rows are ${fmtPrint(step)} wide.`
+                : "The session's volume by price from 1-minute bars"
+              : `Volume traded at each price, from ${profile.prints} prints${profile.from ? ` since ${clock(profile.from)}` : ""} — since this panel was opened on the symbol, not the whole day. Nasdaq prints only. Rows are ${fmtPrint(step)} wide.`
+          }
+        >
+          {compact ? "VBP" : "VOL BY PRICE"}
         </span>
-        {error && rows.length > 0 && (
+        {modeBtn("day", "DAY", "The whole session, from 1-minute bars (all venues)")}
+        {modeBtn("live", "LIVE", "The prints since this panel was opened (Nasdaq only)")}
+        {isDay && day && (
+          <span className="ml-auto flex items-center gap-1 font-normal">
+            {dayBtn(days[at - 1], "‹")}
+            <span style={{ color: day.latest ? "#e6e6e6" : ACCENT }}>{day.day.slice(5)}</span>
+            {dayBtn(days[at + 1], "›")}
+            <span className="ml-1">{fmtSize(Math.round(day.total))}</span>
+          </span>
+        )}
+        {!isDay && (
+          <span className="ml-auto font-normal">
+            {profile.from ? `${clock(profile.from).slice(0, 5)}→ ` : ""}
+            {fmtSize(profile.total)}
+          </span>
+        )}
+        {!isDay && error && rows.length > 0 && (
           <span className="font-normal" title={`Not updating: ${error}`} style={{ color: ASK }}>
             ⚠ STOPPED
           </span>
         )}
-        {profile.gaps > 0 && (
+        {!isDay && profile.gaps > 0 && (
           <span
             className="font-normal"
             title={`${profile.gaps} stretch(es) of trading were not seen (the panel was hidden, or more than 1000 prints came between two pulls). Volume there is missing from the bars.`}
@@ -306,19 +402,51 @@ const VolumeByPrice = memo(function VolumeByPrice({
           </span>
         )}
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto" style={SCROLLBAR_THIN}>
+      {/* DAY: the three levels the profile is read by, and where price is against them */}
+      {isDay && day && (
+        <div
+          className={`flex flex-wrap items-center gap-x-2 shrink-0 ${head} font-normal whitespace-nowrap`}
+          style={{ background: "#080808", color: "#8a8a8a", borderTop: "1px solid #151515" }}
+        >
+          <span title="Point of control — the price with the most volume">
+            POC <span style={{ color: ACCENT }}>{fmtPrint(day.poc)}</span>
+          </span>
+          <span title="Value area — 70% of the session's volume traded between these">
+            VA{" "}
+            <span style={{ color: "#e6e6e6" }}>
+              {fmtPrint(day.val)}–{fmtPrint(day.vah)}
+            </span>
+          </span>
+          <span title="Volume-weighted average price of the session (typical price of each minute)">
+            VWAP <span style={{ color: VWAP }}>{fmtPrint(day.vwap)}</span>
+          </span>
+          {read && (
+            <span className="ml-auto font-bold" title={read.title} style={{ color: read.color }}>
+              {read.text}
+            </span>
+          )}
+        </div>
+      )}
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto" style={SCROLLBAR_THIN}>
         {rows.length === 0 ? (
           <div
             className={row}
             style={{ color: error ? ASK : colors.textSecondary, whiteSpace: "normal" }}
           >
-            {error ?? "Collecting…"}
+            {error ??
+              (isDay ? (model.dayLoading ? "Loading the session…" : "No bars.") : "Collecting…")}
           </div>
         ) : (
           rows.map((r) => {
             const here = mid != null && mid >= r.price && mid < r.price + step;
+            const vwapHere =
+              isDay && day != null && day.vwap >= r.price && day.vwap < r.price + step;
             return (
-              <div key={r.price} className={`relative flex ${row}`}>
+              <div
+                key={r.price}
+                className={`relative flex ${row}`}
+                data-anchor={here ? "mid" : r.poc ? "poc" : undefined}
+              >
                 <div
                   className="absolute inset-y-px left-0"
                   style={{
@@ -334,10 +462,14 @@ const VolumeByPrice = memo(function VolumeByPrice({
                   {fmtPrint(r.price)}
                 </span>
                 <span className="relative flex-1 text-right" style={{ color: "#e6e6e6" }}>
-                  {r.volume ? fmtSize(r.volume) : ""}
+                  {r.volume ? (isDay ? fmtVol(r.volume) : fmtSize(r.volume)) : ""}
                 </span>
-                <span className="relative w-[9%] text-right" style={{ color: "#e6e6e6" }}>
-                  {here ? "◄" : ""}
+                <span
+                  className="relative w-[14%] text-right font-bold"
+                  title={vwapHere ? `VWAP ${fmtPrint(day?.vwap ?? 0)}` : undefined}
+                >
+                  {vwapHere && <span style={{ color: VWAP }}>V</span>}
+                  <span style={{ color: "#e6e6e6" }}>{here ? "◄" : ""}</span>
                 </span>
               </div>
             );
@@ -634,11 +766,13 @@ export function DepthPanel({ model, colors, compact = false }: DepthPanelProps) 
           </span>
           <span
             title={
-              model.live
-                ? "Pushed by Webull as the book changes (up to 3 times a second)"
-                : model.streamError
-                  ? `Live stream failed: ${model.streamError} — showing the 2-second request instead`
-                  : "Asked for every 2 seconds — the live stream has nothing to send (market closed?) or is connecting"
+              model.live && model.perp
+                ? "Pushed by Polymarket Perps — the whole top 50 a side, about 4 times a second here"
+                : model.live
+                  ? "Pushed by Webull as the book changes (up to 3 times a second)"
+                  : model.streamError
+                    ? `Live stream failed: ${model.streamError} — showing the 2-second request instead`
+                    : "Asked for every 2 seconds — the live stream has nothing to send (market closed?) or is connecting"
             }
             style={{ color: model.live ? BID : model.streamError ? ACCENT : colors.textSecondary }}
           >
@@ -712,16 +846,7 @@ export function DepthPanel({ model, colors, compact = false }: DepthPanelProps) 
               compact={compact}
             />
           }
-          right={
-            <VolumeByPrice
-              rows={model.profileLevels}
-              profile={model.profile}
-              mid={ladder.mid}
-              error={model.tapeError}
-              colors={colors}
-              compact={compact}
-            />
-          }
+          right={<VolumeByPrice model={model} mid={ladder.mid} colors={colors} compact={compact} />}
         />
       </div>
     );
@@ -775,16 +900,18 @@ export function DepthPanel({ model, colors, compact = false }: DepthPanelProps) 
             ))}
           </span>
         )}
-        <button
-          aria-pressed={model.overnight}
-          type="button"
-          className={`${button} ${warnings.length ? "ml-2" : "ml-auto"}`}
-          title="Include the overnight session (20:00–04:00 ET). Its depth is a separate OpenAPI subscription."
-          style={{ color: model.overnight ? ACCENT : colors.textSecondary }}
-          onClick={() => model.setOvernight(!model.overnight)}
-        >
-          OVN
-        </button>
+        {!model.perp && (
+          <button
+            aria-pressed={model.overnight}
+            type="button"
+            className={`${button} ${warnings.length ? "ml-2" : "ml-auto"}`}
+            title="Include the overnight session (20:00–04:00 ET). Its depth is a separate OpenAPI subscription."
+            style={{ color: model.overnight ? ACCENT : colors.textSecondary }}
+            onClick={() => model.setOvernight(!model.overnight)}
+          >
+            OVN
+          </button>
+        )}
       </div>
       <div className="flex-1 min-h-0 overflow-hidden">{body}</div>
     </div>

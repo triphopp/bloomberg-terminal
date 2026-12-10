@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Trade } from "../trade-tape.ts";
-import { addPull, bucketStep, emptyProfile, profileRows } from "../volume-by-price.ts";
+import {
+  addPull,
+  bucketStep,
+  dayProfileRows,
+  emptyProfile,
+  profileFromLevels,
+  profileRows,
+} from "../volume-by-price.ts";
 
 const T = (t: number, price: number, size: number, side: Trade["side"] = "N"): Trade => ({
   t,
@@ -122,5 +129,39 @@ describe("bucketStep", () => {
     assert.equal(bucketStep(109, 110, 24), 0.05);
     assert.equal(bucketStep(1060, 1072, 24), 1);
     assert.equal(bucketStep(10, 10, 24), 0.01);
+  });
+});
+
+describe("profileFromLevels", () => {
+  it("turns the backend's bins into a profile profileRows can draw", () => {
+    const p = profileFromLevels([
+      [54.3, 500],
+      [54.31, 1500],
+      [54.32, 200],
+    ]);
+    assert.equal(p.total, 2200);
+    assert.equal(p.levels.get(543_100), 1500);
+    const rows = profileRows(p, 24);
+    assert.equal(rows.find((r) => r.poc)?.price, 54.31);
+  });
+});
+describe("dayProfileRows", () => {
+  it("marks POC and value area from the backend's figures", () => {
+    const levels: [number, number][] = [];
+    for (let p = 0; p < 300; p++) levels.push([Math.round((54 + p * 0.01) * 100) / 100, 100]);
+    levels[150][1] = 9_000; // 55.50
+    const rows = dayProfileRows(
+      {
+        symbol: "X", day: "2026-12-08", days: ["2026-12-08"], latest: true, source: "",
+        step: 0.01, levels, poc: 55.5, val: 55.0, vah: 56.0, vwap: 55.4,
+        high: 56.99, low: 54, open: 54, last: 55, total: 0, bars: 1, from: "", to: "",
+      },
+      40
+    );
+    assert.equal(rows.filter((r) => r.poc).length, 1);
+    assert.equal(rows.find((r) => r.poc)?.price, 55.5);
+    const value = rows.filter((r) => r.value).map((r) => r.price);
+    assert.equal(Math.min(...value), 55.0);
+    assert.equal(Math.max(...value), 55.9);
   });
 });

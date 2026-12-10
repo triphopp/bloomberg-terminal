@@ -105,6 +105,60 @@ export function addPull(held: VolumeProfile, pull: Trade[], full: boolean): Volu
   };
 }
 
+/** The session profile the backend sends (routers/volume_profile.py). */
+export interface DayProfile {
+  symbol: string;
+  day: string;
+  /** Sessions Yahoo still has 1-minute bars for, oldest first. */
+  days: string[];
+  latest: boolean;
+  source: string;
+  step: number;
+  /** [bin lower edge, volume] for every bin that traded. */
+  levels: [number, number][];
+  poc: number;
+  vah: number;
+  val: number;
+  vwap: number;
+  high: number;
+  low: number;
+  open: number;
+  last: number;
+  total: number;
+  bars: number;
+  from: string;
+  to: string;
+}
+
+/** A day's bins as a VolumeProfile, so `profileRows` draws both modes alike. */
+export function profileFromLevels(levels: [number, number][]): VolumeProfile {
+  const map = new Map<number, number>();
+  let total = 0;
+  for (const [price, volume] of levels) {
+    const level = Math.round(price * UNIT);
+    map.set(level, (map.get(level) ?? 0) + volume);
+    total += volume;
+  }
+  return { ...emptyProfile(), levels: map, total };
+}
+
+/**
+ * A session's rows, marked by the backend's POC and value area (computed on the
+ * fine bins) so the rows agree with the POC / VA figures printed above them:
+ * POC = the row holding `poc`, value = rows overlapping [val, vah).
+ */
+export function dayProfileRows(day: DayProfile, maxRows = 40): ProfileRow[] {
+  const rows = profileRows(profileFromLevels(day.levels), maxRows);
+  if (rows.length < 2) return rows;
+  const step = rows[0].price - rows[1].price;
+  const eps = step * 1e-6;
+  for (const r of rows) {
+    r.poc = day.poc >= r.price - eps && day.poc < r.price + step - eps;
+    r.value = r.price + step > day.val + eps && r.price < day.vah - eps;
+  }
+  return rows;
+}
+
 /** The smallest "round" price step that shows the range in at most `maxRows` rows. */
 export function bucketStep(low: number, high: number, maxRows: number): number {
   const span = Math.max(high - low, 0);
