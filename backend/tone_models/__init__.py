@@ -16,11 +16,13 @@ import os
 import threading
 
 from .base import LABELS, Score, ToneModel
+from .llm_entity import LlmEntity
 from .lm_moves import LmMoves
 
 DEFAULT = "lm-moves"
 _MODELS: dict[str, type[ToneModel]] = {
     LmMoves.name: LmMoves,
+    LlmEntity.name: LlmEntity,   # per company, DeepSeek; compare before making it active
 }
 _instances: dict[str, ToneModel] = {}
 _lock = threading.Lock()
