@@ -21,6 +21,7 @@ The answer is assembled from one cached pull per (symbol, source):
 from __future__ import annotations
 
 import datetime
+import html
 import re
 import threading
 import time
@@ -36,7 +37,8 @@ import tone_models
 from cache import TTLCache
 from db import get_db
 from persist_cache import PersistentStore
-from rss import fetch_items
+from rss import FEED_TIMEOUT, fetch_items
+from rss import _SESSION as rss_session
 from sources import market_data
 
 router = APIRouter()
@@ -69,11 +71,51 @@ _store = PersistentStore("news_watchlist", max_age=_NEWS_STALE_S, maxsize=4000)
 # other half for them while a watchlist refresh is running.
 _SOURCE_WORKERS = {
     "yahoo": 8, "yfinance": 3, "google": 6, "bing": 4,
-    "seekingalpha": 6, "nasdaq": 2, "sec": 4,
+    "seekingalpha": 6, "nasdaq": 2, "sec": 4, "trendforce": 2,
 }
 _source_pools: dict[str, ThreadPoolExecutor] = {}
 _inflight: dict[str, Future] = {}
 _inflight_lock = threading.Lock()
+
+# A source that refuses us (an HTTP 4xx other than 404: blocked, unauthorised,
+# rate-limited) refuses every symbol alike, so the per-(symbol, source) negative
+# cache above only spreads the refusals out: 2026-12-10 Nasdaq answered 4xx to
+# every symbol, ~50 calls / 10 min, all day. After _SOURCE_TRIP refusals in a row,
+# across any symbols, the whole source rests; its symbols keep their last good
+# pull. A refusal after the rest trips it again at once (the count is not reset);
+# any answer resets it. Timeouts and 5xx are outages, not refusals: not counted.
+_SOURCE_TRIP = 5
+_SOURCE_REST_S = 1800        # blocked / unauthorised
+_SOURCE_REST_429_S = 600     # rate-limited: back sooner
+_source_refusals: dict[str, int] = {}
+_source_rest_until: dict[str, float] = {}
+_source_lock = threading.Lock()
+
+
+def _source_resting(source: str, now: float) -> float | None:
+    """When the resting `source` may be tried again, or None when it is not resting."""
+    with _source_lock:
+        until = _source_rest_until.get(source)
+    return until if until is not None and now < until else None
+
+
+def _source_answered(source: str) -> None:
+    with _source_lock:
+        _source_refusals.pop(source, None)
+        _source_rest_until.pop(source, None)
+
+
+def _source_refused(source: str, status: int, now: float) -> float | None:
+    """Count one refusal; returns when the source may be tried again if it now rests."""
+    with _source_lock:
+        n = _source_refusals[source] = _source_refusals.get(source, 0) + 1
+        if n < _SOURCE_TRIP:
+            return None
+        until = now + (_SOURCE_REST_429_S if status == 429 else _SOURCE_REST_S)
+        _source_rest_until[source] = until
+    print(f"[news/watchlist] {source}: {n} refusals in a row (HTTP {status}) — "
+          f"resting {int(until - now)} s")
+    return until
 
 #: How long a request holds when the caller sets no `wait`: until every source
 #: has answered (their own timeouts end well inside this).
@@ -109,6 +151,7 @@ SOURCE_KIND: dict[str, str] = {
     "Seeking Alpha": "analysis",
     "Nasdaq": "company",
     "SEC EDGAR": "filing",
+    "TrendForce": "analysis",
 }
 
 # ── Sentiment ─────────────────────────────────────────────────────────────────
@@ -440,6 +483,78 @@ def _src_sec(symbol: str, company: str, limit: int) -> list[dict]:
     return items
 
 
+# TrendForce News (semiconductor supply chain, ~5 stories a day). Its RSS feed
+# (/news/feed/) stopped at 2026-07-01 while the site kept publishing — read the
+# WordPress REST API behind the site instead (checked 2026-12-10). Its `search=`
+# is refused (HTTP 403 by the site's firewall), so the latest posts are pulled
+# once for the whole watchlist and each symbol keeps the ones that name it.
+# Most [News] items relay Korean / Taiwanese / Chinese press ("reportedly"): a
+# secondary source. Category 1727 (DataTrack-TW) is the Chinese-language twin of
+# the English DataTrack posts.
+_TF_API = "https://www.trendforce.com/news/wp-json/wp/v2/posts"
+_TF_PAGE = 100               # the API's largest page ≈ 3 weeks of posts
+_TF_FRESH_S = 600
+_TF_SKIP_CATEGORIES = {1727}
+_TF_TAG = re.compile(r"^\s*\[[^\]]{1,20}\]\s*")
+_tf_lock = threading.Lock()
+_TF_RETRY_S = 90             # a failed pull is not repeated before this, whichever symbol asks
+_tf_latest: dict = {"ts": 0.0, "items": [], "failed_until": 0.0, "error": None}
+
+
+def _tf_text(field: object) -> str:
+    raw = field.get("rendered", "") if isinstance(field, dict) else ""
+    return html.unescape(_clean(raw)).replace("\xa0", " ").strip()
+
+
+def _tf_parse(posts: list) -> list[dict]:
+    out: list[dict] = []
+    for post in posts if isinstance(posts, list) else []:
+        if not isinstance(post, dict) or _TF_SKIP_CATEGORIES & set(post.get("categories") or []):
+            continue
+        title = _TF_TAG.sub("", _tf_text(post.get("title")))
+        link = post.get("link") or ""
+        if not title or not link:
+            continue
+        date = post.get("date_gmt") or ""
+        out.append({
+            "title": title[:300],
+            "url": link,
+            "source": "TrendForce",
+            "source_kind": SOURCE_KIND["TrendForce"],
+            "published_at": f"{date}Z" if date and not date.endswith("Z") else date,
+            "summary": _tf_text(post.get("excerpt"))[:400],
+        })
+    return out
+
+
+def _tf_recent() -> list[dict]:
+    """The latest posts, one request per `_TF_FRESH_S` for every symbol. A failure is
+    negative-cached for `_TF_RETRY_S`: every symbol asking in that time gets the same
+    error (each keeps its last good pull) instead of sending a request of its own."""
+    with _tf_lock:
+        now = time.time()
+        if now - _tf_latest["ts"] < _TF_FRESH_S:
+            return _tf_latest["items"]
+        if now < _tf_latest["failed_until"]:
+            raise _tf_latest["error"]
+        try:
+            res = rss_session.get(_TF_API, params={
+                "per_page": _TF_PAGE, "orderby": "date",
+                "_fields": "date_gmt,title,link,excerpt,categories",
+            }, timeout=FEED_TIMEOUT)
+            res.raise_for_status()
+            items = _tf_parse(res.json())
+        except Exception as exc:
+            _tf_latest.update(failed_until=now + _TF_RETRY_S, error=exc)
+            raise
+        _tf_latest.update(ts=now, items=items, failed_until=0.0, error=None)
+        return items
+
+
+def _src_trendforce(symbol: str, company: str, limit: int) -> list[dict]:
+    return [it for it in _tf_recent() if _mentions(it, symbol, company)][:limit]
+
+
 _SOURCES = {
     "yahoo": _src_yahoo_ticker,
     "yfinance": _src_yfinance,
@@ -448,12 +563,13 @@ _SOURCES = {
     "seekingalpha": _src_seeking_alpha,
     "nasdaq": _src_nasdaq,
     "sec": _src_sec,
+    "trendforce": _src_trendforce,
 }
 
 
 # Sources that answer a text query rather than a ticker feed — they drift onto
 # unrelated companies, so their hits must actually name the stock.
-_KEYWORD_SOURCES = {"google", "bing", "yfinance"}
+_KEYWORD_SOURCES = {"google", "bing", "yfinance", "trendforce"}
 
 
 def _mentions(item: dict, symbol: str, company: str) -> bool:
@@ -464,6 +580,11 @@ def _mentions(item: dict, symbol: str, company: str) -> bool:
     """
     text = f"{item.get('title', '')} {item.get('summary', '')}"
     if re.search(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", text):
+        return True
+    # The whole name without its suffix: "SK Hynix" names the stock though "SK" is too short.
+    full = _search_terms(symbol, company)[-1] if company else ""
+    if " " in full and len(full) >= 5 and re.search(
+            rf"(?<![A-Za-z]){re.escape(full)}(?![A-Za-z])", text, re.I):
         return True
     short = re.split(r"[ ,.]", (company or "").strip())[0]
     if len(short) < 3:
@@ -481,25 +602,37 @@ def _source_key(symbol: str, source: str, per_source: int) -> str:
 def _pull_source(key: str, symbol: str, company: str, source: str, per_source: int) -> list[dict]:
     """Run one source for one symbol and store the answer. Never raises."""
     now = time.time()
+
+    def keep_previous(retry_at: float) -> list[dict]:
+        # Negative cache: no retry before `retry_at`. What the last good pull
+        # brought stays on screen (the store drops it once it is too old).
+        previous = _store.get(key)
+        entry = {
+            "items": previous["items"] if previous else [],
+            "ts": previous["ts"] if previous else now,
+            "retry_at": retry_at,
+        }
+        _store.put(key, entry)
+        return entry["items"]
+
+    resting = _source_resting(source, now)
+    if resting is not None:
+        return keep_previous(resting)  # no request: the source refuses everyone
     try:
         items = _SOURCES[source](symbol, company, per_source)
     except Exception as exc:  # noqa: BLE001 - one source down must not fail the symbol
-        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status == 404:
             items = []  # the source does not cover this symbol: an answer, not an outage
         else:
             print(f"[news/watchlist] {symbol}/{source}: {exc}")
             news_archive.record_pull(origin="watchlist", symbol=symbol, via=source, ok=False,
                                      error=news_archive.error_label(exc))
-            # Negative cache: no retry for _NEWS_RETRY_S. What the last good pull
-            # brought stays on screen (the store drops it once it is too old).
-            previous = _store.get(key)
-            entry = {
-                "items": previous["items"] if previous else [],
-                "ts": previous["ts"] if previous else now,
-                "retry_at": now + _NEWS_RETRY_S,
-            }
-            _store.put(key, entry)
-            return entry["items"]
+            rest_until = None
+            if isinstance(status, int) and 400 <= status < 500:
+                rest_until = _source_refused(source, status, now)
+            return keep_previous(rest_until or now + _NEWS_RETRY_S)
+    _source_answered(source)
     if source in _KEYWORD_SOURCES:
         items = [it for it in items if _mentions(it, symbol, company)]
     _store.put(key, {"items": items, "ts": now, "retry_at": now + _NEWS_FRESH_S})
@@ -930,6 +1063,7 @@ def news_sources():
                 ("seekingalpha", "Seeking Alpha"),
                 ("nasdaq", "Nasdaq"),
                 ("sec", "SEC EDGAR"),
+                ("trendforce", "TrendForce"),
             ]
         ]
     }

@@ -45,6 +45,8 @@ def fake(monkeypatch):
     monkeypatch.setattr(nw, "_SOURCES", {"fast": f.fast, "slow": f.slow})
     monkeypatch.setattr(nw, "_KEYWORD_SOURCES", set())
     monkeypatch.setattr(nw, "_inflight", {})
+    monkeypatch.setattr(nw, "_source_refusals", {})
+    monkeypatch.setattr(nw, "_source_rest_until", {})
     monkeypatch.setattr(nw, "_resolve_metas", lambda syms, errors: {
         s: {"symbol": s, "sector": "Tech", "industry": None, "company": f"{s} Corp", "country": "US"}
         for s in syms
@@ -181,6 +183,64 @@ def test_404_means_not_covered_not_an_outage(fake, monkeypatch):
     entry = nw._store.get(nw._source_key("AAA", "fast", 6))
     assert entry["items"] == []
     assert entry["retry_at"] - time.time() > nw._NEWS_RETRY_S  # full fresh window
+
+
+def _refusing(status: int, calls: list):
+    def src(symbol, company, limit):
+        calls.append(symbol)
+        resp = requests.Response()
+        resp.status_code = status
+        raise requests.HTTPError(str(status), response=resp)
+    return src
+
+
+def test_source_that_refuses_everyone_rests_as_a_whole(fake, monkeypatch):
+    """2026-12-10: Nasdaq answered 403 to every symbol; each was retried every 90 s."""
+    calls: list = []
+    monkeypatch.setattr(nw, "_SOURCES", {"blocked": _refusing(403, calls)})
+    syms = ",".join(f"S{i}" for i in range(nw._SOURCE_TRIP + 3))
+    ask(symbols=syms, sources="blocked")
+    # Pulls run concurrently, so a few may be in flight when the source trips;
+    # what matters is that it does trip and then makes no request at all.
+    assert nw._SOURCE_TRIP <= len(calls) <= nw._SOURCE_TRIP + 3
+    rest_until = nw._source_rest_until["blocked"]
+    assert rest_until - time.time() > nw._SOURCE_REST_S - 5
+
+    calls.clear()
+    _age_store(nw._SOURCE_REST_S)               # every symbol's own retry is due ...
+    with nw._source_lock:                       # ... but the source still rests
+        nw._source_rest_until["blocked"] = time.time() + 60
+    ask(symbols=syms, sources="blocked", fresh=1)
+    assert calls == []
+    entry = nw._store.get(nw._source_key("S0", "blocked", 6))
+    assert entry["retry_at"] > time.time()      # waits for the rest, not 90 s
+
+
+def test_rest_ends_one_refusal_trips_again_an_answer_resets(fake, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(nw, "_SOURCES", {"blocked": _refusing(403, calls)})
+    with nw._source_lock:
+        nw._source_refusals["blocked"] = nw._SOURCE_TRIP
+        nw._source_rest_until["blocked"] = time.time() - 1   # rest is over
+    ask(symbols="AAA", sources="blocked")
+    assert calls == ["AAA"]
+    assert nw._source_rest_until["blocked"] > time.time()    # tripped on the first refusal
+
+    monkeypatch.setattr(nw, "_SOURCES", {"blocked": fake.fast})
+    with nw._source_lock:
+        nw._source_rest_until["blocked"] = time.time() - 1
+    _age_store(nw._SOURCE_REST_S)
+    ask(symbols="AAA", sources="blocked")
+    assert "blocked" not in nw._source_refusals and "blocked" not in nw._source_rest_until
+
+
+def test_rate_limit_rests_shorter_and_outages_do_not_count(fake, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(nw, "_SOURCES", {"busy": _refusing(429, calls), "down": _refusing(503, [])})
+    syms = ",".join(f"S{i}" for i in range(nw._SOURCE_TRIP))
+    ask(symbols=syms, sources="busy,down")
+    assert nw._source_rest_until["busy"] - time.time() <= nw._SOURCE_REST_429_S
+    assert "down" not in nw._source_refusals                  # 5xx = outage, per-symbol retry only
 
 
 def test_refresh_button_repulls_but_not_what_just_arrived(fake):

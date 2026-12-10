@@ -5,6 +5,9 @@ import type { Platform, Sentiment, SourceKind } from "./types";
 export const TOPICS_KEY = "bloomberg_news_topics";
 export const SOCIAL_KEY = "bloomberg_social_handles";
 export const WL_SOURCES_KEY = "bloomberg_news_wl_sources";
+/** Every source id this browser has been offered — a source added later is switched on
+ *  once for a saved selection instead of staying off because it was not there to pick. */
+export const WL_SOURCES_KNOWN_KEY = "bloomberg_news_wl_sources_known";
 export const WL_LAYOUT_KEY = "bloomberg_news_wl_layout";
 export const NEWS_TAB_KEY = "bloomberg_news_tab";
 /** Right column: POLYMARKET or ROTATION. */
@@ -100,6 +103,7 @@ export const SOURCE_COLORS: Record<string, string> = {
   "Seeking Alpha": "#F5A623",
   Nasdaq: "#0092CF",
   "SEC EDGAR": "#D4142C",
+  TrendForce: "#00A0E9",
 };
 
 export function sourceColor(name: string): string {
@@ -115,7 +119,13 @@ export const ALL_SOURCE_IDS = [
   "seekingalpha",
   "nasdaq",
   "sec",
+  "trendforce",
 ] as const;
+
+/** The ids that existed before `WL_SOURCES_KNOWN_KEY` was kept (2026-12-10). */
+export const SOURCE_IDS_BEFORE_KNOWN: readonly string[] = [
+  "yahoo", "yfinance", "google", "bing", "seekingalpha", "nasdaq", "sec",
+];
 
 /** On until the user picks otherwise. Bing is off: it is the slowest source
  *  (~2.2 s per symbol, measured 2026-09-30) and mostly repeats Google News. */
@@ -129,6 +139,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   seekingalpha: "SA",
   nasdaq: "NASDAQ",
   sec: "SEC",
+  trendforce: "TF",
 };
 
 // ── Sentiment ─────────────────────────────────────────────────────────────────
