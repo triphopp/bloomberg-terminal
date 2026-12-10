@@ -39,6 +39,23 @@ The first preparation phase added no persisted schema. Existing `ledger_events` 
 
 **Dime Activity image import (same date):** `broker_executions` stores `{id,account_id,broker,symbol,side:'BUY'|'SELL',executed_at_local,display_timezone:'UNKNOWN',quantity,unit_price,instrument_ccy:'USD',order_amount?,order_ccy?,source_image,source_sha256,source_note,created_at,updated_at}`. Quantity/price/amount are decimal strings. Every row cites a SHA-256-checked image. The 29 imported rows appear in existing `/audit-events?table_name=broker_executions` responses; there is no new execution API. This evidence table is excluded from current cash, trade lots, P&L, NAV and `ledger_events` until funding and settlement reconcile. Sale amount is null because the Activity images only show quantity and execution price.
 
+## Perps (`GET /api/perps/quote/{symbol}`) — 2026-12-10
+```ts
+{ symbol, listed: true, source: "Polymarket Perps",
+  perp: { instrument_id, symbol: "NVDA-USD", display_symbol, base_asset, category: "crypto"|"equity"|"index"|"commodity"|"pre_ipo",
+          quote_asset: "pUSD", funding_interval: "1h", max_leverage, live_since /*ms*/ },
+  quote: { mark, index, last, mid, basis_pct /*mark vs index %*/, funding_rate /*per interval*/, funding_apr_pct,
+           funding_baseline /*category's resting rate or null*/, funding_at_baseline, next_funding /*ms*/,
+           open_interest /*base units*/, open_interest_usd, long_count, short_count /*accounts*/, as_of /*ms*/ } | null,
+  day: { change_pct, high, low, volume_usd, trades },   // last 24h from 1h bars
+  funding_history: [{ t /*ms*/, rate }] }               // 72h, oldest first
+// not listed: { symbol, listed: false, source }
+```
+TS: `PerpDetail`, `PerpQuote`, `PerpSymbols` in `hooks/usePerps.ts`.
+
+Perp stream (`GET /api/perps/stream/{symbol}`, SSE): `tick` = `PerpTick` `{symbol, price /*last, else mark*/, mark, index, open_interest, funding_rate, ts}`;
+`book` = `DepthBook` (`lib/depth-book.ts`; category "perp", count null); `trades` = `Trade[]` (`lib/trade-tape.ts`); `state` = `{live, error}`. TS in `lib/perp-stream.ts`.
+
 ## COT Snapshot (`GET /api/cot/snapshot`) — 2026-09-25
 ```ts
 { window: number, as_of: string|null, released: string|null,
@@ -105,7 +122,8 @@ History (`/api/cot/history`): `{code,key,label,dataset,focus,rows:[{date,release
   "quotes": [{ "date": "2026-03-01", "open": 180.0, "high": 185.0, "low": 179.0, "close": 184.0, "volume": 55000000 }],
   "yf_symbol": "AAPL",        // symbol actually fetched (bare Thai ticker → .BK) — live stream key
   "interval": "1d",           // bar size served (requested, or the period default)
-  "utc_offset_min": -240      // exchange UTC offset; bar dates are exchange-local, zone-less
+  "utc_offset_min": -240,     // exchange UTC offset; bar dates are exchange-local, zone-less
+  "resampled_from": "1h"      // ONLY when Yahoo sent far too few 1d/1wk bars and they were rebuilt (history_fallback.py)
 }
 ```
 Intraday `date` = `"YYYY-MM-DDTHH:MM:SS"` exchange-local (AAPL 15:30 = New York). `chartkit/live-bars.ts` needs `utc_offset_min` to place UTC stream ticks in a bar. (Older cached responses lack the 3 extra keys.)
@@ -241,6 +259,28 @@ Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
 - `sign` (2026-12-04) = `"convention"` (default) or `"flow"` (`?sign=flow`). With `flow` the dealer side of each contract is the estimate of `analytics/dealer_inventory.py` (÷ OI) where there is one, and the payload adds `signedShare` (0…1 of gross Γ resting on signed flow), per strike `callDealer` / `putDealer` (signed contracts, convention rows ±OI), and
   `flow: {method, signedShare, conventionNet, conventionZeroGamma, sessions, firstSession, consecutivePairs, closeCaptured, signedVolumeShare, signedOiShare}` (`…Share` `null` before any day is placed). `gross` is the same under both signs. No two consecutive logged sessions → every contract keeps the convention, `signedShare` 0 and the first note says so
 
+## SVI surface · lowest IV (`GET /api/options/{sym}/iv-minimum`, 2026-12-09)
+```json
+{ "symbol": "INTC", "spot": 54.92, "model": "raw_svi", "coordinate": "log(K/F)", "sample": "otm",
+  "ivModel": "crr_american", "rangePct": 30, "maxDays": 400, "freshness": {},
+  "fitted": 6, "calendarFlags": 0,
+  "lowest": { "expiry": "2027-01-08", "days": 30, "logMoneyness": 0.18, "strike": 65.8, "distancePct": 19.7,
+              "ivPct": 71.2, "totalVariance": 0.0417, "atmIvPct": 74.1, "inRange": true, "flat": false },
+  "slices": [ { "expiry": "2027-01-08", "days": 30, "timeYears": 0.082, "forward": 55.0, "model": "crr_american",
+                "notes": [], "status": "ok", "reason": null,
+                "fit": { "status": "ok", "parameters": {"a":0,"b":0,"rho":0,"m":0,"sigma":0}, "rmseIvPct": 1.2,
+                         "usedPoints": 31, "minStrike": 39, "maxStrike": 71, "referencePrice": 55.0,
+                         "timeYears": 0.082, "weighted": true, "engine": "rust" },
+                "minimum": { "...": "as in lowest, without expiry/days" },
+                "calendar": null } ] }
+```
+- `calendar` (from the 2nd fitted slice): `{vs, ok, worstLogMoneyness, worstGapW, toleranceW, shareUnder}` — w(later) − w(earlier) on the shared log-moneyness span; `ok:false` = below by more than `toleranceW` (both fits' RMSE as total variance, floor 1e-5).
+- Expiries: `min_days` (2) … `max_days`, thinned to `max_expiries` spread geometrically over the span (`pick_expiries` — SPY's dailies would fill every slot in two weeks). A slice with < 8 strikes in ±`range_pct` is retried at ×1.5 (≤ 60%); its `rangePct` says so.
+- `status:"unavailable"` → `fit`/`minimum` null (or fit without a minimum) and `reason` (e.g. "No two-sided quotes (US market shut or thin).").
+- `inRange:false` = the bottom is the curve's extrapolation beyond the quoted strikes; never `lowest`.
+- `maximum` per slice / `highest` over the surface: `{logMoneyness, strike, distancePct, ivPct, totalVariance, wing:"put"|"call"}` — the highest fitted IV INSIDE the quoted strikes, always one end (SVI is convex with linear wings, no top).
+- TS: `IvMinimumResponse` in `components/ceres/lib/iv-minimum.ts`.
+
 ## DTE groups (`GET /api/options/{sym}/dte-buckets`, 2026-12-04)
 ```json
 { "symbol": "SPY", "available": true, "spot": 739.9, "snapshotSpot": 740.1, "oiAsOf": "2026-12-03",
@@ -323,6 +363,7 @@ Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
 ```
 - `days` newest first; a day without a GEX reading has `prior: null`, one with < 3 bars `posterior: null`
 - prior `sd` is the normal's before it is cut to −1 … 1; posterior `sd` is of x on the grid
+- `gamma` per day (2026-12-10) = reach·x·g_day over the joint (reach, x) posterior: `{mean, q05, q95, convention}` (step quantiles); null without a posterior
 - `tapeLongVsShort` = the tape's average likelihood over x > 0 ÷ over x < 0 (averaged over the reach posterior): > 1 the tape leans long
 - the GEX reading in each tape day's meta carries `flow: {net, signedShare, consecutivePairs}` since 2026-12-04 (null before / when the flow call failed)
 
@@ -333,15 +374,20 @@ Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
              "readings": [{ "at": "…", "spot": 280.1, "net": 1.1e8, "gross": 9e8, "x": 0.12, "xFlow": null,
                            "signedShare": null, "zeroGamma": 277.0, "toZero": 0.011 }],
              "x": 0.12, "xFlow": null, "toZero": 0.011,
-             "lambda": 2.4, "lambdaSe": 0.3, "vr": 1.35, "vrBlocks": 41, "noise": 0.27,
-             "posterior": { "mean": 0.05, "sd": 0.44, "pLong": 0.55 } }],
+             "lambda": 2.4, "lambdaSe": 0.3, "sigma": 3.4, "lambdaNorm": 0.71,
+             "vr": 1.35, "vrBlocks": 41, "noise": 0.27,
+             "posterior": { "mean": 0.05, "sd": 0.44, "pLong": 0.55 },
+             "distance": { "mean": 1.0003, "lo": 0.97, "hi": 1.03, "convention": -3.56, "loopGain": -0.0003,
+                           "gamma": { "mean": 0.0001, "q05": -0.006, "q95": 0.0066, "convention": -1.65 } } }],
   "relation": { "days": 6, "slope": -1.2, "intercept": 2.5, "corr": -0.4 },
+  "relationNorm": { "days": 6, "slope": -0.19, "intercept": 0.8, "corr": -0.03 },
   "notes": ["χ against M needs at least 5 days with both.", "H (net customer gamma demand) is not measured yet."],
   "legend": { "M": "…", "chi": "…", "T": "…", "critical": "…", "H": "…" }, "reading": "…", "asOf": "…" }
 ```
 - `days` newest first; `x` / `xFlow` / `toZero` are the day's first GEX reading; null without one
 - `lambda` null with < 30 rows; `vr` null with < 10 whole 5-bar blocks (blocks never span an uncovered bar); `noise` = one-day residual sd of next-bar flow
-- `relation` null below 5 days with λ and M (M = posterior mean, else `x`)
+- `relation` null below 5 days with λ and M (M = posterior mean, else `x`); `relationNorm` the same on `lambdaNorm` = λ ÷ `sigma` (sd of the λ rows' returns, bp)
+- `distance` (2026-12-10) = D = 1 + λ·γ, the denominator of λ_eff = λ/(1 + λγ); `gamma` = the dealer-sign posterior's reach·x·g_day (mean, 5–95 % over the joint reach × x posterior; `convention` = x_conv·g_day, reach 1); band `lo`/`hi` = corners of (λ ± 1.96 se) × (q05, q95); `loopGain` = −λ·γ mean. Null without a calibrated posterior or λ that day. `toZero` is where the feedback changes sign, not the singularity
 
 ## GEX cells (`GET /api/options/{sym}/gex?cells=true`, 2026-12-04)
 `cells: { expiries: ["2026-12-05", …], days: [1.0, …], strikes: [250, …], net: [[…per strike…] per expiry], gross: [[…]] }` — nearest expiry first, strikes inside the ±15% band; `net` summed over expiries equals `strikes[].netGex`. Absent without `cells=true`.
@@ -469,6 +515,11 @@ and `nav_with_cash = total_value + cash_balance`, computed at read time from exi
 columns (no schema change, old rows get it too). ANALYTICS → PORTFOLIO VALUE plots `nav_with_cash`
 with holdings and cash as thin lines. Real data 2026-09-11: holdings 1.84M→1.55M after a sale,
 NAV+cash 2.08M→2.06M.
+
+**2026-12-09:** rows also carry `cash_fx_reval` (THB, cumulative) — the FX gain on foreign-currency
+wallet cash since the ledger cutover (`backend/cash_fx.py`), added into `cash_balance`. Offsets are
+now converted at their own date, not the snapshot's, so `cash_adjustment` moves only on the day an
+offset is dated.
 
 ---
 
@@ -671,13 +722,32 @@ ACCUMULATED — Yahoo serves only the current chain, so no back-fill is possible
 - `GET /api/v2/portfolio/dividends?base_currency=THB|USD` adds `amount_per_unit_base`, `total_received_base`, `reinvested_amount_base`, using pay-date (or ex-date) FX.
 - `trades.exchange_rate` / `exit_exchange_rate` mean **THB per one native-currency unit**. Existing values such as `32.65` are transaction evidence and must not be overwritten.
 
+## Reinvested dividends (`GET /api/v2/portfolio/dividends/reinvest?account_id=`, 2026-12-10)
+`backend/dividend_reinvest.py` → TS `DividendReinvest` (`portfolio/types.ts`).
+```
+{ scope, as_of, pending: ["TDEX.BK"],            // closes still being fetched behind the request
+  lots: [{ id, account_id, symbol, currency, date_entry, date_exit, open, volume, buy_price, cost,
+           price, price_date, value, price_gain,           // null when no close is stored yet
+           dividends, dividends_ttm, paid: [{ex_date, pay_date, amount, share}],
+           total_gain, total_return_pct, yield_on_cost_pct,
+           benchmark, benchmark_name, benchmark_from, benchmark_to,
+           benchmark_value, benchmark_gain, benchmark_return_pct, excess_vs_benchmark }],
+  totals: [{ currency, lots, open_lots, cost, priced_cost, value, price_gain, dividends, dividends_ttm,
+             open_cost, total_gain, total_return_pct, yield_on_cost_ttm_pct, unpriced,
+             benchmark, benchmark_name, bench_cost, bench_gain, benchmark_return_pct,
+             excess_cost, excess, excess_pct }],          // one row per currency, never summed
+  years: [{ currency, year, received, from_original, from_reinvested, from_reinvested_pct,
+            reinvested, reinvest_rate_pct }],             // rate can pass 100% (whole lot counts)
+  rules: {reinvest, cash, benchmark} }
+```
+
 ## Portfolio Summary / Analytics — realized P&L semantics
 
 - `GET /api/v2/portfolio/summary?base_currency=THB|USD` keeps `total_pnl_base` / `pnl_base` as broker-style realized trading P&L: `native pnl_amount × exit-date FX`.
 - Summary also adds `total_economic_pnl_base`, `pnl_economic_base`, and YTD economic fields. These are FX-inclusive economic attribution: `(entry cost + native P&L) × exit FX − entry cost × entry FX`.
 - `GET /api/v2/portfolio/analytics?base_currency=THB|USD` monthly/sector/strategy/symbol rows add `economic_pnl` next to `pnl`.
 - Economic fields use stored trade FX when present; otherwise nearest-prior daily market FX. Treat them as an attribution estimate, not broker-exact realized P&L.
-- `analytics.trade_stats` (+ `trade_stats_by_account`, keyed by account id) — closed-trade skill metrics, values already in `base_currency`:
+- `analytics.trade_stats` (+ `trade_stats_by_account`, keyed by account id; + `trade_stats_by_year`, keyed "YYYY" of date_exit (else date_entry), newest first, 2026-12-09 — `perf_core.analytics` runs the same engine per year) — closed-trade skill metrics, values already in `base_currency`:
   ```ts
   interface TradeStats { closed: number; wins: number; losses: number; win_rate: number|null; wl_ratio: number|null; avg_win: number|null; avg_loss: number|null; payoff: number|null; expectancy: number|null; avg_win_pct: number|null; avg_loss_pct: number|null; expectancy_pct: number|null; pct_basis: number; total_win: number; total_loss: number; }
   ```
@@ -737,6 +807,26 @@ TS: `Thesis` in `tabs/theses/types.ts`; `NavState` / `NavCounts` in `tabs/theses
 `status`: `draft|active|watch|invalidated|closed`. `event_type`: `CREATED|EDITED|STATUS_CHANGED|TARGET_CHANGED|INVALIDATED|NOTE|NOTE_ADDED|NOTE_RESOLVED|TRADE_LINKED|TRADE_UNLINKED|DELETED|RESTORED|EXPORTED`. `payload` is a `{field: {from, to}}` diff on edits, free JSON otherwise.
 
 **Note** (`GET /api/v2/theses/{id}/notes`, same row shape as above): `kind` `NOTE|SCENARIO|RISK|CATALYST|QUESTION|EVIDENCE` · `status` `open|watching|confirmed|dismissed` · `impact` `bull|bear|mixed|null` · `likelihood`/`severity` 1–5, clamped server-side (the UI shows L×S only when both are set). `GET /api/v2/theses/notes/due` returns the same rows plus `symbol` + `thesis_title` from the join.
+
+## Journal day (`GET /api/v2/journal/day/{day}`, 2026-12-09)
+TS: `JournalDay` in `views/portfolio/types.ts`.
+```jsonc
+{ "day": "2026-12-07", "weekday": "MON", "account_id": "all", "base_currency": "THB",
+  "summary": {"pnl": -9938.94, "closed": 1, "wins": 0, "losses": 1, "opened": 3, "decisions": 0, "thesis": 0},
+  "closed": [{"id", "instrument": "stock|option", "symbol", "label": "INTC 2026-12-18 55P", "account_id", "account",
+              "currency", "date_entry", "date_exit", "held_days", "price_entry", "price_exit", "price_stoploss",
+              "price_target", "volume", "pnl" /* base ccy */, "pnl_native", "pnl_percent", "win_loss",
+              "strategy_name", "entry_trigger", "exit_trigger", "note"}],
+  "opened": [{"id", "instrument", "symbol", "label", "account_id", "account", "currency", "status": "OPEN|CLOSED" /* stock */,
+              "side": "BUY|SELL" /* option */, "price_entry", "volume", "multiplier", "price_stoploss", "price_target",
+              "strategy_name", "entry_trigger", "note"}],
+  "decisions": [/* risk_decisions rows as GET /risk/decisions */],
+  "thesis": [{"type": "note|event", "id", "thesis_id", "symbol", "thesis_title", "kind", "title", "body", "watch_date", "at"}],
+  "calendar": [{"id", "date", "category", "kind", "tag", "title", "symbol", "impact", "detail", "estimated", "source", "theses"}],
+  "calendar_sources": {"macro": {"ok": true}},
+  "market": [{"symbol": "SPY", "label": "S&P 500", "close", "prev_close", "change_pct", "status": "ok|closed|missing"}],
+  "market_pending": false, "notes": [] }
+```
 
 ## Risk Metrics (`GET /api/v2/portfolio/risk/metrics`)
 ```json
@@ -849,6 +939,18 @@ RStats = `{n, win_pct, avg_return_pct, expectancy_r, avg_win_r, avg_loss_r}`.
 `reset` = the text so far was a preamble before a tool call, the panel clears it. `sources` (2026-10-06, sent just before `done`, only when there are any) = the pages `read_page` opened for this answer, in order, no duplicates — shown as PAGES READ; the links an answer cites are still written into its text. `done.private` = the answer was written from private data (a thesis / question / tracked number / zettel tool, `read_screen` on PORT, or `get_page_data` of page `portfolio`); the panel shows PRIVATE and sends `private: true` with later questions of the conversation. A stream ends with `done` or `error`, never both; a model that returns no text ends with `error`. An event type the page does not know is skipped. Request body: `{question, images[], history[{role, content, images[]?, at?}], symbols[], page, focus[], context, screen, private, session, provider, model}` — `history[].at` = when a user turn was asked (epoch ms; sent as `[asked YYYY-MM-DD HH:MM]` before it), `session` = the saved conversation id (2026-10-06). TS: `AskEvent`, `AskMessage`, `AskStatus` in `components/ceres/ask/types.ts`.
 
 **Saved conversation file** (`<root>/<YYYY-MM>/<id>.json`, `backend/ask_sessions.py`): `{v: 1, id, created_at, updated_at, device, page, model, messages[]}` — a message keeps `role, content, at, tools, sources, error, model, private, lostImages`, and a user message with pictures has `image_files: ["<id>.<message>-<n>.jpg"]` (files beside the JSON; the API returns them as `images` data URLs again). List row / `AskSessionMeta`: `{id, title, created_at, updated_at, questions, private, pinned, device, page}` — file-level `pinned: true` (set by PATCH, carried over by every save, never moves `updated_at`). TS in `ask/sessions.ts`. ASK tool results: `search_sessions` → `{query, days, scanned, sessions:[{id, title, created_at, updated_at, questions, current?, matches?:[{role, asked, text}]}]}`; `read_session` → `{id, title, created_at, updated_at, exchanges, items:[{n, asked, question, answer, pictures?, error?}], continue_from}` (answers cut at 4,000 chars; `continue_from` null when all fit).
+
+## MACRO Themes (`GET /api/news/themes`, `/counts`, `/history`) — 2026-12-10
+TS types in `views/news/macro-themes.ts`. Full field list: `api-endpoints.md` → MACRO themes.
+```ts
+ThemesStatus = { on: boolean; themes: ActiveTheme[]; run_themes: RunTheme[]; hidden: string[]; rejected: string[];
+  period: { from; to; headlines; covered } | null; last_run: ThemeRun | null; updated: string | null;
+  enabled: boolean; has_key: boolean; model: string; running: boolean; schedule: string }
+ActiveTheme = { name: string; about: string; keywords: string[] }
+RunTheme = ActiveTheme & { headlines: number; examples?: string[] }
+ThemeCounts = { days: { day: "YYYY-MM-DD"; total: number; themes: Record<string, number> }[]; themes: string[] }
+ThemeHistoryRun = { at: string; model?: string; period: ThemePeriod | null; themes: RunTheme[] }
+```
 
 ## Rotation News (`GET /api/news/rotation?market=US&kind=sector`)
 ```json
@@ -992,7 +1094,34 @@ accession, url, index_url }] }`.
 P(trades through K) and below spot are often already resolved. `/api/polymarket/stocks?symbols=`
 returns `{ "summaries": { "MU": { ...summary, "event_count": 2 } }, "as_of": "…" }`.
 
-## Polymarket Signals (`GET /api/polymarket/signals`)
+## Polymarket Board (`GET /api/polymarket/board`, 2026-12-10)
+```json
+{
+  "themes": [{ "id": "RATES", "label": "Fed & rates", "count": 40, "events": [PolyEvent, …≤12] }, …8],
+  "movers": [PolyEvent, …≤10],
+  "total": 668, "as_of": "2026-12-10T06:40:00+00:00", "age_s": 35, "refreshing": false,
+  "sources": { "tags": ["fed-rates", …], "failed": [] }
+}
+PolyEvent = {
+  "id": "…", "slug": "fed-decision-in-january-…", "title": "Fed Decision in January?",
+  "theme": "RATES" | … | null /* null only in search */, "tags": ["fed", "fomc", …], "tickers": ["NVDA"] /* "(NVDA)" in title */,
+  "neg_risk": true /* one of N: outcomes most likely first; false = ladder in Gamma's order */,
+  "end": "2027-01-28T04:59:00Z", "vol24": 1392707.0, "vol1wk": …, "volume": …, "liquidity": …,
+  "n_outcomes": 5, "headline": [0, 1, 2] /* indexes a card shows: one of N = likeliest; ladder = rungs nearest 50 % */,
+  "outcomes": [{ "label": "25 bps increase", "question": "…", "slug": "…", "p": 0.665 /* mid, or last past 10c spread */,
+                 "d1": 0.13, "d7": 0.04 /* Gamma's own change, 0–1 units */, "bid": 0.66, "ask": 0.67,
+                 "vol24": …, "threshold": 3.0, "end": "…" }],
+  "move": { "label": "25 bps increase", "d1": 0.13, "p": 0.665 } | null,
+  "url": "https://polymarket.com/event/<event slug>",
+  "series": "fomc" | null,
+  "siblings": [{ "title": "Fed Decision in March?", "slug", "url", "end", "vol24", "label", "p", "d1", "n_outcomes" }]
+}
+```
+Error: `{ …empty themes, "error": "Polymarket did not answer", "as_of": null }`. A single-market event's outcome label is `"Yes"`.
+`/api/polymarket/search?q=` → `{ query, events: PolyEvent[], results: [{slug, event_slug, question, probability, d1, volume, volume_24h, liquidity, end_date, url}], count, as_of }`.
+`WatchlistMarket` rows of `/api/news/watchlist` gained `event: PolyEvent` (2026-12-10).
+
+## Polymarket Signals — LEGACY (`GET /api/polymarket/signals`, no UI since 2026-12-10)
 ```json
 {
   "signals": [{
@@ -1941,16 +2070,23 @@ RS = close/bench weekly; RS-Ratio = 100·RS/SMA8(RS); RS-Mom = 100·RS-Ratio/SMA
 ```
 Types: `RotationData` in `views/rotation-table.tsx`, `MembersData` / `MemberRow` in `views/rotation-members.tsx`.
 
-## `/api/v2/portfolio/rotation` (2026-09-24)
+## `/api/v2/portfolio/rotation` (2026-09-24; four lanes 2026-12-09)
 
 ```ts
 {
   weeks: string[];                 // W-FRI ISO dates, last = today
-  series: { key: string; values: number[]; latest: number; peak: number; open_symbols: string[] }[];
-  total: number[];                 // == sum of series per week
-  markers: { date: string; kind: "cut"; label: string }[];  // label is Thai
+  series: { key: string; values: number[]; latest: number; peak: number;
+            in: number[]; out: number[];          // cost of lots opened / closed that week
+            open_symbols: string[] }[];           // ACTIVE lots only when base_mode = "legacy"
+  total: number[];                 // base + sum of series per week
+  base: number[]; base_key: "TH LEGACY" | null; base_open_symbols: string[];   // [] / null when base=none
+  flows: { in: number[]; out: number[]; switch: number[] };   // switch = moved between buckets
+  markers: { date: string; kind: "cut"; pct: number; from: number; to: number; label: string }[];
+  options: { premium_paid: number[]; premium_received: number[]; realized: number[];
+             delta_notional: number[]; delta_known: number[];   // Δ only for opens with captured greeks
+             opens: number[]; closes: number[]; keys: string[][]; underlyings: string[][]; outside: number };
   excluded: number; flat_since: string | null;
-  base_currency: "USD" | "THB"; group: "theme" | "sector" | "account";
+  base_currency: "USD" | "THB"; group: "theme" | "sector" | "account"; base_mode: "legacy" | "none";
   basis: "open_lot_entry_cost"; taxonomy?: Record<string, string[]>;   // theme only
 }
 ```
@@ -2327,13 +2463,34 @@ Options    Envelope & { total_matching; returned; complete; next_offset;
 Wins / losses follow the stored `win_loss` flag (as PORT counts them); `flag_disagrees_with_sign` reports where the flag
 and the sign of `pnl_amount` differ. Errors: 422 (unreadable filter — the sentence says which), 404 / 409 on `/trades/{id}`.
 
+## Volume profile (`/api/volume-profile/{symbol}`) — 2026-12-09
+
+TS: `DayProfile` in `components/ceres/lib/volume-by-price.ts`.
+
+```jsonc
+{
+  "symbol": "INTC", "day": "2026-12-08",
+  "days": ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"],  // oldest first
+  "latest": true,                 // day is the newest session Yahoo returned
+  "source": "Yahoo 1-minute bars, regular session; volume spread over each bar's range",
+  "step": 0.01,                   // bin width: finest of 0.01/0.02/0.05/0.1/… keeping ≤ 2000 bins
+  "levels": [[54.08, 1234.5], …], // [bin lower edge, volume] — traded bins only
+  "poc": 54.32, "val": 54.11, "vah": 55.3,   // POC bin edge; value area [val, vah) holds 70%
+  "vwap": 54.897971,              // Σ typical(H+L+C)/3 × vol / Σ vol
+  "high": 56.376, "low": 54.08, "open": 55.9, "last": 54.3,
+  "total": 32885693, "bars": 164,
+  "from": "2026-12-08T09:30:00-05:00", "to": "2026-12-08T12:13:00-05:00"
+}
+```
+
 ## Pre-buy CHECK (`/api/prebuy-check/{symbol}`) — 2026-10-23
 
 TS: `components/ceres/hooks/usePrebuyCheck.ts` (`PrebuyCheck`, `PrebuyCheckItem`, `PrebuyEvent`).
 
 ```jsonc
 {
-  "symbol": "GOOGL", "as_of": "2026-10-23", "applicable": true,   // false + "reason" for ^ / = / -USD
+  "symbol": "GOOGL", "as_of": "2026-10-23", "applicable": true,   // false + "reason" for ^ / = / -USD with no fund
+  // "proxy_of": "^GSPC"          // 2026-12-08: an index / future in config.INDEX_PROXY is checked on its fund; symbol = the fund (SPY)
   "name": "Alphabet Inc.", "sector": "Communication Services (XLC)",
   "tier": "C",                    // A · B · C · null (something PENDING, no conflict yet — never A on missing data)
   "counts": {"conflict": 3, "open": 2, "pass": 4, "pending": 0},
@@ -2347,7 +2504,12 @@ TS: `components/ceres/hooks/usePrebuyCheck.ts` (`PrebuyCheck`, `PrebuyCheckItem`
     "title": "Sector lagging (Communication Services (XLC))",
     "detail": "1M -4.1 vs SPY · momentum down",
     "view": "ROT",                // ROT · chart · CAL · RISK · THESES · TRACK — where the fact lives
-    "group_id": "XLC", "quadrant": "Lagging"   // optional extras: date, thesis_id
+    "group_id": "XLC", "quadrant": "Lagging",  // optional extras: date, thesis_id
+    // 2026-12-10: "sector" = the name as it appears in the title (rotation + sector checks; the
+    // sector check takes the rotation quadrant too) — the panel tints it QUAD_COLOR (lib/rrg-quadrant.ts)
+    "sector": "Communication Services (XLC)",
+    // rotation only (US + TH), the ROT table row's columns, context — never moves the state (TS `SectorReturns`):
+    "returns": {"d1": -1.22, "w1": -0.88, "m1": -0.03, "m3": 10.07, "m1_vs_bench": 3.95}   // % · 1MvB in points
   }],
   "events": [{"id": "co:EARNINGS:GOOGL:2026-10-28", "date": "2026-10-28", "days_until": 5, "category": "COMPANY",
               "kind": "EARNINGS", "title": "Earnings", "impact": null, "estimated": false, "done": false,
@@ -2391,11 +2553,19 @@ TS: `components/ceres/views/calendar/types.ts` (`CalPayload`, `CalEvent`, `CalTh
                                               // [{series:"A191RL1Q225SBEA", label:"Real GDP q/q saar", value:4.3,
                                               //   text:"4.30%", prev_text:"2.20%", period:"Q3 2026"}]
                                               // [] = not on FRED yet; text "n/a" + value null = printed, change not computable
+                                              // FOMC once its day has come (2026-12-10, fomc_decisions.py; [] = not read yet):
+                                              // {series:"FOMC:RANGE", label:"Target range", value:4.125, text:"4.00–4.25%",
+                                              //  prev_text:"3.75–4.00%", period:"raised 25 bp · vote 12–0"}
+                                              // {series:"SEP:2027", label:"Dot median 2027", value:4.625, text:"4.625%",
+                                              //  prev_text:"4.125% (2026-09-16)",
+                                              //  period:"18 dots · 3.625–4.875 · vs 4.125 now: 17 above, 0 at, 1 below",
+                                              //  dots:[[4.875,8],[4.625,9],[3.625,1]]}
   }],
   "sources": {
     "macro":   {"ok": true, "releases_ok": true, "fomc_through": "2027-12-08", "fomc_missing": false,
                 // 2026-11-25: FRED release dates are pulled behind the request (fred_release_dates.py)
-                "fred_releases": 27, "pending": ["53:2027"], "failed": {"22:2026": "ValueError"}},
+                "fred_releases": 27, "pending": ["53:2027"], "failed": {"22:2026": "ValueError"},
+                "fomc_pending": ["2026-12-09"]},   // meetings whose statement / dot plot is still being read
                 // releases_ok false only when a release failed with no last-good dates to show
     "company": {"ok": true, "symbols": 25, "loaded": 25, "pending": [], "failed": {"AJ": {"earnings": "HTTP 500"}},
                 "oldest_pull": "2026-10-08T20:43:27"},

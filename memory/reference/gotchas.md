@@ -7,6 +7,12 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### A file Python wrote to %LOCALAPPDATA% is not there for xelatex / Explorer (2026-12-09)
+
+**Symptom:** the fact sheet failed with `xelatex failed: exit 1` and `texput.log` said `! Emergency stop. <*> factsheet.tex` — the .tex Python had just written was not in the folder.
+**Root cause:** the backend runs on the **Microsoft Store Python** (`...\WindowsApps\PythonSoftwareFoundation.Python.3.11_...`). MSIX file-system virtualisation redirects its writes under `%LOCALAPPDATA%` into `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\Local\...`. Python reads them back fine; any other program (xelatex, Explorer, the user) sees an empty folder. `ask_sessions.app_data_root()` (ask-sessions local store, webull / google-calendar tokens) lives there too — consistent for the backend, invisible outside it.
+**Fix:** a file another program must read goes to a temp folder (`tempfile`, `%LOCALAPPDATA%\Temp` is not redirected) or to a folder outside AppData. `fact_sheet/builder.py` compiles in a temp folder and defaults its output to `<SYNC_DIR>/fact-sheets` / `~/Documents/ceres/fact-sheets`, never app-data.
+
 ### Tray "Restart servers" → backend never comes back (fixed 2026-11-25)
 
 | Symptom | Root cause | Fix |
@@ -312,6 +318,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | FRED `Read timed out (read timeout=15)` / 502 เป็นช่วงๆ → bar เหลืองขึ้นบ่อย | startup ยิง FRED พร้อมกัน 20+ (rates 11 tenor/6 thread, crisis 8, macro 4, calendar 4, TAIL) ไม่มี retry — ช้าครั้งเดียว = fail = alert แม้ call ถัดไปผ่าน | **FIXED 2026-09-24** ใน `upstream_health.install()` (hook ของ `requests`): FRED ≤3 พร้อมกัน, GET retry 2 ครั้ง (1s, 3s) เฉพาะ timeout/connection/5xx/429 — **ไม่ retry DNS**, ไม่ retry POST, หยุด retry เมื่อแหล่งนั้นพลาด 3 ครั้งติดใน 60s (fail-fast); นับเฉพาะผลสุดท้าย (`retries_window` แยก); DEGRADED ต้อง ≥2 final failures/10 นาที. วัดหลังแก้: startup retry ช่วยไว้ 2, final fail 1 → overall OK |
 | FRED `api_key` โผล่ใน `logs/backend.log` | exception ของ requests quote URL เต็ม และโค้ดหลายที่ `print(f"...{exc}")` | **FIXED 2026-09-24** — hook redact `api_key/apikey/token/key=` ใน exception args และ `response.url` (ที่ `raise_for_status` ใช้) ก่อนส่งกลับ; log เก่า 19 จุดถูก mask ด้วย `*` แล้ว (2026-09-24, แทนที่ byte-for-byte ขณะ backend ยังเขียนอยู่) |
 | "FRED สะดุด" ขึ้นซ้ำทุกไม่กี่นาที | **ไม่ใช่ FRED ช้า** — FRED ลบ series `BAMLHE00EHY0D` (EM HY OAS, `em_hy_spread` ใน crisis.py): JSON API ตอบ 400 "series does not exist" → fallback `fredgraph.csv` แขวนจน timeout 5s → retry → ~20s → ไม่ cache อะไร → call ถัดไป (~70s) เริ่มใหม่. วัด: FRED JSON ปกติตอบ 0.7–1.8s | **FIXED 2026-09-24** — `crisis._miss_until`: series ที่ว่างจากทุกแหล่ง ไม่ขอซ้ำ 6h (test `test_crisis_miss_backoff.py`); หา target ได้จาก `recent_retries`/`incidents[].targets` ใน `/api/health/upstream` + log `[upstream] FRED …`. EM HY OAS ถูกลบออกจาก crisis config + CRDT แล้ว (2026-09-24). **กฎ:** fetch ที่ fail ต้องมี negative cache — ไม่งั้น "ว่าง = หมดอายุ" = ยิงซ้ำทุก request |
+| `www.nasdaq.com DOWN` ใน upstream ทั้งวัน, ~50 call/10 นาที ล้มหมด (2026-12-10) | negative cache ของ NEWS watchlist เป็นราย (symbol, source) 90 s — แหล่งที่ **ปฏิเสธทุก symbol** (4xx ไม่ใช่ 404) จึงถูกยิงซ้ำทุก symbol ทุก 90 s ตลอดไป | **FIXED 2026-12-10** — `news_watchlist._source_refused`: 4xx ติดกัน 5 ครั้ง (ข้าม symbol) → พักทั้งแหล่ง 30 นาที (429 = 10 นาที), symbol ใช้ pull เก่าที่ดี, ตอบได้ครั้งเดียว = reset; timeout/5xx ไม่นับ. **กฎ:** แหล่งที่ปฏิเสธเราต้องพักระดับ host ไม่ใช่ราย key. `pytest tests/test_news_watchlist.py`. ในวันเดียวกัน: launcher cap log 20 MB (เคยโต 57 MB) และ `sync: N graph page(s) skipped on push` log เฉพาะตอนชุดที่ข้ามเปลี่ยน (เคยขึ้นทุก ~17 s) |
 | หน้าจอ risk ขึ้น "ALL CLEAR" ทั้งที่ backend ล่ม | helper แบบ `except: return {}` ทำให้ signal ที่ดึงจาก router อื่นไม่ถูก set → นับเป็น False = ปลอดภัย (fail-open) | risk monitor ต้อง fail-closed: แยก `unknown` ออกจาก `false` และส่ง `data_health` ขึ้นหน้าจอ |
 | หุ้นหลุด stop มาหลายวัน ลง −35% แต่ไม่มีเตือนอีก ไฟ GUARD แดงค้างจนไม่มีใครดู (2026-09-30) | notifier ยิงเฉพาะ transition (code เพิ่งปรากฏ) สถานะที่ค้างอยู่ไม่ยิงซ้ำ · HOLD ไม่มีวันหมดอายุ · quote ล้ม → ตำแหน่งหลุดจากการประเมิน (ไฟ GREEN ได้) | การเตือนที่ต้องให้คนตัดสินใจ ต้องเตือนซ้ำจนกว่าจะตัดสินใจ และ override ต้องมีวันหมดอายุ (floor ต้องอิงราคา ณ ตอน override ไม่ใช่ stop). **FIXED 2026-09-30** (daily STOP_HIT, HOLD review/floor, DATA + scan heartbeat) — [risk report](../reports/risk-guard-human-error-risk-report.md) |
 | โฟลเดอร์ที่ config ชี้ ไปโผล่ผิดที่ (`backend/research/graphs/` แทน `research/graphs/`) | path ใน `config.py` เขียนแบบ relative (`./research/graphs`) แต่ backend ถูกสตาร์ทด้วย cwd = `backend/` — เหตุผลเดียวกับที่ `PORTFOLIO_DB="portfolio.db"` หมายถึง `backend/portfolio.db` ไม่ใช่ที่ root | path ที่ต้องอยู่ใน repo ให้ anchor กับไฟล์: `Path(__file__).resolve().parent.parent / "research" / "graphs"` (`GRAPHS_DIR`, 2026-09-18) อย่าพึ่ง cwd |
@@ -326,9 +333,11 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | BOT API empty data (THB Implied IR / Swap Point) | BOT may have discontinued these series | Expected — endpoints respond 200 but return empty arrays |
 | BOT request returns partial data | Exceeded 31-day max date range per request | Split into multiple requests ≤31 days each |
 | SEC returns 204 | Company has no data for that specific One Report section | Expected behaviour — not an error. Check another section or year |
+| TrendForce RSS shows nothing after 2026-07-01 / `wp-json ... ?search=` → 403 | The site's `/news/feed/` stopped updating while the site kept publishing (seen 2026-12-10); its firewall refuses WordPress `search=` | Read `/news/wp-json/wp/v2/posts` without `search` (latest 100) and filter by name — `news_watchlist._src_trendforce` |
 | SEC 401/403 | Wrong auth header format | Use `Ocp-Apim-Subscription-Key` header (Azure APIM), NOT `X-API-KEY` |
 | Gamma API search returns wrong markets | `tag_slug`/`q`/`search`/`order` params silently ignored | All filtering must be client-side on 3,000-market pool fetched upfront |
-| Polymarket Δ24h is null | Backend hasn't run ≥24h — no history row in `pm_signals` table yet | Expected on first run. Wait ≥24h |
+| Polymarket Δ24h is null (legacy signals only) | Backend hasn't run ≥24h — no history row in `pm_signals` table yet | The board uses Gamma's own `oneDayPriceChange` — no history needed |
+| Perp (`NVDA.PERP`) price / live candle does not move while MARK does | Price = last TRADE; thin perps go minutes without one. The WS `klines::` channel also pushes only on trades, so the live candle is built from `tickers::` `last` (2026-12-10) | Expected. MARK / idx sit in the PerpStrip; never swap the chart to mark — history bars are trade bars |
 | yfinance data not updating | In-memory cache still warm | DELETE `/api/stock/cache` or restart backend |
 | Backtest / calibration บน HY OAS ได้ข้อมูลแค่ ~3 ปี (เจอ 2026-10-07: `bc_thresholds.json` calibrate 675 วัน ไม่มี recession เลย) | FRED คืน `BAMLH0A0HYM2` ย้อนหลังแค่ 3 ปี — เริ่ม 2023-10 | ใช้ `BAA10Y` (Moody's Baa − 10Y, 1986+) เมื่อต้องการประวัติยาว. **กฎ:** ก่อน calibrate เช็กจำนวน event ใน sample (recall 0 = ไม่มี event) |
 | สถิติ S&P 500 ย้อนหลังเริ่มแค่ 1985 | Yahoo `^GSPC` interval `1mo` เริ่ม 1985; `1d` ย้อนถึง 1927 | ดึงรายวันแล้วตัด month-end เอง (`routers/cycle.py` `_fetch_market`) |
@@ -386,7 +395,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | MACRO tab list | `components/ceres/views/macro-view.tsx` | line ~55: `MacroTab` type + tab array |
 | SIGNALS tab content (rotation + sector) | `views/rotation-tab.tsx`, `views/sector-tab.tsx` | imported in macro-view.tsx |
 | Portfolio tab list | `components/ceres/views/portfolio/index.tsx` | `tabList` array, lines 27–35 |
-| Polymarket NEWS column | `components/ceres/views/news-view.tsx` | `PolymarketColumn` component |
+| Polymarket NEWS column | `components/ceres/views/news/polymarket-column.tsx` + `poly-event-card.tsx` | board from `/api/polymarket` (`usePolymarketBoard`) |
 | View routing (which component renders) | `components/ceres/layout/ceres-terminal.tsx` | switch/conditional blocks |
 | Nav buttons | `components/ceres/layout/terminal-header.tsx` | button array |
 | Keyboard shortcuts | `components/ceres/layout/terminal-layout.tsx` | `handleKeyDown` |
@@ -459,8 +468,10 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `CALENDAR_SCAN_INTERVAL=0` | CALENDAR reminders off (default 1800 s) — the CAL view still works; no `cal:<KIND>` rows reach the alert strip |
 | `DIVIDEND_AUTO_INTERVAL=0` | AUTO DIV off (default 21600 s) — dividends are no longer booked by themselves; DIV SUGGESTIONS chips still offer them. `DIVIDEND_AUTO_LOOKBACK_DAYS` (default 60) = how far back an ex-date is booked automatically; older gaps stay chips |
 | `OI_SNAPSHOT_INTERVAL=0` | OI of OPT → GEX symbols no longer re-taken in US hours by the background loop; GEX then refreshes only when the page is opened in session, else shows the last kept session (`live:false`, `oiAsOf` older) |
+| `TONE_MODEL=llm-entity` | Every WATCHLIST / ROTATION headline goes to DeepSeek once per (headline, symbol) — needs `DEEPSEEK_API_KEY`; new headlines read NEU until the background batch answers (seconds), and the hourly archive rescore labels every archived pair of the day. Without a key it shows NEU everywhere and `ready()` is false |
 | `TONE_MODEL=<name>` | Changes the tone every NEWS surface shows (WATCHLIST, ROTATION, members) — `tone_models`; an unknown name falls back to `lm-moves` silently except in `tone_model` of each response. ROTATION caches each group's labels for 10 min, so a switch shows there after the next pull. Scores already archived for another model stay under its own id |
 | `NEWS_ARCHIVE=off` | NEWS headlines are no longer kept (`news_archive.py`) — tone is still shown, but nothing is added to `<SYNC_DIR>/news-tone/` for the sentiment model, and **the gap is permanent** (feeds roll over in days, Yahoo 1-minute prices in 7). `local` = no Drive copy. `NEWS_ARCHIVE_INTERVAL=0` = no background pulls: only what the NEWS view happens to pull is kept (biased to when someone looked). Only the lease holder (`news-tone/recorder.json`) pulls in the background and joins days — two machines with the same hostname both think they hold it → set `SYNC_DEVICE_ID`. Tests set `NEWS_ARCHIVE=off` in `conftest.py` |
+| `MACRO_THEMES=off` | MACRO themes never call DeepSeek (weekly run and RUN NOW refused); the tab's own ON/OFF switch is the everyday way. Without `DEEPSEEK_API_KEY` nothing runs (RUN NOW → 409). `NEWS_ARCHIVE=off` also starves it (no headlines to send, no daily counts) |
 | `TAPE_INTERVAL=0` | Webull time-and-sales recorder off (default 20 s per symbol, `tape_store.py`) → no new days in `backend/cache/tape/`, `/api/tape/*/hedge-test` stops gaining days. **The gap is permanent**: Webull's list holds only the last ≤1000 prints and takes no start time. Also off while the Webull token is missing (status `waiting_token`) or the keys are unset. `TAPE_SYMBOLS` (added first) · `TAPE_MAX_SYMBOLS` (8) · `TAPE_CALLS_PER_MIN` (100 of Webull's 300 / 60 s) · `TAPE_KEEP_DAYS` (90). Tests set `TAPE_INTERVAL=0` in `conftest.py`. **Shared via Drive** (`tape_drive.py`, `<SYNC_DIR>/tape`): one machine records — lease `recorder.json`, stale after 180 s; `TAPE_RECORDER=never` = read only; status `drive.state` writer / reader / local_only. Pieces `<start>-<end>-<device>.bin.gz` every `TAPE_DRIVE_CHUNK_S` (60), joined into `<day>.bin.gz` after the close. **Two machines with the same hostname** both think they hold the lease → set `SYNC_DEVICE_ID`. A machine whose local copy no longer continues the Drive's chain (another took over) never uploads it — `drive.lastUpload.skipped` says so; `TAPE_DRIVE=off` = local only |
 | `IV_SNAPSHOT_INTERVAL=0` | ATM IV recorder off → SD heatmap stops gaining columns. **The gap is permanent**: the provider exposes only the CURRENT IV of a chain, so a day nobody recorded can never be back-filled |
 
@@ -627,6 +638,20 @@ Only reproduces with `uvicorn --reload`, and only reliably when `next dev` is ru
 Used by `routers/news_watchlist.py` (`_SEC_UA`) and `routers/company_filings.py`. Stay under 10 req/s.
 
 **Related:** `data.sec.gov` calls also want `Host: data.sec.gov` when the session sets its own default headers.
+
+## Polymarket Gamma: `/markets` offset capped at 2000 — the pool scan was blind to every new market (fixed 2026-12-10)
+
+**Symptom:** NEWS → POLYMARKET "Fed" card = "Will no Fed rate cuts happen in 2026?" 99.5 % while the live January FOMC
+market had 25 bp HIKE at 66.5 % (+13 pp in a day); searching "fed decision" found nothing. Not a hard-code.
+
+**Cause:** `_refresh_market_pool` paged `/markets?active=true` in id order up to 3,000; Gamma answers 422 "offset too large,
+use /markets/keyset" past offset 2000, so the pool was the ~2,100 OLDEST active markets (ids ~559k–1.37M; Jan FOMC is
+3,215,010). Then the "best" market of each keyword type = highest lifetime volume (an old year-end market), one market per
+event (cut / hold / hike collapsed to one), and Δ24h subtracted prices of whichever market led on each day.
+
+**Fix:** `backend/polymarket_board.py` — `/events?tag_slug=…&order=volume24hr` (filters and sort DO work on `/events`;
+the 2026-05 note that they are ignored was wrong / outdated), whole events, Gamma's own `oneDayPriceChange`. Search and the
+NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" belief before designing around it.**
 
 ## Polymarket Gamma: `/markets?q=` ignores the query, `/public-search` does not (learned 2026-08-15)
 
@@ -1650,6 +1675,33 @@ PCE (54), GDP (53) ใช้ได้ตรง. `_FOMC_2026` ใน `macro.py` �
 - ปุ่มที่โผล่เฉพาะ `group-hover:` ใช้ไม่ได้บนจอสัมผัส → เพิ่ม `[@media(hover:none)]:flex`
 - action ที่มีแค่ keyboard shortcut (เช่น PORT `Y` สลับสกุลเงิน) ต้องมีปุ่มให้กดด้วย — มือถือไม่มีคีย์บอร์ด
 - modal `w-[NNNpx]` ต้องมี `max-w-[95vw]`
+
+**PORT → POSITIONS บน iPhone / ซูม 125% (2026-12-08)** — "ไม่ต้องเลื่อน" ของ desktop (แถบสถิติตายตัว + เลื่อนแค่ตาราง)
+ทำให้มือถือใช้ไม่ได้: แถบล้วนกินทั้งจอ. กติกาที่ใช้แก้ (`tabs/OpenPositionsTab.tsx`):
+- **แถบตัวเลขที่ `flex-wrap` → ใส่ `whitespace-nowrap` ที่ container** (inherit ลงทุก item): ขึ้นบรรทัดใหม่ทีละตัวเลขทั้งก้อน
+  ไม่แยก label กับค่า. ปุ่มควบคุมที่ `shrink-0` อยู่ข้างสถิติ → บนจอ < md ให้ลงไปอยู่ใต้ (`flex-col md:flex-row`) — วางข้างกัน
+  มันกินความกว้างจนสถิติเหลือคอลัมน์ละคำ.
+- **หัวกลุ่มที่ pin กว้าง `100cqw` + `whitespace-nowrap` ต้อง `flex-wrap`** — ไม่งั้นเกินจอแล้วถูกตัด (125%: P&L + CLOSED ของ FINANSIA หาย).
+- **จอเล็ก (`max-md` หรือ `max-height:560px` = มือถือแนวนอน) ทั้งแท็บเลื่อน**, กล่องตารางสูง `h-full` (= หนึ่งจอ) ข้างใน —
+  เลื่อนแถบพ้นไปแล้วตารางเต็มจอพร้อม sticky header (`WHOLE_TAB_SCROLL` / `TABLE_BOX_SMALL`). Desktop ไม่เปลี่ยน.
+- คอลัมน์แรก (SYMBOL) `sticky left-0` ทึบ + ทำสี tint/แถบ quadrant ซ้ำใน cell (พื้นทึบบัง background ของ `tr`).
+- ปุ่มแถว `sticky right-0` → `[@media(hover:none)]:static`: บนจอสัมผัสปุ่มโชว์ตลอด, pin ไว้แล้วบังครึ่งแถว.
+- ตารางที่เลื่อนข้างได้ใส่ `whitespace-nowrap` ที่ `<table>` — ไม่งั้นวันที่ `2027-01-08` แตก 3 บรรทัดก่อนจะเกิด scroll.
+
+**MKT หลาย chart (split) / หน้าต่าง chart แคบ (2026-12-08)** — pane ~240–300px: หัวถูกตัดกลางตัวเลข ("+1.38 ("),
+footer OHLC ขาด ("C:$5"), volume กินครึ่ง pane + scrollbar ใน chart, แกนเวลาหลุดจอ. กติกา:
+- **แถวบรรทัดเดียวที่อาจไม่พอ → `chart/FitRow.tsx`** (flex-wrap สูงตายตัว, row-gap 64, overflow hidden): ตัวที่ไม่พอ
+  ตกไปบรรทัดที่สองที่มองไม่เห็น **ทั้งก้อน** — ไม่มีการวัด, ไม่มี ResizeObserver. ลำดับ DOM = ลำดับความสำคัญ (หัว: ชื่อ → ราคา →
+  % → …; footer `reverse` ชิดขวา: % → C → L → H → O → AVG VOL). ห้ามกลับไปใช้ `overflow-hidden` + `truncate` บนแถวตัวเลข.
+- ชื่อกับราคาเป็น item เดียว (ชื่อ `min-w-[2.5rem] truncate`, ราคา `shrink-0`) — แยกกันแล้วราคาคือตัวที่หลุด; split ย่อช่อง SYMBOL
+  (`w-14`, ไม่มีไอคอน) ไม่งั้น pane 240px เหลือที่ ~110px ไม่พอชื่อ+ราคา.
+- **`fitPanes` (ModularChart) / `computePaneLayout(..., { fit: true })`**: ความสูง pane ที่ลากไว้เก็บต่อ *family* และใช้ร่วม
+  ทุก chart (`chart:pane-heights-v2`) — volume ลาก 200px บน chart ใหญ่ = ครึ่ง pane 300px. โหมด fit หดความสูงที่ลากไว้ตามสัดส่วน
+  (≥ `SUB_PANE_MIN`) ให้ price pane ได้ ≥ `FIT_MAIN_SHARE` (2/3); เปิดใน split pane + `ChartPanel` (หน้าต่างลอย), chart MKT
+  เดี่ยวไม่เปิด (ค่าที่ลากไว้ใช้ตรงๆ, เลื่อนได้เหมือนเดิม). ใช้ in place — ไม่ใช่ rebuild input.
+- TF ปุ่มใน footer ห่อ `overflow-x-auto` (scrollbar ซ่อน) — แคบมากเลื่อนข้างได้ ไม่ดัน stats.
+- **ไม่ใช้ container query** (`container-type`) กับ pane chart: มันทำ layout containment → dropdown `position: fixed`
+  (IntervalPicker, IndicatorPicker) จะวางตาม pane แทน viewport.
 
 ## `useState` initializer ห้ามมี side effect — StrictMode เรียกสองรอบ (2026-09-17)
 
@@ -2999,3 +3051,120 @@ only, TH weekends only (**no SET holiday calendar in the repo — a SET holiday 
 entry of TRANSFER_IN / GIFT / SPLIT / BONUS may be any day (Finansia takeover = Sunday 2026-02-08). Rows already in the
 book are not rewritten: the audit's INTC 2025-09-20, GC=F 2026-02-22, SMR exit 2026-06-06 stay until someone edits
 their date. Test fixtures that create trades need weekday dates (`test_ledger_v2._weekday`).
+
+## Pattern: split-adjusted closes × booked shares = a position worth 1/8 (fixed 2026-12-08)
+
+RESTATED NAV dipped 10–17 % on every day SNDK was held (Aug–Oct 2026) and spiked while QID was. Yahoo rewrites the whole
+history into post-split units (`auto_adjust=False` drops only dividends — splits stay applied): SNDK 8-for-1 on
+2026-11-20 turned the 2026-08-12 close into 168.04 while the lot was booked at ~1,394; QID 1-for-4 on 2026-11-19 went
+the other way. OBSERVED was right (live quotes on the day). Fix: `price_splits` (from `yf.download(actions=True)` on
+the daily pass + a one-time `Ticker.splits` read per held symbol, `price_bars.refresh_splits`), and the replay values
+each lot in the closes' units (`nav_core.lot_in_current_units`) — never rewrite `trades` (they must match the broker's
+statement and sync to the other machine). Bars stored before a split first seen later are in the OLD units, so that
+symbol is dropped and re-fetched whole (`price_bars._record_splits`). `restate()` also logs lots whose entry price is
+outside 0.6–1.6× that day's close (`price_mismatch`) — Dime's pooled average cost lands there too (ORCL, SMR), so it is
+a pointer, not an error. Not covered: an OPEN lot held across a split is still valued at live quote × booked shares in
+OBSERVED / PORT until the lot is edited. `tests/test_nav_store.py`.
+
+## Pattern: OBSERVED and RESTATED of the same date are a session apart (open, 2026-12-08)
+
+`nav_observed.snapshot_date` is the Bangkok date of the capture, and the capture runs ~17:00 UTC — midday of the
+PREVIOUS New York session. `nav_restated` of the same date is that date's US close. `restate_gap_pct` / "⚠ Nd ≠ observed"
+pair them by date, so a volatile day shows as a gap that is not one: dime 2026-12-03 restated 899k vs observed 665k
+(13.9 %), while restated 12-03 vs observed 12-04 is 899k vs 894k. Read a gap against observed D+1 before calling a
+restated value wrong. Fix (not done): pair by the session of `captured_at`, as `nav_options.mark_session` does for
+option marks. Also seen: an option close booked on a Bangkok Saturday (2026-12-05, SNDK call, no `executed_at`) —
+the replay counts it on the next trading day. Risk report: `memory/reports/nav-observed-session-offset-risk-report.md`.
+
+## Pattern: market-shut Yahoo option IV is a placeholder — PORT greeks read Δ = Γ = 0 (fixed 2026-12-08)
+
+Outside US hours Yahoo zeroes bid/ask and leaves `impliedVolatility` at placeholder values (INTC calls 2026-12-08:
+0.25 / 0.125 / 0.0625 — halvings, not volatilities). `portfolio_options.value_option_rows` used them as the fallback
+IV, so a $62 call worth $2.53 with 31 days left showed Δ 0.000, Γ exp 0, Δ exp 0. Now: with no two-sided quote the IV
+comes from the mark itself (`_iv_from_mark`, Black-76, forward ≈ spot; `iv_source: "mark"`) and a Yahoo IV below 1%
+is dropped. `tests/test_port_option_greeks.py`. Any other reader of off-hours chain IV has the same trap — the OPT
+smile already hides it behind QUOTED / ALL.
+
+## Pattern: an `opacity-0` hover panel still takes clicks — chart indicator chips removed by stray clicks (fixed 2026-12-09)
+
+The indicator legend over the MKT chart / chart windows sat `opacity-0` in the chart's top-right corner until hovered,
+and the whole chip was the remove button. A click into that empty-looking corner hit a chip nobody could see and took
+the indicator off. Now `chart/IndicatorLegend.tsx`: a visible `IND·n` handle on the top edge, the panel `invisible`
+(not just transparent) until hover or pin, and only a chip's × removes (`IndicatorPicker.renderChip`). Any hidden
+hover UI over a plot: hide it with `invisible` / `pointer-events: none`, never opacity alone.
+
+## Pattern: numpy on one-element lists, per row — a "Rust" path that was 85% Python (fixed 2026-12-09)
+
+`np.median([x])` costs ~18 µs whatever the size. `svi._prepare` called it twice per strike (IV and spread), so
+SPY's 8-slice vol surface spent 44 ms of 51 there while the Rust fits took ~7 ms. Profile the Python around a
+kernel before blaming the kernel. For a short list per row, use plain Python (`svi._median`, held bit-equal to
+`np.median` by `tests/test_svi.py`). Save numpy for whole arrays.
+
+## Pattern: a layout that sizes itself from a ResizeObserver flickers in a loop (fixed 2026-12-09)
+
+OPT → SURFACE heatmap: its row height and font came from the measured box, and that box sat inside a
+wrapper with `overflow-x: auto` (so `overflow-y` was auto as well). Dragging the divider down made the
+table 1–2 px taller than the box. A vertical scrollbar appeared, the box got narrower, the font shrank,
+the table fit, the scrollbar went away, and it started over. Fix (`views/options/svi-surface-heatmap.tsx`):
+- Observe the wrapper, whose size comes from the flex layout, never from its content.
+- Set `overflow-y: hidden` on it. Allow scrolling only when rows are at their minimum height, where a
+  scrollbar can no longer change any size.
+- Give the header row a fixed height and leave a few px of slack.
+- Ignore changes under 2 px with a functional `setState` that returns `prev`.
+Any panel sized from its own measurement needs the same care.
+
+## Pattern: `useRef` + `useEffect([])` measuring a div that mounts after a spinner — chart never draws (fixed 2026-12-09)
+
+PORTFOLIO ROTATION (redesigned as a hand-drawn SVG) rendered an empty card: the component returns a spinner first, so
+the mount-time effect ran with `ref.current === null` and never attached its ResizeObserver; the width stayed 0. Fix:
+a callback ref held in state (`useWidth` in `views/portfolio/ui/PortfolioRotationChart.tsx`) so the effect runs when
+the element appears, plus one synchronous `getBoundingClientRect()` — a ResizeObserver only reports on a rendered frame,
+which a hidden tab / background pane may not get for a long time.
+
+
+## Pattern: "nearest prior day" FX lookup with no age limit stamps a frozen rate on every trade (found 2026-12-09, not fixed)
+
+`fx_rates` USD/THB stopped at 2026-07-14 until nav_pipeline began fetching FX daily on 2026-12-08. `_capture_thb_rate`
+→ `_lookup_dated_rate` returned the 07-14 row (33.51) for every USD buy/sell in between and stored it on 75 trades;
+`convert_amount` trusts any stored rate > 1, so the wrong rate never gets looked up again (≈ ฿14K cost, ≈ ฿2.6K
+realized in THB). Any dated lookup that falls back to "latest ≤ date" needs an age limit before it is written into a
+row. Report: `reports/trade-fx-frozen-33-51-risk-report.md`.
+
+## Pattern: Yahoo's ETF `category` can contradict the fund (found 2026-12-09, not fixed)
+SKHU (ProShares Ultra SK Hynix, 2× long) is categorised `Trading--Inverse Equity`; `sector_map.etf_kind` trusts the category first and calls it inverse. Check the name before filing an ETF as inverse. Details: `memory/reports/etf-kind-category-risk-report.md`.
+
+## Pattern: a US trade dated by the Thai / UTC calendar lands on a weekend (fixed 2026-12-09)
+The SNDK call close was booked 2026-12-05 (a Saturday): its slip had no fill time, so the ENTRY form fell back to
+`new Date().toISOString()` = the UTC date of a Thai Saturday morning, while in New York it was still Friday. A US trade
+is dated by the New York calendar: UI `lib/us-trade-date.ts` (`nyDate`, `nyDateOfBangkok`), server
+`backend/us_trading_days.py` (`check_us_trade_date`). `option_fills.normalize`, the option edit PATCH and the legacy
+close / close-fifo / add endpoints now refuse a weekend, a NYSE holiday, a date after today in New York and a date that
+is not the New York day of the fill time. Stock `trades` and the TH market are not guarded yet. Never default a trade
+date with `toISOString().slice(0, 10)`.
+
+## Pattern: FX frozen onto trades from a stopped series (fixed 2026-12-09)
+The 33.51 case above: 106 USD trade rates re-stamped from `fx_rates` of each trade's own date (62 entry, 73 frozen exit,
+31 missing exit; audit reason "FX correction 2026-12-09"; backup `backend/backups/portfolio-pre-fx-fix-20261209.db`).
+Trade writes now take `portfolio_currency.booked_thb_rate`: a row older than `FX_MAX_GAP_DAYS` (5) triggers one 3-month
+refetch (10-min cooldown) and, still stale, stores no rate (read later by dated lookup) instead of a stale one.
+
+## Pattern: THB NAV of a USD book flat while USD/THB moves — cash not revalued (fixed 2026-12-09)
+`/nav-history` derives cash from amounts each held at the rate of the day it moved (deposits THB, realized at exit FX,
+open cost at entry FX), so USD sitting in a wallet never picked up later FX moves. All-cash Dime book 2026-10-29 → 11-26:
+TWR 0.00 % every day while USD/THB rose 1.04 % (≈ ฿8.4K) and the SPY line, translated daily, did carry FX. USD cash
+adjustments were also reconverted at each snapshot's rate and `/nav-index` read the drift as ±฿10–130 deposits/withdrawals.
+Fix: `backend/cash_fx.py` adds Σ wallet balance (prev day, native, from `ledger_events`) × Δ rate, from the ledger cutover
+on; offsets are converted at their own date. Before a cutover no wallet records which currency the cash was in, so those
+days stay unrevalued. A USD wallet that goes negative (a buy funded from SAVE THB with no FX_CONVERT posted) is revalued
+as a short — post the conversion to fix it. Dime restated TWR 16.86 → 17.84 %. `pytest tests/test_cash_fx.py`.
+
+## Pattern: Yahoo sends ONE daily bar for a whole range — chart shows a single candle (fixed 2026-12-10)
+^SET.BK and ^SET50.BK: every daily / weekly range (5d … 5y, query1 and query2, explicit period1/period2) came back with
+one bar (2026-12-09), while the hourly series was whole and Thai stocks (PTT.BK 242/yr) were fine. Not our cache —
+yfinance called directly got the same row; at times Yahoo answered `Error occurred while retrieving timeseries, keys:
+[RedisKey … YF_HIST …]` instead (their store). Fix: `backend/history_fallback.py` — when a 1d/1wk answer has < 25% of
+the bars its range holds, `routers/stock.py` `_fill_short_history` rebuilds it from 1h bars (Yahoo keeps 730 days),
+keeps Yahoo's own bar for the dates it sent, adds `resampled_from: "1h"`, skips the 12 h history cache and writes a
+`stale` event `history-short:<SYM>:<interval>` to `logs/upstream.jsonl` (`fresh` when the series is whole again). The
+chart header shows `FROM 1H`. A rebuilt close is the last hourly trade, not the official close.
+`pytest tests/test_history_fallback.py`.
