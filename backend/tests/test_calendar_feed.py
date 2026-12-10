@@ -72,6 +72,16 @@ def env(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fred, "_fetch", fake_fred)
     monkeypatch.setattr(fred, "_fetch_obs", lambda series, year: fred_calls.append((series, year)) or [])
+    fomc = feed.fomc_decisions
+    monkeypatch.setattr(fomc, "_store", PersistentStore(None, max_age=fomc.KEEP_S))
+    monkeypatch.setattr(fomc, "_inflight", set())
+    monkeypatch.setattr(fomc, "_queue", type(fomc._queue)())
+    monkeypatch.setattr(fomc, "_active", 0)
+
+    def no_fed(url):
+        raise RuntimeError("no federalreserve.gov in tests")
+
+    monkeypatch.setattr(fomc, "_get", no_fed)
     calls: list[str] = []
 
     def fake_fetch(symbol):
@@ -97,7 +107,7 @@ def env(tmp_path, monkeypatch):
 def _drain(feed, timeout=10.0):
     """Let the background company and FRED pulls finish."""
     deadline = time.time() + timeout
-    while not (feed.idle() and feed.fred_release_dates.idle()):
+    while not (feed.idle() and feed.fred_release_dates.idle() and feed.fomc_decisions.idle()):
         assert time.time() < deadline, "background pulls did not finish"
         time.sleep(0.005)
 
@@ -300,7 +310,9 @@ def test_a_release_that_has_come_carries_what_it_printed(env):
     assert gdp["detail"].startswith("Real GDP q/q saar 4.30% (Q3 2026, prev 2.20%) · FRED release 53")
     assert by["macro:GDP:2026-10-29"]["actual"][0]["text"] == "3.40%"
     assert by["macro:GDP:2026-12-23"]["actual"] is None          # its day has not come
-    assert by["macro:FOMC:2026-10-28"]["actual"] is None          # not a FRED release
+    # Not a FRED release: its figures come from federalreserve.gov (fomc_decisions,
+    # 2026-12-10), which this test does not serve — held as "not read yet".
+    assert by["macro:FOMC:2026-10-28"]["actual"] == []
 
 
 def test_a_print_not_on_fred_yet_is_asked_again_soon_but_not_at_once(env):
@@ -817,6 +829,27 @@ def test_macro_impact_narrows_macro_events_and_nothing_else(env):
     n = _note(env, t, "still here", _iso(4))
     p = _agenda(env, start=0, end=10, macro_impact="HIGH", kind="CPI,CLAIMS,NOTE")
     assert _ids(p) == [f"macro:CPI:{_iso(3)}", f"note:{n['id']}"] and p["query"]["macro_impact"] == ["high"]
+
+
+def test_a_past_fomc_day_carries_its_decision_and_dots(env):
+    """2026-12-10: the FOMC row reports what the meeting decided, like a FRED release day."""
+    fomc = env.feed.fomc_decisions
+    fomc._store.put("2026-12-09", {
+        "statement": {"lo": 4.0, "hi": 4.25, "move": 0.25, "for": 12, "against": 0, "dissent": []},
+        "dots": {"columns": ["2027"], "dots": {"2027": [[4.875, 8], [4.625, 9], [3.625, 1]]}},
+        "ts": time.time(), "tried": time.time(), "fails": 0, "error": None})
+    rows, src = env.feed.macro_events(date(2026, 12, 1), date(2026, 12, 31), today=date(2026, 12, 10))
+    e = next(r for r in rows if r["kind"] == "FOMC")
+    assert [a["text"] for a in e["actual"]] == ["4.00–4.25%", "4.625%"]
+    assert e["source_url"].endswith("fomcprojtabl20261209.htm")
+    assert "Target range 4.00–4.25%" in e["detail"]
+
+    # Not read yet: [] and listed as pending; a meeting still ahead carries nothing.
+    rows, src = env.feed.macro_events(date(2026, 10, 1), date(2027, 1, 31), today=date(2026, 12, 10))
+    oct28 = next(r for r in rows if r["id"] == "macro:FOMC:2026-10-28")
+    jan = next(r for r in rows if r["id"] == "macro:FOMC:2027-01-27")
+    assert oct28["actual"] == [] and jan["actual"] is None
+    _drain(env.feed)
 
 
 @pytest.mark.parametrize("params", [

@@ -3,6 +3,7 @@ import { whenText } from "../../alerts/calendar-alert";
 import type { Colors } from "../portfolio/helpers";
 import { NOTE_KIND_COLOR, type NoteKind } from "../portfolio/tabs/theses/types";
 import { type AddDraft, AddEventForm } from "./AddEventForm";
+import { FomcDotPlot } from "./FomcDotPlot";
 import { dayTitle, kindLabel } from "./month";
 import type { CalCategory, CalEvent, CalThesis } from "./types";
 
@@ -110,6 +111,7 @@ function EventRow({
 
       {e.actual && e.actual.length > 0 ? (
         <>
+          {e.kind === "FOMC" && <FomcDotPlot actual={e.actual} colors={colors} />}
           {e.actual.map((a) => (
             <div key={a.series} className="text-[9px] flex items-baseline gap-1.5 flex-wrap">
               <span style={dim}>{a.label}</span>
@@ -133,7 +135,9 @@ function EventRow({
         <>
           {e.actual && e.days_until <= 0 && (
             <div className="text-[8px]" style={{ color: "#fbbf24" }}>
-              ยังไม่มีตัวเลขบน FRED — FRED รับตัวเลขหลังหน่วยงานประกาศ (บางชุด เช่น UMich ช้าเป็นเดือน)
+              {e.kind === "FOMC"
+                ? "ยังไม่ได้อ่านแถลงการณ์จาก federalreserve.gov — ประกาศ 14:00 ET (ราว 02:00 เวลาไทยของวันถัดไป) แล้วจะดึงซ้ำทุก 15 นาที"
+                : "ยังไม่มีตัวเลขบน FRED — FRED รับตัวเลขหลังหน่วยงานประกาศ (บางชุด เช่น UMich ช้าเป็นเดือน)"}
             </div>
           )}
           {e.detail && (
