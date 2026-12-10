@@ -1,18 +1,37 @@
 "use client";
 
-import { ExternalLink, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CompanyOutlookPanel } from "../../core/company-outlook-panel";
 import { isUsListing } from "../../hooks/useCompanyOutlook";
-import { SIDE_TAB_KEY, sectorColor } from "./constants";
+import { POLY_THEME_KEY, SIDE_TAB_KEY, sectorColor } from "./constants";
 import { fmtEndDate, fmtVol, polyUrl } from "./helpers";
+import { PolyEventCard } from "./poly-event-card";
 import { PredictionLadder } from "./prediction-ladder";
 import { RotationNewsPanel } from "./rotation-news";
-import type { PolySearchResult, PolySignal, ThemeColors, WatchlistMarket } from "./types";
-import { usePolymarketSearch, usePolymarketSignals } from "./useNewsQueries";
+import type { PolyEvent, PolyThemeId, ThemeColors, WatchlistMarket } from "./types";
+import { usePolymarketBoard, usePolymarketSearch } from "./useNewsQueries";
 
-const NO_SIGNALS: PolySignal[] = [];
-const NO_RESULTS: PolySearchResult[] = [];
+const NO_EVENTS: PolyEvent[] = [];
+
+/** Board filter: MOVERS + each theme at a glance, or one theme in full. */
+type BoardPick = "ALL" | PolyThemeId;
+const PICKS: { id: BoardPick; label: string }[] = [
+  { id: "ALL", label: "ALL" },
+  { id: "RATES", label: "FED" },
+  { id: "MACRO", label: "MACRO" },
+  { id: "TRADE", label: "TRADE" },
+  { id: "GEO", label: "GEO" },
+  { id: "COMPANIES", label: "COS" },
+  { id: "AI", label: "AI" },
+  { id: "POLITICS", label: "POL" },
+  { id: "CRYPTO", label: "CRYPTO" },
+];
+/** Events per theme under ALL. */
+const PER_THEME_GLANCE = 3;
+const MOVERS_GLANCE = 6;
+/** The board is rebuilt every 2 min; past this the header says so. */
+const STALE_S = 5 * 60;
 
 type SideTab = "poly" | "rotation";
 const SIDE_TABS: { id: SideTab; label: string; title: string }[] = [
@@ -57,12 +76,46 @@ export function ProbBar({
   );
 }
 
+function SectionHead({
+  colors,
+  children,
+  title,
+  more,
+  onMore,
+}: {
+  colors: ThemeColors;
+  children: React.ReactNode;
+  title?: string;
+  more?: number;
+  onMore?: () => void;
+}) {
+  return (
+    <div
+      className="flex items-center justify-between px-2 pt-2 pb-0.5 text-[8px] font-bold font-mono tracking-widest"
+      style={{ color: colors.accent }}
+      title={title}
+    >
+      <span>{children}</span>
+      {onMore && more ? (
+        <button
+          type="button"
+          onClick={onMore}
+          className="hover:opacity-80"
+          style={{ color: colors.textDimmed }}
+        >
+          ALL {more} ›
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 // ── Column ────────────────────────────────────────────────────────────────────
 
 interface Props {
   colors: ThemeColors;
   isDark: boolean;
-  /** Markets the backend matched to watchlist names — rendered above the macro signals. */
+  /** Events the backend matched to watchlist names — rendered above the board. */
   watchlistMarkets?: WatchlistMarket[];
   /** Ticker filter applied by the WATCHLIST tab; null = show everything. */
   focusSymbols?: string[] | null;
@@ -79,14 +132,24 @@ export function PolymarketColumn({
   ladderSymbol,
   ladderCompany,
 }: Props) {
-  const signalsQuery = usePolymarketSignals();
-  const signals: PolySignal[] = signalsQuery.data?.signals ?? NO_SIGNALS;
-  const asOf = signalsQuery.data?.as_of ?? "";
-  const loading = signalsQuery.isFetching;
-  const refresh = () => signalsQuery.refetch();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [showMacro, setShowMacro] = useState(true);
+  const [pick, setPick] = useState<BoardPick>(() => {
+    if (typeof window === "undefined") return "ALL";
+    try {
+      const v = localStorage.getItem(POLY_THEME_KEY);
+      return PICKS.some((p) => p.id === v) ? (v as BoardPick) : "ALL";
+    } catch {
+      return "ALL";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(POLY_THEME_KEY, pick);
+    } catch {
+      /* ignore */
+    }
+  }, [pick]);
   const [side, setSide] = useState<SideTab>(() => {
     if (typeof window === "undefined") return "poly";
     try {
@@ -102,6 +165,13 @@ export function PolymarketColumn({
       /* ignore */
     }
   }, [side]);
+  const board = usePolymarketBoard(side === "poly");
+  const themes = board.data?.themes ?? [];
+  const movers = board.data?.movers ?? NO_EVENTS;
+  const asOf = board.data?.as_of ?? "";
+  const ageS = board.data?.age_s ?? null;
+  const loading = board.isFetching;
+  const refresh = () => board.refresh();
 
   const asOfStr = asOf
     ? new Date(asOf).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })
@@ -119,7 +189,7 @@ export function PolymarketColumn({
   }, [query]);
 
   const search = usePolymarketSearch(isSearching ? debouncedQuery : "");
-  const searchResults: PolySearchResult[] = search.data?.results ?? NO_RESULTS;
+  const searchResults: PolyEvent[] = search.data?.events ?? NO_EVENTS;
   // Also "loading" while the debounce is still settling on the typed text.
   const searchLoading = search.isFetching || (isSearching && debouncedQuery !== query.trim());
 
@@ -151,8 +221,20 @@ export function PolymarketColumn({
         {side === "poly" && (
           <div className="flex items-center gap-2">
             {asOfStr && !isSearching && (
-              <span className="text-[8px] font-mono" style={{ color: colors.textSecondary }}>
+              <span
+                className="text-[8px] font-mono"
+                style={{
+                  color: ageS != null && ageS > STALE_S ? colors.accentWarn : colors.textSecondary,
+                }}
+                title="When these prices were read from Polymarket"
+              >
+                {ageS != null && ageS > STALE_S ? `STALE ${Math.round(ageS / 60)}m · ` : ""}
                 {asOfStr}
+              </span>
+            )}
+            {board.data?.error && !isSearching && (
+              <span className="text-[8px] font-mono" style={{ color: colors.negative }}>
+                OFFLINE
               </span>
             )}
             {!isSearching && (
@@ -222,36 +304,8 @@ export function PolymarketColumn({
                     no results
                   </div>
                 )}
-                {searchResults.map((m) => (
-                  <a
-                    key={m.slug}
-                    href={polyUrl(m.slug, m.event_slug)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block px-2 py-2 border-b hover:bg-[#111] transition-colors group"
-                    style={{ borderColor: colors.border }}
-                  >
-                    <p
-                      className="text-[9px] font-mono leading-snug mb-1.5 group-hover:underline line-clamp-2"
-                      style={{ color: colors.text }}
-                    >
-                      {m.question}
-                    </p>
-                    <ProbBar probability={m.probability} colors={colors} />
-                    <div className="flex items-center justify-between mt-1">
-                      <span
-                        className="text-[8px] font-mono"
-                        style={{ color: colors.textSecondary }}
-                      >
-                        {fmtVol(m.volume)}
-                        {m.end_date ? ` · ${fmtEndDate(m.end_date)}` : ""}
-                      </span>
-                      <ExternalLink
-                        className="h-2 w-2 opacity-0 group-hover:opacity-40"
-                        style={{ color: colors.textSecondary }}
-                      />
-                    </div>
-                  </a>
+                {searchResults.map((ev) => (
+                  <PolyEventCard key={ev.id || ev.slug} ev={ev} colors={colors} />
                 ))}
               </>
             )}
@@ -295,6 +349,17 @@ export function PolymarketColumn({
                     </div>
                     {focused.map((m) => {
                       const clr = sectorColor(m.sector);
+                      if (m.event) {
+                        return (
+                          <PolyEventCard
+                            key={`${m.symbol}-${m.slug}`}
+                            ev={m.event}
+                            colors={colors}
+                            badge={m.symbol}
+                            badgeColor={clr}
+                          />
+                        );
+                      }
                       return (
                         <a
                           key={`${m.symbol}-${m.slug}`}
@@ -304,61 +369,58 @@ export function PolymarketColumn({
                           className="block px-2 py-2 border-b hover:bg-[#111] transition-colors group"
                           style={{ borderColor: colors.border }}
                         >
-                          <div className="flex items-center justify-between mb-1">
-                            <span
-                              className="text-[8px] font-bold font-mono px-1 py-0.5"
-                              style={{
-                                color: clr,
-                                backgroundColor: `${clr}18`,
-                                border: `1px solid ${clr}44`,
-                              }}
-                            >
-                              {m.symbol}
-                            </span>
-                            <span
-                              className="text-[8px] font-mono"
-                              style={{ color: colors.textSecondary }}
-                            >
-                              {fmtVol(m.volume)}
-                            </span>
-                          </div>
                           <p
                             className="text-[9px] font-mono leading-snug mb-1.5 group-hover:underline line-clamp-2"
                             style={{ color: colors.text }}
                           >
+                            <span className="font-bold mr-1" style={{ color: clr }}>
+                              {m.symbol}
+                            </span>
                             {m.question}
                           </p>
                           <ProbBar probability={m.probability} colors={colors} />
-                          {m.end_date && (
-                            <span
-                              className="text-[8px] font-mono"
-                              style={{ color: colors.textSecondary }}
-                            >
-                              Ends {fmtEndDate(m.end_date)}
-                            </span>
-                          )}
+                          <span
+                            className="text-[8px] font-mono"
+                            style={{ color: colors.textSecondary }}
+                          >
+                            {fmtVol(m.volume)}
+                            {m.end_date ? ` · ${fmtEndDate(m.end_date)}` : ""}
+                          </span>
                         </a>
                       );
                     })}
                   </>
                 )}
 
-                {/* ── Macro signal cards ── */}
-                <button
-                  aria-pressed={showMacro}
-                  type="button"
-                  onClick={() => setShowMacro((v) => !v)}
-                  className="sticky top-0 z-10 w-full text-left px-2 py-1 border-b text-[8px] font-bold font-mono tracking-widest hover:opacity-80"
-                  style={{
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    color: colors.accent,
-                  }}
+                {/* ── Board: theme filter ── */}
+                <div
+                  className="sticky top-0 z-10 flex flex-wrap gap-x-2 gap-y-0.5 px-2 py-1 border-b text-[8px] font-bold font-mono tracking-widest"
+                  style={{ backgroundColor: colors.surface, borderColor: colors.border }}
                 >
-                  {showMacro ? "▾" : "▸"} MACRO SIGNALS ({signals.length})
-                </button>
+                  {PICKS.map((p) => {
+                    const n = p.id === "ALL" ? null : themes.find((t) => t.id === p.id)?.count;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={pick === p.id}
+                        onClick={() => setPick(p.id)}
+                        className="hover:opacity-80"
+                        title={
+                          p.id === "ALL"
+                            ? "Biggest 24h moves, then the busiest events of each theme"
+                            : `${themes.find((t) => t.id === p.id)?.label ?? p.label} — Polymarket's own tags, busiest first`
+                        }
+                        style={{ color: pick === p.id ? colors.accent : colors.textSecondary }}
+                      >
+                        {p.label}
+                        {n ? <span style={{ color: colors.textDimmed }}> {n}</span> : null}
+                      </button>
+                    );
+                  })}
+                </div>
 
-                {showMacro && loading && signals.length === 0 && (
+                {loading && !board.data && (
                   <div
                     className="flex items-center justify-center py-10 gap-2"
                     style={{ color: colors.textSecondary }}
@@ -368,108 +430,46 @@ export function PolymarketColumn({
                   </div>
                 )}
 
-                {showMacro &&
-                  signals.map((sig) => {
-                    const dirIcon =
-                      sig.direction === "UP" ? "▲" : sig.direction === "DOWN" ? "▼" : "▬";
-                    const dirColor =
-                      sig.direction === "UP"
-                        ? "#4caf50"
-                        : sig.direction === "DOWN"
-                          ? "#ef5350"
-                          : "#616161";
-                    const statusColor =
-                      sig.status === "LIKELY"
-                        ? "#4caf50"
-                        : sig.status === "UNLIKELY"
-                          ? "#ef5350"
-                          : "#ffc107";
-                    const deltaStr =
-                      sig.delta_24h != null
-                        ? `${sig.delta_24h > 0 ? "+" : ""}${(sig.delta_24h * 100).toFixed(1)}pp`
-                        : null;
-                    return (
-                      <a
-                        key={sig.signal_type}
-                        href={polyUrl(sig.slug, sig.event_slug)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block px-2 py-2 border-b hover:bg-[#111] transition-colors group"
-                        style={{ borderColor: colors.border }}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span
-                            className="text-[8px] font-bold font-mono px-1 py-0.5"
-                            style={{
-                              color: sig.color,
-                              backgroundColor: `${sig.color}18`,
-                              border: `1px solid ${sig.color}44`,
-                            }}
-                          >
-                            {sig.label.toUpperCase()}
-                          </span>
-                          <span
-                            className="text-[8px] font-mono"
-                            style={{ color: colors.textSecondary }}
-                          >
-                            {fmtVol(sig.volume)}
-                          </span>
-                        </div>
-
-                        <p
-                          className="text-[9px] font-mono leading-snug mb-1.5 group-hover:underline line-clamp-2"
-                          style={{ color: colors.text }}
+                {pick === "ALL" && (
+                  <>
+                    {movers.length > 0 && (
+                      <>
+                        <SectionHead
+                          colors={colors}
+                          title="Outcomes that moved ≥5pp in 24h (events with ≥$50K traded); crypto price ladders left out"
                         >
-                          {sig.question}
-                        </p>
-
-                        <ProbBar probability={sig.probability} colors={colors} />
-
-                        <div className="flex items-center gap-2 mt-1 mb-0.5">
-                          <span
-                            className="text-[8px] font-bold font-mono"
-                            style={{ color: statusColor }}
-                          >
-                            {sig.status ?? "—"}
-                          </span>
-                          <span className="text-[8px] font-mono" style={{ color: dirColor }}>
-                            {dirIcon} {deltaStr ?? "no hist"}
-                          </span>
-                          {sig.regime_flag === "HIGH_CONVICTION" && (
-                            <span
-                              className="text-[7px] font-mono px-1"
-                              style={{ color: "#ff9800", border: "1px solid #ff980044" }}
-                            >
-                              CONV
-                            </span>
-                          )}
-                          {sig.implied_odds != null && (
-                            <span
-                              className="text-[8px] font-mono ml-auto"
-                              style={{ color: colors.textSecondary }}
-                            >
-                              {sig.implied_odds.toFixed(1)}x
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1">
-                          {sig.end_date && (
-                            <span
-                              className="text-[8px] font-mono shrink-0"
-                              style={{ color: colors.textSecondary }}
-                            >
-                              Ends {fmtEndDate(sig.end_date)}
-                            </span>
-                          )}
-                          <ExternalLink
-                            className="h-2 w-2 shrink-0 opacity-0 group-hover:opacity-40 ml-auto"
-                            style={{ color: colors.textSecondary }}
+                          MOVED 24H
+                        </SectionHead>
+                        {movers.slice(0, MOVERS_GLANCE).map((ev) => (
+                          <PolyEventCard
+                            key={`mv-${ev.id}`}
+                            ev={ev}
+                            colors={colors}
+                            badge={PICKS.find((p) => p.id === ev.theme)?.label}
+                            badgeColor={colors.textSecondary}
                           />
+                        ))}
+                      </>
+                    )}
+                    {themes
+                      .filter((t) => t.events.length > 0)
+                      .map((t) => (
+                        <div key={t.id}>
+                          <SectionHead colors={colors} onMore={() => setPick(t.id)} more={t.count}>
+                            {t.label.toUpperCase()}
+                          </SectionHead>
+                          {t.events.slice(0, PER_THEME_GLANCE).map((ev) => (
+                            <PolyEventCard key={ev.id} ev={ev} colors={colors} />
+                          ))}
                         </div>
-                      </a>
-                    );
-                  })}
+                      ))}
+                  </>
+                )}
+
+                {pick !== "ALL" &&
+                  (themes.find((t) => t.id === pick)?.events ?? NO_EVENTS).map((ev) => (
+                    <PolyEventCard key={ev.id} ev={ev} colors={colors} />
+                  ))}
               </>
             )}
           </div>

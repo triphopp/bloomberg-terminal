@@ -226,8 +226,13 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                  "MACRO tab: the general market newswire — RSS front pages plus topic searches (the tab's own topics and its hiding of watchlist-only stories are what the screen shows)"),
         "themes": ("/api/news/themes/counts", {"days": 7},
                    "MACRO tab THEMES strip: MACRO headlines per UTC day and how many each theme's keywords find (themes designed from nothing by a model each week; the user can drop words or switch it off) — what the newswire is busy with, never a signal"),
-        "polymarket": ("/api/polymarket/signals", {},
-                       "Polymarket column: macro prediction markets (Fed, inflation, recession …) with their YES probability"),
+        "polymarket": ("/api/polymarket/board", {},
+                       "POLYMARKET column: prediction markets that bear on stocks, filed under Polymarket's own tags "
+                       "(RATES = Fed / central-bank decisions, MACRO, TRADE, GEO, COMPANIES, AI, POLITICS, CRYPTO), "
+                       "busiest by 24h volume; each event with its outcomes — p = market-implied probability "
+                       "(midpoint, or last trade past a 10c spread), d1 / d7 = Polymarket's own 1-day / 1-week change "
+                       "of that outcome — plus `movers` (outcomes that moved >= 5pp in 24h). A price, not a forecast "
+                       "of fact; for a topic not on the board use search_prediction_markets"),
         "rotation_us": ("/api/news/rotation", {"market": "US", "kind": "sector"},
                         "ROTATION tab of the right column: headlines of each US GICS sector beside its ROT quadrant, headline tone counted (POS/NEG/NEU word list, not meaning) and whether tone CONFIRMS or DIVERGES from the quadrant"),
         "rotation_th": ("/api/news/rotation", {"market": "TH", "kind": "industry"},
@@ -511,6 +516,35 @@ def _articles(data: Any, points: int) -> Any:
     return {"as_of": data.get("as_of"), "articles": rows}
 
 
+def _poly_event(ev: dict, outcomes: int) -> dict:
+    outs = ev.get("outcomes") or []
+    # One of N: the likeliest (sorted so). A ladder: the rungs nearest 50 %.
+    keep = (list(range(min(outcomes, len(outs)))) if ev.get("neg_risk")
+            else (ev.get("headline") or list(range(len(outs))))[:outcomes])
+    return {
+        "title": ev.get("title"), "theme": ev.get("theme"), "ends": (ev.get("end") or "")[:10],
+        "vol24": round(ev.get("vol24") or 0), "n_outcomes": ev.get("n_outcomes"), "url": ev.get("url"),
+        "outcomes": [{k: outs[i].get(k) for k in ("label", "p", "d1", "d7")} for i in keep if i < len(outs)],
+        # Other events of the same series (FOMC March, April …): lead outcome only.
+        "series": [{k: sb.get(k) for k in ("title", "label", "p", "d1")} for sb in (ev.get("siblings") or [])[:6]],
+    }
+
+
+def _poly_board(data: Any, points: int) -> Any:
+    """The board without the fields only the cards use: per theme the busiest
+    events, each with the outcomes a card shows (one of N: the likeliest; a
+    ladder: the rungs nearest 50 %)."""
+    if not isinstance(data, dict):
+        return data
+    per_theme = max(3, min(12, points // 5))
+    return {
+        "as_of": data.get("as_of"),
+        "movers": [_poly_event(e, 4) for e in data.get("movers") or []],
+        "themes": {t.get("id"): [_poly_event(e, 5) for e in (t.get("events") or [])[:per_theme]]
+                   for t in data.get("themes") or [] if t.get("events")},
+    }
+
+
 _EVENT = ("date", "category", "kind", "tag", "title", "symbol", "impact", "detail", "source")
 
 
@@ -619,6 +653,7 @@ _SHAPES: dict[tuple[str, str], Shape] = {
     ("options", "tape"): _tape,
     ("news", "watchlist"): _articles,
     ("news", "feed"): _articles,
+    ("news", "polymarket"): _poly_board,
 }
 
 

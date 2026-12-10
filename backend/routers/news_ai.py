@@ -577,7 +577,7 @@ _TOOLS: list[dict] = [
     },
     {
         "name": "search_prediction_markets",
-        "description": "Polymarket markets matching a keyword, with the current YES probability and volume. A market-implied probability, not a forecast of fact.",
+        "description": "Open Polymarket events matching a keyword (every open market, new ones included), each with its leading outcome's probability, its 1-day change (d1, 0-1 units) and volume; `events` has every outcome. A market-implied probability, not a forecast of fact. The busiest market-moving events by theme are in get_page_data('news', 'polymarket').",
         "input_schema": _obj({"query": {"type": "string", "description": "One or two keywords, e.g. 'Fed cut'"}}),
     },
     {

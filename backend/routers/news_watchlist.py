@@ -744,11 +744,18 @@ def _gather_news(symbol_list: list[str], metas: dict[str, dict], enabled: list[s
 # ── Polymarket matching ───────────────────────────────────────────────────────
 
 def _poly_for_symbol(symbol: str, company: str, limit: int) -> list[dict]:
+    """Polymarket events about one watchlist name, the busiest first.
+
+    Gamma's `/public-search` (it sees every open market — the old scan of the
+    `/markets` pool saw only the ~2,100 oldest, so a stock's new markets never
+    showed). Its search is fuzzy, so an event is kept only when its title names
+    the ticker or the company on word boundaries, or Gamma tags it with the
+    ticker / company ("nvda", "nvidia"). Each row carries the whole event."""
     cached = _poly_cache.get(symbol)
     if cached is not None:
         return cached[:limit]
     try:
-        from routers.polymarket import _extract_probability, _refresh_market_pool
+        import polymarket_board as pmb
     except Exception:
         return []
 
@@ -758,38 +765,41 @@ def _poly_for_symbol(symbol: str, company: str, limit: int) -> list[dict]:
     if not keywords:
         _poly_cache.set(symbol, [])
         return []
-
-    # Match the question text only, on word boundaries. The shared pool matcher
-    # also scans 400 chars of description, which drags in every market whose
-    # blurb happens to name a big-cap ("Costco" ↔ "…da Costa", "Google" in an
-    # unrelated crypto market).
+    # In a title the company name counts on word boundaries; the bare ticker
+    # only as "(FLEX)" — "FLEX" alone is also a fantasy-football position.
+    names = [k for k in keywords if k.upper() != symbol.upper()]
     pattern = re.compile(
-        "|".join(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])" for k in keywords),
+        "|".join([*(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])" for k in names),
+                  re.escape(f"({symbol})")]),
         re.I,
     )
+    company_words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", keywords[-1]) if len(w) > 3][:1]
+
+    found: dict[str, dict] = {}
     try:
-        pool = _refresh_market_pool()
+        for q in keywords:
+            for row in pmb.search_events(q, limit=10):
+                if set(row["tags"]) & pmb.NOISE_TAGS:
+                    continue  # sports, pop culture … whatever the title says
+                if pattern.search(row["title"]) or pmb.match_symbol(row, symbol, company_words):
+                    found.setdefault(row["slug"], row)
     except Exception as exc:
         print(f"[news/watchlist] poly {symbol}: {exc}")
-        return []
-    if not pool:
         return []  # Gamma did not answer — not "no markets"; ask again next time
 
-    markets = sorted(
-        (m for m in pool if pattern.search(m.get("question", "") or "")),
-        key=lambda m: -float(m.get("volume", 0) or 0),
-    )[:limit]
-
+    events = sorted(found.values(), key=lambda r: -r["vol24"])[:limit]
     out: list[dict] = []
-    for m in markets:
+    for ev in events:
+        lead = ev["outcomes"][ev["headline"][0]] if ev["headline"] else ev["outcomes"][0]
         out.append({
             "symbol": symbol,
-            "question": m.get("question", ""),
-            "slug": m.get("slug", ""),
-            "event_slug": (m.get("events") or [{}])[0].get("slug", "") if m.get("events") else "",
-            "probability": _extract_probability(m),
-            "volume": float(m.get("volume", 0) or 0),
-            "end_date": m.get("endDate", "") or "",
+            "question": ev["title"],
+            "slug": ev["slug"],
+            "event_slug": ev["slug"],
+            "probability": lead["p"],
+            "volume": ev["volume"],
+            "end_date": ev["end"],
+            "event": ev,
         })
     _poly_cache.set(symbol, out)
     return out

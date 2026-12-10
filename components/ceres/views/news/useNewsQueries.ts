@@ -11,8 +11,8 @@ import { useCallback, useRef } from "react";
 import type { ThemeCounts, ThemeHistoryRun, ThemesStatus } from "./macro-themes";
 import type {
   Article,
-  PolySearchResult,
-  PolySignal,
+  PolyBoard,
+  PolySearchResponse,
   RotationMemberNewsResponse,
   RotationNewsResponse,
   SectorScreenResponse,
@@ -25,6 +25,7 @@ import type {
 // re-pulled the feed. In React Query they survive both for `staleTime`.
 
 const FIVE_MIN = 5 * 60_000;
+const POLY_REFRESH = 2 * 60_000;
 
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });
@@ -130,32 +131,40 @@ export function useSocialFeed(handles: SocialHandle[]) {
   return { posts, errors, isFetching, refresh };
 }
 
-export function usePolymarketSignals() {
+/** Polymarket board: re-read every 2 min (= the backend's rebuild), and every
+ *  few seconds while the backend says a newer board is on its way. */
+export function usePolymarketBoard(enabled = true) {
   const followUps = useRef(0);
-  return useQuery<{ signals: PolySignal[]; as_of?: string; refreshing?: boolean }>({
-    queryKey: ["polymarket-signals"],
-    staleTime: FIVE_MIN, // backend caches signals for 5 min too
-    // The market pool behind the signals is re-downloaded every 10 min; past
-    // that the backend answers from the old pool and flags it.
+  const fresh = useFreshFlag();
+  const query = useQuery<PolyBoard>({
+    queryKey: ["polymarket-board"],
+    enabled,
+    staleTime: POLY_REFRESH,
+    placeholderData: keepPreviousData,
     refetchInterval: (q) =>
-      q.state.data?.refreshing && followUps.current <= MAX_FOLLOW_UPS ? 3000 : false,
+      q.state.data?.refreshing && followUps.current <= MAX_FOLLOW_UPS ? 3000 : POLY_REFRESH,
     queryFn: async ({ signal }) => {
-      const data = await getJson<{ signals: PolySignal[]; as_of?: string; refreshing?: boolean }>(
-        "/api/polymarket",
+      const data = await getJson<PolyBoard>(
+        `/api/polymarket${fresh.take() ? "?force=1" : ""}`,
         signal
       );
       followUps.current = data.refreshing ? followUps.current + 1 : 0;
       return data;
     },
   });
+  const refresh = () => {
+    fresh.arm();
+    return query.refetch();
+  };
+  return { ...query, refresh };
 }
 
 /** Debounce is the caller's job — pass the settled query text. */
 export function usePolymarketSearch(q: string) {
-  return useQuery<{ results: PolySearchResult[] }>({
+  return useQuery<PolySearchResponse>({
     queryKey: ["polymarket-search", q],
     enabled: q.length >= 2,
-    staleTime: FIVE_MIN,
+    staleTime: 90_000,
     queryFn: ({ signal }) => getJson(`/api/polymarket?q=${encodeURIComponent(q)}`, signal),
   });
 }
