@@ -40,6 +40,7 @@ from typing import Optional
 
 import account_scope
 import event_calendar as ec
+import fomc_decisions
 import fred_release_dates
 from db import get_db
 from persist_cache import PersistentStore
@@ -116,9 +117,17 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
     route never waits on FRED, and what is still out is listed in `pending`.
     """
     releases, fred = fred_release_dates.events(start, end, fetch=fetch, force=force, today=today)
+    day0 = today or date.today()
+    fomc = ec.fomc_events(start, end)
+    # A meeting that has come carries its decision and, on an SEP day, the dot plot
+    # (fomc_decisions.py, read from federalreserve.gov behind the request).
+    fomc_pending = fomc_decisions.ensure([e["date"] for e in fomc], today=day0, force=force) if fetch else []
+    for e in fomc:
+        if e["date"] <= day0.isoformat():
+            e["actual"] = fomc_decisions.actual(e["date"])
 
     out: dict[str, dict] = {}
-    for e in ec.fomc_events(start, end) + releases + ec.rule_events(start, end):
+    for e in fomc + releases + ec.rule_events(start, end):
         day = str(e["date"])[:10]
         eid = f"macro:{e['kind']}:{day}"
         if eid in out:  # ISM prints two reports on some days; keep them apart
@@ -132,7 +141,8 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
             # A rule date is the scheduled day, not the publisher's confirmation.
             estimated=e.get("source") == "rule",
             source=e.get("source") or "",
-            source_url=FOMC_URL if e["kind"] == "FOMC" else
+            source_url=(fomc_decisions.source_url(day, e.get("sep", False)) if e.get("actual")
+                        else FOMC_URL) if e["kind"] == "FOMC" else
             fred_release_dates.release_url(rid) if rid else "",
             detail=(f"{printed} · " if printed else "") + (
                 (f"FRED release {rid}" + (f" · the terminal reads {', '.join(e['series'])}"
@@ -143,6 +153,8 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
     return list(out.values()), {
         "ok": fred["ok"], "releases_ok": fred["ok"],
         "fred_releases": fred["releases"], "pending": fred["pending"], "failed": fred["failed"],
+        # FOMC meetings whose statement / dot plot is still being read.
+        "fomc_pending": fomc_pending,
         "fomc_through": ec.FOMC_CALENDAR_THROUGH,
         # Asked for days past the hardcoded list: "no FOMC" there means "not entered".
         "fomc_missing": end > last,

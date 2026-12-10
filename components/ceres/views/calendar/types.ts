@@ -27,8 +27,10 @@ export type CalRef =
   | { type: "question_date"; id: string; ref: string; questions: CalQuestion[] }
   | { type: "metric"; id: string; ref: string; thesis_id: string | null };
 
-/** One figure a FRED release printed on its day (backend/fred_release_dates.py HEADLINES),
- * as first published that day — read from the FRED vintage in force on the date. */
+/** One figure a release printed on its day, as first published that day: a FRED release
+ * (backend/fred_release_dates.py HEADLINES, from the FRED vintage in force on the date), or
+ * an FOMC meeting (backend/fomc_decisions.py — `FOMC:RANGE` = the target range set, `SEP:<col>`
+ * = the dot-plot median of a year / "Longer run"). */
 export interface CalActual {
   series: string;
   label: string;
@@ -36,8 +38,11 @@ export interface CalActual {
   value: number | null;
   text: string;
   prev_text: string | null;
-  /** Reference period: "Q3 2026" · "Oct 2026" · "week of 2026-11-20". */
+  /** Reference period: "Q3 2026" · "Oct 2026" · "week of 2026-11-20". FOMC: the move and vote,
+   *  or a column's dot count, range and how many dots sit above / at / below the rate set. */
   period: string;
+  /** `SEP:<col>` only — every dot of the column: [rate %, participants], high to low. */
+  dots?: [number, number][];
 }
 
 export interface CalEvent {
