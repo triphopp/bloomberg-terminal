@@ -319,6 +319,8 @@ app.include_router(webull.router, tags=["Webull"])
 app.include_router(tape.router, tags=["Tape"])
 from routers import prebuy_check as prebuy_check_router  # noqa: E402
 app.include_router(prebuy_check_router.router, tags=["Pre-buy CHECK"])
+from routers import volume_profile as volume_profile_router  # noqa: E402
+app.include_router(volume_profile_router.router, tags=["Volume profile"])
 
 
 # ── Sync gate ─────────────────────────────────────────────────────────────────
