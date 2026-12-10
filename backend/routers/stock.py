@@ -283,13 +283,24 @@ def stock_search(q: str = Query(..., min_length=1)):
         return []
     hit = _search_cache.get(key)
     if hit is not None:
-        return hit
+        return _with_perps(key, hit)
     if _search_down.get(key) is not None:
-        return _search_last_good.get(key) or []
+        return _with_perps(key, _search_last_good.get(key) or [])
     result = _search_cache.get_or_set(key, lambda: _search_upstream(key))
     if _search_down.get(key) is not None:
         _search_cache.delete(key)  # outage answer must not sit in the 6h cache
-    return result
+    return _with_perps(key, result)
+
+
+def _with_perps(key: str, result: list) -> list:
+    """Polymarket perps the query names, after Yahoo's rows (`NVDA.PERP`).
+    Added on every answer, never cached with Yahoo's: the perp list moves on its own clock."""
+    import polymarket_perps as perps
+    rows = perps.search(key)
+    if not rows:
+        return result
+    have = {str(r.get("symbol", "")).upper() for r in result}
+    return [*result, *(r for r in rows if r["symbol"] not in have)]
 
 
 _BARE_TICKER = re.compile(r"[A-Za-z0-9]{1,8}")
@@ -687,6 +698,14 @@ def _repair_zero_ohl(quotes: list[dict[str, Any]]) -> None:
         prev_close = close
 
 
+def _volume(v) -> int | float:
+    """Whole shares as an int; a fractional amount (a perp's 0.04 BTC) kept, not cut to 0."""
+    if pd.isna(v):
+        return 0
+    f = float(v)
+    return int(f) if f.is_integer() else round(f, 6)
+
+
 def _history_args(symbol: str, period: str, interval: str):
     """Normalised request → (period, interval, yf_period, yf_interval,
     resample_rule, is_intraday, ttl, cache_key). Shared by the route and the
@@ -841,7 +860,7 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
                 "open":   round(float(row["Open"]), 4),
                 "high":   round(float(row["High"]), 4),
                 "low":    round(float(row["Low"]), 4),
-                "volume": int(row["Volume"]) if not pd.isna(row["Volume"]) else 0,
+                "volume": _volume(row["Volume"]),
             }
             for row_date, row in hist.iterrows()
             if not pd.isna(row["Close"])
@@ -1035,6 +1054,8 @@ def _dated_values(series, field: str) -> list[dict]:
 @router.get("/api/stock/dividends/{symbol}")
 def stock_dividends(symbol: str):
     """Dividend history + splits, plus the next declared ex-dividend date."""
+    if symbol.upper().endswith(".PERP"):  # a Polymarket perp pays funding, never a dividend
+        return {"dividends": [], "splits": [], "upcomingDividends": []}
     cache_key = f"divs:{symbol.upper()}"
     cached = _stock_cache.get(cache_key, ttl=_DETAIL_TTL)
     if cached is not None:

@@ -70,6 +70,7 @@ import { PinGroupPicker } from "../pins/PinGroupPicker";
 import { type PinTarget, usePinActions } from "../pins/usePinActions";
 import { OptionsTab } from "./options-tab";
 import { CotTab } from "./stock/cot";
+import { PerpStrip } from "./stock/perp-strip";
 import { DcfTab } from "./stock/dcf";
 import { MarketStateTab } from "./stock/market-state";
 import { RateStressTab } from "./stock/rate-stress";
@@ -4790,6 +4791,13 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                 />
               </div>
             </div>
+
+            <PerpStrip
+              symbol={activeSymbol}
+              pagePrice={quote.regularMarketPrice}
+              pageCurrency={quote.currency}
+              colors={colors}
+            />
 
             {/* Key metrics grid */}
             <div

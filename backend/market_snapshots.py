@@ -229,7 +229,24 @@ def _quote_info(symbol: str, fundamentals: bool = True) -> dict:
     return {**base, **row}
 
 
+def _perp_quote(symbol: str, lite: bool):
+    """A Polymarket perp (`NVDA.PERP`) — not on Yahoo; polymarket_perps builds it."""
+    import polymarket_perps as perps
+    try:
+        data = perps.perp_quote(symbol)
+    except perps.PerpsUnknown as exc:
+        raise HTTPException(status_code=404, detail=f"Symbol '{symbol}' not found") from exc
+    except perps.PerpsUnavailable as exc:
+        raise HTTPException(502, "Polymarket Perps unavailable", headers={"Retry-After": "5"}) from exc
+    data["fetchedAt"] = datetime.now(timezone.utc).isoformat()
+    for key in (*LITE_QUOTE_KEYS, *OVERNIGHT_KEYS):
+        data.setdefault(key, None)
+    return {k: data.get(k) for k in LITE_QUOTE_KEYS} if lite else data
+
+
 def _load_quote(symbol: str, lite: bool = False):
+    if symbol.endswith(".PERP"):
+        return _perp_quote(symbol, lite)
     try:
 
         # ── Prefer ticker.info for accurate price & change data ──────────
@@ -407,6 +424,8 @@ def history_future(symbol: str, period: str, interval: str, *, ttl: int = 300,
                    auto_adjust: bool = True):
     symbol = symbol.strip().upper()
     def load():
+        if symbol.endswith(".PERP"):
+            return _perp_history(symbol, period, interval)
         frame = market_data.get_ticker(symbol).history(
             period=period, interval=interval, auto_adjust=auto_adjust, timeout=12,
             raise_errors=True,
@@ -418,6 +437,22 @@ def history_future(symbol: str, period: str, interval: str, *, ttl: int = 300,
         "yfinance", ("history", symbol, period, interval, "adjusted" if auto_adjust else "raw"),
         load, ttl=ttl,
     )
+
+
+def _perp_history(symbol: str, period: str, interval: str):
+    """A Polymarket perp's bars, shaped like yfinance's (UTC index)."""
+    import polymarket_perps as perps
+    try:
+        frame = perps.history_frame(symbol, period, interval)
+    except perps.PerpsUnknown as exc:
+        raise HTTPException(404, f"No history for {symbol}") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except perps.PerpsUnavailable as exc:
+        raise HTTPException(502, "Polymarket Perps unavailable", headers={"Retry-After": "5"}) from exc
+    if frame.empty:
+        raise HTTPException(404, f"No history for {symbol}")
+    return frame
 
 
 def get_history(symbol: str, period: str, interval: str, *, ttl: int = 300,

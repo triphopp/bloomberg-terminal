@@ -3,6 +3,7 @@
 import { useAtom } from "jotai";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
+import { isPerpSymbol, listenPerp } from "../lib/perp-stream";
 import {
   type QuoteStreamClient,
   type QuoteTick,
@@ -68,7 +69,19 @@ export function useQuoteStream(
 
   useEffect(() => {
     if (!active || !isRealTime || !visible || !key || typeof EventSource === "undefined") return;
-    return getClient().listen(key.split(","), (t) => handler.current(t));
+    // Polymarket perps (NVDA.PERP) are not on Yahoo: their ticks come from the
+    // perps stream (lib/perp-stream.ts) and reach the same handler in the same shape.
+    const all = key.split(",");
+    const yahoo = all.filter((s) => !isPerpSymbol(s));
+    const offs = all.filter(isPerpSymbol).map((sym) =>
+      listenPerp(sym, {
+        tick: (t) => handler.current({ [sym]: { price: t.price, ts: t.ts ?? undefined } }),
+      })
+    );
+    if (yahoo.length) offs.push(getClient().listen(yahoo, (t) => handler.current(t)));
+    return () => {
+      for (const off of offs) off();
+    };
   }, [key, active, isRealTime, visible]);
 }
 

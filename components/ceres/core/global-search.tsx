@@ -34,6 +34,7 @@ import {
   stockSearchSymbolAtom,
   tickerEnabledAtom,
 } from "../atoms";
+import { usePerpSymbols } from "../hooks/usePerps";
 import { resolveSymbol } from "../lib/resolve-symbol";
 import { recordSearchHit } from "../lib/search-stats";
 import { displayName, displaySymbol } from "../lib/symbol-display";
@@ -301,10 +302,13 @@ function ResultRow({
   onPinClick,
   colors,
   rowRef,
+  perp,
 }: {
   result: SearchResult;
   isActive: boolean;
   isPinned: boolean;
+  /** The Polymarket perp on the same asset (by name), when there is one. */
+  perp?: string;
   onOpen: () => void;
   onPinClick: (e: React.MouseEvent) => void;
   colors: typeof ceresColors.dark;
@@ -340,6 +344,15 @@ function ResultRow({
       <span className="flex-1 text-sm truncate" style={{ color: colors.text }}>
         {name}
       </span>
+      {perp && (
+        <span
+          className="text-xs font-bold font-mono shrink-0"
+          style={{ color: colors.accent }}
+          title={`Polymarket perpetual ${perp} — trades 24/7`}
+        >
+          PERP
+        </span>
+      )}
       {result.typeDisp && (
         <span
           className="text-xs px-1.5 py-0.5 rounded font-bold shrink-0 hidden sm:block"
@@ -387,6 +400,7 @@ function ResultRow({
 
 export function GlobalSearch() {
   const [isOpen, setIsOpen] = useAtom(isGlobalSearchOpenAtom);
+  const perpSymbols = usePerpSymbols(isOpen).data?.symbols;
   const [isDarkMode] = useAtom(isDarkModeAtom);
   const { groups, pins, groupOf, ensureLoaded, pin: pinTo } = usePinActions();
   const setCurrentView = useSetAtom(currentViewAtom);
@@ -993,6 +1007,7 @@ export function GlobalSearch() {
                     onOpen={() => openEquity(r.symbol)}
                     onPinClick={(e) => handlePinClick(e, r.symbol)}
                     colors={colors}
+                    perp={perpSymbols?.[r.symbol.toUpperCase()]?.perp}
                     rowRef={(el) => {
                       rowRefs.current[i] = el;
                     }}
