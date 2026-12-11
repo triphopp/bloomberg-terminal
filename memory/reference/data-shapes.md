@@ -128,6 +128,24 @@ History (`/api/cot/history`): `{code,key,label,dataset,focus,rows:[{date,release
 ```
 Intraday `date` = `"YYYY-MM-DDTHH:MM:SS"` exchange-local (AAPL 15:30 = New York). `chartkit/live-bars.ts` needs `utc_offset_min` to place UTC stream ticks in a bar. (Older cached responses lack the 3 extra keys.)
 
+## Stock Financials (`GET /api/stock/financials/{symbol}` · Next `/api/stock?symbol=&type=financials`)
+```json
+{
+  "incomeStatementHistory": { "incomeStatementHistory": [
+    { "endDate": "2026-09-30", "totalRevenue": 478834000000.0, "grossProfit": 233602000000.0,
+      "netIncome": 132175000000.0, "basicEPS": 9.02, "epsSource": "derived" } ] },
+  "incomeStatementHistoryQuarterly": { "incomeStatementHistoryQuarterly": [ /* same row shape */ ] },
+  "cashflowStatementHistory": { "cashflowStatementHistory": [{ "endDate": "2026-09-30", "freeCashflow": 1.0e11 }] },
+  "cashflowStatementHistoryQuarterly": { "cashflowStatementHistoryQuarterly": [ /* same */ ] }
+}
+```
+- Built by `routers/stock.py` `_parse_income` / `_parse_cashflow`; read by `transformFinancials` in `views/stock-view.tsx` (FINANCIALS → INCOME).
+- `totalRevenue` = Yahoo "Total Revenue", else "Operating Revenue" (Yahoo stopped sending "Total Revenue" 2026-12).
+- `basicEPS` = Yahoo "Basic EPS" when sent (`epsSource: "reported"`); Yahoo sends no EPS row since 2026-12, so it is
+  net income to common ÷ the mean of the opening and closing "Ordinary Shares Number" on the balance sheet of the same
+  frequency (`"derived"`; the closing count alone for the oldest period). `null` + `epsSource: null` when neither exists.
+  **`epsSource` added 2026-12-11** (additive). Derived matched the published basic EPS to 2 dp for AAPL FY24/25, MSFT FY24/25 and PTT.BK 2024.
+
 ## Stock P/E History (`GET /api/stock/pe-history/{symbol}`)
 ```json
 {
