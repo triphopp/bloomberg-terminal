@@ -3179,3 +3179,13 @@ Only move a library out of boot when one place uses it (KaTeX → `ask/katex-ren
 Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
 a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
 `static/chunks` files.
+
+## Pattern: a memo that names `histData` but reads a value derived from it (fixed 2026-12-11)
+`useMemo(() => rawQuotes.map(…), [histData])` where `rawQuotes` is computed fresh from `histData` on every render:
+the list names the parent so the linter was silenced, but the memo then closes over whichever `rawQuotes` existed when it
+last ran. Derive the intermediate inside a memo of its own (`rawQuotes = useMemo(…, [histData])`) and list it. Same shape
+in MKT's candle data (`heatmapOhlcv` read `heatmapIsIntraday`, listed `barInterval`). `market-view.tsx` and
+`stock-view.tsx` were exempt from biome's `noExplicitAny` / `useExhaustiveDependencies` / index-key / a11y rules until
+then; the exemption is gone, Yahoo row types live in `views/stock/yahoo-rows.ts`, and an intentional case carries a
+`biome-ignore … : <reason>` on the line — never a new `overrides` block in `biome.json`.
+

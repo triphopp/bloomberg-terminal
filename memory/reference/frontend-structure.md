@@ -279,6 +279,7 @@ components/ceres/
 | `chart/FloatingChartWindow.tsx` | `FloatingChartWindow` |
 | `chart/ChartPanel.tsx` | `ChartPanel`, `ChartPanelProps` |
 | `chart/FitRow.tsx` | `FitRow` — one-line row whose items drop out WHOLE when the row is too narrow (flex-wrap, fixed height, hidden second line; DOM order = priority, `reverse` = right-anchored). Chart headers / OHLC footers of split panes and ChartPanel (2026-12-08) |
+| `views/stock/yahoo-rows.ts` | Types of the Yahoo rows the equity page reads (`Officer`, `UpgradeDowngrade`, `EarningsQuarter`, `EarningsDate`, `InstitutionalHolder`, `InsiderTransaction`, `StatementRow`, `BalanceRow`, `EstimateRow`, `FinancialsPayload`) — only the fields used, all optional |
 | `chart/pane-layout.ts` | `computePaneLayout(available, keys, overrides, preferred, { fit })` — `fit` = dragged heights yield to a small chart (price pane ≥ `FIT_MAIN_SHARE`); `ModularChart fitPanes` turns it on (split panes, ChartPanel) |
 | `chart/CompareChart.tsx` | `CompareChart` — 2–10 symbol history queries via `/api/stock`, common-date percentage normalization, explicit missing-data labels |
 | `chart/price-scaling.ts` | `usdPriceSymbol`, `scaleBars` — quote-currency→USD→selected-unit OHLC conversion; skips dates without a usable rate |
