@@ -23,30 +23,6 @@
     },
     "ignore": ["node_modules/**", ".next/**", "public/**"]
   },
-  "overrides": [
-    {
-      "include": [
-        "components/ceres/views/market-view.tsx",
-        "components/ceres/views/stock-view.tsx"
-      ],
-      "linter": {
-        "rules": {
-          "suspicious": {
-            "noExplicitAny": "off",
-            "noArrayIndexKey": "off"
-          },
-          "correctness": {
-            "useExhaustiveDependencies": "off"
-          },
-          "a11y": {
-            "useButtonType": "off",
-            "useKeyWithClickEvents": "off",
-            "noSvgWithoutTitle": "off"
-          }
-        }
-      }
-    }
-  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

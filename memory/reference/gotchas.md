@@ -3182,6 +3182,15 @@ a JSON header, then binary; `chunk_parts` gives module × output file × size) �
 listed 96 duplicated modules where the build had 60). In the build, count the `.next/static/chunks/*.js` files that
 hold a string literal found in only one source file.
 
+## Pattern: a memo that names `histData` but reads a value derived from it (fixed 2026-12-11)
+`useMemo(() => rawQuotes.map(…), [histData])` where `rawQuotes` is computed fresh from `histData` on every render:
+the list names the parent so the linter was silenced, but the memo then closes over whichever `rawQuotes` existed when it
+last ran. Derive the intermediate inside a memo of its own (`rawQuotes = useMemo(…, [histData])`) and list it. Same shape
+in MKT's candle data (`heatmapOhlcv` read `heatmapIsIntraday`, listed `barInterval`). `market-view.tsx` and
+`stock-view.tsx` were exempt from biome's `noExplicitAny` / `useExhaustiveDependencies` / index-key / a11y rules until
+then; the exemption is gone, Yahoo row types live in `views/stock/yahoo-rows.ts`, and an intentional case carries a
+`biome-ignore … : <reason>` on the line — never a new `overrides` block in `biome.json`.
+
 ## Pattern: code nothing reaches — find it by reachability, not by name (cleaned 2026-12-11)
 71 source files (6.6k lines: the shadcn `components/ui/*` set from the template, `volatility-view.tsx`, `useMarketData`,
 the AI-analysis widgets, `lib/redis.ts` / `lib/scheduler.ts` stubs, three unused barrel `index.ts`) and 35 npm packages

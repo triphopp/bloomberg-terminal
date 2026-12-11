@@ -71,7 +71,7 @@ export function useStockQuote(symbol: string | null) {
   return query;
 }
 
-interface StockHistory {
+export interface StockHistory {
   quotes: Array<{
     date: string;
     open: number;
