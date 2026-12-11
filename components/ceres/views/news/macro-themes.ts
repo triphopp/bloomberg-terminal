@@ -83,7 +83,9 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** One regex over the keywords, or null for none. Twin of `macro_themes.matcher`. */
 export function themeRegex(keywords: readonly string[]): RegExp | null {
-  const kws = [...new Set(keywords.map(normKw).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const kws = [...new Set(keywords.map(normKw).filter(Boolean))].sort(
+    (a, b) => b.length - a.length
+  );
   if (!kws.length) return null;
   const parts = kws.map((k) => `${k.split(" ").map(escapeRe).join("[\\s-]+")}(?:e?s)?`);
   return new RegExp(`(?<![a-z0-9])(?:${parts.join("|")})(?![a-z0-9])`);
@@ -110,7 +112,8 @@ export function groupInTheme(titles: readonly string[], rx: RegExp | null): bool
  */
 export function themeTrend(counts: ThemeCounts | undefined, name: string): ThemeShare["trend"] {
   if (!counts || counts.days.length < 4) return null;
-  const share = (d: ThemeCounts["days"][number]) => (d.total > 0 ? (d.themes[name] ?? 0) / d.total : null);
+  const share = (d: ThemeCounts["days"][number]) =>
+    d.total > 0 ? (d.themes[name] ?? 0) / d.total : null;
   const last = counts.days[counts.days.length - 1];
   const now = share(last);
   const before = counts.days
@@ -131,7 +134,7 @@ export function themeTrend(counts: ThemeCounts | undefined, name: string): Theme
 export function themeShares(
   groups: readonly (readonly string[])[],
   themes: readonly ActiveTheme[],
-  counts?: ThemeCounts,
+  counts?: ThemeCounts
 ): { shares: ThemeShare[]; unthemed: number } {
   const matchers = themeMatchers(themes);
   const inAny = new Array(groups.length).fill(false);

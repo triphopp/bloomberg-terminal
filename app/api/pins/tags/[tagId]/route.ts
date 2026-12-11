@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 
 import { PYTHON_API as API } from "@/lib/constants";
 
-export async function DELETE(
-  _req: Request,
-  { params }: { params: Promise<{ tagId: string }> }
-) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ tagId: string }> }) {
   const { tagId } = await params;
   try {
     const r = await fetch(`${API}/api/pins/tags/${encodeURIComponent(tagId)}`, {

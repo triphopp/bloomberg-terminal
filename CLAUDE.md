@@ -132,6 +132,7 @@ client must call `upstream_health.record(source, kind, target=…)`. Failed fetc
 be negative-cached, or "empty = expired" re-fires them on every request.
 
 ## Rules
+- **CI checks the frontend in full (2026-12-11):** `tsc --noEmit` · `npm run lint` (= `biome check .`: lint + format + imports; `backend/**`, CSS and `tsconfig.json` are outside it) · `npm test` (every `test:*` suite) · `next build`, on Node 24 (the `.ts` tests need Node's type stripping). A new `__tests__` folder goes into a `test:*` script, or it never runs
 - Never fetch Yahoo Finance directly from Next.js — always go through the Python backend
 - Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
 - **Which accounts a request is about is decided in `backend/account_scope.py` and nowhere else** (2026-10-13): `account_id` empty / `all` = the personal book (accounts with no `fund_id`), `fund:<id>` = one fund's accounts, anything else = that account. Never write `account_id != "all"` or skip the WHERE clause for "all" — use `account_scope.where()` / `and_where()` / `accounts_where()` / `matcher()`. A fund's money must never be summed into the personal book. `tests/test_account_scope_rule.py` fails on a hand-written test (a stored label is marked `# scope-ok: <reason>`); a new endpoint that takes `account_id` goes into `PROBES` of `tests/test_fund_isolation.py`. Plan: `memory/plans/fund-book.md`

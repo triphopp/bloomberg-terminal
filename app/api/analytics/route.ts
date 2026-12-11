@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
+import { NextResponse } from "next/server";
 
 /**
  * Proxy for all /api/analytics/* endpoints.
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   try {
     const res = await fetch(pythonUrl, {
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),  // analytics can be slow (yfinance)
+      signal: AbortSignal.timeout(20_000), // analytics can be slow (yfinance)
     });
 
     const data = await res.json().catch(() => ({}));
@@ -31,7 +31,7 @@ export async function GET(request: Request) {
     if (!res.ok) {
       return NextResponse.json(
         { error: (data as { detail?: string }).detail ?? `Backend error ${res.status}` },
-        { status: res.status },
+        { status: res.status }
       );
     }
     return NextResponse.json(data);
