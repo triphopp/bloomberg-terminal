@@ -61,6 +61,7 @@ import {
   useStockQuote,
   useStockSearch,
 } from "../hooks/useStockData";
+import { apiGet } from "../lib/api";
 import { calcHurst } from "../lib/market-utils";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
 import { displayName, displaySymbol } from "../lib/symbol-display";
@@ -4082,7 +4083,7 @@ function FearGreedDetailView({
     label: string;
   }>({
     queryKey: ["fear-greed-history", period],
-    queryFn: () => fetch(`/api/fear-greed/history?period=${period}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/fear-greed/history?period=${period}`),
     staleTime: 60 * 60 * 1000,
   });
 
@@ -4358,7 +4359,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   const fearGreedActive = visibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: ["fear-greed-history", timePeriod],
-    queryFn: () => fetch(`/api/fear-greed/history?period=${timePeriod}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/fear-greed/history?period=${timePeriod}`),
     enabled: fearGreedActive,
     staleTime: 60 * 60 * 1000,
   });

@@ -3182,6 +3182,20 @@ a JSON header, then binary; `chunk_parts` gives module × output file × size) �
 listed 96 duplicated modules where the build had 60). In the build, count the `.next/static/chunks/*.js` files that
 hold a string literal found in only one source file.
 
+## Pattern: a refused request read as data — `fetch(url).then(r => r.json())` (fixed 2026-12-11)
+A proxy answers `{ error: "Backend unavailable" }` (503) or `{ error, detail }` (502) when the backend is down; FastAPI
+answers `{ detail }`. `.then(r => r.json())` resolves on any status, so React Query stored that body as `data`: the
+last good answer was overwritten and panels read the missing fields as defaults. The TAIL ribbon (bottom strip, every
+view) sat on "LOADING" in NORMAL colours for as long as the backend was down; the ticker and `useAlertRules` once threw
+during render on such a body and, with no error boundary anywhere, blanked the whole terminal. 29 such calls and 8
+copies of `getJson` → one client, `components/ceres/lib/api.ts` (`apiGet` / `apiSend` / `readJson`, `ApiError`,
+`errorText`, `shouldRetry`), held by `lib/__tests__/api.test.ts`. Two things to keep when moving a call onto it:
+- A panel that showed `data.error` / `data.detail` must also show `errorText(error)` when `!data` — the refusal's
+  sentence (rate stress: 404 "not a US listing") now arrives as `error`, not as data.
+- A panel whose branch is `if (isLoading || !data) "loading…"` would wait for ever after a failure: check `error`
+  first (TAIL cycle / sector rotation / positioning).
+Also new: every view and shell part has an error boundary (`layout/error-boundary.tsx`, `app/error.tsx`).
+
 ## Pattern: one module, two `import()` sites → Turbopack builds it twice (fixed 2026-12-11)
 Turbopack makes a chunk group per `import()` call site, and the same module reached from two sites can get two module
 ids. CAL, HMAP and FUND were imported as `import(x).then((m) => m.View)` by `ceres-terminal.tsx` and as a bare

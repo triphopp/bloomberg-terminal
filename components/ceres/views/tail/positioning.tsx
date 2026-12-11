@@ -23,6 +23,7 @@ import {
   fmtContracts,
   useCotSnapshot,
 } from "../../hooks/useCot";
+import { errorText } from "../../lib/api";
 
 const CLASS_ORDER: CotContract["class"][] = ["rates", "vol", "equity", "fx", "crypto", "commod"];
 const CLASS_LABEL: Record<CotContract["class"], string> = {
@@ -62,7 +63,7 @@ function Cell({ g, title }: { g: CotGroupStats | undefined; title: string }) {
 }
 
 export function PositioningPanel({ enabled = true }: { enabled?: boolean }) {
-  const { data, isLoading } = useCotSnapshot(enabled);
+  const { data, isLoading, error } = useCotSnapshot(enabled);
   const box = "flex flex-col gap-1 p-2 border";
 
   if (isLoading || !data) {
@@ -71,7 +72,9 @@ export function PositioningPanel({ enabled = true }: { enabled?: boolean }) {
         <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>
           POSITIONING · CFTC
         </span>
-        <span style={{ color: "#555", fontSize: 9.5 }}>loading…</span>
+        <span style={{ color: error ? "#8a6a3a" : "#555", fontSize: 9.5 }}>
+          {error ? `NO DATA — ${errorText(error)}` : "loading…"}
+        </span>
       </div>
     );
   }

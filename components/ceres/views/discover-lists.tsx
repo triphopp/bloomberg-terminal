@@ -21,6 +21,7 @@ import {
   staleMoveStyle,
 } from "../core/market-session";
 import { useWatchlistQuotes } from "../hooks/useWatchlistData";
+import { apiGet, errorText } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 import { SEARCH_HIT_EVENT } from "../lib/search-stats";
 import type { ceresColors } from "../lib/theme-config";
@@ -183,9 +184,9 @@ export const FrequentSearchList = memo(function FrequentSearchList({
   colors: Colors;
   onSymbolClick: (symbol: string) => void;
 }) {
-  const { data, isLoading, refetch } = useQuery<{ items: SearchStat[]; error?: string }>({
+  const { data, isLoading, refetch, error } = useQuery<{ items: SearchStat[]; error?: string }>({
     queryKey: ["search-stats-top", 30],
-    queryFn: () => fetch("/api/search-stats/top?limit=30").then((r) => r.json()),
+    queryFn: () => apiGet("/api/search-stats/top?limit=30"),
     staleTime: 30_000,
   });
   // A search anywhere in the terminal bumps a count — refresh right away.
@@ -209,6 +210,7 @@ export const FrequentSearchList = memo(function FrequentSearchList({
   );
 
   if (data?.error) return <Notice text={data.error} colors={colors} warn />;
+  if (!data && error) return <Notice text={errorText(error) ?? "error"} colors={colors} warn />;
   if (isLoading) return <Notice text="loading…" colors={colors} />;
   if (items.length === 0)
     return (
@@ -273,15 +275,20 @@ export const MostActiveList = memo(function MostActiveList({
   colors: Colors;
   onSymbolClick: (symbol: string) => void;
 }) {
-  const { data, isLoading } = useQuery<{ items: ActiveItem[]; asOf?: number; error?: string }>({
+  const { data, isLoading, error } = useQuery<{
+    items: ActiveItem[];
+    asOf?: number;
+    error?: string;
+  }>({
     queryKey: ["most-active", 30],
-    queryFn: () => fetch("/api/most-active?count=30").then((r) => r.json()),
+    queryFn: () => apiGet("/api/most-active?count=30"),
     staleTime: 60_000,
     refetchInterval: 120_000,
   });
   const items = data?.items ?? [];
 
   if (data?.error) return <Notice text={data.error} colors={colors} warn />;
+  if (!data && error) return <Notice text={errorText(error) ?? "error"} colors={colors} warn />;
   if (isLoading) return <Notice text="loading…" colors={colors} />;
   if (items.length === 0) return <Notice text="no data" colors={colors} />;
 
