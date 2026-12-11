@@ -3178,7 +3178,21 @@ BOND, stock, …), total client JS 4.9 → 7.5 MB; the idle PORT/stock prefetch 
 Only move a library out of boot when one place uses it (KaTeX → `ask/katex-render.ts`, loaded on the first formula).
 Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
 a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
-`static/chunks` files.
+`static/chunks` files. Confirm on a real `next build` before acting: the analyzer's chunking is not the build's (it
+listed 96 duplicated modules where the build had 60). In the build, count the `.next/static/chunks/*.js` files that
+hold a string literal found in only one source file.
+
+## Pattern: one module, two `import()` sites → Turbopack builds it twice (fixed 2026-12-11)
+Turbopack makes a chunk group per `import()` call site, and the same module reached from two sites can get two module
+ids. CAL, HMAP and FUND were imported as `import(x).then((m) => m.View)` by `ceres-terminal.tsx` and as a bare
+`import(x)` by `useViewPrefetch`, so each view was emitted twice (a prefetch would have run a second copy). The stock
+page imported DCF / RATE STRESS / outlook statically while NEWS loaded them lazily: DCF and RATE STRESS ×3, outlook ×4.
+Fix: every lazy view's `import()` is in `layout/view-loaders.ts` (used by `dynamic()` and the prefetch), and panels two
+views show go through `views/stock/lazy-tabs.tsx`. Client JS 4,902 → 4,706 KB, 53 → 47 files; DCF / RATE STRESS opened
+in NEWS after the stock page fetch nothing new. Not a rule to make everything lazy: MARKET STATE lazy on both sides was
+emitted twice (the two views had different recharts pieces loaded) and once with the stock page importing it
+statically — measure each change. `next/dynamic` also refuses options that are not an object literal at the call
+(`dynamic(load, opts)` with a shared `opts` fails the build).
 
 ## Pattern: Yahoo drops income-statement rows — revenue / EPS read null while other rows are filled (fixed 2026-12-11)
 yfinance 1.8 `income_stmt` / `quarterly_income_stmt` stopped carrying "Total Revenue", "Basic EPS", "Diluted EPS",

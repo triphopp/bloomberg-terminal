@@ -446,7 +446,7 @@ The same file is served over MCP (`get_fundamental_spec` tool · `fundamental_an
 ### Add a new frontend view
 1. `atoms/index.ts` — add string literal to view atom union
 2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/ceres-terminal.tsx` — add `{currentView === "X" && <XView />}` block
+3. `layout/view-loaders.ts` — add the view's one `import()`; `layout/ceres-terminal.tsx` — `dynamic(viewLoaders.x, { loading: … })` + a `{currentView === "X" && <XView />}` block. Never a second `import()` of a view (prefetch included): Turbopack builds it twice (`gotchas.md`)
 4. `layout/terminal-header.tsx` — add nav button
 5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
 
