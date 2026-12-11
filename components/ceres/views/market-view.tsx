@@ -90,6 +90,7 @@ import { CompareChart } from "../chart/CompareChart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
+import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { RegressionControls } from "../chart/RegressionControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
@@ -1837,6 +1838,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const historyQuery = heatmapChartType === "candle" ? candleHistQuery : areaHistQuery;
 
   const quote = quoteQuery.data;
+  // K/BE — strikes + expiry breakevens of the options held on the chart symbol.
+  const optionLevels = useOptionLevels(selectedSymbol, quote?.regularMarketPrice ?? null);
   const sourceCurrency = String(quote?.currency ?? "USD").toUpperCase();
   const sourceFxSymbol = scalingUnit === "NATIVE" ? null : usdPriceSymbol(sourceCurrency);
   const targetFxSymbol = scalingUnit === "NATIVE" ? null : usdPriceSymbol(scalingUnit);
@@ -3481,6 +3484,12 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 {scalingUnit} ×
               </button>
             )}
+            <OptionLevelsButton
+              state={optionLevels}
+              symbol={selectedSymbol}
+              border={colors.border}
+              muted={colors.textSecondary}
+            />
             {(() => {
               // Volume Profile needs traded volume, and several things reachable
               // from this view report none: calculated indices (^VIX, ^OVX — a
@@ -3775,6 +3784,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 drawingOverlay={scalingUnit === "NATIVE" ? heatmapDrawingOverlay : null}
                 eventMarkers={scalingUnit === "NATIVE" ? heatmapEventMarkers : NO_EVENT_MARKERS}
                 referencePriceLine={scalingUnit === "NATIVE" ? extendedHoursPriceLine(quote) : null}
+                priceLines={scalingUnit === "NATIVE" ? optionLevels.lines : undefined}
                 pricePrecision={
                   scalingUnit === "NATIVE"
                     ? undefined
