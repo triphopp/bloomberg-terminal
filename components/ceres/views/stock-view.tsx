@@ -43,6 +43,7 @@ import {
 } from "../chart";
 import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
+import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
@@ -4529,6 +4530,8 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   };
 
   const quote = quoteQuery.data;
+  // K/BE — strikes + expiry breakevens of the options held on this symbol.
+  const optionLevels = useOptionLevels(activeSymbol, quote?.regularMarketPrice ?? null);
   const isPositive = (quote?.regularMarketChangePercent ?? 0) >= 0;
   const dayColor = isPositive ? colors.positive : colors.negative;
 
@@ -4994,6 +4997,12 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                       onToggleHidden={toggleIndicatorHidden}
                       onSetAllHidden={setAllIndicatorsHidden}
                     />
+                    <OptionLevelsButton
+                      state={optionLevels}
+                      symbol={activeSymbol}
+                      border={colors.border}
+                      muted={colors.textSecondary}
+                    />
                     {/* Volume Profile toggle */}
                     {ohlcvData.some((d) => (d.volume ?? 0) > 0) && (
                       <button
@@ -5205,6 +5214,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                   drawingOverlay={chartDrawingOverlay}
                   eventMarkers={eventMarkers}
                   referencePriceLine={extendedHoursPriceLine(quote)}
+                  priceLines={optionLevels.lines}
                   onBarClick={handleChartClick}
                   onPointerMove={handlePointerMove}
                   futureRoomBars={drawingFutureRoom}

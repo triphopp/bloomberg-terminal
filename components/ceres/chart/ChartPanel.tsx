@@ -27,6 +27,7 @@ import { FitRow } from "./FitRow";
 import { IndicatorLegend } from "./IndicatorLegend";
 import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
+import { OptionLevelsButton, useOptionLevels } from "./OptionLevels";
 import { PriceRangeControls } from "./PriceRangeControls";
 import { RegressionControls } from "./RegressionControls";
 import { TimeframeControls } from "./TimeframeRow";
@@ -253,6 +254,12 @@ export function ChartPanel({
   const tone =
     changePct == null ? colors.textSecondary : changePct >= 0 ? colors.positive : colors.negative;
 
+  // K/BE — the options held on this symbol. A parent that draws its own lines
+  // (PORT's payoff calculator: the legs being typed) keeps the chart to those.
+  const optionLevels = useOptionLevels(symbol, price);
+  const ownLines = !!priceLines?.length;
+  const chartPriceLines = ownLines ? priceLines : optionLevels.lines;
+
   // Bars left of this are indicator warm-up: on the chart (scroll left to see
   // them) but not part of the window the user picked, so not in its stats.
   const displayFrom = useMemo(
@@ -384,6 +391,15 @@ export function ChartPanel({
               onToggleHidden={toggleIndicatorHidden}
               onSetAllHidden={setAllIndicatorsHidden}
             />
+            {!ownLines && (
+              <OptionLevelsButton
+                state={optionLevels}
+                symbol={symbol}
+                border={colors.border}
+                muted={colors.textSecondary}
+                bold
+              />
+            )}
             <button
               type="button"
               className="text-[8px] px-1 py-0 font-bold border"
@@ -527,7 +543,7 @@ export function ChartPanel({
                       drawingOverlay={drawingOverlay}
                       eventMarkers={eventMarkers}
                       referencePriceLine={extendedHoursPriceLine(quote)}
-                      priceLines={priceLines}
+                      priceLines={chartPriceLines}
                       onBarClick={handleChartClick}
                       onPointerMove={handlePointerMove}
                       futureRoomBars={drawingFutureRoom}
