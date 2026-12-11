@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
+import { NextResponse } from "next/server";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ symbol: string }> }) {
   const { symbol } = await params;

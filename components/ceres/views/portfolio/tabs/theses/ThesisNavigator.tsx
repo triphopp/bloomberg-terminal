@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { apiGet } from "../../../../lib/api";
 import type { Colors } from "../../helpers";
 import {
   NAV_DEFAULT,
@@ -23,16 +24,10 @@ const OPEN_KEY = "bloomberg_thesis_nav_open";
 
 type ByThesis<T> = { by_thesis: Record<string, T> };
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
-
 export function useThesisList() {
   return useQuery({
     queryKey: ["theses", "list"],
-    queryFn: ({ signal }) => getJson<{ theses: Thesis[] }>("/api/v2/theses", signal),
+    queryFn: ({ signal }) => apiGet<{ theses: Thesis[] }>("/api/v2/theses", signal),
     staleTime: 60_000,
   });
 }
@@ -95,13 +90,12 @@ export function ThesisNavigator({
   const { data: qCounts } = useQuery({
     queryKey: ["questions", "counts"],
     queryFn: ({ signal }) =>
-      getJson<ByThesis<{ pending: number; watch: number }>>("/api/v2/questions/counts", signal),
+      apiGet<ByThesis<{ pending: number; watch: number }>>("/api/v2/questions/counts", signal),
     staleTime: 60_000,
   });
   const { data: tCounts } = useQuery({
     queryKey: ["tracking", "counts"],
-    queryFn: ({ signal }) =>
-      getJson<ByThesis<{ alert: number }>>("/api/v2/tracking/counts", signal),
+    queryFn: ({ signal }) => apiGet<ByThesis<{ alert: number }>>("/api/v2/tracking/counts", signal),
     staleTime: 60_000,
   });
   const reads = useReads();

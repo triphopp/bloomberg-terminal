@@ -18,6 +18,7 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ExtendedHoursPrice, extendedHoursPriceLine } from "../core/market-session";
 import { usePrefetchStockHistory, useStockHistory, useStockQuote } from "../hooks/useStockData";
+import { apiGet } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 import { ceresColors } from "../lib/theme-config";
 import { EventDetailPopover } from "./EventDetailPopover";
@@ -198,7 +199,7 @@ export function ChartPanel({
   const fearGreedActive = visibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: ["fear-greed-history", "1y"],
-    queryFn: () => fetch("/api/fear-greed/history?period=1y").then((r) => r.json()),
+    queryFn: () => apiGet("/api/fear-greed/history?period=1y"),
     enabled: fearGreedActive && !paused,
     staleTime: 60 * 60 * 1000,
   });

@@ -48,7 +48,6 @@ import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { useSdBands } from "../chart/useSdBands";
 import { CeresButton } from "../core/ceres-button";
-import { CompanyOutlookPanel } from "../core/company-outlook-panel";
 import {
   ExtendedHoursPrice,
   MarketSessionBadge,
@@ -62,6 +61,7 @@ import {
   useStockQuote,
   useStockSearch,
 } from "../hooks/useStockData";
+import { apiGet } from "../lib/api";
 import { calcHurst } from "../lib/market-utils";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
 import { displayName, displaySymbol } from "../lib/symbol-display";
@@ -70,10 +70,12 @@ import { PinGroupPicker } from "../pins/PinGroupPicker";
 import { type PinTarget, usePinActions } from "../pins/usePinActions";
 import { OptionsTab } from "./options-tab";
 import { CotTab } from "./stock/cot";
-import { PerpStrip } from "./stock/perp-strip";
-import { DcfTab } from "./stock/dcf";
+// Panels another view shows too: one lazy chunk each, shared (stock/lazy-tabs.tsx).
+import { CompanyOutlookPanel, DcfTab, RateStressTab } from "./stock/lazy-tabs";
+// MARKET STATE stays a static import: measured, the lazy one was built twice (its recharts
+// pieces are loaded already here but not in NEWS); static, the build holds one copy.
 import { MarketStateTab } from "./stock/market-state";
-import { RateStressTab } from "./stock/rate-stress";
+import { PerpStrip } from "./stock/perp-strip";
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
 
@@ -4081,7 +4083,7 @@ function FearGreedDetailView({
     label: string;
   }>({
     queryKey: ["fear-greed-history", period],
-    queryFn: () => fetch(`/api/fear-greed/history?period=${period}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/fear-greed/history?period=${period}`),
     staleTime: 60 * 60 * 1000,
   });
 
@@ -4357,7 +4359,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   const fearGreedActive = visibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: ["fear-greed-history", timePeriod],
-    queryFn: () => fetch(`/api/fear-greed/history?period=${timePeriod}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/fear-greed/history?period=${timePeriod}`),
     enabled: fearGreedActive,
     staleTime: 60 * 60 * 1000,
   });

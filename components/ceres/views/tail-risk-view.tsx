@@ -30,6 +30,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { apiGet } from "../lib/api";
 import {
   SHAPE_COLOR,
   SHAPE_HINT,
@@ -501,7 +502,7 @@ function DimensionCard({
 function HistoryExports() {
   const { data } = useQuery<{ count: number; first: string | null; last: string | null }>({
     queryKey: ["tail-risk", "snapshots", "summary"],
-    queryFn: () => fetch("/api/tail-risk/snapshots/summary").then((r) => r.json()),
+    queryFn: () => apiGet("/api/tail-risk/snapshots/summary"),
     staleTime: 10 * 60_000,
   });
   const link = { color: "#33DDFF", fontSize: 9, letterSpacing: "0.08em" } as const;
@@ -651,7 +652,7 @@ function SectionRule({ label, note }: { label: string; note?: string }) {
 export function TailRiskView() {
   const { data, isLoading, error, refetch, isFetching } = useQuery<TailRiskData>({
     queryKey: ["tail-risk-signals"],
-    queryFn: () => fetch("/api/tail-risk/signals").then((r) => r.json()),
+    queryFn: () => apiGet("/api/tail-risk/signals"),
     staleTime: 240_000,
     refetchInterval: 300_000,
   });

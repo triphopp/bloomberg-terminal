@@ -3178,7 +3178,9 @@ BOND, stock, …), total client JS 4.9 → 7.5 MB; the idle PORT/stock prefetch 
 Only move a library out of boot when one place uses it (KaTeX → `ask/katex-render.ts`, loaded on the first formula).
 Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
 a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
-`static/chunks` files.
+`static/chunks` files. Confirm on a real `next build` before acting: the analyzer's chunking is not the build's (it
+listed 96 duplicated modules where the build had 60). In the build, count the `.next/static/chunks/*.js` files that
+hold a string literal found in only one source file.
 
 ## Pattern: code nothing reaches — find it by reachability, not by name (cleaned 2026-12-11)
 71 source files (6.6k lines: the shadcn `components/ui/*` set from the template, `volatility-view.tsx`, `useMarketData`,
@@ -3189,3 +3191,45 @@ name misleads (`table`, `calendar`, `tabs` are everywhere); walk the import grap
 `optimizePackageImports` lists package names — a name there is not a use; drop it with the package. The shipped bundle
 did not change (4,902 KB before and after): Next never bundled them; the cost was `npm ci`, audit noise and search noise.
 
+## Pattern: a refused request read as data — `fetch(url).then(r => r.json())` (fixed 2026-12-11)
+A proxy answers `{ error: "Backend unavailable" }` (503) or `{ error, detail }` (502) when the backend is down; FastAPI
+answers `{ detail }`. `.then(r => r.json())` resolves on any status, so React Query stored that body as `data`: the
+last good answer was overwritten and panels read the missing fields as defaults. The TAIL ribbon (bottom strip, every
+view) sat on "LOADING" in NORMAL colours for as long as the backend was down; the ticker and `useAlertRules` once threw
+during render on such a body and, with no error boundary anywhere, blanked the whole terminal. 29 such calls and 8
+copies of `getJson` → one client, `components/ceres/lib/api.ts` (`apiGet` / `apiSend` / `readJson`, `ApiError`,
+`errorText`, `shouldRetry`), held by `lib/__tests__/api.test.ts`. Two things to keep when moving a call onto it:
+- A panel that showed `data.error` / `data.detail` must also show `errorText(error)` when `!data` — the refusal's
+  sentence (rate stress: 404 "not a US listing") now arrives as `error`, not as data.
+- A panel whose branch is `if (isLoading || !data) "loading…"` would wait for ever after a failure: check `error`
+  first (TAIL cycle / sector rotation / positioning).
+Also new: every view and shell part has an error boundary (`layout/error-boundary.tsx`, `app/error.tsx`).
+
+## Pattern: one module, two `import()` sites → Turbopack builds it twice (fixed 2026-12-11)
+Turbopack makes a chunk group per `import()` call site, and the same module reached from two sites can get two module
+ids. CAL, HMAP and FUND were imported as `import(x).then((m) => m.View)` by `ceres-terminal.tsx` and as a bare
+`import(x)` by `useViewPrefetch`, so each view was emitted twice (a prefetch would have run a second copy). The stock
+page imported DCF / RATE STRESS / outlook statically while NEWS loaded them lazily: DCF and RATE STRESS ×3, outlook ×4.
+Fix: every lazy view's `import()` is in `layout/view-loaders.ts` (used by `dynamic()` and the prefetch), and panels two
+views show go through `views/stock/lazy-tabs.tsx`. Client JS 4,902 → 4,706 KB, 53 → 47 files; DCF / RATE STRESS opened
+in NEWS after the stock page fetch nothing new. Not a rule to make everything lazy: MARKET STATE lazy on both sides was
+emitted twice (the two views had different recharts pieces loaded) and once with the stock page importing it
+statically — measure each change. `next/dynamic` also refuses options that are not an object literal at the call
+(`dynamic(load, opts)` with a shared `opts` fails the build).
+
+## Pattern: Yahoo drops income-statement rows — revenue / EPS read null while other rows are filled (fixed 2026-12-11)
+yfinance 1.8 `income_stmt` / `quarterly_income_stmt` stopped carrying "Total Revenue", "Basic EPS", "Diluted EPS",
+"Basic / Diluted Average Shares" (AAPL, MSFT, PTT.BK; the fundamentals-timeseries API answers those keys with nothing —
+not a yfinance bug, not in `logs/upstream.jsonl`, the call succeeds). FINANCIALS → INCOME showed "Latest: N/A" for
+Revenue and EPS. Fix (`routers/stock.py` `_parse_income`): revenue = first of "Total Revenue" / "Operating Revenue";
+EPS = "Basic EPS" or net income to common ÷ mean opening/closing "Ordinary Shares Number" from the balance sheet of the
+same date, flagged `epsSource: "derived"`. `pytest tests/test_income_mapping.py`. **Read a Yahoo statement row through a
+fallback list, never one exact name.** The other readers, fixed the same day (`pytest tests/test_income_rows_readers.py`):
+`stock_pe_history` FCF per share read only "Diluted / Basic Average Shares", so `fcf[].shares` and the FCF-yield band
+were empty — now `_fcf_share_rows` → `_period_shares`: the reported average when sent, else the same balance-sheet mean
+as the derived EPS (AAPL FY2025 14.95 B, PTT.BK 2025 28.44 B). `stock_quality` Beneish SGA read "Selling General
+Administrative", a name no statement ever carried (yfinance: "Selling General And Administration"), so SGAI was always
+null and the M-score ran on 7 terms — now `_SGA_ROWS`; M-scores move a little where SGAI is now counted.
+`sources/yfinance_source.py` `get_financials` wrote `t.income_stmt or t.financials` — a DataFrame's truth value raises,
+so that path always failed; it now picks frames with `routers.stock._get_df` and passes the balance sheet for EPS.
+**Never `df_a or df_b` on DataFrames.**

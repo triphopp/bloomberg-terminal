@@ -4,7 +4,7 @@ import { PYTHON_API } from "@/lib/constants";
 
 export async function GET(
   request: Request,
-  { params }: { params: Promise<{ country: string; sector: string }> },
+  { params }: { params: Promise<{ country: string; sector: string }> }
 ) {
   const { country, sector } = await params;
   const { searchParams } = new URL(request.url);
@@ -17,14 +17,14 @@ export async function GET(
 
     const res = await fetch(
       `${PYTHON_API}/api/sectors/${encodeURIComponent(country)}/${encodeURIComponent(sector)}?${qs.toString()}`,
-      { signal: AbortSignal.timeout(10_000) },
+      { signal: AbortSignal.timeout(10_000) }
     );
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       return NextResponse.json(
         { error: `Backend returned ${res.status}`, detail: text },
-        { status: res.status },
+        { status: res.status }
       );
     }
 

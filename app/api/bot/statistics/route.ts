@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 
 import { PYTHON_API as BACKEND } from "@/lib/constants";
 
@@ -16,22 +16,22 @@ export async function GET(req: NextRequest) {
   const endPeriod = searchParams.get("end_period") ?? "";
 
   const pathMap: Record<string, string> = {
-    categories:    "/api/bot/statistics/categories",
-    series:        "/api/bot/statistics/series",
-    search:        "/api/bot/statistics/search",
-    observations:  "/api/bot/statistics/observations",
+    categories: "/api/bot/statistics/categories",
+    series: "/api/bot/statistics/series",
+    search: "/api/bot/statistics/search",
+    observations: "/api/bot/statistics/observations",
   };
 
-  const backendPath = pathMap[type] ?? pathMap["categories"];
+  const backendPath = pathMap[type] ?? pathMap.categories;
   const params = new URLSearchParams();
-  if (category)     params.set("category", category);
-  if (keyword)      params.set("keyword", keyword);
-  if (seriesCode)   params.set("series_code", seriesCode);
-  if (startPeriod)  params.set("start_period", startPeriod);
-  if (endPeriod)    params.set("end_period", endPeriod);
+  if (category) params.set("category", category);
+  if (keyword) params.set("keyword", keyword);
+  if (seriesCode) params.set("series_code", seriesCode);
+  if (startPeriod) params.set("start_period", startPeriod);
+  if (endPeriod) params.set("end_period", endPeriod);
 
   const qs = params.toString();
-  const url = `${BACKEND}${backendPath}${qs ? "?" + qs : ""}`;
+  const url = `${BACKEND}${backendPath}${qs ? `?${qs}` : ""}`;
 
   const res = await fetch(url, { next: { revalidate: 3600 } });
   const data = await res.json();
