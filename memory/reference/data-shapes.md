@@ -128,6 +128,24 @@ History (`/api/cot/history`): `{code,key,label,dataset,focus,rows:[{date,release
 ```
 Intraday `date` = `"YYYY-MM-DDTHH:MM:SS"` exchange-local (AAPL 15:30 = New York). `chartkit/live-bars.ts` needs `utc_offset_min` to place UTC stream ticks in a bar. (Older cached responses lack the 3 extra keys.)
 
+## Stock Financials (`GET /api/stock/financials/{symbol}` · Next `/api/stock?symbol=&type=financials`)
+```json
+{
+  "incomeStatementHistory": { "incomeStatementHistory": [
+    { "endDate": "2026-09-30", "totalRevenue": 478834000000.0, "grossProfit": 233602000000.0,
+      "netIncome": 132175000000.0, "basicEPS": 9.02, "epsSource": "derived" } ] },
+  "incomeStatementHistoryQuarterly": { "incomeStatementHistoryQuarterly": [ /* same row shape */ ] },
+  "cashflowStatementHistory": { "cashflowStatementHistory": [{ "endDate": "2026-09-30", "freeCashflow": 1.0e11 }] },
+  "cashflowStatementHistoryQuarterly": { "cashflowStatementHistoryQuarterly": [ /* same */ ] }
+}
+```
+- Built by `routers/stock.py` `_parse_income` / `_parse_cashflow`; read by `transformFinancials` in `views/stock-view.tsx` (FINANCIALS → INCOME).
+- `totalRevenue` = Yahoo "Total Revenue", else "Operating Revenue" (Yahoo stopped sending "Total Revenue" 2026-12).
+- `basicEPS` = Yahoo "Basic EPS" when sent (`epsSource: "reported"`); Yahoo sends no EPS row since 2026-12, so it is
+  net income to common ÷ the mean of the opening and closing "Ordinary Shares Number" on the balance sheet of the same
+  frequency (`"derived"`; the closing count alone for the oldest period). `null` + `epsSource: null` when neither exists.
+  **`epsSource` added 2026-12-11** (additive). Derived matched the published basic EPS to 2 dp for AAPL FY24/25, MSFT FY24/25 and PTT.BK 2024.
+
 ## Stock P/E History (`GET /api/stock/pe-history/{symbol}`)
 ```json
 {
@@ -143,7 +161,7 @@ Intraday `date` = `"YYYY-MM-DDTHH:MM:SS"` exchange-local (AAPL 15:30 = New York)
 - **เพิ่ม 2026-11-30** (`backend/valuation_history.py`, additive — field เดิมไม่เปลี่ยน):
   - `history[]` + `growth` (TTM EPS YoY %), `peg` (P/E ÷ growth, null เมื่อ growth ≤ 0), `ey` (100/P/E), `y10`, `erp` (ey − y10, pp), `fcfYield` (%)
   - `steps[]` `{date, ttmEps, growth}` — TTM EPS valid ตั้งแต่ **วันประกาศงบ** (ไม่ใช่วันปิดไตรมาส)
-  - `fcf[]` `{date, periodEnd, basis: "FY"|"TTM", fcfTtm, shares, fcfPs}` — valid ตั้งแต่ earnings date แรกหลังปิดงวด (ไม่มี → +45 วัน); shares = Diluted Average Shares
+  - `fcf[]` `{date, periodEnd, basis: "FY"|"TTM", fcfTtm, shares, fcfPs}` — valid ตั้งแต่ earnings date แรกหลังปิดงวด (ไม่มี → +45 วัน); shares = Yahoo "Diluted Average Shares" (else Basic) when sent; Yahoo sends neither since 2026-12, so the mean of the opening and closing "Ordinary Shares Number" on the balance sheet of the same frequency (closing alone for the oldest period) — `_period_shares`, 2026-12-11
   - `rates[]` `{time, y10}` weekly ^TNX · `rateLabel: "US 10Y"` (ใช้กับหุ้นไทยด้วย — เป็น proxy)
   - `bands` `{pe, peg, erp, fcfYield}` แต่ละตัว = shape เดียวกับ `stats` (`stats` = `bands.pe`)
 - Consumer: `lib/valuation.ts` `valuationColumns` คิดค่าใหม่ต่อแท่งเทียนจาก close ของแท่งนั้น (pane `indicators/valuation.ts` + `ValuationStrip`); P/E/PEG มี display cap กัน spike ช่วง IPO

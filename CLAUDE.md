@@ -132,6 +132,7 @@ client must call `upstream_health.record(source, kind, target=…)`. Failed fetc
 be negative-cached, or "empty = expired" re-fires them on every request.
 
 ## Rules
+- **CI checks the frontend in full (2026-12-11):** `tsc --noEmit` · `npm run lint` (= `biome check .`: lint + format + imports; `backend/**`, CSS and `tsconfig.json` are outside it) · `npm test` (every `test:*` suite) · `next build`, on Node 24 (the `.ts` tests need Node's type stripping). A new `__tests__` folder goes into a `test:*` script, or it never runs
 - Never fetch Yahoo Finance directly from Next.js — always go through the Python backend
 - Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
 - **Which accounts a request is about is decided in `backend/account_scope.py` and nowhere else** (2026-10-13): `account_id` empty / `all` = the personal book (accounts with no `fund_id`), `fund:<id>` = one fund's accounts, anything else = that account. Never write `account_id != "all"` or skip the WHERE clause for "all" — use `account_scope.where()` / `and_where()` / `accounts_where()` / `matcher()`. A fund's money must never be summed into the personal book. `tests/test_account_scope_rule.py` fails on a hand-written test (a stored label is marked `# scope-ok: <reason>`); a new endpoint that takes `account_id` goes into `PROBES` of `tests/test_fund_isolation.py`. Plan: `memory/plans/fund-book.md`
@@ -445,7 +446,7 @@ The same file is served over MCP (`get_fundamental_spec` tool · `fundamental_an
 ### Add a new frontend view
 1. `atoms/index.ts` — add string literal to view atom union
 2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/ceres-terminal.tsx` — add the view to the `viewElement` switch and a name in `VIEW_NAMES` (its error box says it)
+3. `layout/view-loaders.ts` — add the view's one `import()`; `layout/ceres-terminal.tsx` — `dynamic(viewLoaders.x, { loading: … })` + the view in the `viewElement` switch and a name in `VIEW_NAMES` (its error box says it). Never a second `import()` of a view (prefetch included): Turbopack builds it twice (`gotchas.md`)
 4. `layout/terminal-header.tsx` — add nav button
 5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
 

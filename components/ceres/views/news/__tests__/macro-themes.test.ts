@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  type ThemeCounts,
-  themeRegex,
-  themeShares,
-  themeTrend,
-} from "../macro-themes.ts";
+import { type ThemeCounts, themeRegex, themeShares, themeTrend } from "../macro-themes.ts";
 
 test("regex: whole words, plural, hyphen, case — the backend's twin", () => {
   const rx = themeRegex(["rate hike", "AI", "fed"]);
@@ -36,10 +31,10 @@ const THEMES = [
 
 test("shares: a story counts once per theme, under several themes, rest unthemed", () => {
   const groups = [
-    ["Fed raises rates", "FOMC holds"],          // Fed (once, not twice)
-    ["Bitcoin falls after Fed decision"],       // Fed + Crypto
-    ["Bitcoin miners sell"],                    // Crypto
-    ["Apple ships a phone"],                    // none
+    ["Fed raises rates", "FOMC holds"], // Fed (once, not twice)
+    ["Bitcoin falls after Fed decision"], // Fed + Crypto
+    ["Bitcoin miners sell"], // Crypto
+    ["Apple ships a phone"], // none
   ];
   const { shares, unthemed } = themeShares(groups, THEMES);
   assert.deepEqual(
@@ -48,7 +43,7 @@ test("shares: a story counts once per theme, under several themes, rest unthemed
       ["Crypto", 2, 0.5],
       ["Fed / rates", 2, 0.5],
       ["Empty", 0, 0],
-    ],
+    ]
   );
   assert.equal(unthemed, 1);
   assert.deepEqual(themeShares([], THEMES).unthemed, 0);
@@ -64,10 +59,16 @@ test("trend: needs three earlier days; flat under the threshold", () => {
   assert.equal(themeTrend(counts(20), "X"), "up");
   assert.equal(themeTrend(counts(4), "X"), "down");
   assert.equal(themeTrend(counts(11), "X"), "flat");
-  assert.equal(themeTrend({ themes: ["X"], days: [day("1", 100, 1), day("2", 100, 2)] }, "X"), null);
   assert.equal(
-    themeTrend({ themes: ["X"], days: [day("1", 0, 0), day("2", 0, 0), day("3", 100, 5), day("4", 100, 9)] }, "X"),
-    null,
+    themeTrend({ themes: ["X"], days: [day("1", 100, 1), day("2", 100, 2)] }, "X"),
+    null
+  );
+  assert.equal(
+    themeTrend(
+      { themes: ["X"], days: [day("1", 0, 0), day("2", 0, 0), day("3", 100, 5), day("4", 100, 9)] },
+      "X"
+    ),
+    null
   );
   assert.equal(themeTrend(undefined, "X"), null);
 });

@@ -9,14 +9,14 @@ export async function GET(request: Request) {
   try {
     const res = await fetch(
       `${PYTHON_API}/api/heatmap/intl-sectors?country=${encodeURIComponent(country)}`,
-      { signal: AbortSignal.timeout(30_000) },
+      { signal: AbortSignal.timeout(30_000) }
     );
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       return NextResponse.json(
         { error: `Backend returned ${res.status}`, detail: text },
-        { status: res.status },
+        { status: res.status }
       );
     }
 

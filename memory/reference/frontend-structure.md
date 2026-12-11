@@ -355,6 +355,8 @@ components/ceres/
 | `views/portfolio/option-live.ts` | PORT → OPTIONS on the Yahoo stream (2026-11-30): `yahooOptionSymbol(lot)` (OCC without padding), `optionMark(tick)` (last, or mid when last is outside a two-sided book — mirrors backend `_mark_for`), `applyOptionTicks(lot, spotTick, optTick)` → `{lot, info}` (spot live; mark/value/P&L by delta at the payload's own native→USD/base ratios; greeks never re-priced), `quoteAge(ts, now)`. Contract ticks are ~15 min late (OPRA), the underlying 1–2 s |
 | `hooks/useTerminalUI.ts` | `useTerminalUI()` → `{ currentView, handleKeyPress, ... }` |
 | `layout/ceres-terminal.tsx` | `CeresTerminal` (default) |
+| `layout/view-loaders.ts` | `viewLoaders` — the one `import()` of each lazy view, used by `dynamic()` in `ceres-terminal.tsx` and by `useViewPrefetch` (two call sites built a view twice, 2026-12-11); `LazyViewId` |
+| `views/stock/lazy-tabs.tsx` | `DcfTab`, `MarketStateTab`, `RateStressTab`, `CompanyOutlookPanel` as `dynamic()` — panels the stock page and NEWS (WATCHLIST / POLYMARKET) both show, one chunk each; the stock page imports `MarketStateTab` statically (measured: one copy that way, two when lazy) |
 | `layout/tail-risk-ribbon.tsx` | `TailRiskRibbon` — content-width risk level + 3 named events ranked by severity/score; LIVE starts immediately after it; click opens TAIL |
 | `layout/alert-ticker.tsx` | `AlertTicker` — fixed alert summary + moving quote feed in the same 24px row |
 | `layout/terminal-header.tsx` | `TerminalHeader` |

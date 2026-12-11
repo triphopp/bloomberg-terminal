@@ -152,9 +152,25 @@ describe("dayProfileRows", () => {
     levels[150][1] = 9_000; // 55.50
     const rows = dayProfileRows(
       {
-        symbol: "X", day: "2026-12-08", days: ["2026-12-08"], latest: true, source: "",
-        step: 0.01, levels, poc: 55.5, val: 55.0, vah: 56.0, vwap: 55.4,
-        high: 56.99, low: 54, open: 54, last: 55, total: 0, bars: 1, from: "", to: "",
+        symbol: "X",
+        day: "2026-12-08",
+        days: ["2026-12-08"],
+        latest: true,
+        source: "",
+        step: 0.01,
+        levels,
+        poc: 55.5,
+        val: 55.0,
+        vah: 56.0,
+        vwap: 55.4,
+        high: 56.99,
+        low: 54,
+        open: 54,
+        last: 55,
+        total: 0,
+        bars: 1,
+        from: "",
+        to: "",
       },
       40
     );

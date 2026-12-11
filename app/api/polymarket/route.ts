@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
       const text = await res.text().catch(() => "");
       return NextResponse.json(
         { error: `Backend ${res.status}`, detail: text },
-        { status: res.status },
+        { status: res.status }
       );
     }
     return NextResponse.json(await res.json());
@@ -43,7 +43,7 @@ export async function POST() {
       const text = await res.text().catch(() => "");
       return NextResponse.json(
         { error: `Backend ${res.status}`, detail: text },
-        { status: res.status },
+        { status: res.status }
       );
     }
     return NextResponse.json(await res.json());

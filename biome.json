@@ -1,5 +1,17 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "files": {
+    "ignore": [
+      "backend/**",
+      "tools/**",
+      "logs/**",
+      ".claude/**",
+      "research/**",
+      "data/**",
+      "**/*.css",
+      "tsconfig.json"
+    ]
+  },
   "organizeImports": {
     "enabled": true
   },
