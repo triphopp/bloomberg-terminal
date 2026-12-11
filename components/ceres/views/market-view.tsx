@@ -119,6 +119,7 @@ import {
   useStockQuote,
   useStockSearch,
 } from "../hooks/useStockData";
+import { apiGet, errorText } from "../lib/api";
 import { patchRowGroups } from "../lib/live-quotes";
 import { calcHurst } from "../lib/market-utils";
 import { fmtPriceStd } from "../lib/number-format";
@@ -1304,12 +1305,16 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     [volCached]
   );
   const volPollMs = useStreamPollInterval(volOpen, 60_000);
-  const { data: volData, isLoading: volLoading } = useQuery<{
+  const {
+    data: volData,
+    isLoading: volLoading,
+    error: volQueryError,
+  } = useQuery<{
     items?: VolatilityItem[];
     error?: string;
   }>({
     queryKey: ["volatility"],
-    queryFn: () => fetch("/api/volatility").then((r) => r.json()),
+    queryFn: () => apiGet("/api/volatility"),
     staleTime: 55_000,
     refetchInterval: volPollMs,
   });
@@ -1327,6 +1332,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   );
   useQuoteStream(volSymbols, onVolTicks);
   const volItems = volData?.items ?? [];
+  // The body's own `error` (a 200 that carries one), else a refused request when nothing is shown.
+  const volError =
+    volData?.error ?? (volData ? undefined : (errorText(volQueryError) ?? undefined));
   const usRates = ratesData?.us ?? [];
   const jpRates = ratesData?.jp ?? [];
   const fxPairs = fxData?.pairs ?? [];
@@ -1387,14 +1395,17 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   // the previous rows stay on screen while a changed set loads.
   const customSyms = useMemo(() => customSymbols(tickPrefs), [tickPrefs]);
   const customKey = customSyms.join(",");
-  const { data: customData, isLoading: customLoading } = useQuery<{
+  const {
+    data: customData,
+    isLoading: customLoading,
+    error: customQueryError,
+  } = useQuery<{
     items?: MarketItem[];
     missing?: string[];
     error?: string;
   }>({
     queryKey: ["tick-custom", customKey],
-    queryFn: () =>
-      fetch(`/api/tick-custom?symbols=${encodeURIComponent(customKey)}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/tick-custom?symbols=${encodeURIComponent(customKey)}`),
     enabled: sectionsRestored && customSyms.length > 0,
     staleTime: 55_000,
     refetchInterval: 60_000,
@@ -1750,7 +1761,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       "fear-greed-history",
       barInterval.startsWith("1") && barInterval.length === 2 ? "3m" : "1y",
     ],
-    queryFn: () => fetch("/api/fear-greed/history?period=1y").then((r) => r.json()),
+    queryFn: () => apiGet("/api/fear-greed/history?period=1y"),
     enabled: fearGreedActiveInMkt,
     staleTime: 60 * 60 * 1000,
   });
@@ -2673,7 +2684,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                                       error={
                                         customLoading
                                           ? undefined
-                                          : `${label} — ${customData?.error ?? "no quote"}`
+                                          : `${label} — ${customData?.error ?? errorText(customQueryError) ?? "no quote"}`
                                       }
                                     />
                                   );
@@ -2828,7 +2839,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         {header(
                           BUILTIN_LABEL[builtin],
                           items.length,
-                          volData?.error ? "feed unavailable" : undefined,
+                          volError ? "feed unavailable" : undefined,
                           sectionControls
                         )}
                         {tickEdit && editRows(volItems)}
@@ -2836,7 +2847,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                           <TickNotice
                             colors={colors}
                             loading={volLoading}
-                            error={volData?.error}
+                            error={volError}
                             empty={volItems.length === 0}
                           />
                         )}

@@ -2,15 +2,15 @@
 
 import { useMemo } from "react";
 import {
+  CartesianGrid,
   ComposedChart,
   Line,
   ReferenceArea,
   ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
 } from "recharts";
 import { fearGreedZoneColor, fearGreedZoneName } from "./indicators/fear-greed";
 
@@ -33,49 +33,66 @@ export interface FearGreedPaneProps {
 }
 
 const ZONE_BANDS = [
-  { y1: 0,   y2: 25,  fill: "rgba(204,34,0,0.35)",    label: "Extreme Fear" },
-  { y1: 25,  y2: 45,  fill: "rgba(204,102,0,0.28)",   label: "Fear" },
-  { y1: 45,  y2: 55,  fill: "rgba(120,120,0,0.22)",   label: "Neutral" },
-  { y1: 55,  y2: 75,  fill: "rgba(0,160,68,0.22)",    label: "Greed" },
-  { y1: 75,  y2: 100, fill: "rgba(0,100,40,0.32)",    label: "Extreme Greed" },
+  { y1: 0, y2: 25, fill: "rgba(204,34,0,0.35)", label: "Extreme Fear" },
+  { y1: 25, y2: 45, fill: "rgba(204,102,0,0.28)", label: "Fear" },
+  { y1: 45, y2: 55, fill: "rgba(120,120,0,0.22)", label: "Neutral" },
+  { y1: 55, y2: 75, fill: "rgba(0,160,68,0.22)", label: "Greed" },
+  { y1: 75, y2: 100, fill: "rgba(0,100,40,0.32)", label: "Extreme Greed" },
 ];
 
 export function FearGreedPane({ data, colors, height = 100 }: FearGreedPaneProps) {
-  const chartData = useMemo(() => data.map(d => ({ time: d.time, value: d.value })), [data]);
+  const chartData = useMemo(() => data.map((d) => ({ time: d.time, value: d.value })), [data]);
 
   if (!data || data.length === 0) return null;
 
   const tickInterval = Math.max(1, Math.floor(chartData.length / 10));
   const lastVal = chartData[chartData.length - 1]?.value ?? 50;
   const zoneColor = fearGreedZoneColor(lastVal);
-  const zoneName  = fearGreedZoneName(lastVal);
+  const zoneName = fearGreedZoneName(lastVal);
 
   return (
     <div className="mt-1 select-none">
       <div className="flex items-center gap-2 px-1 mb-0.5">
-        <span style={{ color: colors.textSecondary, fontSize: 9, fontFamily: "monospace", letterSpacing: "0.05em" }}>
+        <span
+          style={{
+            color: colors.textSecondary,
+            fontSize: 9,
+            fontFamily: "monospace",
+            letterSpacing: "0.05em",
+          }}
+        >
           FEAR &amp; GREED
         </span>
         <span style={{ color: zoneColor, fontSize: 9, fontFamily: "monospace", fontWeight: 700 }}>
           {lastVal.toFixed(1)}
         </span>
-        <span style={{ color: zoneColor, fontSize: 8, fontFamily: "monospace" }}>
-          {zoneName}
-        </span>
+        <span style={{ color: zoneColor, fontSize: 8, fontFamily: "monospace" }}>{zoneName}</span>
       </div>
 
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={chartData} margin={{ top: 2, right: 10, left: 0, bottom: 2 }}>
           {/* Zone background fills */}
-          {ZONE_BANDS.map(z => (
-            <ReferenceArea key={z.label} y1={z.y1} y2={z.y2} fill={z.fill} stroke="none" ifOverflow="visible" />
+          {ZONE_BANDS.map((z) => (
+            <ReferenceArea
+              key={z.label}
+              y1={z.y1}
+              y2={z.y2}
+              fill={z.fill}
+              stroke="none"
+              ifOverflow="visible"
+            />
           ))}
 
           {/* Zone boundary dashes */}
-          <ReferenceLine y={25} stroke="rgba(204,34,0,0.5)"   strokeDasharray="3 3" strokeWidth={1} />
-          <ReferenceLine y={45} stroke="rgba(204,102,0,0.5)"  strokeDasharray="3 3" strokeWidth={1} />
-          <ReferenceLine y={55} stroke="rgba(0,170,68,0.5)"   strokeDasharray="3 3" strokeWidth={1} />
-          <ReferenceLine y={75} stroke="rgba(0,119,51,0.5)"   strokeDasharray="3 3" strokeWidth={1} />
+          <ReferenceLine y={25} stroke="rgba(204,34,0,0.5)" strokeDasharray="3 3" strokeWidth={1} />
+          <ReferenceLine
+            y={45}
+            stroke="rgba(204,102,0,0.5)"
+            strokeDasharray="3 3"
+            strokeWidth={1}
+          />
+          <ReferenceLine y={55} stroke="rgba(0,170,68,0.5)" strokeDasharray="3 3" strokeWidth={1} />
+          <ReferenceLine y={75} stroke="rgba(0,119,51,0.5)" strokeDasharray="3 3" strokeWidth={1} />
 
           <CartesianGrid strokeDasharray="2 4" stroke={`${colors.border}55`} vertical={false} />
           <XAxis
@@ -106,7 +123,9 @@ export function FearGreedPane({ data, colors, height = 100 }: FearGreedPaneProps
               padding: "4px 8px",
             }}
             formatter={(v: number) => [
-              <span style={{ color: fearGreedZoneColor(v) }}>{v.toFixed(1)} — {fearGreedZoneName(v)}</span>,
+              <span key="v" style={{ color: fearGreedZoneColor(v) }}>
+                {v.toFixed(1)} — {fearGreedZoneName(v)}
+              </span>,
               "F&G",
             ]}
             labelStyle={{ color: colors.textSecondary, fontSize: 9 }}

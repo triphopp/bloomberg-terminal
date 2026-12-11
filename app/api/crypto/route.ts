@@ -32,7 +32,7 @@ export async function GET(request: Request) {
       const err = await res.json().catch(() => ({}));
       return NextResponse.json(
         { error: (err as { detail?: string }).detail ?? `Backend error ${res.status}` },
-        { status: res.status },
+        { status: res.status }
       );
     }
     const data = await res.json();

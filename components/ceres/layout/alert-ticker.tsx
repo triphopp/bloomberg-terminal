@@ -19,6 +19,7 @@ import { isWebullEnded, isWebullEvent, webullHeadline, webullWhen } from "../ale
 import { tickerEnabledAtom } from "../atoms";
 import { useAlertNotifications } from "../hooks/useAlertNotifications";
 import { type AlertEvent, ruleDisplayName } from "../hooks/useAlertRules";
+import { apiGet } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -412,7 +413,7 @@ export function AlertTicker() {
     // costs at most one warm rebuild and never waits on it. `stale` only comes
     // back once refreshes have been failing — see backend/routers/ticker.py.
     // Hidden tabs don't poll (React Query's refetchIntervalInBackground=false).
-    queryFn: () => fetch("/api/ticker").then((r) => r.json()),
+    queryFn: () => apiGet("/api/ticker"),
     refetchInterval: 90_000,
     staleTime: 45_000,
   });
@@ -422,12 +423,11 @@ export function AlertTicker() {
   // already showing real numbers — the crawl is ambient, and an old print reads
   // better than an empty strip.
   const lastGood = useRef<TickerResponse | null>(null);
-  // `data` is whatever the proxy returned, NOT necessarily a TickerResponse: on
-  // an upstream failure `app/api/ticker/route.ts` answers `{ error, detail }`
-  // with no `items` at all, and React Query hands that body over as data rather
-  // than as an error. Reaching into `.items.length` there throws during render,
-  // and the ticker sits above every view with no error boundary over it — one
-  // 502 took down the whole terminal.
+  // On an upstream failure `app/api/ticker/route.ts` answers `{ error, detail }`
+  // with no `items`. Until 2026-12-11 React Query was handed that body as data
+  // and `.items.length` threw during render — one 502 took down the whole
+  // terminal. `apiGet` now throws it (isError) and the strip has an error
+  // boundary; the shape check stays for a 200 that carries no rows.
   const rows = Array.isArray(data?.items) ? data.items : null;
   useEffect(() => {
     if (data && rows && rows.length > 0) lastGood.current = data;

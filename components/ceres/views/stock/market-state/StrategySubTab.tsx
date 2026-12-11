@@ -24,6 +24,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { apiGet, errorText } from "../../../lib/api";
 import type { ceresColors } from "../../../lib/theme-config";
 import type { MarketStateResponse, StrategyItem, ValidationResponse } from "./types";
 
@@ -94,8 +95,7 @@ export function StrategySubTab({
 
   const validation = useQuery<ValidationResponse>({
     queryKey: ["market-state-validation", symbol],
-    queryFn: () =>
-      fetch(`/api/market-state/${encodeURIComponent(symbol)}/validation`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/market-state/${encodeURIComponent(symbol)}/validation`),
     enabled: runValidation && Boolean(symbol),
     staleTime: 86_400_000,
     retry: false,
@@ -160,6 +160,12 @@ export function StrategySubTab({
         {runValidation && validation.isLoading && (
           <div className="text-[10px] font-mono py-4" style={{ color: colors.textSecondary }}>
             Refitting through history…
+          </div>
+        )}
+
+        {runValidation && validation.error != null && !validation.data && (
+          <div className="text-[10px] font-mono py-2" style={{ color: colors.negative }}>
+            Validation unavailable: {errorText(validation.error)}
           </div>
         )}
 

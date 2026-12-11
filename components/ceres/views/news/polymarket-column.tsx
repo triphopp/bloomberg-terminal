@@ -2,8 +2,8 @@
 
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { CompanyOutlookPanel } from "../../core/company-outlook-panel";
 import { isUsListing } from "../../hooks/useCompanyOutlook";
+import { CompanyOutlookPanel } from "../stock/lazy-tabs";
 import { POLY_THEME_KEY, SIDE_TAB_KEY, sectorColor } from "./constants";
 import { fmtEndDate, fmtVol, polyUrl } from "./helpers";
 import { PolyEventCard } from "./poly-event-card";

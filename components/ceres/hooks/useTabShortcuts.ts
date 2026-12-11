@@ -9,19 +9,16 @@ import { useEffect } from "react";
  */
 export function useTabShortcuts<T extends string>(
   tabs: { id: T }[],
-  setActiveTab: (id: T) => void,
+  setActiveTab: (id: T) => void
 ) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return;
-      const n = parseInt(e.key, 10);
-      if (isNaN(n) || n < 1 || n > tabs.length) return;
+      const n = Number.parseInt(e.key, 10);
+      if (Number.isNaN(n) || n < 1 || n > tabs.length) return;
       const target = e.target as HTMLElement;
-      if (
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable
-      ) return;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+        return;
       e.preventDefault();
       setActiveTab(tabs[n - 1].id);
     };

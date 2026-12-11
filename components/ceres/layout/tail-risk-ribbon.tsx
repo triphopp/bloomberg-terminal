@@ -11,6 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { currentViewAtom } from "../atoms";
+import { apiGet, errorText } from "../lib/api";
 import { SHAPE_LABEL, vixTermShape } from "../lib/vix-term-shape";
 import { type EventSeverity, SEVERITY_COLOR } from "../views/tail/market-events";
 
@@ -74,9 +75,9 @@ const RISK_BADGE: Record<RiskLevel, { bg: string; border: string; fg: string }> 
 export function TailRiskRibbon() {
   const [currentView, setCurrentView] = useAtom(currentViewAtom);
 
-  const { data } = useQuery<RibbonData>({
+  const { data, error } = useQuery<RibbonData>({
     queryKey: ["tail-risk-signals"],
-    queryFn: () => fetch("/api/tail-risk/signals").then((r) => r.json()),
+    queryFn: () => apiGet("/api/tail-risk/signals"),
     staleTime: 240_000,
     refetchInterval: 300_000,
   });
@@ -86,7 +87,11 @@ export function TailRiskRibbon() {
   const badge = RISK_BADGE[level] ?? RISK_BADGE.NORMAL;
   const dims = data?.dimensions ?? [];
   const degraded = data?.data_health?.degraded_count ?? 0;
-  const failed = data != null && data.ok === false;
+  // A refused request (backend down) used to arrive as `{ error }` data and sat on
+  // LOADING for good; now it is `error`: NO DATA before any reading, and the last
+  // reading kept but marked once a refresh fails.
+  const failed = (data != null && data.ok === false) || (data == null && error != null);
+  const refreshFailing = data != null && error != null;
   const events = [...(data?.events ?? [])].sort(
     (a, b) => EVENT_RANK[b.severity] - EVENT_RANK[a.severity] || (b.score ?? 0) - (a.score ?? 0)
   );
@@ -110,6 +115,8 @@ export function TailRiskRibbon() {
       ? `VIX ${vix.toFixed(1)}${shape === "BACKWARDATION" || shape === "FRONT_KINK" ? ` ${SHAPE_LABEL[shape].toLowerCase()}` : ""}`
       : "",
     degraded ? `${degraded} signals without data` : "",
+    refreshFailing ? `Refresh failing (${errorText(error)}) — showing the last reading` : "",
+    failed && error ? `No data: ${errorText(error)}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -151,6 +158,9 @@ export function TailRiskRibbon() {
       )}
       {topEvents.length === 0 && dims.length > 0 && !failed && (
         <span className="min-w-0 truncate text-[8.5px] text-[#999]">NO NAMED EVENTS</span>
+      )}
+      {refreshFailing && (
+        <span className="shrink-0 text-[8.5px] font-bold text-[#D6983C]">STALE</span>
       )}
       {degraded > 0 && (
         <span className="ml-auto shrink-0 text-[8.5px] font-bold text-[#D6983C]">⚠ {degraded}</span>
