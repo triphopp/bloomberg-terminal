@@ -10,6 +10,9 @@
     },
     "ignore": ["node_modules/**", ".next/**", "public/**"]
   },
+  "files": {
+    "ignore": ["lib/api-schema.json", "lib/api-types.gen.ts"]
+  },
   "overrides": [
     {
       "include": [

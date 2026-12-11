@@ -1,21 +1,12 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { components } from "@/lib/api-types.gen";
 import { HEARTBEAT_KEY, type Heartbeat, useHeartbeat } from "./useHeartbeat";
 
-export interface ProviderStatus {
-  name: string;
-  label: string;
-  healthy: boolean;
-  active: boolean;
-  auto_failover: boolean;
-  last_served: boolean;
-}
-
-interface ProvidersResponse {
-  active: string;
-  providers: ProviderStatus[];
-}
+// Generated from backend/api_schemas.py (ProvidersOut) — never hand-written.
+export type ProviderStatus = components["schemas"]["ProviderStatus"];
+type ProvidersResponse = components["schemas"]["ProvidersOut"];
 
 const selectProviders = (h: Heartbeat) => (h.providers ?? null) as ProvidersResponse | null;
 

@@ -7,6 +7,7 @@ and switch the active provider or toggle auto-failover at runtime.
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from api_schemas import ProvidersOut
 from sources import registry
 
 router = APIRouter(prefix="/api/providers")
@@ -20,7 +21,7 @@ class FailoverIn(BaseModel):
     enabled: bool
 
 
-@router.get("")
+@router.get("", responses={200: {"model": ProvidersOut}})
 def list_providers():
     """All registered quote providers with health + active flags."""
     return {

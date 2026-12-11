@@ -16,6 +16,10 @@
     "dev:no-ollama": "concurrently --names \"BACKEND,FRONTEND,STREAM\" --prefix-colors \"cyan,green,yellow\" \"cd backend && $( [ -x ../.venv/bin/python ] && echo ../.venv/bin/python || command -v python3 || command -v python) -m uvicorn main:app --port ${BACKEND_PORT:-9317} --reload --timeout-graceful-shutdown 3\" \"next dev --port ${FRONTEND_PORT:-9318}\" \"node scripts/stream-sidecar.mjs --port ${STREAM_PORT:-9319}\"",
     "build": "next build",
     "start": "next start",
+    "gen:api-types": "openapi-typescript lib/api-schema.json -o lib/api-types.gen.ts",
+    "gen:api-types:check": "openapi-typescript lib/api-schema.json -o lib/api-types.gen.ts --check",
+    "gen:api-types": "openapi-typescript lib/api-schema.json -o lib/api-types.gen.ts",
+    "gen:api-types:check": "openapi-typescript lib/api-schema.json -o lib/api-types.gen.ts --check",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",
@@ -99,6 +103,7 @@
     "@types/react-dom": "^19",
     "concurrently": "^10.0.3",
     "husky": "^9.1.7",
+    "openapi-typescript": "^7.13.0",
     "postcss": "^8",
     "tailwindcss": "^3.4.17",
     "typescript": "^5"
