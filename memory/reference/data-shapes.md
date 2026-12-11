@@ -161,7 +161,7 @@ Intraday `date` = `"YYYY-MM-DDTHH:MM:SS"` exchange-local (AAPL 15:30 = New York)
 - **เพิ่ม 2026-11-30** (`backend/valuation_history.py`, additive — field เดิมไม่เปลี่ยน):
   - `history[]` + `growth` (TTM EPS YoY %), `peg` (P/E ÷ growth, null เมื่อ growth ≤ 0), `ey` (100/P/E), `y10`, `erp` (ey − y10, pp), `fcfYield` (%)
   - `steps[]` `{date, ttmEps, growth}` — TTM EPS valid ตั้งแต่ **วันประกาศงบ** (ไม่ใช่วันปิดไตรมาส)
-  - `fcf[]` `{date, periodEnd, basis: "FY"|"TTM", fcfTtm, shares, fcfPs}` — valid ตั้งแต่ earnings date แรกหลังปิดงวด (ไม่มี → +45 วัน); shares = Diluted Average Shares
+  - `fcf[]` `{date, periodEnd, basis: "FY"|"TTM", fcfTtm, shares, fcfPs}` — valid ตั้งแต่ earnings date แรกหลังปิดงวด (ไม่มี → +45 วัน); shares = Yahoo "Diluted Average Shares" (else Basic) when sent; Yahoo sends neither since 2026-12, so the mean of the opening and closing "Ordinary Shares Number" on the balance sheet of the same frequency (closing alone for the oldest period) — `_period_shares`, 2026-12-11
   - `rates[]` `{time, y10}` weekly ^TNX · `rateLabel: "US 10Y"` (ใช้กับหุ้นไทยด้วย — เป็น proxy)
   - `bands` `{pe, peg, erp, fcfYield}` แต่ละตัว = shape เดียวกับ `stats` (`stats` = `bands.pe`)
 - Consumer: `lib/valuation.ts` `valuationColumns` คิดค่าใหม่ต่อแท่งเทียนจาก close ของแท่งนั้น (pane `indicators/valuation.ts` + `ValuationStrip`); P/E/PEG มี display cap กัน spike ช่วง IPO
