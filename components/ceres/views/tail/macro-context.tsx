@@ -234,7 +234,10 @@ export function EventStrip({ ctx }: { ctx: MacroContextData | undefined }) {
         backgroundColor: win.active ? "#140c00" : "#050505",
       }}
     >
-      <CalendarClock size={10} style={{ color: win.active ? "#FF8800" : "#555", flexShrink: 0 }} />
+      <CalendarClock
+        size={10}
+        style={{ color: win.active ? "#FF8800" : "var(--bb-text-dim)", flexShrink: 0 }}
+      />
       {win.active ? (
         <span
           className="shrink-0 px-1 font-bold"
@@ -251,7 +254,7 @@ export function EventStrip({ ctx }: { ctx: MacroContextData | undefined }) {
       ) : (
         <span
           className="shrink-0"
-          style={{ color: "#555", fontSize: 9.5, letterSpacing: "0.08em" }}
+          style={{ color: "var(--bb-text-dim)", fontSize: 9.5, letterSpacing: "0.08em" }}
         >
           NO EVENT WINDOW
         </span>
@@ -273,7 +276,9 @@ export function EventStrip({ ctx }: { ctx: MacroContextData | undefined }) {
             {e.sep ? "+SEP" : ""}
           </span>
           <span style={{ color: "#666" }}>{e.date.slice(5)}</span>
-          <span style={{ color: e.days_until <= 2 ? "#FFCC44" : "#888" }}>{when(e)}</span>
+          <span style={{ color: e.days_until <= 2 ? "#FFCC44" : "var(--bb-text-sec)" }}>
+            {when(e)}
+          </span>
         </span>
       ))}
       {/* The same dates with company and thesis dates beside them, where a
@@ -340,7 +345,7 @@ function NewPrints({ ctx }: { ctx: MacroContextData | undefined }) {
           {fresh.findIndex((f) => f.p.released === p.released) === i && (
             <NewBadge label={`NEW ${p.released?.slice(5) ?? ""}`} />
           )}
-          <span style={{ color: "#888" }}>{r.label} </span>
+          <span style={{ color: "var(--bb-text-sec)" }}>{r.label} </span>
           <span style={{ color: "#fff", fontWeight: "bold" }}>
             {r.fmt(value)}
             {r.unit}
@@ -361,7 +366,7 @@ function NewPrints({ ctx }: { ctx: MacroContextData | undefined }) {
             .filter((x) => x.key === "crude" || x.key === "gasoline" || x.key === "distillate")
             .map((x) => (
               <span key={x.key} title={`${x.label} · week ending ${x.date} · change on the week`}>
-                <span style={{ color: "#888" }}>{x.label.split(" ")[0]} </span>
+                <span style={{ color: "var(--bb-text-sec)" }}>{x.label.split(" ")[0]} </span>
                 <span style={{ color: "#fff", fontWeight: "bold" }}>
                   {signed(x.chg_w, 1, "mb")}
                 </span>
@@ -426,7 +431,7 @@ const IND_ROWS: {
 function Row({
   label,
   value,
-  color = "#888",
+  color = "var(--bb-text-sec)",
   title,
 }: {
   label: string;
@@ -459,8 +464,10 @@ export function MacroReadPanel({ ctx }: { ctx: MacroContextData | undefined }) {
   if (!read) {
     return (
       <div className={box} style={{ borderColor: "#1e1e1e" }}>
-        <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>MACRO READ</span>
-        <span style={{ color: "#555", fontSize: 9.5 }}>loading…</span>
+        <span style={{ color: "var(--bb-text-sec)", fontSize: 10, letterSpacing: "0.12em" }}>
+          MACRO READ
+        </span>
+        <span style={{ color: "var(--bb-text-dim)", fontSize: 9.5 }}>loading…</span>
       </div>
     );
   }
@@ -468,7 +475,9 @@ export function MacroReadPanel({ ctx }: { ctx: MacroContextData | undefined }) {
   return (
     <div className={box} style={{ borderColor: "#1e1e1e" }}>
       <div className="flex items-center justify-between">
-        <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>MACRO READ</span>
+        <span style={{ color: "var(--bb-text-sec)", fontSize: 10, letterSpacing: "0.12em" }}>
+          MACRO READ
+        </span>
         <span
           style={{ color: "#5a5a5a", fontSize: 9 }}
           title="No backtest behind these rules, and a macro print is not a market forecast. Not counted in the risk level."
@@ -510,9 +519,9 @@ export function MacroReadPanel({ ctx }: { ctx: MacroContextData | undefined }) {
         const x = read.axes.find((a) => a.id === "inflation")?.cross_check;
         if (!x) return null;
         const cell = (k: string, lbl: string, hint: string) => (
-          <span key={k} title={hint} style={{ color: "#555", fontSize: 9 }}>
+          <span key={k} title={hint} style={{ color: "var(--bb-text-dim)", fontSize: 9 }}>
             {lbl}{" "}
-            <span style={{ color: x[k] == null ? "#333" : "#888" }}>
+            <span style={{ color: x[k] == null ? "var(--bb-text-off)" : "var(--bb-text-sec)" }}>
               {x[k] == null ? "—" : `${x[k]?.toFixed(2)}%`}
             </span>
           </span>
@@ -527,7 +536,7 @@ export function MacroReadPanel({ ctx }: { ctx: MacroContextData | undefined }) {
         );
       })()}
 
-      <span style={{ color: "#555", fontSize: 8.5, lineHeight: 1.4 }}>
+      <span style={{ color: "var(--bb-text-dim)", fontSize: 8.5, lineHeight: 1.4 }}>
         {read.note} — hover แต่ละแถวเพื่อดูกฎที่ใช้ตัดสิน
       </span>
     </div>
@@ -546,13 +555,13 @@ const signed = (v: number | null | undefined, dp: number, suffix = "") =>
  */
 export function OilPanel({ ctx }: { ctx: MacroContextData | undefined }) {
   const box = "flex flex-col gap-1 p-2 border";
-  const head = { color: "#888", fontSize: 10, letterSpacing: "0.12em" } as const;
+  const head = { color: "var(--bb-text-sec)", fontSize: 10, letterSpacing: "0.12em" } as const;
   const oil = ctx?.oil;
   if (!oil) {
     return (
       <div className={box} style={{ borderColor: "#1e1e1e" }}>
         <span style={head}>OIL · EIA WEEKLY</span>
-        <span style={{ color: "#555", fontSize: 9.5 }}>
+        <span style={{ color: "var(--bb-text-dim)", fontSize: 9.5 }}>
           {ctx ? "NO DATA — EIA ไม่ตอบ" : "loading…"}
         </span>
       </div>
@@ -563,12 +572,12 @@ export function OilPanel({ ctx }: { ctx: MacroContextData | undefined }) {
   // Tight is the bad side for a stock; for a flow there is no bad side.
   const devColor = (r: OilRow) =>
     r.vs_5y_pct == null || !isStock(r)
-      ? "#888"
+      ? "var(--bb-text-sec)"
       : r.vs_5y_pct <= -5
         ? "#FF5252"
         : r.vs_5y_pct >= 5
           ? "#4CAF50"
-          : "#888";
+          : "var(--bb-text-sec)";
   const level = (r: OilRow) =>
     r.unit === "mb"
       ? r.value.toFixed(1)
@@ -615,7 +624,7 @@ export function OilPanel({ ctx }: { ctx: MacroContextData | undefined }) {
         </div>
       )}
 
-      <div style={{ ...grid, color: "#555", fontSize: 8.5 }}>
+      <div style={{ ...grid, color: "var(--bb-text-dim)", fontSize: 8.5 }}>
         <span />
         <span style={{ textAlign: "right" }}>LEVEL</span>
         <span style={{ textAlign: "right" }}>Δ WK</span>
@@ -638,13 +647,13 @@ export function OilPanel({ ctx }: { ctx: MacroContextData | undefined }) {
             {r.label} <span style={{ color: "#444" }}>{r.unit}</span>
           </span>
           <span style={{ ...cell, color: "#bbb" }}>{level(r)}</span>
-          <span style={{ ...cell, color: "#888" }}>{chg(r)}</span>
-          <span style={{ ...cell, color: "#888" }}>{signed(r.yoy_pct, 1, "%")}</span>
+          <span style={{ ...cell, color: "var(--bb-text-sec)" }}>{chg(r)}</span>
+          <span style={{ ...cell, color: "var(--bb-text-sec)" }}>{signed(r.yoy_pct, 1, "%")}</span>
           <span style={{ ...cell, color: devColor(r) }}>{signed(r.vs_5y_pct, 1, "%")}</span>
         </div>
       ))}
 
-      <div style={{ ...grid, color: "#555", fontSize: 8.5, marginTop: 2 }}>
+      <div style={{ ...grid, color: "var(--bb-text-dim)", fontSize: 8.5, marginTop: 2 }}>
         <span>PRICES</span>
         <span style={{ textAlign: "right" }}>LAST</span>
         <span />
@@ -653,7 +662,13 @@ export function OilPanel({ ctx }: { ctx: MacroContextData | undefined }) {
       </div>
       {oil.prices.map((p) => {
         const up = (v: number | null) =>
-          v == null ? "#888" : v >= 10 ? "#FF5252" : v <= -10 ? "#4CAF50" : "#888";
+          v == null
+            ? "var(--bb-text-sec)"
+            : v >= 10
+              ? "#FF5252"
+              : v <= -10
+                ? "#4CAF50"
+                : "var(--bb-text-sec)";
         return (
           <div key={p.key} style={grid} title={`${p.label} · ${p.date}`}>
             <span style={{ color: "#6a6a6a", fontSize: 9.5 }}>
@@ -682,13 +697,13 @@ export function OilPanel({ ctx }: { ctx: MacroContextData | undefined }) {
 
 export function MacroPanel({ ctx }: { ctx: MacroContextData | undefined }) {
   const box = "flex flex-col gap-1 p-2 border";
-  const head = { color: "#888", fontSize: 10, letterSpacing: "0.12em" } as const;
+  const head = { color: "var(--bb-text-sec)", fontSize: 10, letterSpacing: "0.12em" } as const;
 
   if (!ctx) {
     return (
       <div className={box} style={{ borderColor: "#1e1e1e" }}>
         <span style={head}>MACRO CONTEXT</span>
-        <span style={{ color: "#555", fontSize: 9.5 }}>loading…</span>
+        <span style={{ color: "var(--bb-text-dim)", fontSize: 9.5 }}>loading…</span>
       </div>
     );
   }
@@ -719,13 +734,17 @@ export function MacroPanel({ ctx }: { ctx: MacroContextData | undefined }) {
       <Row
         label="FED FUNDS"
         value={fed?.rate == null ? "NO DATA" : `${fed.rate.toFixed(2)}%`}
-        color={fed?.rate == null ? "#333" : "#AAA"}
+        color={fed?.rate == null ? "var(--bb-text-off)" : "#AAA"}
       />
       <Row
         label="STANCE"
         value={fed?.stance ?? "NO DATA"}
         color={
-          fed?.stance === "HIKING" ? "#FF5252" : fed?.stance === "CUTTING" ? "#4CAF50" : "#888"
+          fed?.stance === "HIKING"
+            ? "#FF5252"
+            : fed?.stance === "CUTTING"
+              ? "#4CAF50"
+              : "var(--bb-text-sec)"
         }
         title="Direction of the effective fed funds rate over the last 3 prints"
       />
@@ -736,7 +755,7 @@ export function MacroPanel({ ctx }: { ctx: MacroContextData | undefined }) {
             ? `${nf.date.slice(5)}${nf.sep ? " +SEP" : ""} · ${nf.days_until === 0 ? "TODAY" : `${nf.days_until}D`}`
             : "CALENDAR ENDED"
         }
-        color={nf && nf.days_until <= 2 ? "#FF8800" : "#888"}
+        color={nf && nf.days_until <= 2 ? "#FF8800" : "var(--bb-text-sec)"}
       />
 
       {/* Curve */}
@@ -744,13 +763,25 @@ export function MacroPanel({ ctx }: { ctx: MacroContextData | undefined }) {
       <Row
         label="10Y−2Y"
         value={`${bp(yc?.spread_10y_2y)}${yc?.inverted_10y_2y ? " INV" : ""}`}
-        color={yc?.inverted_10y_2y ? "#FF8800" : yc?.spread_10y_2y == null ? "#333" : "#888"}
+        color={
+          yc?.inverted_10y_2y
+            ? "#FF8800"
+            : yc?.spread_10y_2y == null
+              ? "var(--bb-text-off)"
+              : "var(--bb-text-sec)"
+        }
         title="Inversion has preceded US recessions with a long, variable lag — slow backdrop, not a trigger"
       />
       <Row
         label="10Y−3M"
         value={`${bp(yc?.spread_10y_3m)}${yc?.inverted_10y_3m ? " INV" : ""}`}
-        color={yc?.inverted_10y_3m ? "#FF8800" : yc?.spread_10y_3m == null ? "#333" : "#888"}
+        color={
+          yc?.inverted_10y_3m
+            ? "#FF8800"
+            : yc?.spread_10y_3m == null
+              ? "var(--bb-text-off)"
+              : "var(--bb-text-sec)"
+        }
       />
 
       {/* Regime */}
@@ -781,7 +812,15 @@ export function MacroPanel({ ctx }: { ctx: MacroContextData | undefined }) {
           {IND_ROWS.map(({ key, label, fmt, unit, title }) => {
             const p = ctx.indicators?.[key];
             if (!p || p.value == null) {
-              return <Row key={key} label={label} value="NO DATA" color="#333" title={title} />;
+              return (
+                <Row
+                  key={key}
+                  label={label}
+                  value="NO DATA"
+                  color="var(--bb-text-off)"
+                  title={title}
+                />
+              );
             }
             const d = p.prev == null ? 0 : p.value - p.prev;
             const arrow = Math.abs(d) < 1e-9 ? "·" : d > 0 ? "▲" : "▼";
