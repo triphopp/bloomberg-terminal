@@ -12,7 +12,7 @@ export async function GET() {
       const text = await res.text().catch(() => "");
       return NextResponse.json(
         { error: `Backend returned ${res.status}`, detail: text },
-        { status: res.status },
+        { status: res.status }
       );
     }
 

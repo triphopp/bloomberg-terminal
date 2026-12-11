@@ -67,7 +67,6 @@
     "components/ceres/core/global-search.tsx": 30,
     "components/ceres/core/market-session.tsx": 18,
     "components/ceres/core/tick-flash.tsx": 2,
-    "components/ceres/core/ui-primitives.tsx": 3,
     "components/ceres/core/us-market-clock.tsx": 21,
     "components/ceres/hooks/useAlertNotifications.ts": 3,
     "components/ceres/hooks/useStockEvents.ts": 2,
@@ -88,10 +87,7 @@
     "components/ceres/lib/vix-term-shape.ts": 5,
     "components/ceres/pins/PinGroupPicker.tsx": 1,
     "components/ceres/pins/usePinActions.ts": 1,
-    "components/ceres/ui/CandlestickChart.tsx": 2,
-    "components/ceres/ui/market-row.tsx": 4,
     "components/ceres/ui/series-board.tsx": 9,
-    "components/ceres/ui/sparkline.tsx": 3,
     "components/ceres/views/bonds/charts.tsx": 19,
     "components/ceres/views/bonds/conditions.tsx": 16,
     "components/ceres/views/bonds/decomposition.tsx": 31,
@@ -237,8 +233,7 @@
     "components/ceres/views/tail/market-events.tsx": 17,
     "components/ceres/views/tail/positioning.tsx": 28,
     "components/ceres/views/tail/sector-rotation.tsx": 25,
-    "components/ceres/views/webull-market-panels.tsx": 6,
-    "components/ui/chart.tsx": 5
+    "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 5647
+  "styleTotal": 5636
 }

@@ -73,6 +73,7 @@ import { type WindowUnit, scaleParamsToBars, specParamsKey } from "./windowUnits
 
 export type PeHistoryResponse = ValuationData;
 import { useStockEvents } from "../hooks/useStockEvents";
+import { apiGet } from "../lib/api";
 
 // ── Spec → instance ──────────────────────────────────────────────────────────
 
@@ -387,10 +388,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const peEnabled = showPE && supportsEvents && chartType === "candle";
   const peQuery = useQuery<PeHistoryResponse>({
     queryKey: ["pe-history", symbol],
-    queryFn: () =>
-      fetch(`/api/stock?type=pe-history&symbol=${encodeURIComponent(symbol ?? "")}`).then((r) =>
-        r.json()
-      ),
+    queryFn: () => apiGet(`/api/stock?type=pe-history&symbol=${encodeURIComponent(symbol ?? "")}`),
     enabled: peEnabled && !!symbol,
     staleTime: 60 * 60 * 1000,
   });

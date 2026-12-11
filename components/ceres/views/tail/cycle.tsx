@@ -21,6 +21,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { apiGet, errorText } from "../../lib/api";
 import { type Card, type Point, cycleBrief } from "../../lib/cycle-brief";
 
 type Tone = "good" | "watch" | "bad" | "neutral" | "unknown";
@@ -122,7 +123,7 @@ export interface CycleData {
 export function useCycle() {
   return useQuery<CycleData>({
     queryKey: ["cycle"],
-    queryFn: () => fetch("/api/cycle").then((r) => r.json()),
+    queryFn: () => apiGet("/api/cycle"),
     staleTime: 10 * 60_000,
     refetchInterval: 30 * 60_000,
   });
@@ -421,7 +422,7 @@ function BriefCard({ c }: { c: Card }) {
 const DETAIL_KEY = "bloomberg_cycle_detail_open";
 
 export function CyclePanel() {
-  const { data, isLoading } = useCycle();
+  const { data, isLoading, error } = useCycle();
   const [open, setOpen] = useState<string | null>(null);
   const [detail, setDetail] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -444,7 +445,9 @@ export function CyclePanel() {
     return (
       <div className={box} style={{ borderColor: "#1e1e1e" }}>
         <span style={head}>BUSINESS CYCLE</span>
-        <span style={{ color: "#555", fontSize: 9.5 }}>loading…</span>
+        <span style={{ color: error ? "#8a6a3a" : "var(--bb-text-dim)", fontSize: 9.5 }}>
+          {error ? `NO DATA — ${errorText(error)}` : "loading…"}
+        </span>
       </div>
     );
   }

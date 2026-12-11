@@ -119,6 +119,7 @@ import {
   useStockQuote,
   useStockSearch,
 } from "../hooks/useStockData";
+import { apiGet, errorText } from "../lib/api";
 import { patchRowGroups } from "../lib/live-quotes";
 import { calcHurst } from "../lib/market-utils";
 import { fmtPriceStd } from "../lib/number-format";
@@ -126,7 +127,7 @@ import { resolveSymbol } from "../lib/resolve-symbol";
 import { recordSearchHit } from "../lib/search-stats";
 import { openSymbolsOf } from "../lib/stream-cadence";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
-import { displayName, displaySymbol } from "../lib/symbol-display";
+import { type SymbolSearchItem, displayName, displaySymbol } from "../lib/symbol-display";
 import { ceresColors } from "../lib/theme-config";
 import {
   BUILTIN_TICK_SECTIONS,
@@ -550,6 +551,7 @@ const TickRow = memo(function TickRow({
   // lives in the tooltip only — inline it widened CHG by ~15px on every row.
   const stale = staleMoveStyle(item);
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: row click is a mouse shortcut; every symbol here also opens from search / the command line
     <tr
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
@@ -644,6 +646,7 @@ function RegionHeader({
       onDrop={(event) => onDrop(id, event)}
       onDragEnd={onDragEnd}
     >
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: section fold is mouse-only; a keyboard fold for board sections is not built yet */}
       <td
         colSpan={TICK_COLS}
         className={`px-1 py-0 ${controls ? "" : "cursor-pointer hover:bg-[#141414]"} ${TICK_REGION}`}
@@ -884,6 +887,7 @@ const RateRow = memo(function RateRow({
   const chgColor = chg == null || chg === 0 ? colors.textSecondary : chg > 0 ? DOWN : UP;
   const chartable = row.chartSymbol != null;
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: row click is a mouse shortcut; every symbol here also opens from search / the command line
     <tr
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
@@ -929,6 +933,7 @@ const FxRow = memo(function FxRow({
 }) {
   const pct = pair.pctChange ?? 0;
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: row click is a mouse shortcut; every symbol here also opens from search / the command line
     <tr
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
@@ -1213,7 +1218,7 @@ function SettingsPanel({
         <span className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
           LAYOUT SETTINGS
         </span>
-        <button onClick={onClose}>
+        <button type="button" onClick={onClose}>
           <span className="text-[10px]" style={{ color: colors.textSecondary }}>
             x
           </span>
@@ -1254,6 +1259,7 @@ function SettingsPanel({
 
       <div className="flex gap-1 pt-1 border-t" style={{ borderColor: colors.border }}>
         <button
+          type="button"
           className="flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 font-bold hover:opacity-80"
           style={{ background: "#ef444422", color: "#f87171", border: "1px solid #ef444444" }}
           onClick={onReset}
@@ -1262,6 +1268,7 @@ function SettingsPanel({
           RESET
         </button>
         <button
+          type="button"
           className="flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 font-bold hover:opacity-80 ml-auto"
           style={{ background: "#22c55e22", color: "#4ade80", border: "1px solid #22c55e44" }}
           onClick={onClose}
@@ -1298,12 +1305,16 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     [volCached]
   );
   const volPollMs = useStreamPollInterval(volOpen, 60_000);
-  const { data: volData, isLoading: volLoading } = useQuery<{
+  const {
+    data: volData,
+    isLoading: volLoading,
+    error: volQueryError,
+  } = useQuery<{
     items?: VolatilityItem[];
     error?: string;
   }>({
     queryKey: ["volatility"],
-    queryFn: () => fetch("/api/volatility").then((r) => r.json()),
+    queryFn: () => apiGet("/api/volatility"),
     staleTime: 55_000,
     refetchInterval: volPollMs,
   });
@@ -1321,6 +1332,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   );
   useQuoteStream(volSymbols, onVolTicks);
   const volItems = volData?.items ?? [];
+  // The body's own `error` (a 200 that carries one), else a refused request when nothing is shown.
+  const volError =
+    volData?.error ?? (volData ? undefined : (errorText(volQueryError) ?? undefined));
   const usRates = ratesData?.us ?? [];
   const jpRates = ratesData?.jp ?? [];
   const fxPairs = fxData?.pairs ?? [];
@@ -1381,14 +1395,17 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   // the previous rows stay on screen while a changed set loads.
   const customSyms = useMemo(() => customSymbols(tickPrefs), [tickPrefs]);
   const customKey = customSyms.join(",");
-  const { data: customData, isLoading: customLoading } = useQuery<{
+  const {
+    data: customData,
+    isLoading: customLoading,
+    error: customQueryError,
+  } = useQuery<{
     items?: MarketItem[];
     missing?: string[];
     error?: string;
   }>({
     queryKey: ["tick-custom", customKey],
-    queryFn: () =>
-      fetch(`/api/tick-custom?symbols=${encodeURIComponent(customKey)}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/tick-custom?symbols=${encodeURIComponent(customKey)}`),
     enabled: sectionsRestored && customSyms.length > 0,
     staleTime: 55_000,
     refetchInterval: 60_000,
@@ -1744,7 +1761,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       "fear-greed-history",
       barInterval.startsWith("1") && barInterval.length === 2 ? "3m" : "1y",
     ],
-    queryFn: () => fetch("/api/fear-greed/history?period=1y").then((r) => r.json()),
+    queryFn: () => apiGet("/api/fear-greed/history?period=1y"),
     enabled: fearGreedActiveInMkt,
     staleTime: 60 * 60 * 1000,
   });
@@ -1828,9 +1845,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   // Opening an event card re-renders MKT. Keep the filtered bars stable until
   // the query actually changes: a fresh array here cascades into new OHLCV and
   // makes ModularChart refill every series/overlay on each card click.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rawChartData = useMemo(
-    () => (historyQuery.data?.quotes ?? []).filter((q: any) => q.close != null),
+    () => (historyQuery.data?.quotes ?? []).filter((q) => q.close != null),
     [historyQuery.data?.quotes]
   );
   // The candle query may carry indicator warm-up bars before the picked window
@@ -1839,18 +1855,16 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const periodFrom = useMemo(
     () =>
       chartWarmup
-        ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          periodStartIndex(
-            rawChartData.map((q: any) => String(q.date)),
+        ? periodStartIndex(
+            rawChartData.map((q) => String(q.date)),
             timePeriod
           )
         : 0,
     [chartWarmup, rawChartData, timePeriod]
   );
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const chartData = useMemo(
     () =>
-      (periodFrom > 0 ? rawChartData.slice(periodFrom) : rawChartData).map((q: any) => ({
+      (periodFrom > 0 ? rawChartData.slice(periodFrom) : rawChartData).map((q) => ({
         date: q.date,
         price: q.close,
         volume: q.volume ?? 0,
@@ -1898,31 +1912,27 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       heatmapChartType === "candle"
         ? heatmapIsIntraday
         : timePeriod === "1d" || timePeriod === "5d";
-    return (
-      rawChartData
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .filter((q: any) => q.open != null && q.high != null && q.low != null)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .map((q: any) => ({
-          time: isIntraday
-            ? Math.floor(new Date(q.date as string).getTime() / 1000)
-            : (q.date as string).slice(0, 10),
-          open: q.open,
-          high: q.high,
-          low: q.low,
-          close: q.close,
-          volume: q.volume ?? undefined,
-        }))
-        .sort((a: OhlcvBar, b: OhlcvBar) =>
-          typeof a.time === "number"
-            ? (a.time as number) - (b.time as number)
-            : (a.time as string).localeCompare(b.time as string)
-        )
-        .filter(
-          (bar: OhlcvBar, i: number, arr: OhlcvBar[]) => i === 0 || bar.time !== arr[i - 1].time
-        )
-    );
-  }, [rawChartData, timePeriod, heatmapChartType, barInterval]);
+    return rawChartData
+      .filter((q) => q.open != null && q.high != null && q.low != null)
+      .map((q) => ({
+        time: isIntraday
+          ? Math.floor(new Date(q.date as string).getTime() / 1000)
+          : (q.date as string).slice(0, 10),
+        open: q.open,
+        high: q.high,
+        low: q.low,
+        close: q.close,
+        volume: q.volume ?? undefined,
+      }))
+      .sort((a: OhlcvBar, b: OhlcvBar) =>
+        typeof a.time === "number"
+          ? (a.time as number) - (b.time as number)
+          : (a.time as string).localeCompare(b.time as string)
+      )
+      .filter(
+        (bar: OhlcvBar, i: number, arr: OhlcvBar[]) => i === 0 || bar.time !== arr[i - 1].time
+      );
+  }, [rawChartData, timePeriod, heatmapChartType, heatmapIsIntraday]);
   const scaledOhlcv = useMemo(
     () =>
       scalingUnit === "NATIVE"
@@ -2232,6 +2242,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   // the restored symbol would arrive one commit late — a second chart load.
   const [mainSymbolRestored, setMainSymbolRestored] = useState(false);
   // Mount only: a later pending symbol is handled by its own effect above.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restores the saved symbol once, on mount
   useEffect(() => {
     const stored = readStoredMainSymbol();
     if (stored && !pendingMarketSymbol.trim()) {
@@ -2352,6 +2363,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             </div>
             <div className="ml-auto flex items-center gap-1">
               <button
+                type="button"
                 className="text-[8px] px-1 hover:opacity-70"
                 style={{ color: colors.textSecondary }}
                 title="Reset height"
@@ -2364,7 +2376,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               >
                 ↕
               </button>
-              <button className="p-0.5" onClick={() => toggleCollapsed("watchlist")}>
+              <button type="button" className="p-0.5" onClick={() => toggleCollapsed("watchlist")}>
                 <ChevronUp className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
               </button>
             </div>
@@ -2458,6 +2470,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               )}
             </button>
             <button
+              type="button"
               title="Refresh"
               className="p-0.5 hover:opacity-70"
               onClick={refreshData}
@@ -2472,7 +2485,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 <RefreshCw className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
               )}
             </button>
-            <button className="p-0.5" onClick={() => toggleCollapsed("tickdata")}>
+            <button type="button" className="p-0.5" onClick={() => toggleCollapsed("tickdata")}>
               <ChevronUp className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
             </button>
           </div>
@@ -2671,7 +2684,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                                       error={
                                         customLoading
                                           ? undefined
-                                          : `${label} — ${customData?.error ?? "no quote"}`
+                                          : `${label} — ${customData?.error ?? errorText(customQueryError) ?? "no quote"}`
                                       }
                                     />
                                   );
@@ -2826,7 +2839,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         {header(
                           BUILTIN_LABEL[builtin],
                           items.length,
-                          volData?.error ? "feed unavailable" : undefined,
+                          volError ? "feed unavailable" : undefined,
                           sectionControls
                         )}
                         {tickEdit && editRows(volItems)}
@@ -2834,7 +2847,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                           <TickNotice
                             colors={colors}
                             loading={volLoading}
-                            error={volData?.error}
+                            error={volError}
                             empty={volItems.length === 0}
                           />
                         )}
@@ -3040,7 +3053,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 }, 150)
               }
               onKeyDown={(e) => {
-                const apiItems: any[] = (searchResult.data as any[]) ?? [];
+                const apiItems: SymbolSearchItem[] =
+                  (searchResult.data as SymbolSearchItem[] | undefined) ?? [];
                 const items =
                   searchInput.length > 0
                     ? apiItems
@@ -3065,6 +3079,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               }}
             />
             <button
+              type="button"
               className="text-[9px] px-1.5 py-0.5 font-bold"
               style={{ background: colors.accent, color: "#000" }}
               onClick={(e) => handleSearchSubmit(isSplitGesture(e))}
@@ -3184,7 +3199,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         {/* Dropdown */}
         {showDropdown &&
           (() => {
-            const apiItems: any[] = (searchResult.data as any[]) ?? [];
+            const apiItems: SymbolSearchItem[] =
+              (searchResult.data as SymbolSearchItem[] | undefined) ?? [];
             const isTyping = searchInput.length > 0;
             const showRecent = !isTyping && recentSymbols.length > 0;
             const showResults = isTyping && apiItems.length > 0;
@@ -3214,6 +3230,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         RECENT
                       </span>
                       <button
+                        type="button"
                         className="text-[8px] hover:opacity-70"
                         style={{ color: colors.textSecondary }}
                         onMouseDown={(e) => {
@@ -3299,7 +3316,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       </span>
                     </div>
                     <div className="max-h-48 overflow-y-auto">
-                      {apiItems.map((item: any, idx: number) => (
+                      {apiItems.map((item, idx: number) => (
                         <button
                           key={item.symbol}
                           type="button"
@@ -3475,6 +3492,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
               return (
                 <button
+                  type="button"
                   className="text-[8px] px-1 py-0 font-normal border"
                   style={{
                     borderColor: heatmapShowVP && hasVolume ? colors.accent : colors.border,
@@ -3502,6 +3520,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
               return (
                 <button
+                  type="button"
                   className="text-[8px] px-1 py-0 font-normal border"
                   style={{
                     borderColor: heatmapShowVolumeEvents && hasVolume ? "#26a69a" : colors.border,
@@ -3556,6 +3575,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             />
             {heatmapSupportsEvents && (
               <button
+                type="button"
                 className="text-[8px] px-1 py-0 font-normal border"
                 style={{
                   borderColor: heatmapShowPE ? "#ba68c8" : colors.border,
@@ -3570,6 +3590,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             )}
             {isCryptoSymbol && (
               <button
+                type="button"
                 className="text-[8px] px-1 py-0 font-normal border"
                 style={{
                   borderColor: showFootprint ? "#ff9800" : colors.border,
@@ -3626,6 +3647,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           {/* Chart type toggle */}
           <div className="flex border overflow-hidden" style={{ borderColor: colors.border }}>
             <button
+              type="button"
               aria-pressed={heatmapChartType === "area"}
               className="flex items-center gap-0.5 px-1 py-0 text-[8px] font-mono transition-colors"
               style={{
@@ -3637,6 +3659,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               <LineChart className="h-2 w-2" /> AREA
             </button>
             <button
+              type="button"
               aria-pressed={heatmapChartType === "candle"}
               className="flex items-center gap-0.5 px-1 py-0 text-[8px] font-mono transition-colors border-l"
               style={{
@@ -3651,6 +3674,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           </div>
           {heatmapChartType === "area" && (
             <button
+              type="button"
               aria-pressed={showVolume}
               className="text-[8px] px-1 py-0 font-bold"
               style={{
@@ -3664,6 +3688,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           )}
           {heatmapChartType === "area" && (
             <button
+              type="button"
               aria-pressed={showMACD}
               className="text-[8px] px-1 py-0 font-bold"
               style={{
@@ -3895,6 +3920,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       >
                         {chartData.map((entry: { volume: number }, idx: number) => (
                           <Cell
+                            // biome-ignore lint/suspicious/noArrayIndexKey: one Cell per bar, positional by design
                             key={idx}
                             fill={
                               entry.volume > avgVolume * 1.5
@@ -4017,6 +4043,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         >
                           {macdData.map((entry, idx) => (
                             <Cell
+                              // biome-ignore lint/suspicious/noArrayIndexKey: one Cell per bar, positional by design
                               key={idx}
                               fill={
                                 (entry.histogram ?? 0) >= 0

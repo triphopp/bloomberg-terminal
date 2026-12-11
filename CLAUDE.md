@@ -132,6 +132,7 @@ client must call `upstream_health.record(source, kind, target=…)`. Failed fetc
 be negative-cached, or "empty = expired" re-fires them on every request.
 
 ## Rules
+- **CI checks the frontend in full (2026-12-11):** `tsc --noEmit` · `npm run lint` (= `biome check .`: lint + format + imports; `backend/**`, CSS and `tsconfig.json` are outside it) · `npm test` (every `test:*` suite) · `next build`, on Node 24 (the `.ts` tests need Node's type stripping). A new `__tests__` folder goes into a `test:*` script, or it never runs
 - Never fetch Yahoo Finance directly from Next.js — always go through the Python backend
 - Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
 - **Which accounts a request is about is decided in `backend/account_scope.py` and nowhere else** (2026-10-13): `account_id` empty / `all` = the personal book (accounts with no `fund_id`), `fund:<id>` = one fund's accounts, anything else = that account. Never write `account_id != "all"` or skip the WHERE clause for "all" — use `account_scope.where()` / `and_where()` / `accounts_where()` / `matcher()`. A fund's money must never be summed into the personal book. `tests/test_account_scope_rule.py` fails on a hand-written test (a stored label is marked `# scope-ok: <reason>`); a new endpoint that takes `account_id` goes into `PROBES` of `tests/test_fund_isolation.py`. Plan: `memory/plans/fund-book.md`
@@ -169,6 +170,18 @@ one `git add .` from a commit. Each question shows when it was asked: an answer 
 travel with the next 3 exchanges; a conversation opened again from HISTORY is told when each question was asked and, after
 ≥6 h, that its figures are old; exchanges past the 12-turn window go as one-line digests; `search_sessions` / `read_session`
 let ASK read other saved conversations (private tools, their links never unlock `read_page`); `get_page_data` has sections for the views with data, OPT included (`key` = ticker / market code).
+
+## Response types — generated, not hand-written (2026-12-11)
+
+A response shape the frontend reads is written once, as a Pydantic model in `backend/api_schemas.py`; the TypeScript
+comes from it (`lib/api-types.gen.ts`, import `components["schemas"]["X"]` from `@/lib/api-types.gen`). The route
+names the model with `responses={200: {"model": X}}` — documentation only, the response is not validated or filtered,
+so it cannot break an endpoint (never `response_model=` for this). `python backend/scripts/dump_api_schema.py` →
+`lib/api-schema.json`, then `npm run gen:api-types`. `tests/test_api_schemas.py` fails when the JSON is stale or
+when a route in it answers a field its model lacks (`extra="forbid"`); CI fails when the TypeScript is stale.
+Today one route is covered (`/api/providers`) of ~700 — the rest still have hand-written interfaces. **When you
+touch a hand-written response interface, move that shape here instead of editing it.** Never edit the two generated
+files by hand.
 
 ## Writes to `/api/**` — same origin only (2026-10-06)
 
@@ -446,7 +459,7 @@ The same file is served over MCP (`get_fundamental_spec` tool · `fundamental_an
 ### Add a new frontend view
 1. `atoms/index.ts` — add string literal to view atom union
 2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/ceres-terminal.tsx` — add `{currentView === "X" && <XView />}` block
+3. `layout/view-loaders.ts` — add the view's one `import()`; `layout/ceres-terminal.tsx` — `dynamic(viewLoaders.x, { loading: … })` + the view in the `viewElement` switch and a name in `VIEW_NAMES` (its error box says it). Never a second `import()` of a view (prefetch included): Turbopack builds it twice (`gotchas.md`)
 4. `layout/terminal-header.tsx` — add nav button
 5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
 
@@ -489,12 +502,24 @@ Without `h-full` on root or `shrink-0` on header, content gets clipped by parent
 
 ### React Query data fetch (standard pattern)
 ```tsx
-const { data, isLoading, error } = useQuery({
+import { apiGet, errorText } from "../lib/api";  // components/ceres/lib/api.ts
+const { data, isLoading, error } = useQuery<X>({
   queryKey: ["X", param],
-  queryFn: () => fetch(`/api/X?param=${param}`).then(r => r.json()),
+  queryFn: ({ signal }) => apiGet<X>(`/api/X?param=${param}`, signal),
   staleTime: 60_000,
 });
+if (!data && error) return <span>{errorText(error)}</span>;  // never leave a failure on "loading…"
 ```
+Never `.then(r => r.json())`: a refused request (backend down → the proxy's 503 `{ error }`) became `data`.
+`apiGet` / `apiSend` / `readJson` throw `ApiError` (status, body, `missing`) instead, so React Query keeps the last
+good data and sets `error`; 4xx is not retried (`shouldRetry`). `lib/__tests__/api.test.ts` fails on a new
+`.then(r => r.json())` or a local `getJson` copy (exception: `// api-ok: <reason>`).
+
+### A crash stays in its panel — `layout/error-boundary.tsx` (2026-12-11)
+Each view, the header, each piece of the bottom strip, the ASK dock and the chart windows sit in an
+`<ErrorBoundary name=… variant="view|strip|corner">` in `ceres-terminal.tsx` (+ `app/error.tsx` as the last resort):
+a render exception shows what broke with RETRY / RELOAD and the rest keeps working; the view's boundary clears when
+the view or the equity symbol changes. A new always-mounted part of the shell gets its own boundary.
 
 ### SQLite schema update
 Add table in `backend/db.py` → `init_db()` function. Use `IF NOT EXISTS`. Run via `get_db()` context manager. Never alter production columns directly — add new columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.

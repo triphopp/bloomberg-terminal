@@ -38,11 +38,17 @@ function ArticleLine({ article, colors }: { article: Article; colors: ThemeColor
         {article.source.length > 10 ? article.source.slice(0, 10) : article.source}
       </span>
 
-      <span className="shrink-0 mt-0.5 text-[10px] w-8 text-right" style={{ color: colors.textSecondary }}>
+      <span
+        className="shrink-0 mt-0.5 text-[10px] w-8 text-right"
+        style={{ color: colors.textSecondary }}
+      >
         {timeAgo(article.published_at)}
       </span>
 
-      <span className="flex-1 text-[10px] leading-snug group-hover:underline" style={{ color: colors.text }}>
+      <span
+        className="flex-1 text-[10px] leading-snug group-hover:underline"
+        style={{ color: colors.text }}
+      >
         {article.title}
       </span>
 
@@ -89,7 +95,10 @@ function StoryCard({
           >
             {story.lead.title}
           </a>
-          <span className="block text-[9px] font-mono mt-0.5" style={{ color: colors.textSecondary }}>
+          <span
+            className="block text-[9px] font-mono mt-0.5"
+            style={{ color: colors.textSecondary }}
+          >
             {story.sources.map((s, i) => (
               <span key={s}>
                 {i > 0 && " · "}
@@ -232,7 +241,9 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
   const matchers = useMemo(() => themeMatchers(active ?? []), [active]);
   const groups = useMemo(
     () =>
-      group === "story" ? allStories.map((st) => st.items.map((a) => a.title)) : filtered.map((a) => [a.title]),
+      group === "story"
+        ? allStories.map((st) => st.items.map((a) => a.title))
+        : filtered.map((a) => [a.title]),
     [group, allStories, filtered]
   );
   const { shares, unthemed } = useMemo(
@@ -240,14 +251,16 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
     [groups, active, countsQ.data]
   );
   // A theme picked before OFF, or one the new week no longer has, filters nothing.
-  const pick = themesOn && (theme === "" || theme !== null && matchers.has(theme)) ? theme : null;
+  const pick = themesOn && (theme === "" || (theme !== null && matchers.has(theme))) ? theme : null;
   const inTheme = (titles: string[]) => {
     if (pick === null) return true;
     if (pick === "") return ![...matchers.values()].some((rx) => groupInTheme(titles, rx));
     return groupInTheme(titles, matchers.get(pick) ?? null);
   };
-  const stories = pick === null ? allStories : allStories.filter((st) => inTheme(st.items.map((a) => a.title)));
-  const shown = pick === null || group === "story" ? filtered : filtered.filter((a) => inTheme([a.title]));
+  const stories =
+    pick === null ? allStories : allStories.filter((st) => inTheme(st.items.map((a) => a.title)));
+  const shown =
+    pick === null || group === "story" ? filtered : filtered.filter((a) => inTheme([a.title]));
 
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
@@ -335,7 +348,8 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
           />
           {articles.length > 0 && (
             <span className="text-xs" style={{ color: colors.textSecondary }}>
-              {group === "story" && filtered.length > 0 &&
+              {group === "story" &&
+                filtered.length > 0 &&
                 `${pick !== null ? `${stories.length} / ` : ""}${allStories.length} stories · `}
               {filterText ? `${filtered.length} / ` : ""}
               {articles.length} articles
@@ -421,7 +435,11 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
         ) : (
           <div className="divide-y" style={{ borderColor: colors.border }}>
             {shown.map((article, i) => (
-              <ArticleLine key={article.url || `${article.title}-${i}`} article={article} colors={colors} />
+              <ArticleLine
+                key={article.url || `${article.title}-${i}`}
+                article={article}
+                colors={colors}
+              />
             ))}
           </div>
         )}

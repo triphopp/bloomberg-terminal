@@ -43,7 +43,9 @@ jobs:
         working-directory: backend
         run: python -m pytest tests/ -v --tb=short --ignore=tests/probe_sec_v2.py
 
-  # ── TypeScript type check ──────────────────────────────────────────────────
+  # ── Frontend: types, lint + format, tests, production build ─────────────────
+  # Node 24: the tests are .ts files run by `node --test` directly, which needs
+  # Node's type stripping (22.18+). On Node 20 they cannot run at all.
   frontend-typecheck:
     name: Frontend (TypeScript)
     runs-on: ubuntu-latest
@@ -54,7 +56,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
 
       - name: Install dependencies
@@ -62,3 +64,17 @@ jobs:
 
       - name: TypeScript type check
         run: npx tsc --noEmit
+
+      - name: Generated API types up to date
+        run: npm run -s gen:api-types:check
+
+      - name: Lint + format (biome check)
+        run: npm run lint
+
+      - name: Tests (every npm test:* suite)
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"

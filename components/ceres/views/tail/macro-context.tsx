@@ -12,6 +12,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
 import { useOpenCalendar } from "../../alerts/useOpenTools";
+import { apiGet } from "../../lib/api";
 import { fmtPriceStd } from "../../lib/number-format";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -169,7 +170,7 @@ export interface OilBalance {
 export function useMacroContext() {
   return useQuery<MacroContextData>({
     queryKey: ["tail-macro-context"],
-    queryFn: () => fetch("/api/tail-risk/macro-context").then((r) => r.json()),
+    queryFn: () => apiGet("/api/tail-risk/macro-context"),
     staleTime: 10 * 60_000,
     refetchInterval: 30 * 60_000,
   });
