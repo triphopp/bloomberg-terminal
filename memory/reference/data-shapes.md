@@ -389,12 +389,14 @@ Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
 
 ## GEX phase (`GET /api/tape/{sym}/phase?bar=60&days=60&flow=all`, 2026-12-04)
 ```json
-{ "symbol": "AAPL", "barSeconds": 60, "flow": "all", "daysUsed": 1,
+{ "symbol": "AAPL", "barSeconds": 60, "flow": "all", "daysUsed": 1, "live": false, "openMinutes": 60,
   "days": [{ "date": "2026-12-03", "rows": 209, "volume": 1.2e7,
              "readings": [{ "at": "…", "spot": 280.1, "net": 1.1e8, "gross": 9e8, "x": 0.12, "xFlow": null,
                            "signedShare": null, "zeroGamma": 277.0, "toZero": 0.011 }],
              "x": 0.12, "xFlow": null, "toZero": 0.011,
              "lambda": 2.4, "lambdaSe": 0.3, "sigma": 3.4, "lambdaNorm": 0.71,
+             "lambdaQuote": { "lambda": 1.3, "se": 0.4, "n": 209 },
+             "lambdaOpen": { "lambda": 5.1, "se": 1.9, "n": 55 }, "lambdaRest": { "lambda": 1.8, "se": 0.4, "n": 154 },
              "vr": 1.35, "vrBlocks": 41, "noise": 0.27,
              "posterior": { "mean": 0.05, "sd": 0.44, "pLong": 0.55 },
              "distance": { "mean": 1.0003, "lo": 0.97, "hi": 1.03, "convention": -3.56, "loopGain": -0.0003,
@@ -405,6 +407,8 @@ Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
   "legend": { "M": "…", "chi": "…", "T": "…", "critical": "…", "H": "…" }, "reading": "…", "asOf": "…" }
 ```
 - `days` newest first; `x` / `xFlow` / `toZero` are the day's first GEX reading; null without one
+- `lambdaQuote` / `lambdaOpen` / `lambdaRest` (2026-12-10) = `{lambda, se, n}` or null (< 30 rows): λ on Webull-sided prints only (the tick rule signs by the move r is made of and lifts λ — INTC ran 30–60 % lower quote-only), and λ over the first `openMinutes` of the session / the rest (impact 2–4× higher after the open; compare days on REST). λ is per unit of flow share, so it grows with `bar`
+- `live` (2026-12-10) = the newest stored day is today's open session: the route's cache is 60 s instead of 30 min and the panel re-reads every minute
 - `lambda` null with < 30 rows; `vr` null with < 10 whole 5-bar blocks (blocks never span an uncovered bar); `noise` = one-day residual sd of next-bar flow
 - `relation` null below 5 days with λ and M (M = posterior mean, else `x`); `relationNorm` the same on `lambdaNorm` = λ ÷ `sigma` (sd of the λ rows' returns, bp)
 - `distance` (2026-12-10) = D = 1 + λ·γ, the denominator of λ_eff = λ/(1 + λγ); `gamma` = the dealer-sign posterior's reach·x·g_day (mean, 5–95 % over the joint reach × x posterior; `convention` = x_conv·g_day, reach 1); band `lo`/`hi` = corners of (λ ± 1.96 se) × (q05, q95); `loopGain` = −λ·γ mean. Null without a calibrated posterior or λ that day. `toZero` is where the feedback changes sign, not the singularity
