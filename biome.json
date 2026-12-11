@@ -1,5 +1,20 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "files": {
+    "ignore": [
+      ".next/**",
+      "lib/api-schema.json",
+      "lib/api-types.gen.ts",
+      "backend/**",
+      "tools/**",
+      "logs/**",
+      ".claude/**",
+      "research/**",
+      "data/**",
+      "**/*.css",
+      "tsconfig.json"
+    ]
+  },
   "organizeImports": {
     "enabled": true
   },
@@ -10,33 +25,6 @@
     },
     "ignore": ["node_modules/**", ".next/**", "public/**"]
   },
-  "files": {
-    "ignore": ["lib/api-schema.json", "lib/api-types.gen.ts"]
-  },
-  "overrides": [
-    {
-      "include": [
-        "components/ceres/views/market-view.tsx",
-        "components/ceres/views/stock-view.tsx"
-      ],
-      "linter": {
-        "rules": {
-          "suspicious": {
-            "noExplicitAny": "off",
-            "noArrayIndexKey": "off"
-          },
-          "correctness": {
-            "useExhaustiveDependencies": "off"
-          },
-          "a11y": {
-            "useButtonType": "off",
-            "useKeyWithClickEvents": "off",
-            "noSvgWithoutTitle": "off"
-          }
-        }
-      }
-    }
-  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

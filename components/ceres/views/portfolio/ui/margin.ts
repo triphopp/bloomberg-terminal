@@ -6,6 +6,7 @@
  */
 
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { apiGet } from "../../../lib/api";
 
 export type MarginScope = "port" | "paper";
 export type MarginLevel = "SAFE" | "WATCH" | "WARNING" | "DANGER" | "LIQUIDATION";
@@ -135,18 +136,12 @@ export interface MarginOverview {
   worst: MarginLevel | null;
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
-
 /** Same cadence as TRADE GUARD: prices move it, the backend scan is 5 min. */
 export function useMarginStatus(scope: MarginScope, accountId: string | null | undefined) {
   return useQuery<MarginStatus>({
     queryKey: ["margin", "status", scope, accountId],
     queryFn: () =>
-      getJson(
+      apiGet(
         `/api/v2/portfolio/margin/status?scope=${scope}&account_id=${encodeURIComponent(accountId ?? "")}`
       ),
     enabled: !!accountId && accountId !== "all",
@@ -158,7 +153,7 @@ export function useMarginStatus(scope: MarginScope, accountId: string | null | u
 export function useMarginOverview() {
   return useQuery<MarginOverview>({
     queryKey: ["margin", "overview"],
-    queryFn: () => getJson("/api/v2/portfolio/margin/overview"),
+    queryFn: () => apiGet("/api/v2/portfolio/margin/overview"),
     staleTime: 60_000,
     refetchInterval: 2 * 60_000,
   });
@@ -196,7 +191,7 @@ export function useMarginAssetLevels(scope: MarginScope) {
     queries: ids.map((id) => ({
       queryKey: ["margin", "status", scope, id],
       queryFn: () =>
-        getJson<MarginStatus>(
+        apiGet<MarginStatus>(
           `/api/v2/portfolio/margin/status?scope=${scope}&account_id=${encodeURIComponent(id)}`
         ),
       staleTime: 60_000,

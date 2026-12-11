@@ -10,7 +10,10 @@ export async function GET() {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      return NextResponse.json({ error: `Backend ${res.status}`, detail: text }, { status: res.status });
+      return NextResponse.json(
+        { error: `Backend ${res.status}`, detail: text },
+        { status: res.status }
+      );
     }
     return NextResponse.json(await res.json());
   } catch (err) {

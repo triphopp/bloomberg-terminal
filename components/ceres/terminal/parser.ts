@@ -1,6 +1,6 @@
-import { Token, AstNode, ArgValue, ParseResult } from "./types";
 import { tokenize } from "./lexer";
 import { NAV_NAMES, SETTING_NAMES } from "./registry";
+import type { ArgValue, AstNode, ParseResult, Token } from "./types";
 
 export class ParseError extends Error {}
 
@@ -9,15 +9,13 @@ export class ParseError extends Error {}
 function parseTokens(tokens: Token[]): AstNode {
   let pos = 0;
 
-  const peek  = (): Token => tokens[pos];
+  const peek = (): Token => tokens[pos];
   const atEnd = (): boolean => tokens[pos].kind === "EOF";
 
   function eat(kind: Token["kind"]): Token {
     const t = tokens[pos];
     if (t.kind !== kind) {
-      throw new ParseError(
-        `Expected ${kind} but got '${t.raw}' at position ${t.pos}`,
-      );
+      throw new ParseError(`Expected ${kind} but got '${t.raw}' at position ${t.pos}`);
     }
     pos++;
     return t;
@@ -26,8 +24,8 @@ function parseTokens(tokens: Token[]): AstNode {
   function parseArg(): ArgValue {
     const t = tokens[pos++];
     if (t.kind === "PERIOD") return { type: "period", value: t.raw };
-    if (t.kind === "NUMBER") return { type: "number", value: parseFloat(t.raw) };
-    if (t.kind === "IDENT")  return { type: "symbol", value: t.raw };
+    if (t.kind === "NUMBER") return { type: "number", value: Number.parseFloat(t.raw) };
+    if (t.kind === "IDENT") return { type: "symbol", value: t.raw };
     throw new ParseError(`Unexpected token '${t.raw}' in argument list`);
   }
 
@@ -36,7 +34,10 @@ function parseTokens(tokens: Token[]): AstNode {
     const args: ArgValue[] = [];
     while (!atEnd() && peek().kind !== "RPAREN") {
       // skip leading/trailing commas gracefully
-      if (peek().kind === "COMMA") { pos++; continue; }
+      if (peek().kind === "COMMA") {
+        pos++;
+        continue;
+      }
       args.push(parseArg());
       if (!atEnd() && peek().kind === "COMMA") pos++;
     }
@@ -62,9 +63,9 @@ function parseTokens(tokens: Token[]): AstNode {
   const full = parts.join(" ");
 
   // classify: nav vs setting vs bare lookup
-  if (NAV_NAMES.has(full))     return { kind: "nav",    cmd: full };
-  if (SETTING_NAMES.has(full)) return { kind: "set",    cmd: full };
-  if (parts.length === 1)      return { kind: "lookup", symbol: first.raw };
+  if (NAV_NAMES.has(full)) return { kind: "nav", cmd: full };
+  if (SETTING_NAMES.has(full)) return { kind: "set", cmd: full };
+  if (parts.length === 1) return { kind: "lookup", symbol: first.raw };
 
   // multi-word but not registered — treat as setting (will fail gracefully in executor)
   return { kind: "set", cmd: full };
@@ -75,11 +76,11 @@ function parseTokens(tokens: Token[]): AstNode {
 export function parse(raw: string): ParseResult {
   try {
     const tokens = tokenize(raw);
-    const ast    = parseTokens(tokens);
+    const ast = parseTokens(tokens);
     return { ok: true, ast };
   } catch (e) {
     return {
-      ok:    false,
+      ok: false,
       error: e instanceof ParseError ? e.message : "Parse error",
     };
   }
@@ -97,8 +98,8 @@ export function isCommandLike(raw: string): boolean {
   return (
     NAV_NAMES.has(upper) ||
     SETTING_NAMES.has(upper) ||
-    [...SETTING_NAMES].some(n => n.startsWith(upper)) ||
-    [...NAV_NAMES].some(n => n.startsWith(upper)) ||
-    upper.includes("(")  // function call in progress
+    [...SETTING_NAMES].some((n) => n.startsWith(upper)) ||
+    [...NAV_NAMES].some((n) => n.startsWith(upper)) ||
+    upper.includes("(") // function call in progress
   );
 }

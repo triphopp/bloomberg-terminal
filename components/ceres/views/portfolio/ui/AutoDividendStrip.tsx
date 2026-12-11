@@ -87,9 +87,7 @@ export function AutoDividendStrip({ colors, onBooked }: { colors: Colors; onBook
     <div
       className="px-3 py-1 border-b flex items-center gap-3 flex-wrap text-[8px] font-mono"
       style={{ borderColor: colors.border, background: "#050505" }}
-      title={
-        `Ex-date passed + units held on it → booked automatically (gross = held × per-unit, instrument currency). Not held on the ex-date → nothing. A row already booked by hand (XD ±10 days) is never doubled; a deleted AUTO row is not re-created. Lookback ${st.lookback_days} days. Pay date = Yahoo's declared date, else the ex-date (≈) — check against the broker statement.`
-      }
+      title={`Ex-date passed + units held on it → booked automatically (gross = held × per-unit, instrument currency). Not held on the ex-date → nothing. A row already booked by hand (XD ±10 days) is never doubled; a deleted AUTO row is not re-created. Lookback ${st.lookback_days} days. Pay date = Yahoo's declared date, else the ex-date (≈) — check against the broker statement.`}
     >
       <span style={{ color: "#a78bfa" }}>AUTO DIV</span>
       <span style={{ color: st.enabled ? "#4ade80" : colors.textSecondary }}>

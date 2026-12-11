@@ -1,7 +1,7 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@/lib/api-types.gen";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { HEARTBEAT_KEY, type Heartbeat, useHeartbeat } from "./useHeartbeat";
 
 // Generated from backend/api_schemas.py (ProvidersOut) — never hand-written.
