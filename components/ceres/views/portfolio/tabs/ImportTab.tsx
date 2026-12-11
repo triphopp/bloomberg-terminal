@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle, Loader2, Upload } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { apiGet } from "../../../lib/api";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
 import {
   BLANK_FORM,
@@ -103,8 +104,7 @@ export function ImportTab({
   const [accounts, setAccounts] = useState<Account[]>(book ? [] : FALLBACK_ACCOUNTS);
 
   useEffect(() => {
-    fetch(`/api/v2/portfolio/accounts${book ? `?account_id=${encodeURIComponent(book)}` : ""}`)
-      .then((r) => r.json())
+    apiGet(`/api/v2/portfolio/accounts${book ? `?account_id=${encodeURIComponent(book)}` : ""}`)
       .then((d) => {
         if (Array.isArray(d) && (d.length || book)) setAccounts(d);
       })

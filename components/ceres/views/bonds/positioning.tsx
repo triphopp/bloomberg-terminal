@@ -31,6 +31,7 @@ import {
   cotExtreme,
   fmtContracts,
 } from "../../hooks/useCot";
+import { apiGet } from "../../lib/api";
 import { C, Panel, fmtDate } from "./ui";
 
 interface BasisStats {
@@ -64,7 +65,7 @@ const COLOR = { am: "#60A5FA", lev: "#FF6B6B", dealer: "#A3A3A3" };
 export function useCotBasis(enabled = true) {
   return useQuery<BasisData>({
     queryKey: ["cot-basis"],
-    queryFn: () => fetch("/api/cot/basis").then((r) => r.json()),
+    queryFn: () => apiGet("/api/cot/basis"),
     enabled,
     staleTime: 30 * 60_000,
     refetchInterval: (q) => (q.state.data?.status?.running ? 10_000 : 60 * 60_000),

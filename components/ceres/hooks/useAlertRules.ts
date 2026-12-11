@@ -10,6 +10,7 @@
 
 import type { RuleNode } from "@/lib/alerts/ast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiGet, apiSend } from "../lib/api";
 
 export type AlertScope = { type: "watchlist" } | { type: "symbols"; symbols: string[] };
 export type AlertTrigger = "edge" | "level";
@@ -81,28 +82,17 @@ export interface AlertEvent {
 const RULES_KEY = ["alert-rules"] as const;
 const EVENTS_KEY = ["alert-events"] as const;
 
-async function jsonOrThrow(res: Response) {
-  const data = await res.json();
-  if (!res.ok) {
-    const detail =
-      typeof data?.detail === "object"
-        ? JSON.stringify(data.detail)
-        : (data?.detail ?? data?.error);
-    throw new Error(detail || `Request failed (${res.status})`);
-  }
-  return data;
-}
-
 /**
  * The list endpoints answer with an array. When the Python backend is down the
  * Next proxy answers `{ error: "Backend unavailable" }` with a 503 — and a bare
  * `.then(r => r.json())` handed that object straight to callers, which then
  * blew up on `.filter is not a function` and took the whole terminal with it.
- * Fail the query instead: React Query keeps the last good data and the UI
- * degrades to "no alerts" rather than a crash.
+ * Fail the query instead (`apiGet` throws on a refusal, and a 200 that is not a
+ * list throws here): React Query keeps the last good data and the UI degrades
+ * to "no alerts" rather than a crash.
  */
-async function listOrThrow<T>(res: Response): Promise<T[]> {
-  const data = await jsonOrThrow(res);
+async function getList<T>(url: string, signal?: AbortSignal): Promise<T[]> {
+  const data = await apiGet<unknown>(url, signal);
   if (!Array.isArray(data)) throw new Error("Expected a list response");
   return data as T[];
 }
@@ -112,17 +102,13 @@ export function useAlertRules() {
 
   const query = useQuery<AlertRule[]>({
     queryKey: RULES_KEY,
-    queryFn: () => fetch("/api/alerts/rules").then((r) => listOrThrow<AlertRule>(r)),
+    queryFn: ({ signal }) => getList<AlertRule>("/api/alerts/rules", signal),
     staleTime: 60_000,
   });
 
   const createRule = useMutation({
     mutationFn: (body: CreateAlertRuleInput): Promise<AlertRuleWithWarnings> =>
-      fetch("/api/alerts/rules", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }).then(jsonOrThrow),
+      apiSend<AlertRuleWithWarnings>("/api/alerts/rules", "POST", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: RULES_KEY }),
   });
 
@@ -131,17 +117,12 @@ export function useAlertRules() {
       id,
       body,
     }: { id: string; body: Partial<CreateAlertRuleInput & { enabled: boolean }> }) =>
-      fetch(`/api/alerts/rules/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }).then(jsonOrThrow),
+      apiSend(`/api/alerts/rules/${encodeURIComponent(id)}`, "PATCH", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: RULES_KEY }),
   });
 
   const deleteRule = useMutation({
-    mutationFn: (id: string) =>
-      fetch(`/api/alerts/rules/${encodeURIComponent(id)}`, { method: "DELETE" }).then(jsonOrThrow),
+    mutationFn: (id: string) => apiSend(`/api/alerts/rules/${encodeURIComponent(id)}`, "DELETE"),
     onSuccess: () => qc.invalidateQueries({ queryKey: RULES_KEY }),
   });
 
@@ -188,19 +169,13 @@ export function useAlertEvents(opts: { limit?: number; acked?: boolean; ruleId?:
 
   const query = useQuery<AlertEvent[]>({
     queryKey: [...EVENTS_KEY, qs],
-    queryFn: () =>
-      fetch(`/api/alerts/events${qs ? `?${qs}` : ""}`).then((r) => listOrThrow<AlertEvent>(r)),
+    queryFn: ({ signal }) => getList<AlertEvent>(`/api/alerts/events${qs ? `?${qs}` : ""}`, signal),
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
 
   const ackEvents = useMutation({
-    mutationFn: (ids: number[]) =>
-      fetch("/api/alerts/events/ack", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      }).then(jsonOrThrow),
+    mutationFn: (ids: number[]) => apiSend("/api/alerts/events/ack", "POST", { ids }),
     onSuccess: () => qc.invalidateQueries({ queryKey: EVENTS_KEY }),
   });
 

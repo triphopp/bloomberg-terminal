@@ -445,7 +445,7 @@ The same file is served over MCP (`get_fundamental_spec` tool · `fundamental_an
 ### Add a new frontend view
 1. `atoms/index.ts` — add string literal to view atom union
 2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/ceres-terminal.tsx` — add `{currentView === "X" && <XView />}` block
+3. `layout/ceres-terminal.tsx` — add the view to the `viewElement` switch and a name in `VIEW_NAMES` (its error box says it)
 4. `layout/terminal-header.tsx` — add nav button
 5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
 
@@ -488,12 +488,24 @@ Without `h-full` on root or `shrink-0` on header, content gets clipped by parent
 
 ### React Query data fetch (standard pattern)
 ```tsx
-const { data, isLoading, error } = useQuery({
+import { apiGet, errorText } from "../lib/api";  // components/ceres/lib/api.ts
+const { data, isLoading, error } = useQuery<X>({
   queryKey: ["X", param],
-  queryFn: () => fetch(`/api/X?param=${param}`).then(r => r.json()),
+  queryFn: ({ signal }) => apiGet<X>(`/api/X?param=${param}`, signal),
   staleTime: 60_000,
 });
+if (!data && error) return <span>{errorText(error)}</span>;  // never leave a failure on "loading…"
 ```
+Never `.then(r => r.json())`: a refused request (backend down → the proxy's 503 `{ error }`) became `data`.
+`apiGet` / `apiSend` / `readJson` throw `ApiError` (status, body, `missing`) instead, so React Query keeps the last
+good data and sets `error`; 4xx is not retried (`shouldRetry`). `lib/__tests__/api.test.ts` fails on a new
+`.then(r => r.json())` or a local `getJson` copy (exception: `// api-ok: <reason>`).
+
+### A crash stays in its panel — `layout/error-boundary.tsx` (2026-12-11)
+Each view, the header, each piece of the bottom strip, the ASK dock and the chart windows sit in an
+`<ErrorBoundary name=… variant="view|strip|corner">` in `ceres-terminal.tsx` (+ `app/error.tsx` as the last resort):
+a render exception shows what broke with RETRY / RELOAD and the rest keeps working; the view's boundary clears when
+the view or the equity symbol changes. A new always-mounted part of the shell gets its own boundary.
 
 ### SQLite schema update
 Add table in `backend/db.py` → `init_db()` function. Use `IF NOT EXISTS`. Run via `get_db()` context manager. Never alter production columns directly — add new columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.

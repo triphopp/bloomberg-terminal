@@ -3179,3 +3179,18 @@ Only move a library out of boot when one place uses it (KaTeX → `ask/katex-ren
 Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
 a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
 `static/chunks` files.
+
+## Pattern: a refused request read as data — `fetch(url).then(r => r.json())` (fixed 2026-12-11)
+A proxy answers `{ error: "Backend unavailable" }` (503) or `{ error, detail }` (502) when the backend is down; FastAPI
+answers `{ detail }`. `.then(r => r.json())` resolves on any status, so React Query stored that body as `data`: the
+last good answer was overwritten and panels read the missing fields as defaults. The TAIL ribbon (bottom strip, every
+view) sat on "LOADING" in NORMAL colours for as long as the backend was down; the ticker and `useAlertRules` once threw
+during render on such a body and, with no error boundary anywhere, blanked the whole terminal. 29 such calls and 8
+copies of `getJson` → one client, `components/ceres/lib/api.ts` (`apiGet` / `apiSend` / `readJson`, `ApiError`,
+`errorText`, `shouldRetry`), held by `lib/__tests__/api.test.ts`. Two things to keep when moving a call onto it:
+- A panel that showed `data.error` / `data.detail` must also show `errorText(error)` when `!data` — the refusal's
+  sentence (rate stress: 404 "not a US listing") now arrives as `error`, not as data.
+- A panel whose branch is `if (isLoading || !data) "loading…"` would wait for ever after a failure: check `error`
+  first (TAIL cycle / sector rotation / positioning).
+Also new: every view and shell part has an error boundary (`layout/error-boundary.tsx`, `app/error.tsx`).
+
