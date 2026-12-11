@@ -40,6 +40,10 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _power_cache = TTLCache(ttl=1800, maxsize=50)
 _posterior_cache = TTLCache(ttl=1800, maxsize=50)
 _phase_cache = TTLCache(ttl=1800, maxsize=50)
+# PHASE is cheap (~0.1–0.7 s) and is read while the session runs: half an hour behind
+# showed λ 168.7 while the tape said 75 (INTC 2026-12-10). While today's session is open
+# it is recomputed after a minute; the frontend polls it at the same pace (`live`).
+PHASE_LIVE_TTL = 60
 
 
 def _symbol(symbol: str) -> str:
@@ -142,4 +146,5 @@ def tape_phase(symbol: str, bar: int = Query(60, ge=5, le=1800),
         raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
                                              "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
     key = f"{sym}|{bar}|{days}|{flow}|{','.join(stored[-days:])}"
-    return _phase_cache.get_or_set(key, lambda: gex_phase.phase(sym, bar_s=bar, max_days=days, kind=flow))
+    ttl = PHASE_LIVE_TTL if gex_phase.is_live(stored[-1]) else None
+    return _phase_cache.get_or_set(key, lambda: gex_phase.phase(sym, bar_s=bar, max_days=days, kind=flow), ttl=ttl)
