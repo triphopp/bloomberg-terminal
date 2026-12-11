@@ -358,17 +358,21 @@ class YFinanceSource(MarketDataSource):
         # Reuse existing parsing logic — these helpers live in stock.py but
         # are imported at runtime here.  If unavailable, return raw-as-dict.
         try:
-            from routers.stock import _parse_income, _parse_cashflow, _parse_balance_sheet
-            income = _parse_income(t.income_stmt or t.financials)
-            cashflow = _parse_cashflow(t.cashflow)
-            balance = _parse_balance_sheet(t.balance_sheet)
+            from routers.stock import _get_df, _parse_income, _parse_cashflow, _parse_balance_sheet
+            # A DataFrame has no truth value — `a or b` on two of them raises —
+            # so the first non-empty one is picked by _get_df.
+            bs = _get_df(t, "balance_sheet")
+            income = _parse_income(_get_df(t, "income_stmt", "financials"), bs)
+            cashflow = _parse_cashflow(_get_df(t, "cashflow"))
+            balance = _parse_balance_sheet(bs)
         except ImportError:
             # Fallback: store raw DataFrames as list-of-dict
             def _df_to_dicts(df):
                 if df is None or df.empty:
                     return []
                 return df.reset_index().to_dict(orient="records")
-            income = _df_to_dicts(t.income_stmt or t.financials)
+            inc = t.income_stmt
+            income = _df_to_dicts(inc if inc is not None and not inc.empty else t.financials)
             cashflow = _df_to_dicts(t.cashflow)
             balance = _df_to_dicts(t.balance_sheet)
 

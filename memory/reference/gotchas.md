@@ -3193,3 +3193,20 @@ in NEWS after the stock page fetch nothing new. Not a rule to make everything la
 emitted twice (the two views had different recharts pieces loaded) and once with the stock page importing it
 statically — measure each change. `next/dynamic` also refuses options that are not an object literal at the call
 (`dynamic(load, opts)` with a shared `opts` fails the build).
+
+## Pattern: Yahoo drops income-statement rows — revenue / EPS read null while other rows are filled (fixed 2026-12-11)
+yfinance 1.8 `income_stmt` / `quarterly_income_stmt` stopped carrying "Total Revenue", "Basic EPS", "Diluted EPS",
+"Basic / Diluted Average Shares" (AAPL, MSFT, PTT.BK; the fundamentals-timeseries API answers those keys with nothing —
+not a yfinance bug, not in `logs/upstream.jsonl`, the call succeeds). FINANCIALS → INCOME showed "Latest: N/A" for
+Revenue and EPS. Fix (`routers/stock.py` `_parse_income`): revenue = first of "Total Revenue" / "Operating Revenue";
+EPS = "Basic EPS" or net income to common ÷ mean opening/closing "Ordinary Shares Number" from the balance sheet of the
+same date, flagged `epsSource: "derived"`. `pytest tests/test_income_mapping.py`. **Read a Yahoo statement row through a
+fallback list, never one exact name.** The other readers, fixed the same day (`pytest tests/test_income_rows_readers.py`):
+`stock_pe_history` FCF per share read only "Diluted / Basic Average Shares", so `fcf[].shares` and the FCF-yield band
+were empty — now `_fcf_share_rows` → `_period_shares`: the reported average when sent, else the same balance-sheet mean
+as the derived EPS (AAPL FY2025 14.95 B, PTT.BK 2025 28.44 B). `stock_quality` Beneish SGA read "Selling General
+Administrative", a name no statement ever carried (yfinance: "Selling General And Administration"), so SGAI was always
+null and the M-score ran on 7 terms — now `_SGA_ROWS`; M-scores move a little where SGAI is now counted.
+`sources/yfinance_source.py` `get_financials` wrote `t.income_stmt or t.financials` — a DataFrame's truth value raises,
+so that path always failed; it now picks frames with `routers.stock._get_df` and passes the balance sheet for EPS.
+**Never `df_a or df_b` on DataFrames.**

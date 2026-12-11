@@ -57,19 +57,119 @@ def _get_df(ticker: Any, *attrs: str) -> Any:
     return None
 
 
-def _parse_income(df: Any) -> list[dict]:
-    """Parse income statement columns."""
+# Yahoo stopped sending "Total Revenue" and every per-share row ("Basic EPS",
+# "Diluted EPS", "Basic Average Shares") around 2026-12 — the fundamentals
+# timeseries answers those keys with nothing, for US and .BK alike. A row name is
+# therefore read from the first of these that has a value, in order.
+_REVENUE_ROWS = ("Total Revenue", "Operating Revenue")
+_EPS_NET_INCOME_ROWS = ("Net Income Common Stockholders", "Net Income")
+_SHARE_ROWS = ("Ordinary Shares Number", "Share Issued")
+# Weighted-average counts as reported, diluted first — empty since 2026-12 too.
+_AVG_SHARE_ROWS = ("Diluted Average Shares", "Basic Average Shares")
+# yfinance names the row "Selling General And Administration"; the second name is
+# the one the Beneish code was written with, which no statement ever carried.
+_SGA_ROWS = ("Selling General And Administration", "Selling General Administrative")
+
+
+def _first_value(s: Any, rows: tuple[str, ...]) -> float | None:
+    """The first of ``rows`` in the Series ``s`` that holds a number."""
+    for row in rows:
+        v = _safe_float(s.get(row))
+        if v is not None:
+            return v
+    return None
+
+
+def _shares_at(bs: Any, col: Any) -> float | None:
+    """Shares outstanding on the balance sheet dated ``col`` (exact date only)."""
+    if bs is None or bs.empty or col not in bs.columns:
+        return None
+    v = _first_value(bs[col], _SHARE_ROWS)
+    return v if v and v > 0 else None
+
+
+def _prev_col(cols: Any, col: Any) -> Any:
+    """The latest statement date before ``col`` among ``cols`` (by date, not order)."""
+    earlier = [c for c in cols if c < col]
+    return max(earlier) if earlier else None
+
+
+def _mean_balance_sheet_shares(bs: Any, col: Any, prev_col: Any) -> float | None:
+    """Mean of the period's opening and closing share counts on the balance sheet.
+
+    Opening = the previous statement date, closing = ``col`` — the nearest free
+    stand-in for the weighted-average count a reported per-share figure divides
+    by; the closing count alone when the opening one is missing. Never a
+    period-end count from another date.
+    """
+    end = _shares_at(bs, col)
+    if end is None:
+        return None
+    start = _shares_at(bs, prev_col) if prev_col is not None else None
+    return (start + end) / 2 if start is not None else end
+
+
+def _period_shares(inc_s: Any, bs: Any, col: Any, prev_col: Any) -> float | None:
+    """Average shares of a period: Yahoo's reported weighted average (diluted,
+    else basic) when it sends one, else the balance-sheet mean above."""
+    if inc_s is not None:
+        v = _first_value(inc_s, _AVG_SHARE_ROWS)
+        if v is not None and v > 0:
+            return v
+    return _mean_balance_sheet_shares(bs, col, prev_col)
+
+
+def _derived_eps(inc_s: Any, bs: Any, col: Any, prev_col: Any) -> float | None:
+    """EPS when Yahoo sends none: net income to common ÷ the balance-sheet mean
+    share count (``_mean_balance_sheet_shares``)."""
+    ni = _first_value(inc_s, _EPS_NET_INCOME_ROWS)
+    shares = _mean_balance_sheet_shares(bs, col, prev_col)
+    if ni is None or shares is None:
+        return None
+    return ni / shares
+
+
+def _fcf_share_rows(cf: Any, inc: Any, bs: Any) -> list[tuple]:
+    """(period_end, free cash flow, average shares) per cash-flow column, for
+    ``valuation_history.fcf_steps``. ``inc`` / ``bs`` = the income statement and
+    balance sheet of the same frequency; shares via ``_period_shares``."""
+    rows: list[tuple] = []
+    if cf is None or cf.empty:
+        return rows
+    cols = list(cf.columns)
+    for col in cols:
+        fcf_v = _safe_float(cf[col].get("Free Cash Flow"))
+        inc_s = inc[col] if inc is not None and not inc.empty and col in inc.columns else None
+        sh = _period_shares(inc_s, bs, col, _prev_col(cols, col))
+        rows.append((pd.Timestamp(col).date(), fcf_v, sh))
+    return rows
+
+
+def _parse_income(df: Any, bs: Any = None) -> list[dict]:
+    """Parse income statement columns.
+
+    ``bs`` = the balance sheet of the same frequency; used only to derive EPS
+    when the statement carries no "Basic EPS" (``epsSource`` says which).
+    """
     if df is None or df.empty:
         return []
     rows = []
-    for col in df.columns:
+    cols = list(df.columns)
+    for col in cols:
         s = df[col]
+        eps = _safe_float(s.get("Basic EPS"))
+        eps_source = "reported" if eps is not None else None
+        if eps is None:
+            eps = _derived_eps(s, bs, col, _prev_col(cols, col))
+            if eps is not None:
+                eps_source = "derived"
         rows.append({
             "endDate":      col.strftime("%Y-%m-%d"),
-            "totalRevenue": _safe_float(s.get("Total Revenue")),
+            "totalRevenue": _first_value(s, _REVENUE_ROWS),
             "grossProfit":  _safe_float(s.get("Gross Profit")),
             "netIncome":    _safe_float(s.get("Net Income")),
-            "basicEPS":     _safe_float(s.get("Basic EPS")),
+            "basicEPS":     eps,
+            "epsSource":    eps_source,
         })
     return rows
 
@@ -382,8 +482,8 @@ def get_stock_quality(symbol: str):
             return max(40.0 - (ar - 15) * 2, 0.0)
 
         # ── 2B Beneish M-Score (8-variable) ──────────────────────────────────
-        rev_0  = _g(inc, "Total Revenue", 0)
-        rev_1  = _g(inc, "Total Revenue", 1)
+        rev_0  = _g(inc, "Total Revenue", 0) or _g(inc, "Operating Revenue", 0)
+        rev_1  = _g(inc, "Total Revenue", 1) or _g(inc, "Operating Revenue", 1)
         cogs_0 = _g(inc, "Cost Of Revenue", 0)
         cogs_1 = _g(inc, "Cost Of Revenue", 1)
         rec_0  = _g(bs,  "Receivables", 0)
@@ -394,8 +494,8 @@ def get_stock_quality(symbol: str):
         ppe_1  = _g(bs,  "Net PPE", 1)
         dep_0  = _g(cf,  "Depreciation And Amortization", 0) or _g(cf, "Depreciation Amortization Depletion", 0)
         dep_1  = _g(cf,  "Depreciation And Amortization", 1) or _g(cf, "Depreciation Amortization Depletion", 1)
-        sga_0  = _g(inc, "Selling General Administrative", 0)
-        sga_1  = _g(inc, "Selling General Administrative", 1)
+        sga_0  = next((v for r in _SGA_ROWS if (v := _g(inc, r, 0)) is not None), None)
+        sga_1  = next((v for r in _SGA_ROWS if (v := _g(inc, r, 1)) is not None), None)
         ltd_0  = _g(bs,  "Long Term Debt", 0)
         ltd_1  = _g(bs,  "Long Term Debt", 1)
         cl_0   = _g(bs,  "Current Liabilities", 0)
@@ -917,8 +1017,10 @@ def stock_financials(symbol: str):
     try:
         ticker = market_data.get_ticker(symbol)
 
-        ann_inc = _parse_income(_get_df(ticker, "income_stmt", "financials"))
-        qtr_inc = _parse_income(_get_df(ticker, "quarterly_income_stmt", "quarterly_financials"))
+        ann_inc = _parse_income(_get_df(ticker, "income_stmt", "financials"),
+                                _get_df(ticker, "balance_sheet", "balancesheet"))
+        qtr_inc = _parse_income(_get_df(ticker, "quarterly_income_stmt", "quarterly_financials"),
+                                _get_df(ticker, "quarterly_balance_sheet", "quarterly_balancesheet"))
         ann_cf  = _parse_cashflow(_get_df(ticker, "cashflow", "cash_flow"))
         qtr_cf  = _parse_cashflow(_get_df(ticker, "quarterly_cashflow"))
 
@@ -1447,21 +1549,12 @@ def stock_pe_history(symbol: str):
         # empty and never takes the P/E line down with it.
         fcf = []
         try:
-            def _fcf_rows(cf, inc):
-                rows = []
-                if cf is None or cf.empty:
-                    return rows
-                for col in cf.columns:
-                    fcf_v = _safe_float(cf[col].get("Free Cash Flow"))
-                    sh = None
-                    if inc is not None and not inc.empty and col in inc.columns:
-                        sh = _safe_float(inc[col].get("Diluted Average Shares")) or _safe_float(
-                            inc[col].get("Basic Average Shares"))
-                    rows.append((_to_date(col), fcf_v, sh))
-                return rows
-            annual = _fcf_rows(_get_df(ticker, "cashflow"), _get_df(ticker, "income_stmt", "financials"))
-            quarterly = _fcf_rows(_get_df(ticker, "quarterly_cashflow"),
-                                  _get_df(ticker, "quarterly_income_stmt", "quarterly_financials"))
+            annual = _fcf_share_rows(_get_df(ticker, "cashflow"),
+                                     _get_df(ticker, "income_stmt", "financials"),
+                                     _get_df(ticker, "balance_sheet"))
+            quarterly = _fcf_share_rows(_get_df(ticker, "quarterly_cashflow"),
+                                        _get_df(ticker, "quarterly_income_stmt", "quarterly_financials"),
+                                        _get_df(ticker, "quarterly_balance_sheet"))
             fcf = valuation_history.fcf_steps(annual, quarterly, report_dates)
         except Exception as exc:  # noqa: BLE001 — optional layer
             print(f"[pe-history] {symbol}: fcf skipped: {exc}")

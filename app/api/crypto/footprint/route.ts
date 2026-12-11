@@ -4,10 +4,10 @@ import { PYTHON_API } from "@/lib/constants";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const symbol   = searchParams.get("symbol") ?? "BTC";
+  const symbol = searchParams.get("symbol") ?? "BTC";
   const interval = searchParams.get("interval") ?? "5m";
-  const limit    = searchParams.get("limit") ?? "20";
-  const buckets  = searchParams.get("buckets") ?? "12";
+  const limit = searchParams.get("limit") ?? "20";
+  const buckets = searchParams.get("buckets") ?? "12";
 
   const pythonUrl = `${PYTHON_API}/api/crypto/footprint/${encodeURIComponent(symbol)}?interval=${interval}&limit=${limit}&buckets=${buckets}`;
 
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
       const err = await res.json().catch(() => ({}));
       return NextResponse.json(
         { error: (err as { detail?: string }).detail ?? `Backend error ${res.status}` },
-        { status: res.status },
+        { status: res.status }
       );
     }
     return NextResponse.json(await res.json());

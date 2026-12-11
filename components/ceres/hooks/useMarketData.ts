@@ -3,7 +3,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useLiveQuery } from "./useLiveQuery";
 import {
   fetchAllMarketData,
   fetchMarketItemById,
@@ -22,6 +21,7 @@ import {
   updatedSparklinesAtom,
 } from "../atoms";
 import type { MarketData, MarketItem } from "../types";
+import { useLiveQuery } from "./useLiveQuery";
 
 /**
  * Hook for fetching all market data

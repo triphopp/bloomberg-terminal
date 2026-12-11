@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
+import { type NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   try {

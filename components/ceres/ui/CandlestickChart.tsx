@@ -12,7 +12,7 @@
 import { useMemo } from "react";
 import { ModularChart } from "../chart/ModularChart";
 import { createEMA, createVolume, createVolumeProfileOverlay } from "../chart/indicators";
-import type { ChartIndicator, CanvasOverlay, ChartColors } from "../chart/types";
+import type { CanvasOverlay, ChartColors, ChartIndicator } from "../chart/types";
 
 // ── Re-export the OhlcvBar type for backward compat ──────────────────────────
 export type { OhlcvBar } from "../chart/types";
@@ -57,7 +57,7 @@ export function CandlestickChart({
       list.push(createEMA({ period: 50, color: "#2196f3" }));
     }
 
-    if (showVolume && data.some(d => d.volume != null && d.volume! > 0)) {
+    if (showVolume && data.some((d) => d.volume != null && d.volume > 0)) {
       list.push(createVolume({ upColor: colors.positive, downColor: colors.negative }));
     }
 
@@ -66,7 +66,7 @@ export function CandlestickChart({
 
   // Canvas overlays
   const overlays: CanvasOverlay[] = useMemo(() => {
-    if (!showVolumeProfile || !data.some(d => (d.volume ?? 0) > 0)) return [];
+    if (!showVolumeProfile || !data.some((d) => (d.volume ?? 0) > 0)) return [];
     return [createVolumeProfileOverlay()];
   }, [showVolumeProfile, data]);
 

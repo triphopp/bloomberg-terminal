@@ -1,10 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
+import { type NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
   try {
     const qs = new URL(req.url).searchParams.toString();
-    const res = await fetch(`${PYTHON_API}/api/options/greeks/portfolio${qs ? "?" + qs : ""}`, {
+    const res = await fetch(`${PYTHON_API}/api/options/greeks/portfolio${qs ? `?${qs}` : ""}`, {
       signal: AbortSignal.timeout(60_000),
       cache: "no-store",
     });
