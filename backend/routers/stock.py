@@ -57,19 +57,77 @@ def _get_df(ticker: Any, *attrs: str) -> Any:
     return None
 
 
-def _parse_income(df: Any) -> list[dict]:
-    """Parse income statement columns."""
+# Yahoo stopped sending "Total Revenue" and every per-share row ("Basic EPS",
+# "Diluted EPS", "Basic Average Shares") around 2026-12 — the fundamentals
+# timeseries answers those keys with nothing, for US and .BK alike. A row name is
+# therefore read from the first of these that has a value, in order.
+_REVENUE_ROWS = ("Total Revenue", "Operating Revenue")
+_EPS_NET_INCOME_ROWS = ("Net Income Common Stockholders", "Net Income")
+_SHARE_ROWS = ("Ordinary Shares Number", "Share Issued")
+
+
+def _first_value(s: Any, rows: tuple[str, ...]) -> float | None:
+    """The first of ``rows`` in the Series ``s`` that holds a number."""
+    for row in rows:
+        v = _safe_float(s.get(row))
+        if v is not None:
+            return v
+    return None
+
+
+def _shares_at(bs: Any, col: Any) -> float | None:
+    """Shares outstanding on the balance sheet dated ``col`` (exact date only)."""
+    if bs is None or bs.empty or col not in bs.columns:
+        return None
+    v = _first_value(bs[col], _SHARE_ROWS)
+    return v if v and v > 0 else None
+
+
+def _derived_eps(inc_s: Any, bs: Any, col: Any, prev_col: Any) -> float | None:
+    """EPS when Yahoo sends none: net income to common ÷ shares outstanding.
+
+    Shares are the mean of the period's opening and closing balance sheets (the
+    previous statement date and this one) — the nearest free stand-in for the
+    weighted-average count that a reported basic EPS divides by; the closing
+    count alone when the opening one is missing. Never a period-end count from
+    another date.
+    """
+    ni = _first_value(inc_s, _EPS_NET_INCOME_ROWS)
+    end = _shares_at(bs, col)
+    if ni is None or end is None:
+        return None
+    start = _shares_at(bs, prev_col) if prev_col is not None else None
+    shares = (start + end) / 2 if start is not None else end
+    return ni / shares
+
+
+def _parse_income(df: Any, bs: Any = None) -> list[dict]:
+    """Parse income statement columns.
+
+    ``bs`` = the balance sheet of the same frequency; used only to derive EPS
+    when the statement carries no "Basic EPS" (``epsSource`` says which).
+    """
     if df is None or df.empty:
         return []
     rows = []
-    for col in df.columns:
+    cols = list(df.columns)
+    for col in cols:
         s = df[col]
+        eps = _safe_float(s.get("Basic EPS"))
+        eps_source = "reported" if eps is not None else None
+        if eps is None:
+            earlier = [c for c in cols if c < col]
+            prev_col = max(earlier) if earlier else None
+            eps = _derived_eps(s, bs, col, prev_col)
+            if eps is not None:
+                eps_source = "derived"
         rows.append({
             "endDate":      col.strftime("%Y-%m-%d"),
-            "totalRevenue": _safe_float(s.get("Total Revenue")),
+            "totalRevenue": _first_value(s, _REVENUE_ROWS),
             "grossProfit":  _safe_float(s.get("Gross Profit")),
             "netIncome":    _safe_float(s.get("Net Income")),
-            "basicEPS":     _safe_float(s.get("Basic EPS")),
+            "basicEPS":     eps,
+            "epsSource":    eps_source,
         })
     return rows
 
@@ -382,8 +440,8 @@ def get_stock_quality(symbol: str):
             return max(40.0 - (ar - 15) * 2, 0.0)
 
         # ── 2B Beneish M-Score (8-variable) ──────────────────────────────────
-        rev_0  = _g(inc, "Total Revenue", 0)
-        rev_1  = _g(inc, "Total Revenue", 1)
+        rev_0  = _g(inc, "Total Revenue", 0) or _g(inc, "Operating Revenue", 0)
+        rev_1  = _g(inc, "Total Revenue", 1) or _g(inc, "Operating Revenue", 1)
         cogs_0 = _g(inc, "Cost Of Revenue", 0)
         cogs_1 = _g(inc, "Cost Of Revenue", 1)
         rec_0  = _g(bs,  "Receivables", 0)
@@ -917,8 +975,10 @@ def stock_financials(symbol: str):
     try:
         ticker = market_data.get_ticker(symbol)
 
-        ann_inc = _parse_income(_get_df(ticker, "income_stmt", "financials"))
-        qtr_inc = _parse_income(_get_df(ticker, "quarterly_income_stmt", "quarterly_financials"))
+        ann_inc = _parse_income(_get_df(ticker, "income_stmt", "financials"),
+                                _get_df(ticker, "balance_sheet", "balancesheet"))
+        qtr_inc = _parse_income(_get_df(ticker, "quarterly_income_stmt", "quarterly_financials"),
+                                _get_df(ticker, "quarterly_balance_sheet", "quarterly_balancesheet"))
         ann_cf  = _parse_cashflow(_get_df(ticker, "cashflow", "cash_flow"))
         qtr_cf  = _parse_cashflow(_get_df(ticker, "quarterly_cashflow"))
 

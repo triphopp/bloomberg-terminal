@@ -3179,3 +3179,16 @@ Only move a library out of boot when one place uses it (KaTeX → `ask/katex-ren
 Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
 a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
 `static/chunks` files.
+
+## Pattern: Yahoo drops income-statement rows — revenue / EPS read null while other rows are filled (fixed 2026-12-11)
+yfinance 1.8 `income_stmt` / `quarterly_income_stmt` stopped carrying "Total Revenue", "Basic EPS", "Diluted EPS",
+"Basic / Diluted Average Shares" (AAPL, MSFT, PTT.BK; the fundamentals-timeseries API answers those keys with nothing —
+not a yfinance bug, not in `logs/upstream.jsonl`, the call succeeds). FINANCIALS → INCOME showed "Latest: N/A" for
+Revenue and EPS. Fix (`routers/stock.py` `_parse_income`): revenue = first of "Total Revenue" / "Operating Revenue";
+EPS = "Basic EPS" or net income to common ÷ mean opening/closing "Ordinary Shares Number" from the balance sheet of the
+same date, flagged `epsSource: "derived"`. `pytest tests/test_income_mapping.py`. **Read a Yahoo statement row through a
+fallback list, never one exact name.** Still reading a row Yahoo no longer sends (not fixed): `stock_pe_history`
+`_fcf_rows` ("Diluted / Basic Average Shares" → FCF per share and FCF yield empty) and `stock_quality` Beneish SGA
+("Selling General Administrative" — Yahoo's name is "Selling General And Administration", so the SGAI term was never
+read). Separately `sources/yfinance_source.py` `get_financials` writes `t.income_stmt or t.financials` — a DataFrame's
+truth value raises, so that path always fails.
