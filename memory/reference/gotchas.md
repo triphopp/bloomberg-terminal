@@ -3187,8 +3187,12 @@ not a yfinance bug, not in `logs/upstream.jsonl`, the call succeeds). FINANCIALS
 Revenue and EPS. Fix (`routers/stock.py` `_parse_income`): revenue = first of "Total Revenue" / "Operating Revenue";
 EPS = "Basic EPS" or net income to common ÷ mean opening/closing "Ordinary Shares Number" from the balance sheet of the
 same date, flagged `epsSource: "derived"`. `pytest tests/test_income_mapping.py`. **Read a Yahoo statement row through a
-fallback list, never one exact name.** Still reading a row Yahoo no longer sends (not fixed): `stock_pe_history`
-`_fcf_rows` ("Diluted / Basic Average Shares" → FCF per share and FCF yield empty) and `stock_quality` Beneish SGA
-("Selling General Administrative" — Yahoo's name is "Selling General And Administration", so the SGAI term was never
-read). Separately `sources/yfinance_source.py` `get_financials` writes `t.income_stmt or t.financials` — a DataFrame's
-truth value raises, so that path always fails.
+fallback list, never one exact name.** The other readers, fixed the same day (`pytest tests/test_income_rows_readers.py`):
+`stock_pe_history` FCF per share read only "Diluted / Basic Average Shares", so `fcf[].shares` and the FCF-yield band
+were empty — now `_fcf_share_rows` → `_period_shares`: the reported average when sent, else the same balance-sheet mean
+as the derived EPS (AAPL FY2025 14.95 B, PTT.BK 2025 28.44 B). `stock_quality` Beneish SGA read "Selling General
+Administrative", a name no statement ever carried (yfinance: "Selling General And Administration"), so SGAI was always
+null and the M-score ran on 7 terms — now `_SGA_ROWS`; M-scores move a little where SGAI is now counted.
+`sources/yfinance_source.py` `get_financials` wrote `t.income_stmt or t.financials` — a DataFrame's truth value raises,
+so that path always failed; it now picks frames with `routers.stock._get_df` and passes the balance sheet for EPS.
+**Never `df_a or df_b` on DataFrames.**
