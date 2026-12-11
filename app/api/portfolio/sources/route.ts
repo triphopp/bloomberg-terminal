@@ -7,10 +7,10 @@ export async function GET(request: Request) {
   const symbol = searchParams.get("symbol") ?? "";
   if (!symbol) return NextResponse.json({ error: "Missing symbol" }, { status: 400 });
   try {
-    const res = await fetch(
-      `${PYTHON_API}/api/portfolio/sources/${encodeURIComponent(symbol)}`,
-      { cache: "no-store", signal: AbortSignal.timeout(10_000) }
-    );
+    const res = await fetch(`${PYTHON_API}/api/portfolio/sources/${encodeURIComponent(symbol)}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       return NextResponse.json(

@@ -2,5 +2,7 @@
 export const redis = {
   get: async () => null,
   set: async () => null,
-  ping: async () => { throw new Error("Redis not configured"); },
+  ping: async () => {
+    throw new Error("Redis not configured");
+  },
 };

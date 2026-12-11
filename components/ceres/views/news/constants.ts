@@ -134,7 +134,13 @@ export const ALL_SOURCE_IDS = [
 
 /** The ids that existed before `WL_SOURCES_KNOWN_KEY` was kept (2026-12-10). */
 export const SOURCE_IDS_BEFORE_KNOWN: readonly string[] = [
-  "yahoo", "yfinance", "google", "bing", "seekingalpha", "nasdaq", "sec",
+  "yahoo",
+  "yfinance",
+  "google",
+  "bing",
+  "seekingalpha",
+  "nasdaq",
+  "sec",
 ];
 
 /** On until the user picks otherwise. Bing is off: it is the slowest source
