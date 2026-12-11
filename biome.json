@@ -3,6 +3,8 @@
   "files": {
     "ignore": [
       ".next/**",
+      "lib/api-schema.json",
+      "lib/api-types.gen.ts",
       "backend/**",
       "tools/**",
       "logs/**",

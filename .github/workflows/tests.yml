@@ -65,6 +65,9 @@ jobs:
       - name: TypeScript type check
         run: npx tsc --noEmit
 
+      - name: Generated API types up to date
+        run: npm run -s gen:api-types:check
+
       - name: Lint + format (biome check)
         run: npm run lint
 

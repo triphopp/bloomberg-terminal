@@ -170,6 +170,18 @@ travel with the next 3 exchanges; a conversation opened again from HISTORY is to
 ≥6 h, that its figures are old; exchanges past the 12-turn window go as one-line digests; `search_sessions` / `read_session`
 let ASK read other saved conversations (private tools, their links never unlock `read_page`); `get_page_data` has sections for the views with data, OPT included (`key` = ticker / market code).
 
+## Response types — generated, not hand-written (2026-12-11)
+
+A response shape the frontend reads is written once, as a Pydantic model in `backend/api_schemas.py`; the TypeScript
+comes from it (`lib/api-types.gen.ts`, import `components["schemas"]["X"]` from `@/lib/api-types.gen`). The route
+names the model with `responses={200: {"model": X}}` — documentation only, the response is not validated or filtered,
+so it cannot break an endpoint (never `response_model=` for this). `python backend/scripts/dump_api_schema.py` →
+`lib/api-schema.json`, then `npm run gen:api-types`. `tests/test_api_schemas.py` fails when the JSON is stale or
+when a route in it answers a field its model lacks (`extra="forbid"`); CI fails when the TypeScript is stale.
+Today one route is covered (`/api/providers`) of ~700 — the rest still have hand-written interfaces. **When you
+touch a hand-written response interface, move that shape here instead of editing it.** Never edit the two generated
+files by hand.
+
 ## Writes to `/api/**` — same origin only (2026-10-06)
 
 `proxy.ts` (Next 16's middleware) refuses every non-GET request to `/api/**` that did not come from this app's own page

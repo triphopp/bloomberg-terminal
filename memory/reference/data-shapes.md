@@ -3,6 +3,8 @@
 > Read this before opening any router file. Covers key response shapes so you don't need to read source.
 > **See also:** [api-endpoints.md](api-endpoints.md) — endpoint docs + params | [frontend-structure.md](frontend-structure.md) — full TS interface list per file | [architecture.md](architecture.md) — analytics folder + backend structure | [gotchas.md](gotchas.md) — "don't change response shape" rules
 
+> **Generated shapes (2026-12-11):** a shape modelled in `backend/api_schemas.py` is authoritative there and in `lib/api-types.gen.ts`, not here — today `/api/providers` (`ProvidersOut`). See CLAUDE.md → Response types.
+
 ---
 
 ## Chart drawings (`GET /api/v2/chart-drawings`) — 2026-09-27
