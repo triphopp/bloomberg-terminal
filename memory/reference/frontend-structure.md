@@ -39,8 +39,7 @@ components/ceres/
 │   ├── terminal-header.tsx      ← top nav bar + view buttons (phone <768px: title + ask + search)
 ├── ask/                         ← ASK, the one chat with the model (2026-10-06): store.ts (atoms) · useAskConversation.ts (request/stream) · ask-panel.tsx (AskDock / AskBar / AskColumn / useAskContext) · ask-answer.tsx · ask-settings.tsx · index.ts (public API). Views import from `ask`, never copy
 │   ├── mobile-nav.tsx           ← phone bottom view switcher (replaces header nav; ribbon + ticker hidden)
-│   ├── terminal-layout.tsx      ← keyboard shortcut binding wrapper
-│   └── terminal-filter-bar.tsx  ← watchlist filter
+│   └── terminal-layout.tsx      ← keyboard shortcut binding wrapper
 │
 ├── views/
 │   ├── market-view.tsx          ← MKT: watchlist + chart + global indices + Regime panel
@@ -94,7 +93,6 @@ components/ceres/
 │   ├── pinned-assets.tsx        ← Pinned assets sidebar
 │   ├── options-tab.tsx          ← stock-view OPTIONS tab: chain, strategies (10 auto-scan), builder, greeks, vol surface
 │   ├── strategy-builder.tsx    ← Strategy Builder: 19 templates, multi-expiry (Calendar/Diagonal), BS payoff, leg editor
-│   ├── ui-primitives.tsx        ← shared UI primitives (created, not yet migrated to all views)
 │   │
 │   └── portfolio/               ← PORT: barrel re-export from portfolio-view.tsx
 │       ├── index.tsx            ← PortfolioView shell: account tabs, summary bar, 4 top-level tabs (Alt+1-4) + context-sensitive sub-tab bar
@@ -204,12 +202,7 @@ components/ceres/
 │   ├── heatmap-overlay.ts           ← `createHeatmapOverlay(spec)`: HeatmapSpec → CanvasOverlay. 3-zone layout: LEFT GUTTER (`HeatmapRowLabel` = level + odds beside it, opaque, never scrolls, width measured from its own content) · PLOT (cells sized from the gap between COLUMNS not barSpacing, labelled with `cellLabels`) · RIGHT RAIL (fallback only — dropped when the cells can label themselves, since it would just repeat them). Type scales with row height (`fontFor`, 7–14px); text degrades before it can ever overlap. Text degrades by row height BEFORE it can collide (rail dropped <13px, only ±2σ/0 <18px, prob line <22px, title <26px) — a 5-row pane at the 44px default gives 9px rows, under the 9px type. Cells can carry per-row text (`HeatmapColumn.cellLabels` — the SD pane colours by mode value but LABELS with the price at that sigma), and `HeatmapSpec.rail` reserves a fixed right-edge strip (price + odds per row) that survives a 1-column series or a zoomed-out chart, where cells are too narrow for any text. Rows tile the pane by EVEN DIVISION (they are categories, not prices — a price scale would let a row drift off-pane); `rows[0]` = BOTTOM. Column pitch comes from `timeScale().options().barSpacing`, so columns line up with the candles even when the heatmap is sparser than the price series. Tested in `__tests__/heatmap-overlay.test.ts` (stub 2D context)
 │   └── indicators/sd-heatmap.ts     ← IV SD Heatmap pane: 5 buckets (−2σ…+2σ) from `σ_mid=(IV_call+IV_put)/2` under BS lognormal. Data comes PRE-COMPUTED from `/api/options/{sym}/sd-bands` via `config.preloadedData` (fear-greed pattern) — compute() only maps payload dates onto bar times (one column per day) and picks the colour scale. Exports `occupancyColor` (freq ÷ its own reference, so tails read hotter than the centre for the same overshoot) + `cheapnessColor` (sign of `P_rv − P_iv`). Tested in `__tests__/sd-heatmap.test.ts`
 │
-├── ui/
-│   ├── CandlestickChart.tsx     ← custom OHLC candlestick chart
-│   ├── market-table.tsx / market-row.tsx / market-section.tsx
-│   ├── sparkline.tsx / sparkline-cell.tsx
-│   ├── ai-market-analysis.tsx
-│   └── general-market-analysis.tsx
+├── ui/                          ← LazyResponsiveContainer.tsx · series-board.tsx (the template-era widgets here were deleted 2026-12-11, unused)
 │
 ├── terminal/                    ← command language engine (Lexer→Parser→Registry→Executor)
 │   ├── types.ts                 ← Token, AstNode, CommandDef, CommandResult, TerminalCtx
@@ -231,12 +224,11 @@ components/ceres/
 │   ├── keyboard-shortcuts.tsx   ← shortcuts help panel
 │   ├── tick-flash.tsx           ← <TickFlash/> (mounted once in the shell): MutationObserver on <body>, flashes any all-numeric text green/red on change; sign-aware; skips user-initiated changes (<400ms after click/key) and ×10 jumps (THB↔USD); opt out with `data-noflash`
 │   ├── shortcut-indicator.tsx
-│   ├── theme-toggle.tsx
 │   └── watchlist.tsx
 │
 ├── hooks/
 │   ├── useTerminalUI.ts         ← view navigation handlers
-│   ├── useMarketData.ts / useMarketDataQuery.ts
+│   ├── useMarketDataQuery.ts
 │   ├── useIvSmile.ts           ← on-demand single/multi-expiry chains + optional SVI fit, guarded identity and shared controls · CRR American IV per expiry (`/api/options/american-iv`), `isEuropeanOptionSymbol`
 │   ├── useDepth.ts             ← status + depth polling (2 s, slower after a refusal, off when nothing can change) + token request/check
 │   ├── useStockData.ts
@@ -259,7 +251,7 @@ components/ceres/
     ├── bb-volume.ts             ← pure readings for the BB volume overlay: `bbVolumeColumns()` (modes vol · spike = `volumeZ`/4 · delta = robust z of CLV×RVOL, est. · rvol · events = `classifyVolumeEvents`), `blockProfiles()` + `periodBlocks()` + `resolveVpPeriod()` (auto: <1h→session, 1h→week, 1D→month, 1W→quarter; calendar blocks, not rolling N — a rolling POC moves every bar; <15 bars = partial). Tests: `npm run test:session`
     ├── volume-stats.ts          ← `volumeZ()` (robust log-volume z-score: median/MAD of ln V) + `volumeRatio()` (baseline `median` | `mean`). Intraday bars are SLOTTED against the same point in prior sessions — by **bar index since the session's first bar** when >1 session is loaded (DST-proof; UTC time-of-day keying empties every slot for a lookback after each DST change), by UTC time-of-day on a single 24h session (crypto). Sessions split on a >4h gap, same constant as vwap.ts. `mode: "cum"` compares the session's volume SO FAR against the same point in prior sessions, which is what makes a live partial bar read honestly instead of "quiet". `MIN_SAMPLES` 8, `MIN_SIGMA` 1e-6 (a repeated-value history leaves σ at ~1e-16 — dividing by it turns one share into z=1e15). Mirrored server-side by `backend/alerts/operands._vol_z_series` for daily bars. Tests: `npm run test:session`
     ├── volume-events.ts         ← `classifyVolumeEvents(bars, cfg)` → `VolumeEvent[]`: volume as countable events rather than a series. Six types, one label per bar, priority `climax > vacuum > breakout > absorption > noDemand` (+ `dryUp`, run-based, emitted at the run's END and only when that bar is otherwise unlabelled). Every rule is a joint threshold on z (participation) × retSigma (result) × range/closePos (who won the bar). `dir` is **never a forecast** — which side owned the bar. `forwardReturnPct(bars, i, h)` is null past the data, deliberately (a 0 there biases every eye that reads the table). `EVENT_CODE` / `EVENT_NAME` / `EVENT_DOC` maps. Tests: `npm run test:session`
-    ├── market-utils.ts / currency-utils.ts / time-utils.ts
+    ├── market-utils.ts
     └── constants.ts             ← shared constants (ALL_COLS etc.)
 ```
 
@@ -549,7 +541,7 @@ components/ceres/
 
 **Deleted (no longer in codebase):**
 - `rmi-view.tsx` + `rmi-chart.tsx` — removed 2026-05-24
-- `volatility-view.tsx` — removed 2026-05-21 (still exists as file but not routed)
+- `volatility-view.tsx` — removed 2026-05-21; the file was deleted 2026-12-11
 
 ---
 

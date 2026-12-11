@@ -3179,3 +3179,13 @@ Only move a library out of boot when one place uses it (KaTeX → `ask/katex-ren
 Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
 a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
 `static/chunks` files.
+
+## Pattern: code nothing reaches — find it by reachability, not by name (cleaned 2026-12-11)
+71 source files (6.6k lines: the shadcn `components/ui/*` set from the template, `volatility-view.tsx`, `useMarketData`,
+the AI-analysis widgets, `lib/redis.ts` / `lib/scheduler.ts` stubs, three unused barrel `index.ts`) and 35 npm packages
+(`@ai-sdk/*`, `pptxgenjs`, `zod`, 21 `@radix-ui/*`, …) were reached by no page, route, test or script. Grepping a file's
+name misleads (`table`, `calendar`, `tabs` are everywhere); walk the import graph from the entry points instead (app
+`page`/`layout`/`route` files, tests, `scripts/`) and let `tsc` + `next build` prove the result. `next.config.mjs`
+`optimizePackageImports` lists package names — a name there is not a use; drop it with the package. The shipped bundle
+did not change (4,902 KB before and after): Next never bundled them; the cost was `npm ci`, audit noise and search noise.
+
