@@ -3182,6 +3182,15 @@ a JSON header, then binary; `chunk_parts` gives module × output file × size) �
 listed 96 duplicated modules where the build had 60). In the build, count the `.next/static/chunks/*.js` files that
 hold a string literal found in only one source file.
 
+## Pattern: code nothing reaches — find it by reachability, not by name (cleaned 2026-12-11)
+71 source files (6.6k lines: the shadcn `components/ui/*` set from the template, `volatility-view.tsx`, `useMarketData`,
+the AI-analysis widgets, `lib/redis.ts` / `lib/scheduler.ts` stubs, three unused barrel `index.ts`) and 35 npm packages
+(`@ai-sdk/*`, `pptxgenjs`, `zod`, 21 `@radix-ui/*`, …) were reached by no page, route, test or script. Grepping a file's
+name misleads (`table`, `calendar`, `tabs` are everywhere); walk the import graph from the entry points instead (app
+`page`/`layout`/`route` files, tests, `scripts/`) and let `tsc` + `next build` prove the result. `next.config.mjs`
+`optimizePackageImports` lists package names — a name there is not a use; drop it with the package. The shipped bundle
+did not change (4,902 KB before and after): Next never bundled them; the cost was `npm ci`, audit noise and search noise.
+
 ## Pattern: a refused request read as data — `fetch(url).then(r => r.json())` (fixed 2026-12-11)
 A proxy answers `{ error: "Backend unavailable" }` (503) or `{ error, detail }` (502) when the backend is down; FastAPI
 answers `{ detail }`. `.then(r => r.json())` resolves on any status, so React Query stored that body as `data`: the
