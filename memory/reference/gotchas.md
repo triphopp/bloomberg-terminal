@@ -3168,3 +3168,14 @@ keeps Yahoo's own bar for the dates it sent, adds `resampled_from: "1h"`, skips 
 `stale` event `history-short:<SYM>:<interval>` to `logs/upstream.jsonl` (`fresh` when the series is whole again). The
 chart header shows `FROM 1H`. A rebuilt close is the last hourly trade, not the official close.
 `pytest tests/test_history_fallback.py`.
+
+## Pattern: lazy-loading a library many views share makes Turbopack copy it into each one (measured 2026-12-11)
+Turbopack (Next 16 `next build`) has no webpack `splitChunks`: an async chunk reuses only what its parent chunk group
+already loaded. recharts sits in the boot bundle because MKT imports it (`market-view.tsx`, `CompareChart`,
+`FearGreedPane` via `ChartPanel`, `IvSmilePanel` via `sector-regime-heatmap`). Making those four `dynamic()` took it out
+of boot (−380 KB) — and the build then emitted the same 390 KB recharts chunk **7 times**, one per lazy view (PORT, OPT,
+BOND, stock, …), total client JS 4.9 → 7.5 MB; the idle PORT/stock prefetch alone would fetch two copies. Not done.
+Only move a library out of boot when one place uses it (KaTeX → `ask/katex-render.ts`, loaded on the first formula).
+Check with `next experimental-analyze -o` (data in `.next/diagnostics/analyze/data/analyze.data`: a 4-byte length,
+a JSON header, then binary; `chunk_parts` gives module × output file × size) — look for the same package in several
+`static/chunks` files.

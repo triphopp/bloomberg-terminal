@@ -1,8 +1,6 @@
 "use client";
 
-import katex from "katex";
-import { Fragment, type ReactNode } from "react";
-import "katex/dist/katex.min.css";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { displayMathAt, splitMath } from "./math";
 import type { ThemeColors } from "./types";
 
@@ -105,16 +103,55 @@ export function parseAnswer(text: string): AnswerBlock[] {
 
 // ── Math ─────────────────────────────────────────────────────────────────────
 
+// KaTeX is loaded the first time a formula is drawn (katex-render.ts says why).
+// Until it arrives a formula shows as its TeX source; a failed load leaves it so
+// and lets the next formula try again.
+type RenderTex = (tex: string, display: boolean) => string;
+let renderTex: RenderTex | null = null;
+let loadingTex: Promise<RenderTex> | null = null;
+
+function loadTex(): Promise<RenderTex> {
+  loadingTex ??= import("./katex-render").then(
+    (m) => {
+      renderTex = m.renderTex;
+      return m.renderTex;
+    },
+    (err) => {
+      loadingTex = null;
+      throw err;
+    }
+  );
+  return loadingTex;
+}
+
+/** The KaTeX renderer, or null while it is still loading. */
+function useRenderTex(): RenderTex | null {
+  const [render, setRender] = useState<RenderTex | null>(() => renderTex);
+  useEffect(() => {
+    if (render) return;
+    let live = true;
+    loadTex().then(
+      (r) => {
+        if (live) setRender(() => r);
+      },
+      () => {}
+    );
+    return () => {
+      live = false;
+    };
+  }, [render]);
+  return render;
+}
+
 // An answer is drawn again on every batch of streamed tokens; a formula that
 // has not changed is not typeset again.
 const texCache = new Map<string, string>();
 
-function texHtml(tex: string, display: boolean): string {
+function texHtml(render: RenderTex, tex: string, display: boolean): string {
   const key = `${display ? "D" : "I"}${tex}`;
   let html = texCache.get(key);
   if (html === undefined) {
-    // throwOnError off: a formula KaTeX cannot read is shown as its source, in red.
-    html = katex.renderToString(tex, { displayMode: display, throwOnError: false });
+    html = render(tex, display);
     if (texCache.size > 500) texCache.clear();
     texCache.set(key, html);
   }
@@ -122,14 +159,23 @@ function texHtml(tex: string, display: boolean): string {
 }
 
 function Tex({ tex, display }: { tex: string; display: boolean }) {
+  const render = useRenderTex();
+  // Sized against the 11px body: KaTeX's own 1.21em reads too large in a narrow column.
+  const className = display ? "block overflow-x-auto py-1 text-[13px]" : "text-[11.5px]";
+  if (!render) {
+    return (
+      <span className={`${className} font-mono opacity-70`} title={tex}>
+        {display ? tex : `$${tex}$`}
+      </span>
+    );
+  }
   return (
     <span
-      // Sized against the 11px body: KaTeX's own 1.21em reads too large in a narrow column.
-      className={display ? "block overflow-x-auto py-1 text-[13px]" : "text-[11.5px]"}
+      className={className}
       style={{ scrollbarWidth: "thin" }}
       title={tex}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX output — it escapes the TeX it is given
-      dangerouslySetInnerHTML={{ __html: texHtml(tex, display) }}
+      dangerouslySetInnerHTML={{ __html: texHtml(render, tex, display) }}
     />
   );
 }
