@@ -35,8 +35,15 @@ interface State {
   attempt: number;
 }
 
-const RED = "#ff5c5c";
-const DIM = "#8a8a8a";
+// Fixed on purpose (see the header): this box must draw when the themed tree has crashed.
+const RED = "#ff5c5c"; // hex-ok: crash fallback, independent of the theme
+const DIM = "#8a8a8a"; // hex-ok: crash fallback, independent of the theme
+const TEXT = "#d0d0d0"; // hex-ok: crash fallback, independent of the theme
+const BOX_BG = "#0a0a0a"; // hex-ok: crash fallback, independent of the theme
+const BOX_EDGE = "#5a2020"; // hex-ok: crash fallback, independent of the theme
+const STRIP_EDGE = "1px solid #292929"; // hex-ok: crash fallback, independent of the theme
+const BTN = "#FF9800"; // hex-ok: crash fallback, independent of the theme
+const BTN_EDGE = "1px solid #FF980088"; // hex-ok: crash fallback, independent of the theme
 
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null, attempt: 0 };
@@ -82,7 +89,7 @@ export class ErrorBoundary extends Component<Props, State> {
           role="alert"
           title={`${crash.message}\n${crash.hint}`}
           className="flex h-full min-w-0 shrink-0 items-center gap-1.5 overflow-hidden px-2 font-mono"
-          style={{ fontSize: 9, color: RED, borderRight: "1px solid #292929" }}
+          style={{ fontSize: 9, color: RED, borderRight: STRIP_EDGE }}
         >
           <span className="shrink-0 font-bold">⚠ {name}</span>
           <span className="min-w-0 truncate" style={{ color: DIM }}>
@@ -98,7 +105,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <div
           role="alert"
           className="fixed bottom-8 right-2 z-[70] flex max-w-[360px] items-center gap-2 border px-2 py-1 font-mono"
-          style={{ fontSize: 10, color: RED, background: "#0a0a0a", borderColor: "#5a2020" }}
+          style={{ fontSize: 10, color: RED, background: BOX_BG, borderColor: BOX_EDGE }}
           title={crash.hint}
         >
           <span className="shrink-0 font-bold">⚠ {name}</span>
@@ -114,12 +121,12 @@ export class ErrorBoundary extends Component<Props, State> {
       <div role="alert" className="flex h-full w-full items-center justify-center p-6 font-mono">
         <div
           className="flex max-w-[640px] flex-col gap-2 border p-4"
-          style={{ background: "#0a0a0a", borderColor: "#5a2020" }}
+          style={{ background: BOX_BG, borderColor: BOX_EDGE }}
         >
           <span className="font-bold tracking-widest" style={{ color: RED, fontSize: 12 }}>
             ⚠ {name} STOPPED
           </span>
-          <span style={{ color: "#d0d0d0", fontSize: 11, wordBreak: "break-word" }}>
+          <span style={{ color: TEXT, fontSize: 11, wordBreak: "break-word" }}>
             {crash.message}
           </span>
           <span style={{ color: DIM, fontSize: 10 }}>{crash.hint}</span>
@@ -140,8 +147,8 @@ const btn: React.CSSProperties = {
   fontWeight: 700,
   letterSpacing: "0.08em",
   padding: "1px 6px",
-  color: "#FF9800",
+  color: BTN,
   background: "transparent",
-  border: "1px solid #FF980088",
+  border: BTN_EDGE,
   cursor: "pointer",
 };

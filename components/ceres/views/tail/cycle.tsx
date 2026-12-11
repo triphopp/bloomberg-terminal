@@ -445,7 +445,7 @@ export function CyclePanel() {
     return (
       <div className={box} style={{ borderColor: "#1e1e1e" }}>
         <span style={head}>BUSINESS CYCLE</span>
-        <span style={{ color: error ? "#8a6a3a" : "#555", fontSize: 9.5 }}>
+        <span style={{ color: error ? "#8a6a3a" : "var(--bb-text-dim)", fontSize: 9.5 }}>
           {error ? `NO DATA — ${errorText(error)}` : "loading…"}
         </span>
       </div>

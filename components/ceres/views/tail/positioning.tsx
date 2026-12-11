@@ -72,7 +72,7 @@ export function PositioningPanel({ enabled = true }: { enabled?: boolean }) {
         <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>
           POSITIONING · CFTC
         </span>
-        <span style={{ color: error ? "#8a6a3a" : "#555", fontSize: 9.5 }}>
+        <span style={{ color: error ? "#8a6a3a" : "var(--bb-text-dim)", fontSize: 9.5 }}>
           {error ? `NO DATA — ${errorText(error)}` : "loading…"}
         </span>
       </div>

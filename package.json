@@ -18,6 +18,7 @@
     "start": "next start",
     "gen:api-types": "openapi-typescript lib/api-schema.json -o lib/api-types.gen.ts",
     "gen:api-types:check": "openapi-typescript lib/api-schema.json -o lib/api-types.gen.ts --check",
+    "style-budget": "node scripts/style-budget.mjs --write",
     "lint": "biome check .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",

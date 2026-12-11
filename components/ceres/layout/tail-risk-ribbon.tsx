@@ -56,6 +56,9 @@ interface RibbonData {
   risk_basis?: { driver: "events" | "dimensions" | null; events_rule: string };
 }
 
+/** Amber of the STALE / degraded badges (a full class string, so Tailwind sees it). */
+const WARN_TEXT = "text-[#D6983C]";
+
 const EVENT_RANK: Record<EventSeverity, number> = { SEVERE: 3, ACTIVE: 2, WATCH: 1 };
 
 function stripEventName(name: string): string {
@@ -160,10 +163,10 @@ export function TailRiskRibbon() {
         <span className="min-w-0 truncate text-[8.5px] text-[#999]">NO NAMED EVENTS</span>
       )}
       {refreshFailing && (
-        <span className="shrink-0 text-[8.5px] font-bold text-[#D6983C]">STALE</span>
+        <span className={`shrink-0 text-[8.5px] font-bold ${WARN_TEXT}`}>STALE</span>
       )}
       {degraded > 0 && (
-        <span className="ml-auto shrink-0 text-[8.5px] font-bold text-[#D6983C]">⚠ {degraded}</span>
+        <span className={`ml-auto shrink-0 text-[8.5px] font-bold ${WARN_TEXT}`}>⚠ {degraded}</span>
       )}
     </button>
   );
