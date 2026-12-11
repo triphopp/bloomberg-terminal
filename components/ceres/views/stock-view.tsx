@@ -48,7 +48,6 @@ import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { useSdBands } from "../chart/useSdBands";
 import { CeresButton } from "../core/ceres-button";
-import { CompanyOutlookPanel } from "../core/company-outlook-panel";
 import {
   ExtendedHoursPrice,
   MarketSessionBadge,
@@ -70,10 +69,12 @@ import { PinGroupPicker } from "../pins/PinGroupPicker";
 import { type PinTarget, usePinActions } from "../pins/usePinActions";
 import { OptionsTab } from "./options-tab";
 import { CotTab } from "./stock/cot";
-import { PerpStrip } from "./stock/perp-strip";
-import { DcfTab } from "./stock/dcf";
+// Panels another view shows too: one lazy chunk each, shared (stock/lazy-tabs.tsx).
+import { CompanyOutlookPanel, DcfTab, RateStressTab } from "./stock/lazy-tabs";
+// MARKET STATE stays a static import: measured, the lazy one was built twice (its recharts
+// pieces are loaded already here but not in NEWS); static, the build holds one copy.
 import { MarketStateTab } from "./stock/market-state";
-import { RateStressTab } from "./stock/rate-stress";
+import { PerpStrip } from "./stock/perp-strip";
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
 

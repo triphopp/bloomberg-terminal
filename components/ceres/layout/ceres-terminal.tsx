@@ -54,39 +54,26 @@ import {
 } from "../layout/view-navigation";
 import { ceresColors } from "../lib/theme-config";
 import type { MarketItem } from "../types";
+import { viewLoaders } from "./view-loaders";
 
 // ── Eager: default landing view ────────────────────────────────────
 import { KeyIndicatorsBar, MarketView } from "../views/market-view";
 
 // ── Lazy: loaded only when user navigates to that view ─────────────
+// Each view's import() lives in view-loaders.ts, shared with useViewPrefetch:
+// two import() sites for one view build it twice (see that file).
+// (next/dynamic requires its options as an object literal at each call.)
 // HMAP — reached through the `heatmap(MARKET)` command (replaced GMOV 2026-09-25)
-const HeatmapView = dynamic(() => import("../views/heatmap-view").then((m) => m.HeatmapView), {
-  loading: () => <ViewSkeleton />,
-});
-const NewsView = dynamic(() => import("../views/news-view"), { loading: () => <ViewSkeleton /> });
-const StockView = dynamic(() => import("../views/stock-view"), { loading: () => <ViewSkeleton /> });
-const PortfolioView = dynamic(
-  () => import("../views/portfolio-view").then((m) => m.PortfolioView),
-  { loading: () => <ViewSkeleton /> }
-);
-const TailRiskView = dynamic(() => import("../views/tail-risk-view").then((m) => m.TailRiskView), {
-  loading: () => <ViewSkeleton />,
-});
-const BondView = dynamic(() => import("../views/bonds").then((m) => m.BondView), {
-  loading: () => <ViewSkeleton />,
-});
-const CalendarView = dynamic(() => import("../views/calendar").then((m) => m.CalendarView), {
-  loading: () => <ViewSkeleton />,
-});
-
-const FundView = dynamic(() => import("../views/fund").then((m) => m.FundView), {
-  loading: () => <ViewSkeleton />,
-});
-
+const HeatmapView = dynamic(viewLoaders.heatmap, { loading: () => <ViewSkeleton /> });
+const NewsView = dynamic(viewLoaders.news, { loading: () => <ViewSkeleton /> });
+const StockView = dynamic(viewLoaders.stock, { loading: () => <ViewSkeleton /> });
+const PortfolioView = dynamic(viewLoaders.portfolio, { loading: () => <ViewSkeleton /> });
+const TailRiskView = dynamic(viewLoaders.tail, { loading: () => <ViewSkeleton /> });
+const BondView = dynamic(viewLoaders.bonds, { loading: () => <ViewSkeleton /> });
+const CalendarView = dynamic(viewLoaders.calendar, { loading: () => <ViewSkeleton /> });
+const FundView = dynamic(viewLoaders.fund, { loading: () => <ViewSkeleton /> });
 // OPT — options analysis for one underlying (Shift+O)
-const OptionsView = dynamic(() => import("../views/options").then((m) => m.OptionsView), {
-  loading: () => <ViewSkeleton />,
-});
+const OptionsView = dynamic(viewLoaders.options, { loading: () => <ViewSkeleton /> });
 
 // Quick ASK drawer — pulls in the answer renderer, so only once it is opened.
 const AskDock = dynamic(() => import("../ask").then((m) => m.AskDock), { ssr: false });
