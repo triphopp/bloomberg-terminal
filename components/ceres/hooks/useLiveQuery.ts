@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { type UseQueryOptions, useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { isRealTimeEnabledAtom } from "../atoms";
 
@@ -26,7 +26,7 @@ export function useLiveQuery<TData>(
   options: Omit<UseQueryOptions<TData>, "refetchInterval" | "staleTime"> & {
     /** Override: pause polling when the owning view is not visible. */
     active?: boolean;
-  },
+  }
 ) {
   const [isRealTime] = useAtom(isRealTimeEnabledAtom);
   const { active = true, ...queryOptions } = options;

@@ -1,5 +1,5 @@
-import { AstNode, ParseResult } from "./types";
 import { CMD_MAP, FUNC_NAMES } from "./registry";
+import { AstNode, type ParseResult } from "./types";
 
 /**
  * Validate a parsed AST against the registry.
@@ -14,7 +14,7 @@ export function validate(result: ParseResult): ParseResult {
     const def = CMD_MAP.get(ast.fn);
     if (!def) {
       return {
-        ok:    false,
+        ok: false,
         error: `Unknown function: ${ast.fn}().  Type HELP to see all commands.`,
       };
     }
@@ -26,17 +26,15 @@ export function validate(result: ParseResult): ParseResult {
     if (!isVariadic) {
       const max = def.args?.length ?? 0;
       if (ast.args.length < required) {
-        const usage = def.args
-          ?.map((a) => (a.optional ? `${a.name}?` : a.name))
-          .join(", ");
+        const usage = def.args?.map((a) => (a.optional ? `${a.name}?` : a.name)).join(", ");
         return {
-          ok:    false,
+          ok: false,
           error: `${def.name} needs at least ${required} arg(s). Usage: ${def.name}(${usage})`,
         };
       }
       if (ast.args.length > max) {
         return {
-          ok:    false,
+          ok: false,
           error: `${def.name} takes at most ${max} arg(s), got ${ast.args.length}`,
         };
       }
@@ -46,7 +44,7 @@ export function validate(result: ParseResult): ParseResult {
   if (ast.kind === "set") {
     if (!CMD_MAP.has(ast.cmd)) {
       return {
-        ok:    false,
+        ok: false,
         error: `Unknown command: ${ast.cmd}.  Type HELP to see all commands.`,
       };
     }

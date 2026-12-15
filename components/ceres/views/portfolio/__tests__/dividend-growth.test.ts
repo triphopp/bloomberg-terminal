@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   type DividendRow,
+  OTHER_KEY,
   dividendGrowth,
   dividendsByPeriod,
   growthWindows,
-  OTHER_KEY,
   rollingTtm,
 } from "../ui/dividend-growth.ts";
 

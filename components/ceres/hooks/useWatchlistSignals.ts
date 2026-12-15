@@ -76,7 +76,13 @@ export function useWatchlistSignals(symbols: string[], enabled = true) {
     [unique, enabled]
   );
   // Stored scan paints at once; refetched when older than staleTime (15 min).
-  const seeded = useSnapshotSeed<WatchlistSignal | null>(client, "signals", unique, signalKey, enabled);
+  const seeded = useSnapshotSeed<WatchlistSignal | null>(
+    client,
+    "signals",
+    unique,
+    signalKey,
+    enabled
+  );
   const combine = useCallback(
     (queries: QueryObserverResult<WatchlistSignal | null>[]) => ({
       signals: Object.fromEntries(

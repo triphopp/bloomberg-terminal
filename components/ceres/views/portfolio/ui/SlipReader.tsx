@@ -1,6 +1,7 @@
 "use client";
 import { Loader2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { apiGet } from "../../../lib/api";
 import type { Colors } from "../helpers";
 
 // Broker order-slip screenshot → ENTRY fields (backend/slip_ocr/). It only
@@ -134,8 +135,7 @@ export function SlipReader({
   onFillRef.current = onFill;
 
   useEffect(() => {
-    fetch("/api/v2/portfolio/slip/status")
-      .then((r) => r.json())
+    apiGet<{ ocr_loaded?: boolean }>("/api/v2/portfolio/slip/status")
       .then((d) => {
         setWarm(Boolean(d.ocr_loaded));
         // Load the model while the person finds the screenshot.

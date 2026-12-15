@@ -3,6 +3,7 @@ import { toolsThesisIdAtom } from "@/components/ceres/atoms";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { useEffect, useState } from "react";
+import { apiGet } from "../../../../lib/api";
 import type { Colors } from "../../helpers";
 import { Chip, Errors, Label } from "../questions";
 import { STATUS_COLOR, actorTag } from "../questions/types";
@@ -26,12 +27,6 @@ import {
   fmtVal,
   whenText,
 } from "./types";
-
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
 
 /** Red = a number came due, missed, or crossed its kill line. Amber = a metric
  *  that cannot be tracked yet because something is not filled in. */
@@ -64,7 +59,7 @@ export function TrackBadges({ alert, setup }: { alert: number; setup: number }) 
 export function useTrackCounts() {
   return useQuery({
     queryKey: ["tracking", "counts"],
-    queryFn: ({ signal }) => getJson<TCountsPayload>(`${API}/counts`, signal),
+    queryFn: ({ signal }) => apiGet<TCountsPayload>(`${API}/counts`, signal),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });
@@ -112,7 +107,7 @@ export function TrackingTab({
   const { data: list, isLoading } = useQuery({
     queryKey: ["tracking", "list", thesisId],
     queryFn: ({ signal }) =>
-      getJson<TList>(
+      apiGet<TList>(
         `${API}${thesisId ? `?thesis_id=${encodeURIComponent(thesisId)}` : ""}`,
         signal
       ),
@@ -128,7 +123,7 @@ export function TrackingTab({
 
   const { data: detail } = useQuery({
     queryKey: ["tracking", "detail", selectedId],
-    queryFn: ({ signal }) => getJson<TDetail>(`${API}/${selectedId}`, signal),
+    queryFn: ({ signal }) => apiGet<TDetail>(`${API}/${selectedId}`, signal),
     enabled: !!selectedId,
     staleTime: 30_000,
   });

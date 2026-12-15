@@ -2,19 +2,19 @@
 
 import { useSetAtom } from "jotai";
 import { AlertTriangle, ExternalLink, Filter, Layers, RefreshCw, Settings2, X } from "lucide-react";
-import dynamic from "next/dynamic";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { currentViewAtom, stockSearchSymbolAtom } from "../../atoms";
+import { DcfTab, MarketStateTab, RateStressTab } from "../stock/lazy-tabs";
 import {
   ALL_SOURCE_IDS,
   DEFAULT_SOURCE_IDS,
   SENTIMENT_COLORS,
   SENTIMENT_GLYPH,
+  SOURCE_IDS_BEFORE_KNOWN,
   SOURCE_LABELS,
   WL_LAYOUT_KEY,
   WL_SOURCES_KEY,
   WL_SOURCES_KNOWN_KEY,
-  SOURCE_IDS_BEFORE_KNOWN,
   sectorAbbr,
   sectorColor,
   sourceColor,
@@ -32,22 +32,9 @@ import type {
 } from "./types";
 import { useWatchlistNews, useWatchlistSymbols } from "./useWatchlistNews";
 
-// Only mounted once a company is in focus and its panel picked — kept out of
-// the NEWS chunk so opening NEWS does not download the DCF / market-state /
-// rate-stress code (their own chunks, shared with the equity view).
-const PanelLoading = () => (
-  <div className="py-16 text-center text-[10px] opacity-60 font-mono">LOADING…</div>
-);
-const DcfTab = dynamic(() => import("../stock/dcf").then((m) => m.DcfTab), {
-  loading: PanelLoading,
-});
-const MarketStateTab = dynamic(
-  () => import("../stock/market-state").then((m) => m.MarketStateTab),
-  { loading: PanelLoading }
-);
-const RateStressTab = dynamic(() => import("../stock/rate-stress").then((m) => m.RateStressTab), {
-  loading: PanelLoading,
-});
+// DCF / MARKET STATE / RATE STRESS are only mounted once a company is in focus
+// and its panel picked; they load from stock/lazy-tabs.tsx, the same chunks the
+// equity view uses, so opening NEWS does not download them.
 
 // Stable fallbacks while there is no response — see the note at their use.
 const NO_ARTICLES: WatchlistArticle[] = [];

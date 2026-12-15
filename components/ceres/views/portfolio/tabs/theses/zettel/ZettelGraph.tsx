@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { apiGet } from "../../../../../lib/api";
 import type { Colors } from "../../../helpers";
 import { ZETTEL_KIND_COLOR, ZETTEL_REL_COLOR, type Zettel, type ZettelEdge } from "../types";
 
@@ -30,8 +31,9 @@ export function ZettelGraph({
 
   useEffect(() => {
     let alive = true;
-    fetch(`${API}/graph?thesis_id=${encodeURIComponent(thesisId)}&depth=2`)
-      .then((r) => r.json())
+    apiGet<{ nodes?: Node[]; edges?: ZettelEdge[] }>(
+      `${API}/graph?thesis_id=${encodeURIComponent(thesisId)}&depth=2`
+    )
       .then((d) => {
         if (alive) setData({ nodes: d.nodes ?? [], edges: d.edges ?? [] });
       })

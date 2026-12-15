@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import type { ceresColors } from "../../../lib/theme-config";
 
+import { apiGet, errorText } from "../../../lib/api";
 import { DiagnosticsSubTab } from "./DiagnosticsSubTab";
 import { DurationSubTab } from "./DurationSubTab";
 import { ExposureSubTab } from "./ExposureSubTab";
@@ -53,7 +54,7 @@ export function RateStressTab({ symbol, colors }: { symbol: string; colors: Colo
     // A cold run fans out to EDGAR, FRED and five years of prices. Filings move
     // quarterly at most, so an hour of staleness costs nothing.
     queryKey: ["ir-stress", symbol],
-    queryFn: () => fetch(`/api/ir-stress/${symbol}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/ir-stress/${symbol}`),
     staleTime: 3_600_000,
     enabled: Boolean(symbol),
     // The five-year price download is bounded server-side, so a cold call comes
@@ -97,9 +98,11 @@ export function RateStressTab({ symbol, colors }: { symbol: string; colors: Colo
         </div>
       )}
 
+      {/* A refusal's own sentence (e.g. 404 "not a US listing") — it used to arrive
+          as `data.detail`; apiGet now throws it. */}
       {error != null && (
         <div className="text-xs font-mono py-8 text-center" style={{ color: colors.negative }}>
-          Rate-stress data unavailable for {symbol}
+          Rate-stress data unavailable for {symbol}: {errorText(error)}
         </div>
       )}
 

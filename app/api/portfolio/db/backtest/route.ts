@@ -8,7 +8,7 @@ export async function GET(request: Request) {
   try {
     const res = await fetch(
       `${PYTHON_API}/api/portfolio/db/backtest?benchmark=${encodeURIComponent(benchmark)}`,
-      { cache: "no-store", signal: AbortSignal.timeout(60_000) }  // backtest can be slow
+      { cache: "no-store", signal: AbortSignal.timeout(60_000) } // backtest can be slow
     );
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

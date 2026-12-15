@@ -8,7 +8,8 @@ import { useDropTheme, useMacroThemeHistory, useRunThemes, useThemesPower } from
 
 const ARROW = { up: "▲", down: "▼", flat: "·" } as const;
 
-const span = (p: ThemePeriod | null | undefined) => (p ? `${p.from.slice(5)} → ${p.to.slice(5)}` : "");
+const span = (p: ThemePeriod | null | undefined) =>
+  p ? `${p.from.slice(5)} → ${p.to.slice(5)}` : "";
 
 /**
  * The week's themes over the stories on screen — share of the cards in each, the
@@ -95,8 +96,12 @@ export function ThemeStrip({
               style={{ color: on ? colors.accent : colors.text, fontWeight: on ? 700 : 400 }}
             >
               {s.name}{" "}
-              <span style={{ color: on ? colors.accent : colors.textSecondary }}>{Math.round(s.share * 100)}%</span>
-              {s.trend && s.trend !== "flat" && <span style={{ color: colors.textSecondary }}> {ARROW[s.trend]}</span>}
+              <span style={{ color: on ? colors.accent : colors.textSecondary }}>
+                {Math.round(s.share * 100)}%
+              </span>
+              {s.trend && s.trend !== "flat" && (
+                <span style={{ color: colors.textSecondary }}> {ARROW[s.trend]}</span>
+              )}
             </button>
           );
         })}
@@ -145,7 +150,11 @@ export function ThemeStrip({
   );
 }
 
-function Section({ title, children, colors }: { title: string; children: React.ReactNode; colors: ThemeColors }) {
+function Section({
+  title,
+  children,
+  colors,
+}: { title: string; children: React.ReactNode; colors: ThemeColors }) {
   return (
     <section className="space-y-1.5">
       <div className="text-[9px] font-bold tracking-wider" style={{ color: colors.textSecondary }}>
@@ -222,7 +231,10 @@ export function ThemePanel({ status, colors }: { status: ThemesStatus; colors: T
   return (
     <div className="p-3 space-y-4 text-[11px]" style={{ color: colors.text }}>
       <Section title="WEEKLY RUN" colors={colors}>
-        <div className="flex items-center gap-3 text-[10px] font-mono" style={{ color: colors.textSecondary }}>
+        <div
+          className="flex items-center gap-3 text-[10px] font-mono"
+          style={{ color: colors.textSecondary }}
+        >
           <button
             type="button"
             onClick={() => run.mutate()}
@@ -242,7 +254,8 @@ export function ThemePanel({ status, colors }: { status: ThemesStatus; colors: T
           </button>
           {last ? (
             <span>
-              {last.at.replace("T", " ").slice(0, 16)} UTC · {last.model} · {last.headlines ?? 0} headlines
+              {last.at.replace("T", " ").slice(0, 16)} UTC · {last.model} · {last.headlines ?? 0}{" "}
+              headlines
               {last.ok ? (
                 <>
                   {" "}
@@ -259,8 +272,8 @@ export function ThemePanel({ status, colors }: { status: ThemesStatus; colors: T
           )}
         </div>
         <div className="text-[10px]" style={{ color: colors.textSecondary }}>
-          {status.schedule}. Each run designs the themes from nothing out of the last seven days of MACRO
-          headlines; only public headlines are sent.
+          {status.schedule}. Each run designs the themes from nothing out of the last seven days of
+          MACRO headlines; only public headlines are sent.
         </div>
         {(run.error || drop.error) && (
           <div className="text-[10px]" style={{ color: colors.negative }}>
@@ -288,7 +301,10 @@ export function ThemePanel({ status, colors }: { status: ThemesStatus; colors: T
                   {t.headlines} headlines
                 </span>
                 {off ? (
-                  <span className="text-[9px] font-bold tracking-wider" style={{ color: colors.textSecondary }}>
+                  <span
+                    className="text-[9px] font-bold tracking-wider"
+                    style={{ color: colors.textSecondary }}
+                  >
                     HIDDEN UNTIL NEXT RUN
                   </span>
                 ) : (
@@ -334,7 +350,10 @@ export function ThemePanel({ status, colors }: { status: ThemesStatus; colors: T
                 )}
               </div>
               {t.examples && t.examples.length > 0 && (
-                <div className="text-[10px] leading-snug mt-0.5" style={{ color: colors.textSecondary }}>
+                <div
+                  className="text-[10px] leading-snug mt-0.5"
+                  style={{ color: colors.textSecondary }}
+                >
                   {t.examples.map((e) => `“${e}”`).join("  ")}
                 </div>
               )}

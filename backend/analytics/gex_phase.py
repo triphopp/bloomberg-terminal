@@ -14,6 +14,18 @@ read with the Ising analogy the user proposed — measured, never simulated.
                           λ/σ = λ ÷ the sd of the same bars' returns: a high-volatility
                           day has a high λ whatever the gamma, so the relation is also
                           read on λ/σ (`relationNorm`).
+                          Beside it, from the same rows (2026-12-10 check of INTC against
+                          Yahoo 1-minute bars and a live session):
+                            lambdaQuote  λ on Webull-sided prints only. The tick rule signs a
+                                         print by the price move, the same move r is made of,
+                                         so `all` carries some of r into f; on INTC quote-only
+                                         λ ran 30–60 % lower. Where they part, the gap is that.
+                            lambdaOpen   λ over the first OPEN_MINUTES of the session, and
+                            lambdaRest   over the rest: impact runs 2–4× higher after the open,
+                                         so a day's λ moves with how much of the open the tape
+                                         holds — compare days on lambdaRest.
+                          λ is per unit of f (−1…1), not per share: it grows with the bar
+                          (INTC ~5 at 15 s, ~20 at 60 s, ~100 at 300 s) — compare at one bar.
     T  noise              the day's flow noise: residual sd of f[k+1] on (r[k], f[k])
     zero-gamma            distance of spot from the zero-gamma level per reading —
                           where the feedback changes sign (J = 0), NOT a critical point
@@ -42,11 +54,14 @@ from datetime import datetime, timezone
 import numpy as np
 
 import tape_store
+import us_session
 from analytics import dealer_posterior, hedge_power, hedge_sim, tape_flow
 
 VR_BLOCK = 5
 MIN_LAMBDA_ROWS = 30
 MIN_VR_BLOCKS = 10
+#: Minutes after the open that `lambdaOpen` covers; `lambdaRest` is the rest of the session.
+OPEN_MINUTES = 60
 
 
 def impact(r: np.ndarray, f: np.ndarray) -> dict | None:
@@ -97,6 +112,18 @@ def distance(lam: float, lam_se: float, gamma: dict) -> dict:
             "convention": 1.0 + lam * gamma["convention"], "loopGain": -lam * gamma["mean"]}
 
 
+def _part(r: np.ndarray, f: np.ndarray) -> dict | None:
+    imp = impact(r, f)
+    return None if imp is None else {"lambda": imp["lambda"], "se": imp["se"], "n": imp["n"]}
+
+
+def is_live(day: str | None, now: datetime | None = None) -> bool:
+    """Is `day` the US session that is open right now (its tape still growing)?"""
+    if not day:
+        return False
+    return us_session.session_date(now).isoformat() == day and not us_session.is_after_close(now)
+
+
 def _relation(pts: list[tuple[float, float]]) -> dict | None:
     """Slope of y on M across days (≥ 5 days and a spread of M)."""
     if len(pts) < 5:
@@ -135,7 +162,8 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
     days_in, rows_out = [], []
     for day in stored:
         db = tape_flow.day_bars(symbol, day, bar_s)
-        rows = tape_flow.day_rows(db, kind)
+        k_at, y_k, r_k, f_k = tape_flow.day_rows_at(db, kind)
+        rows = (y_k, r_k, f_k)
         readings = [_reading(g) for g in db.meta.get("gex") or [] if g.get("net") is not None]
         first = (tape_flow._gex_of(db.meta, "all") or {})
         fl = first.get("flow") or {}
@@ -145,8 +173,13 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             spot=first.get("spot"), flow_net=fl.get("net"),
             signed_share=float(fl.get("signedShare") or 0.0), flow_pairs=fl.get("consecutivePairs")))
         # χ: impact on the contemporaneous bar (r[k], f[k] of the test rows) and the variance ratio
-        _, r_k, f_k = rows
         imp = impact(r_k, f_k)
+        if kind == "quote":
+            quote = _part(r_k, f_k)
+        else:
+            _, _, r_q, f_q = tape_flow.day_rows_at(db, "quote")
+            quote = _part(r_q, f_q)
+        at_open = k_at * bar_s < OPEN_MINUTES * 60
         vr = variance_ratio(_returns(db))
         noise = None
         if len(rows[0]) >= MIN_LAMBDA_ROWS:
@@ -159,6 +192,9 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             "toZero": readings[0]["toZero"] if readings else None,
             "lambda": imp["lambda"] if imp else None, "lambdaSe": imp["se"] if imp else None,
             "sigma": imp["sdR"] if imp else None,
+            "lambdaQuote": quote,
+            "lambdaOpen": _part(r_k[at_open], f_k[at_open]),
+            "lambdaRest": _part(r_k[~at_open], f_k[~at_open]),
             "lambdaNorm": imp["lambda"] / imp["sdR"] if imp and imp["sdR"] > 0 else None,
             "distance": None,
             "vr": vr["vr"] if vr else None, "vrBlocks": vr["blocks"] if vr else None,
@@ -191,12 +227,17 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
                  "hedging feeds back today, never whether or when a squeeze comes.")
     return {
         "symbol": symbol, "barSeconds": bar_s, "flow": kind, "daysUsed": len(stored),
+        "live": is_live(stored[-1] if stored else None), "openMinutes": OPEN_MINUTES,
         "days": list(reversed(rows_out)), "relation": relation, "relationNorm": relation_norm, "notes": notes,
         "legend": {
             "M": "dealers' net gamma ÷ gross (≤ 60 DTE), −1 … 1 — convention, flow-signed, posterior mean",
             "chi": "λ = bp of the bar's return per unit of its flow imbalance (Kyle's lambda); "
                    "VR = Var(5-bar) ÷ 5·Var(1-bar): > 1 moves run on, < 1 reverse; "
-                   "λ/σ = λ ÷ the sd of the same bars' returns (takes out the day's volatility)",
+                   "λ/σ = λ ÷ the sd of the same bars' returns (takes out the day's volatility); "
+                   "λ QUOTE = Webull-sided prints only (the tick rule signs by the move r is made of, "
+                   "which lifts λ); λ OPEN / REST = the first openMinutes of the session / the rest "
+                   "(impact is highest after the open — compare days on REST); λ is per unit of "
+                   "flow share, so it grows with the bar length",
             "T": "flow noise: residual sd of next-bar flow after the last move and the last flow",
             "critical": "distance of spot from the zero-gamma level, per GEX reading — where the hedging "
                         "feedback changes sign, not a critical point",

@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 
 import { PYTHON_API } from "@/lib/constants";
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   try {
     const res = await fetch(

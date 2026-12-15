@@ -134,3 +134,65 @@ def test_endpoint(fake_tape):
     assert r.json()["symbol"] == "AAPL" and len(r.json()["days"]) == 6
     assert c.get("/api/tape/MSFT/phase").json()["detail"]["code"] == "empty"
     assert c.get("/api/tape/AAPL/phase?bar=7").status_code == 422
+
+
+def test_phase_splits_lambda_by_signing_and_by_time_of_day(fake_tape):
+    d = gex_phase.phase("AAPL")["days"][-1]
+    # the fixture's flow is all Webull-sided, so quote-only is the same regression
+    assert d["lambdaQuote"]["lambda"] == pytest.approx(d["lambda"])
+    o, r = d["lambdaOpen"], d["lambdaRest"]
+    open_bars = gex_phase.OPEN_MINUTES                       # 60 s bars
+    assert o["n"] + r["n"] == d["rows"] and o["n"] <= open_bars and r["n"] > o["n"]
+    assert o["lambda"] == pytest.approx(0.8, abs=0.6) and r["lambda"] == pytest.approx(0.8, abs=0.4)
+
+
+def test_lambda_quote_leaves_tick_signed_prints_out(monkeypatch):
+    rng = np.random.default_rng(5)
+    bars = 200
+    db = _db(0, 0.2, bars)
+    v = db.cols["volume"]
+    tick = rng.uniform(-1, 1, bars)                          # a second, unrelated tick-signed flow
+    db.cols["buyTick"] = (1 + tick) / 2 * v
+    db.cols["sellTick"] = (1 - tick) / 2 * v
+    monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: [db.day])
+    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60: db)
+    d = gex_phase.phase("AAPL")["days"][0]
+    _, _, r_q, f_q = tape_flow.day_rows_at(db, "quote")
+    assert d["lambdaQuote"]["lambda"] == pytest.approx(gex_phase.impact(r_q, f_q)["lambda"])
+    assert d["lambdaQuote"]["lambda"] != pytest.approx(d["lambda"])
+
+
+def test_is_live_only_during_that_session():
+    from datetime import datetime, timezone
+
+    def at(s):
+        return datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+
+    assert gex_phase.is_live("2026-12-10", at("2026-12-10T15:00:00"))       # 10:00 ET
+    assert not gex_phase.is_live("2026-12-10", at("2026-12-10T21:30:00"))   # 16:30 ET
+    assert not gex_phase.is_live("2026-12-10", at("2026-12-10T14:00:00"))   # 09:00 ET: still 12-09's
+    assert not gex_phase.is_live("2026-12-09", at("2026-12-10T15:00:00"))
+    assert not gex_phase.is_live(None)
+
+
+def test_endpoint_recomputes_after_a_minute_while_live(fake_tape, monkeypatch):
+    tape_router._phase_cache.clear()
+    calls = []
+    monkeypatch.setattr(gex_phase, "phase", lambda *a, **k: calls.append(1) or {"days": []})
+    app = FastAPI()
+    app.include_router(tape_router.router)
+    c = TestClient(app)
+
+    def age_entries(seconds):
+        for e in tape_router._phase_cache._store.values():
+            e["ts"] -= seconds
+
+    monkeypatch.setattr(gex_phase, "is_live", lambda day, now=None: False)
+    c.get("/api/tape/AAPL/phase")
+    age_entries(tape_router.PHASE_LIVE_TTL + 1)
+    c.get("/api/tape/AAPL/phase")
+    assert len(calls) == 1                                      # closed: half an hour
+
+    monkeypatch.setattr(gex_phase, "is_live", lambda day, now=None: True)
+    c.get("/api/tape/AAPL/phase")
+    assert len(calls) == 2                                      # live: the entry is over a minute old

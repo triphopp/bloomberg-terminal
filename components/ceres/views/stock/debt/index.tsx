@@ -30,14 +30,17 @@ import {
 } from "../../../lib/debt-summary";
 import type { ceresColors } from "../../../lib/theme-config";
 
-const REPORT_COLOR = "#60A5FA";
-const NEW_COLOR = "#FF9F43";
-const STATUS_COLOR: Record<DebtStatus, string> = {
-  in_filing: REPORT_COLOR,
-  filing_only: "#93C5FD",
-  new_issue: NEW_COLOR,
-  figi_only: "#777777",
-};
+type Colors = typeof ceresColors.dark;
+
+/** In the annual report = the theme's blue, new since = its warn colour (follows dark / light). */
+function statusColors(colors: Colors): Record<DebtStatus, string> {
+  return {
+    in_filing: colors.accentBlue,
+    filing_only: `${colors.accentBlue}aa`,
+    new_issue: colors.accentWarn,
+    figi_only: colors.textSecondary,
+  };
+}
 
 type Filter = "all" | DebtStatus;
 
@@ -66,7 +69,18 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
   );
 
   const muted = { color: colors.textSecondary };
+  const text = { color: colors.text };
   const box = { borderColor: colors.border, background: colors.surface };
+  const warn = { borderColor: colors.accentWarn, color: colors.accentWarn };
+  const negative = { color: colors.negative };
+  const rule = { borderColor: colors.border };
+  const swatchReport = { background: colors.accentBlue };
+  const swatchNew = { background: colors.accentWarn };
+  const chip = (on: boolean) => ({
+    borderColor: on ? colors.accent : colors.border,
+    color: on ? colors.accent : colors.textSecondary,
+    background: on ? `${colors.accent}15` : "transparent",
+  });
 
   if (q.isLoading) {
     return (
@@ -78,7 +92,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
   }
   if (q.error) {
     return (
-      <div className="p-4 text-xs font-mono" style={{ color: colors.negative }}>
+      <div className="p-4 text-xs font-mono" style={negative}>
         DEBT unavailable: {String((q.error as Error).message)}
       </div>
     );
@@ -132,7 +146,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
     <div className="flex flex-col gap-3 font-mono text-xs">
       {/* Where the figures come from */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1" style={muted}>
-        <span style={{ color: colors.text }}>{d.issuer}</span>
+        <span style={text}>{d.issuer}</span>
         {d.report ? (
           <a href={d.report.url} target="_blank" rel="noreferrer" className="underline">
             {d.report.form} filed {d.report.filed} · balance {d.report.balanceDate} ·{" "}
@@ -149,10 +163,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
       </div>
 
       {!d.reportItemised && (
-        <div
-          className="border px-2 py-1.5"
-          style={{ borderColor: colors.accentWarn, color: colors.accentWarn }}
-        >
+        <div className="border px-2 py-1.5" style={warn}>
           The {d.report?.form ?? "annual report"} does not list its notes one by one in XBRL (
           {d.report?.notes ?? 0} tagged, OpenFIGI lists {d.figi.outstanding}). The bond list below
           is OpenFIGI's, without amounts; the counted total, ladder and coupons cover only the notes
@@ -167,7 +178,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
             <div className="text-[9px] tracking-wider" style={muted}>
               {k.label}
             </div>
-            <div className="text-sm font-bold" style={{ color: colors.text }}>
+            <div className="text-sm font-bold" style={text}>
               {k.value}
             </div>
             {k.sub && (
@@ -182,21 +193,20 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
       {/* Maturity ladder */}
       <div className="border p-2" style={box}>
         <div className="flex items-center gap-3 mb-1">
-          <span className="font-bold tracking-wider" style={{ color: colors.text }}>
+          <span className="font-bold tracking-wider" style={text}>
             MATURITY LADDER
           </span>
           <span className="flex items-center gap-1" style={muted}>
-            <span className="inline-block w-2 h-2" style={{ background: REPORT_COLOR }} /> in the
-            report
+            <span className="inline-block w-2 h-2" style={swatchReport} /> in the report
           </span>
           <span className="flex items-center gap-1" style={muted}>
-            <span className="inline-block w-2 h-2" style={{ background: NEW_COLOR }} /> new since
+            <span className="inline-block w-2 h-2" style={swatchNew} /> new since
           </span>
           {d.ladderNoYear > 0 && (
             <span style={muted}>+ {fmtUsdM(d.ladderNoYear)} USD M with no maturity stated</span>
           )}
         </div>
-        <div style={{ height: 200 }}>
+        <div className="h-[200px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={bars} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid stroke={colors.border} vertical={false} />
@@ -211,7 +221,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
                 width={44}
               />
               <Tooltip
-                cursor={{ fill: "#ffffff10" }}
+                cursor={{ fill: colors.bgHover }}
                 contentStyle={{
                   background: colors.surface,
                   border: `1px solid ${colors.border}`,
@@ -222,8 +232,13 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
                   name === "fresh" ? "new since report" : "in the report",
                 ]}
               />
-              <Bar dataKey="report" stackId="a" fill={REPORT_COLOR} isAnimationActive={false} />
-              <Bar dataKey="fresh" stackId="a" fill={NEW_COLOR} isAnimationActive={false} />
+              <Bar
+                dataKey="report"
+                stackId="a"
+                fill={colors.accentBlue}
+                isAnimationActive={false}
+              />
+              <Bar dataKey="fresh" stackId="a" fill={colors.accentWarn} isAnimationActive={false} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -231,11 +246,8 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
 
       {/* Bonds */}
       <div className="border" style={box}>
-        <div
-          className="flex flex-wrap items-center gap-1 p-2 border-b"
-          style={{ borderColor: colors.border }}
-        >
-          <span className="font-bold tracking-wider mr-2" style={{ color: colors.text }}>
+        <div className="flex flex-wrap items-center gap-1 p-2 border-b" style={rule}>
+          <span className="font-bold tracking-wider mr-2" style={text}>
             BONDS
           </span>
           {filters.map((f) => {
@@ -248,11 +260,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
                 aria-pressed={on}
                 onClick={() => setFilter(f)}
                 className="px-2 py-0.5 border text-[10px]"
-                style={{
-                  borderColor: on ? colors.accent : colors.border,
-                  color: on ? colors.accent : colors.textSecondary,
-                  background: on ? `${colors.accent}15` : "transparent",
-                }}
+                style={chip(on)}
               >
                 {f === "all" ? "ALL" : STATUS_LABEL[f]} {n}
               </button>
@@ -287,7 +295,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
       {/* Yahoo totals */}
       {d.yahoo && d.yahoo.quarters.length > 0 && (
         <div className="border" style={box}>
-          <div className="p-2 font-bold tracking-wider" style={{ color: colors.text }}>
+          <div className="p-2 font-bold tracking-wider" style={text}>
             YAHOO TOTALS{" "}
             <span style={muted} className="font-normal">
               · USD M · quarterly
@@ -313,7 +321,7 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
             </thead>
             <tbody>
               {d.yahoo.quarters.map((qq) => (
-                <tr key={qq.end} style={{ color: colors.text }}>
+                <tr key={qq.end} style={text}>
                   <td className="px-2 py-0.5">{qq.end}</td>
                   {(
                     [
@@ -354,27 +362,21 @@ export function DebtTab({ symbol, colors }: { symbol: string; colors: typeof cer
 
 function BondRow({ r, colors }: { r: DebtRow; colors: typeof ceresColors.dark }) {
   const dim = r.status === "figi_only";
+  const sc = statusColors(colors)[r.status];
+  const row = { color: dim ? colors.textSecondary : colors.text };
+  const badge = { borderColor: sc, color: sc };
+  const muted = { color: colors.textSecondary };
   return (
-    <tr style={{ color: dim ? colors.textSecondary : colors.text }}>
+    <tr style={row}>
       <td className="px-2 py-0.5 whitespace-nowrap">{fmtMaturity(r)}</td>
       <td className="px-2 py-0.5 text-right">{fmtCoupon(r.coupon)}</td>
       <td className="px-2 py-0.5 text-right">{r.amount ? fmtUsdM(r.amount) : "—"}</td>
       <td className="px-2 py-0.5 whitespace-nowrap">
-        <span
-          className="px-1 border text-[9px]"
-          style={{ borderColor: STATUS_COLOR[r.status], color: STATUS_COLOR[r.status] }}
-          title={r.sources.join(" + ")}
-        >
+        <span className="px-1 border text-[9px]" style={badge} title={r.sources.join(" + ")}>
           {STATUS_LABEL[r.status]}
         </span>
         {r.url && (
-          <a
-            href={r.url}
-            target="_blank"
-            rel="noreferrer"
-            className="ml-1 underline"
-            style={{ color: colors.textSecondary }}
-          >
+          <a href={r.url} target="_blank" rel="noreferrer" className="ml-1 underline" style={muted}>
             {r.filed}
           </a>
         )}
@@ -382,7 +384,7 @@ function BondRow({ r, colors }: { r: DebtRow; colors: typeof ceresColors.dark })
       <td className="px-2 py-0.5 max-w-[28rem] truncate" title={r.label ?? ""}>
         {(r.label ?? "").replace(/\s*\[Member\]$/, "")}
       </td>
-      <td className="px-2 py-0.5" style={{ color: colors.textSecondary }}>
+      <td className="px-2 py-0.5" style={muted}>
         {r.figi ?? ""}
       </td>
     </tr>

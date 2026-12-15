@@ -7,8 +7,8 @@ import { BLANK_FILTER, type LedgerFilter, applyFilter, yearsOf } from "../ledger
 import { CashReconcileModal } from "../modals/CashReconcileModal";
 import { ConfirmDeleteModal } from "../modals/ConfirmDeleteModal";
 import type { CashEntry, CashFlowForm, CashFlowType, Dividend, Summary, Trade } from "../types";
-import { LedgerFilterBar } from "../ui/LedgerFilterBar";
 import { AutoDividendStrip } from "../ui/AutoDividendStrip";
+import { LedgerFilterBar } from "../ui/LedgerFilterBar";
 import { NumInput } from "../ui/NumInput";
 import type { TransferHint } from "../ui/SlipReader";
 import { SubPortSelect } from "../ui/SubPortSelect";

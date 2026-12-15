@@ -186,6 +186,12 @@ def _flow(cols: dict, kind: str) -> np.ndarray:
 
 def day_rows(db: DayBars, kind: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(y = f[k+1], r[k] in bp, f[k]) over bars k−1, k, k+1 all covered and traded."""
+    _, y, r, f = day_rows_at(db, kind)
+    return y, r, f
+
+
+def day_rows_at(db: DayBars, kind: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """day_rows with the bar index k of each row in front (k · bar_s = seconds after the open)."""
     close = db.cols["close"]
     f = _flow(db.cols, kind)
     ok = db.covered & (db.cols["count"] > 0) & np.isfinite(close) & np.isfinite(f)
@@ -195,7 +201,7 @@ def day_rows(db: DayBars, kind: str) -> tuple[np.ndarray, np.ndarray, np.ndarray
     k = np.arange(1, len(close) - 1)
     use = ok[k - 1] & ok[k] & ok[k + 1] & np.isfinite(r[k])
     k = k[use]
-    return f[k + 1], r[k], f[k]
+    return k, f[k + 1], r[k], f[k]
 
 
 def ols_fe(groups: list[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> dict | None:

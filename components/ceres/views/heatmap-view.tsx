@@ -27,6 +27,7 @@ import {
   stockSearchSymbolAtom,
 } from "../atoms";
 import { openChartWindowAtom } from "../atoms/chart-windows";
+import { apiGet, errorText } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 import { ceresColors } from "../lib/theme-config";
 
@@ -366,10 +367,9 @@ export function HeatmapView() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on market only
   useEffect(() => setZoom(null), [market]);
 
-  const { data, isLoading, isFetching, refetch } = useQuery<HeatmapPayload>({
+  const { data, isLoading, isFetching, refetch, error } = useQuery<HeatmapPayload>({
     queryKey: ["market-heatmap", market],
-    queryFn: () =>
-      fetch(`/api/market-heatmap?market=${encodeURIComponent(market)}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/market-heatmap?market=${encodeURIComponent(market)}`),
     staleTime: 60_000,
     refetchInterval: 120_000,
   });
@@ -573,9 +573,9 @@ export function HeatmapView() {
         className="relative flex-1 min-h-0 overflow-hidden"
         onMouseLeave={() => setHover(null)}
       >
-        {data?.error ? (
+        {data?.error || (!data && error) ? (
           <div className="p-2 text-[10px]" style={{ color: "#facc15" }}>
-            {data.error}
+            {data?.error ?? errorText(error)}
           </div>
         ) : isLoading ? (
           <div className="p-2 text-[10px]" style={{ color: colors.textSecondary }}>

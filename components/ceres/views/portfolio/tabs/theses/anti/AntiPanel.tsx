@@ -1,6 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { apiGet } from "../../../../../lib/api";
 import type { Colors } from "../../../helpers";
 import { Chip, Errors, Label } from "../../questions";
 import { STATUS_COLOR, actorTag } from "../../questions/types";
@@ -29,18 +30,12 @@ export const ANTI_API = "/api/v2/antithesis";
 const FIELD = "w-full px-1.5 py-1 border outline-none";
 const day = (s?: string | null) => (s ?? "").slice(0, 10);
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
-
 /** Whole book and per thesis — the number on the ANTI-THESIS tab comes from here,
  *  so a thesis that was never opened on that tab still shows what it owes. */
 export function useAntiCounts() {
   return useQuery({
     queryKey: ["antithesis", "counts"],
-    queryFn: ({ signal }) => getJson<ACountsPayload>(`${ANTI_API}/counts`, signal),
+    queryFn: ({ signal }) => apiGet<ACountsPayload>(`${ANTI_API}/counts`, signal),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });
@@ -84,7 +79,7 @@ export function AntiPanel({
   const { data, isLoading } = useQuery({
     queryKey: ["antithesis", "board", thesisId],
     queryFn: ({ signal }) =>
-      getJson<ABoard>(`${ANTI_API}?thesis_id=${encodeURIComponent(thesisId)}`, signal),
+      apiGet<ABoard>(`${ANTI_API}?thesis_id=${encodeURIComponent(thesisId)}`, signal),
     staleTime: 30_000,
   });
 

@@ -285,6 +285,14 @@ export const chartRegressionOptsAtom = atomWithStorage<{
   { getOnInit: true }
 );
 
+/** Chart → K/BE: strikes + expiry breakevens of the options held on the symbol. */
+export const chartShowOptionLevelsAtom = atomWithStorage<boolean>(
+  "chart:option-levels",
+  true,
+  undefined,
+  { getOnInit: true }
+);
+
 export const chartShowVolumeProfileAtom = atomWithStorage<boolean>(
   "chart:volume-profile",
   false,

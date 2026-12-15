@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiGet, errorText } from "../../../../../lib/api";
 import type { Colors } from "../../../helpers";
 import { renderMarkdown } from "../markdown";
 import {
@@ -66,12 +67,19 @@ export function ZettelPanel({
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [list, conf] = await Promise.all([
-      fetch(`${API}?thesis_id=${encodeURIComponent(thesisId)}&limit=200`).then((r) => r.json()),
-      fetch(`${API}/conflicts?thesis_id=${encodeURIComponent(thesisId)}`).then((r) => r.json()),
-    ]);
-    setRows(Array.isArray(list.zettel) ? list.zettel : []);
-    setConflicts(Array.isArray(conf.conflicts) ? conf.conflicts : []);
+    // A refusal keeps what is on screen and says why, instead of emptying the list.
+    try {
+      const [list, conf] = await Promise.all([
+        apiGet<{ zettel?: Zettel[] }>(`${API}?thesis_id=${encodeURIComponent(thesisId)}&limit=200`),
+        apiGet<{ conflicts?: ZettelConflict[] }>(
+          `${API}/conflicts?thesis_id=${encodeURIComponent(thesisId)}`
+        ),
+      ]);
+      setRows(Array.isArray(list.zettel) ? list.zettel : []);
+      setConflicts(Array.isArray(conf.conflicts) ? conf.conflicts : []);
+    } catch (e) {
+      setBanner(`Could not load notes: ${errorText(e)}`);
+    }
   }, [thesisId]);
 
   useEffect(() => {

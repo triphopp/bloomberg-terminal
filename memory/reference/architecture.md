@@ -93,7 +93,7 @@ Added 2026-10-08: `webull_scheduler.py` — fourth ruleless alert source beside 
 | `7` | calendar | CAL | `views/calendar/` (`/api/calendar`, no table of its own; GOOGLE → `/api/gcal/*`, `gcal_sync.py`) |
 | `h` | heatmap | — (command `heatmap(MARKET)`) | `views/heatmap-view.tsx` |
 
-**No nav button:** `stock-view.tsx` (atom value `stock`; opened from global search / heatmap / watchlist click), `volatility-view.tsx` (exported, unused).
+**No nav button:** `stock-view.tsx` (atom value `stock`; opened from global search / heatmap / watchlist click).
 **Deleted:** `market-movers-view.tsx`, `credit-view.tsx`, `clippings-view.tsx` (2026-09-25), `macro-view.tsx` (2026-09-17), crypto/fx views (2026-08-01), `rmi-view.tsx` (2026-05-24).
 URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
 

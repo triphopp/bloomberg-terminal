@@ -18,6 +18,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
+import { apiGet } from "../lib/api";
 import { SD_HEATMAP_DEFAULT_MODE, type SdBandsPayload } from "./indicators/sd-heatmap";
 import type { ChartIndicator } from "./types";
 
@@ -57,11 +58,11 @@ export function useSdBands({
   const query = useQuery<SdBandsPayload>({
     queryKey: ["sd-bands", symbol, period, mode, horizonDays, rvWindow, occWindow],
     queryFn: () =>
-      fetch(
+      apiGet(
         `/api/options/sd-bands?symbol=${encodeURIComponent(symbol ?? "")}` +
           `&period=${period}&mode=${mode}&horizonDays=${horizonDays}` +
           `&rvWindow=${rvWindow}&occWindow=${occWindow}`
-      ).then((r) => r.json()),
+      ),
     enabled: active && !!symbol,
     staleTime: 10 * 60 * 1000,
   });

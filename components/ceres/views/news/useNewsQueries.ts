@@ -8,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
+import { apiGet } from "../../lib/api";
 import type { ThemeCounts, ThemeHistoryRun, ThemesStatus } from "./macro-themes";
 import type {
   Article,
@@ -26,12 +27,6 @@ import type {
 
 const FIVE_MIN = 5 * 60_000;
 const POLY_REFRESH = 2 * 60_000;
-
-async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<T>;
-}
 
 /**
  * `refetch()` that also tells the backend to skip its own 5-min cache.
@@ -70,7 +65,7 @@ export function useNewsFeed(topics: string[]) {
     refetchInterval: (q) =>
       q.state.data?.refreshing && followUps.current <= MAX_FOLLOW_UPS ? 2000 : false,
     queryFn: async ({ signal }) => {
-      const data = await getJson<{ articles: Article[]; refreshing?: boolean }>(
+      const data = await apiGet<{ articles: Article[]; refreshing?: boolean }>(
         `/api/news/feed?topics=${encodeURIComponent(key)}&limit=150&swr=1${fresh.take() ? "&fresh=1" : ""}`,
         signal
       );
@@ -101,7 +96,7 @@ export function useSocialFeed(handles: SocialHandle[]) {
       queryKey: ["news-social", platform, handle],
       staleTime: FIVE_MIN,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getJson<{ posts: SocialPost[]; errors?: string[] }>(
+        apiGet<{ posts: SocialPost[]; errors?: string[] }>(
           `/api/news/social?handles=${encodeURIComponent(JSON.stringify({ [platform]: [handle] }))}` +
             `&limit=${SOCIAL_PER_HANDLE}${fresh.peek() ? "&fresh=1" : ""}`,
           signal
@@ -144,7 +139,7 @@ export function usePolymarketBoard(enabled = true) {
     refetchInterval: (q) =>
       q.state.data?.refreshing && followUps.current <= MAX_FOLLOW_UPS ? 3000 : POLY_REFRESH,
     queryFn: async ({ signal }) => {
-      const data = await getJson<PolyBoard>(
+      const data = await apiGet<PolyBoard>(
         `/api/polymarket${fresh.take() ? "?force=1" : ""}`,
         signal
       );
@@ -165,7 +160,7 @@ export function usePolymarketSearch(q: string) {
     queryKey: ["polymarket-search", q],
     enabled: q.length >= 2,
     staleTime: 90_000,
-    queryFn: ({ signal }) => getJson(`/api/polymarket?q=${encodeURIComponent(q)}`, signal),
+    queryFn: ({ signal }) => apiGet(`/api/polymarket?q=${encodeURIComponent(q)}`, signal),
   });
 }
 
@@ -182,7 +177,7 @@ export function useRotationNews(market: "US" | "TH", kind: string, enabled: bool
     refetchInterval: (q) =>
       (q.state.data?.pending ?? 0) > 0 && followUps.current <= MAX_FOLLOW_UPS * 2 ? 3000 : false,
     queryFn: async ({ signal }) => {
-      const data = await getJson<RotationNewsResponse>(
+      const data = await apiGet<RotationNewsResponse>(
         `/api/news/rotation?market=${market}&kind=${kind}&wait=4${fresh.take() ? "&fresh=1" : ""}`,
         signal
       );
@@ -210,7 +205,7 @@ export function useRotationMemberNews(market: "US" | "TH", group: string, enable
     refetchInterval: (q) =>
       (q.state.data?.pending ?? 0) > 0 && followUps.current <= MAX_FOLLOW_UPS * 2 ? 3000 : false,
     queryFn: async ({ signal }) => {
-      const data = await getJson<RotationMemberNewsResponse>(
+      const data = await apiGet<RotationMemberNewsResponse>(
         `/api/news/rotation/members?market=${market}&group=${encodeURIComponent(group)}&top=10&headlines=4&wait=4`,
         signal
       );
@@ -228,7 +223,7 @@ export function useSectorScreen(market: "US" | "TH", group: string, enabled: boo
     enabled: enabled && !!group,
     staleTime: 30 * 60_000,
     queryFn: ({ signal }) =>
-      getJson(
+      apiGet(
         `/api/rotation/screen?market=${market}&group=${encodeURIComponent(group)}&top=15`,
         signal
       ),
@@ -244,7 +239,7 @@ export function useMacroThemes() {
     staleTime: FIVE_MIN,
     // A run started by switching ON goes on in the backend: ask again until it ends.
     refetchInterval: (q) => (q.state.data?.running ? 5000 : false),
-    queryFn: ({ signal }) => getJson("/api/news/themes", signal),
+    queryFn: ({ signal }) => apiGet("/api/news/themes", signal),
   });
 }
 
@@ -253,7 +248,7 @@ export function useMacroThemeCounts(days = 7) {
   return useQuery<ThemeCounts>({
     queryKey: ["news-themes-counts", days],
     staleTime: 10 * 60_000,
-    queryFn: ({ signal }) => getJson(`/api/news/themes/counts?days=${days}`, signal),
+    queryFn: ({ signal }) => apiGet(`/api/news/themes/counts?days=${days}`, signal),
   });
 }
 
@@ -274,7 +269,7 @@ export function useMacroThemeHistory(enabled: boolean) {
     queryKey: ["news-themes-history"],
     enabled,
     staleTime: FIVE_MIN,
-    queryFn: ({ signal }) => getJson("/api/news/themes/history?limit=12", signal),
+    queryFn: ({ signal }) => apiGet("/api/news/themes/history?limit=12", signal),
   });
 }
 

@@ -19,14 +19,30 @@ const DAY = [
   art("Fed raises rates, signals two more hikes coming despite Trump's protests", "CNBC", "19:05"),
   art("Fed Hikes Rates", "The Wall Street Journal", "19:01"),
   art("Gold reverses gain as hawkish Fed signals more rate hikes", "Bloomberg Markets", "20:00"),
-  art("Nvidia says it was subpoenaed over Megaspeed in delayed financial filing", "FT Markets", "21:00"),
+  art(
+    "Nvidia says it was subpoenaed over Megaspeed in delayed financial filing",
+    "FT Markets",
+    "21:00"
+  ),
   art("Nvidia says in delayed 10-Q that SEC and DOJ are investigating Megaspeed", "CNBC", "21:30"),
-  art("Nvidia says in delayed 10-Q that SEC and DOJ are investigating Megaspeed, update", "CNBC", "21:45"),
+  art(
+    "Nvidia says in delayed 10-Q that SEC and DOJ are investigating Megaspeed, update",
+    "CNBC",
+    "21:45"
+  ),
   art("Japan five-year bond sale demand in line with average", "Bloomberg Markets", "03:00"),
   art("PBOC sets USD/CNY mid-point at 6.7053", "investingLive", "01:15"),
   art("Samurai bond sales hit seven-year high", "Bloomberg Markets", "02:00"),
-  art("Hong Kong follows Fed with rate hike, testing property rebound", "Bloomberg Markets", "20:10"),
-  art("Hong Kong follows US Federal Reserve with second base rate increase", "SCMP Business", "20:20"),
+  art(
+    "Hong Kong follows Fed with rate hike, testing property rebound",
+    "Bloomberg Markets",
+    "20:10"
+  ),
+  art(
+    "Hong Kong follows US Federal Reserve with second base rate increase",
+    "SCMP Business",
+    "20:20"
+  ),
 ];
 
 test("filler words and weekdays are not story words", () => {
@@ -84,7 +100,10 @@ test("most outlets first, then most headlines, then newest", () => {
 test("headlines a long way apart in time are different stories", () => {
   const stories = macroStories([
     art("Nvidia subpoenaed over Megaspeed filing", "FT Markets", "21:00"),
-    { ...art("Nvidia subpoenaed over Megaspeed filing again", "CNBC", "21:00"), published_at: "2026-12-01T21:00:00Z" },
+    {
+      ...art("Nvidia subpoenaed over Megaspeed filing again", "CNBC", "21:00"),
+      published_at: "2026-12-01T21:00:00Z",
+    },
   ]);
   assert.equal(stories.length, 2);
 });

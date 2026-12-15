@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
+import { NextResponse } from "next/server";
 
 export async function GET() {
   try {
@@ -7,7 +7,8 @@ export async function GET() {
       cache: "no-store",
       signal: AbortSignal.timeout(35_000),
     });
-    if (!res.ok) return NextResponse.json({ error: `Backend ${res.status}` }, { status: res.status });
+    if (!res.ok)
+      return NextResponse.json({ error: `Backend ${res.status}` }, { status: res.status });
     return NextResponse.json(await res.json());
   } catch (err) {
     console.error("[macro/global-yields]", err);

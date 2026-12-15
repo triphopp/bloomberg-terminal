@@ -1,5 +1,6 @@
 "use client";
 
+import type { StockQuote } from "@/lib/market-data-client";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import {
@@ -43,13 +44,13 @@ import {
 import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { OIProfileControls } from "../chart/OIProfileControls";
+import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { useSdBands } from "../chart/useSdBands";
 import { CeresButton } from "../core/ceres-button";
-import { CompanyOutlookPanel } from "../core/company-outlook-panel";
 import {
   ExtendedHoursPrice,
   MarketSessionBadge,
@@ -63,19 +64,35 @@ import {
   useStockQuote,
   useStockSearch,
 } from "../hooks/useStockData";
+import type { StockHistory } from "../hooks/useStockData";
+import { apiGet } from "../lib/api";
 import { calcHurst } from "../lib/market-utils";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
-import { displayName, displaySymbol } from "../lib/symbol-display";
+import { type SymbolSearchItem, displayName, displaySymbol } from "../lib/symbol-display";
 import { ceresColors } from "../lib/theme-config";
 import { PinGroupPicker } from "../pins/PinGroupPicker";
 import { type PinTarget, usePinActions } from "../pins/usePinActions";
 import { OptionsTab } from "./options-tab";
 import { CotTab } from "./stock/cot";
-import { DcfTab } from "./stock/dcf";
 import { DebtTab } from "./stock/debt";
+// Panels another view shows too: one lazy chunk each, shared (stock/lazy-tabs.tsx).
+import { CompanyOutlookPanel, DcfTab, RateStressTab } from "./stock/lazy-tabs";
+// MARKET STATE stays a static import: measured, the lazy one was built twice (its recharts
+// pieces are loaded already here but not in NEWS); static, the build holds one copy.
 import { MarketStateTab } from "./stock/market-state";
 import { PerpStrip } from "./stock/perp-strip";
-import { RateStressTab } from "./stock/rate-stress";
+import type {
+  BalanceRow,
+  EarningsDate,
+  EarningsQuarter,
+  EstimateRow,
+  FinancialsPayload,
+  InsiderTransaction,
+  InstitutionalHolder,
+  Officer,
+  StatementRow,
+  UpgradeDowngrade,
+} from "./stock/yahoo-rows";
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
 
@@ -524,17 +541,28 @@ function formatDateLabel(dateStr: string, period: TimePeriod): string {
   return LABEL_MONTH_DAY.format(d);
 }
 
+/** What the financials tabs read from `useStockFinancials`. */
+interface FinancialsQuery {
+  data?: FinancialsPayload;
+  isLoading: boolean;
+  isError: boolean;
+}
+
 // ─── Financials data transform ───────────────────────────────────────────────────
 
-function transformFinancials(data: any, metric: FinancialMetric, mode: PeriodMode): FinancialBar[] {
+function transformFinancials(
+  data: FinancialsPayload | undefined,
+  metric: FinancialMetric,
+  mode: PeriodMode
+): FinancialBar[] {
   const incKey = mode === "annual" ? "incomeStatementHistory" : "incomeStatementHistoryQuarterly";
   const cfKey =
     mode === "annual" ? "cashflowStatementHistory" : "cashflowStatementHistoryQuarterly";
-  const incList: any[] =
+  const incList: StatementRow[] =
     data?.[incKey]?.[
       mode === "annual" ? "incomeStatementHistory" : "incomeStatementHistoryQuarterly"
     ] ?? [];
-  const cfList: any[] =
+  const cfList: StatementRow[] =
     data?.[cfKey]?.[
       mode === "annual" ? "cashflowStatementHistory" : "cashflowStatementHistoryQuarterly"
     ] ?? [];
@@ -546,7 +574,7 @@ function transformFinancials(data: any, metric: FinancialMetric, mode: PeriodMod
   }
 
   return incList
-    .map((stmt: any) => {
+    .map((stmt) => {
       const d = stmt.endDate instanceof Date ? stmt.endDate : new Date(stmt.endDate);
       const monthKey = d.toISOString().slice(0, 7);
       const label =
@@ -666,7 +694,7 @@ const METRIC_LABELS: Record<FinancialMetric, string> = {
   grossMargin: "Gross Margin %",
 };
 
-function KeyMetricsTab({ quote, colors }: { quote: any; colors: typeof ceresColors.dark }) {
+function KeyMetricsTab({ quote, colors }: { quote: StockQuote; colors: typeof ceresColors.dark }) {
   const sec = { color: colors.textSecondary };
 
   // ROIC: Net Income / (Equity + Debt - Cash)
@@ -885,10 +913,13 @@ function KeyMetricsTab({ quote, colors }: { quote: any; colors: typeof ceresColo
 
 // ─── Quantitative tab ────────────────────────────────────────────────────────────
 
-function QuantitativeTab({ histData, colors }: { histData: any; colors: typeof ceresColors.dark }) {
-  const rawQuotes: any[] = (histData?.quotes ?? []).filter((q: any) => q.close != null);
-  const prices = rawQuotes.map((q: any) => q.close as number);
-  const dates = rawQuotes.map((q: any) => q.date as string);
+function QuantitativeTab({
+  histData,
+  colors,
+}: { histData: StockHistory | undefined; colors: typeof ceresColors.dark }) {
+  const rawQuotes = (histData?.quotes ?? []).filter((q) => q.close != null);
+  const prices = rawQuotes.map((q) => q.close);
+  const dates = rawQuotes.map((q) => q.date);
 
   if (prices.length < 10) {
     return (
@@ -965,6 +996,7 @@ function QuantitativeTab({ histData, colors }: { histData: any; colors: typeof c
             <Bar dataKey="count" fill={colors.text} isAnimationActive={false} maxBarSize={18}>
               {histChartData.map((entry, i) => (
                 <Cell
+                  // biome-ignore lint/suspicious/noArrayIndexKey: one Cell per bar, positional by design
                   key={i}
                   fill={entry.mid >= 0 ? colors.positive : colors.negative}
                   fillOpacity={0.8}
@@ -1152,14 +1184,17 @@ function QuantitativeTab({ histData, colors }: { histData: any; colors: typeof c
 
 // ─── Grid Trading tab ────────────────────────────────────────────────────────────
 
-function GridTradingTab({ histData, colors }: { histData: any; colors: typeof ceresColors.dark }) {
-  const rawQuotes: any[] = (histData?.quotes ?? []).filter((q: any) => q.close != null);
-
+function GridTradingTab({
+  histData,
+  colors,
+}: { histData: StockHistory | undefined; colors: typeof ceresColors.dark }) {
   // AF-5: memoize derived arrays so slider drags don't re-derive these
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const prices = useMemo(() => rawQuotes.map((q: any) => q.close as number), [histData]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const dates = useMemo(() => rawQuotes.map((q: any) => (q.date as string) ?? ""), [histData]);
+  const rawQuotes = useMemo(
+    () => (histData?.quotes ?? []).filter((q) => q.close != null),
+    [histData]
+  );
+  const prices = useMemo(() => rawQuotes.map((q) => q.close), [rawQuotes]);
+  const dates = useMemo(() => rawQuotes.map((q) => q.date ?? ""), [rawQuotes]);
 
   const [spacingPct, setSpacingPct] = useState(1.5);
   const [nLevels, setNLevels] = useState(5);
@@ -1618,15 +1653,15 @@ function regimeLabel(metric: string, value: number): { text: string; color: stri
   }
 }
 
-function StrategyFitTab({ histData, colors }: { histData: any; colors: typeof ceresColors.dark }) {
-  const quotes: { close: number }[] = histData?.quotes ?? [];
-
+function StrategyFitTab({
+  histData,
+  colors,
+}: { histData: StockHistory | undefined; colors: typeof ceresColors.dark }) {
   // AF-5: memoize price array — avoid re-filtering on every parent render
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const prices = useMemo(
-    () => quotes.map((q: any) => q.close ?? q).filter((p: any) => typeof p === "number" && p > 0),
-    [histData]
-  );
+  const prices = useMemo(() => {
+    const quotes = histData?.quotes ?? [];
+    return quotes.map((q) => q.close).filter((p): p is number => typeof p === "number" && p > 0);
+  }, [histData]);
 
   // AF-5: all heavy metrics depend only on prices — memoize as one block
   const metrics = useMemo(() => {
@@ -1820,7 +1855,13 @@ function StrategyFitTab({ histData, colors }: { histData: any; colors: typeof ce
           >
             REGIME MAP
           </h4>
-          <svg width={mapW} height={mapH} viewBox={`0 0 ${mapW} ${mapH}`}>
+          <svg
+            width={mapW}
+            height={mapH}
+            viewBox={`0 0 ${mapW} ${mapH}`}
+            role="img"
+            aria-label="Regime map"
+          >
             {/* Zone rects */}
             {zones.map((z) => (
               <rect
@@ -2098,7 +2139,7 @@ function FinancialsTab({
   financialsQuery,
   activeSymbol,
   colors,
-}: { financialsQuery: any; activeSymbol: string; colors: typeof ceresColors.dark }) {
+}: { financialsQuery: FinancialsQuery; activeSymbol: string; colors: typeof ceresColors.dark }) {
   const [subTab, setSubTab] = useState<FinSubTab>("income");
   const [financialMetric, setFinancialMetric] = useState<FinancialMetric>("revenue");
   const [periodMode, setPeriodMode] = useState<PeriodMode>("annual");
@@ -2174,7 +2215,7 @@ function IncomeSubTab({
   periodMode,
   setPeriodMode,
 }: {
-  financialsQuery: any;
+  financialsQuery: FinancialsQuery;
   activeSymbol: string;
   colors: typeof ceresColors.dark;
   financialMetric: FinancialMetric;
@@ -2278,6 +2319,7 @@ function IncomeSubTab({
               <Bar dataKey="value" isAnimationActive={false} radius={[2, 2, 0, 0]}>
                 {financialBars.map((entry, i) => (
                   <Cell
+                    // biome-ignore lint/suspicious/noArrayIndexKey: one Cell per bar, positional by design
                     key={`c-${i}`}
                     fill={(entry.value ?? 0) >= 0 ? colors.positive : colors.negative}
                   />
@@ -2389,7 +2431,7 @@ function BalanceSheetSubTab({
               <th className="text-left py-1 pr-4" style={{ color: colors.textSecondary }}>
                 ITEM
               </th>
-              {rows.map((r: any) => (
+              {rows.map((r: BalanceRow) => (
                 <th
                   key={r.endDate}
                   className="text-right py-1 px-2 whitespace-nowrap"
@@ -2406,13 +2448,13 @@ function BalanceSheetSubTab({
                 <td className="py-1.5 pr-4 whitespace-nowrap" style={{ color: colors.text }}>
                   {label}
                 </td>
-                {rows.map((r: any) => (
+                {rows.map((r: BalanceRow) => (
                   <td
                     key={r.endDate}
                     className="text-right py-1.5 px-2 whitespace-nowrap"
                     style={{ color: colors.text }}
                   >
-                    {fmtB(r[key])}
+                    {fmtB(r[key] as number | null)}
                   </td>
                 ))}
               </tr>
@@ -2424,7 +2466,7 @@ function BalanceSheetSubTab({
       <div className="mt-4">
         <ResponsiveContainer width="100%" height={200}>
           <BarChart
-            data={rows.map((r: any) => ({
+            data={rows.map((r: BalanceRow) => ({
               period: r.endDate?.slice(0, 7),
               assets: r.totalAssets,
               liabilities: r.totalLiabilities,
@@ -2727,6 +2769,7 @@ function DividendsSubTab({ symbol, colors }: { symbol: string; colors: typeof ce
                   .slice(-20)
                   .reverse()
                   .map((d, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
                     <tr key={i} style={{ borderBottom: `1px solid ${colors.border}22` }}>
                       <td className="py-1" style={{ color: colors.text }}>
                         {d.date}
@@ -2756,6 +2799,7 @@ function DividendsSubTab({ symbol, colors }: { symbol: string; colors: typeof ce
           </h4>
           <div className="flex gap-3 flex-wrap">
             {splits.map((s, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
               <div key={i} className="border px-3 py-2" style={{ borderColor: colors.border }}>
                 <div className="text-[9px] font-mono" style={{ color: colors.textSecondary }}>
                   {s.date}
@@ -2797,7 +2841,7 @@ function ManagementSubTab({ symbol, colors }: { symbol: string; colors: typeof c
       </div>
     );
 
-  const fmtPay = (v: number | null) => {
+  const fmtPay = (v: number | null | undefined) => {
     if (v == null) return "—";
     if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
     if (v >= 1e3) return `$${(v / 1e3).toFixed(0)}K`;
@@ -2862,7 +2906,8 @@ function ManagementSubTab({ symbol, colors }: { symbol: string; colors: typeof c
             </tr>
           </thead>
           <tbody>
-            {(data.officers ?? []).map((o: any, i: number) => (
+            {(data.officers ?? []).map((o: Officer, i: number) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
               <tr key={i} style={{ borderBottom: `1px solid ${colors.border}22` }}>
                 <td className="py-1.5 pr-4 font-bold" style={{ color: colors.text }}>
                   {o.name}
@@ -2942,6 +2987,7 @@ function SecFilingsSubTab({ symbol, colors }: { symbol: string; colors: typeof c
           </thead>
           <tbody>
             {filings.map((f, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
               <tr key={i} style={{ borderBottom: `1px solid ${colors.border}22` }}>
                 <td className="py-1.5 pr-2 whitespace-nowrap" style={{ color: colors.text }}>
                   {f.date}
@@ -3160,8 +3206,9 @@ function AnalystTab({ symbol, colors }: { symbol: string; colors: typeof ceresCo
                 </tr>
               </thead>
               <tbody>
-                {updowns.map((u: any, i: number) => (
+                {updowns.map((u: UpgradeDowngrade, i: number) => (
                   <tr
+                    // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
                     key={i}
                     className="hover:bg-[#111]"
                     style={{ borderBottom: "1px solid #1a1a1a" }}
@@ -3242,7 +3289,7 @@ function EstimatesTab({ symbol, colors }: { symbol: string; colors: typeof ceres
       </div>
     );
 
-  const fmtB = (n: any) => {
+  const fmtB = (n: unknown) => {
     if (n == null) return "—";
     const v = Number(n);
     if (Number.isNaN(v)) return "—";
@@ -3251,12 +3298,12 @@ function EstimatesTab({ symbol, colors }: { symbol: string; colors: typeof ceres
     if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
     return v.toFixed(2);
   };
-  const fmtPct = (n: any) => (n != null ? `${(Number(n) * 100).toFixed(1)}%` : "—");
+  const fmtPct = (n: unknown) => (n != null ? `${(Number(n) * 100).toFixed(1)}%` : "—");
 
   const renderTable = (
     title: string,
-    rows: any[],
-    cols: { key: string; label: string; fmt?: (v: any) => string }[]
+    rows: EstimateRow[],
+    cols: { key: string; label: string; fmt?: (v: unknown) => string }[]
   ) => {
     if (!rows || rows.length === 0) return null;
     return (
@@ -3285,7 +3332,8 @@ function EstimatesTab({ symbol, colors }: { symbol: string; colors: typeof ceres
             </tr>
           </thead>
           <tbody>
-            {rows.map((r: any, i: number) => (
+            {rows.map((r: EstimateRow, i: number) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
               <tr key={i} style={{ borderBottom: "1px solid #1a1a1a" }}>
                 <td className="px-1 py-0.5" style={{ color: colors.text }}>
                   {r.period}
@@ -3313,7 +3361,7 @@ function EstimatesTab({ symbol, colors }: { symbol: string; colors: typeof ceres
         {
           key: "numberOfAnalysts",
           label: "#ANLST",
-          fmt: (v: any) => (v != null ? Math.round(v).toString() : "—"),
+          fmt: (v: unknown) => (v != null ? Math.round(Number(v)).toString() : "—"),
         },
         { key: "growth", label: "GROWTH", fmt: fmtPct },
       ])}
@@ -3324,7 +3372,7 @@ function EstimatesTab({ symbol, colors }: { symbol: string; colors: typeof ceres
         {
           key: "numberOfAnalysts",
           label: "#ANLST",
-          fmt: (v: any) => (v != null ? Math.round(v).toString() : "—"),
+          fmt: (v: unknown) => (v != null ? Math.round(Number(v)).toString() : "—"),
         },
         { key: "growth", label: "GROWTH", fmt: fmtPct },
       ])}
@@ -3338,11 +3386,12 @@ function EstimatesTab({ symbol, colors }: { symbol: string; colors: typeof ceres
             EARNINGS HISTORY (Beat/Miss)
           </div>
           <div className="flex gap-2 flex-wrap">
-            {data.earningsHistory.map((e: any, i: number) => {
+            {data.earningsHistory.map((e: EarningsQuarter, i: number) => {
               const beat =
                 e.epsActual != null && e.epsEstimate != null && e.epsActual >= e.epsEstimate;
               return (
                 <div
+                  // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
                   key={i}
                   className="border px-2 py-1 text-center min-w-[80px]"
                   style={{
@@ -3414,7 +3463,7 @@ function OwnershipTab({ symbol, colors }: { symbol: string; colors: typeof ceres
       </div>
     );
 
-  const fmtM = (n: any) => {
+  const fmtM = (n: number | null | undefined) => {
     if (n == null) return "—";
     const v = Number(n);
     if (Math.abs(v) >= 1e9) return `$${(v / 1e9).toFixed(1)}B`;
@@ -3422,7 +3471,7 @@ function OwnershipTab({ symbol, colors }: { symbol: string; colors: typeof ceres
     if (Math.abs(v) >= 1e3) return `$${(v / 1e3).toFixed(0)}K`;
     return `$${v.toFixed(0)}`;
   };
-  const fmtShares = (n: any) => {
+  const fmtShares = (n: number | null | undefined) => {
     if (n == null) return "—";
     const v = Number(n);
     if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
@@ -3546,8 +3595,9 @@ function OwnershipTab({ symbol, colors }: { symbol: string; colors: typeof ceres
               </tr>
             </thead>
             <tbody>
-              {data.institutionalHolders.map((h: any, i: number) => (
+              {data.institutionalHolders.map((h: InstitutionalHolder, i: number) => (
                 <tr
+                  // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
                   key={i}
                   className="hover:bg-[#111]"
                   style={{ borderBottom: "1px solid #1a1a1a" }}
@@ -3568,9 +3618,9 @@ function OwnershipTab({ symbol, colors }: { symbol: string; colors: typeof ceres
                     className="px-1 py-0.5 text-right"
                     style={{
                       color:
-                        h.pctChange > 0
+                        (h.pctChange ?? 0) > 0
                           ? "#4ade80"
-                          : h.pctChange < 0
+                          : (h.pctChange ?? 0) < 0
                             ? "#ef4444"
                             : colors.textSecondary,
                     }}
@@ -3620,10 +3670,11 @@ function OwnershipTab({ symbol, colors }: { symbol: string; colors: typeof ceres
                 </tr>
               </thead>
               <tbody>
-                {data.insiderTransactions.map((t: any, i: number) => {
+                {data.insiderTransactions.map((t: InsiderTransaction, i: number) => {
                   const isSale = (t.text || "").toLowerCase().includes("sale");
                   return (
                     <tr
+                      // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
                       key={i}
                       className="hover:bg-[#111]"
                       style={{ borderBottom: "1px solid #1a1a1a" }}
@@ -3697,8 +3748,8 @@ function EarningsCalendarTab({
     );
 
   const now = new Date();
-  const upcoming = data.earningsDates.filter((e: any) => new Date(e.date) > now);
-  const past = data.earningsDates.filter((e: any) => new Date(e.date) <= now);
+  const upcoming = data.earningsDates.filter((e: EarningsDate) => new Date(e.date) > now);
+  const past = data.earningsDates.filter((e: EarningsDate) => new Date(e.date) <= now);
 
   return (
     <div className="space-y-3 py-2">
@@ -3756,12 +3807,13 @@ function EarningsCalendarTab({
               </tr>
             </thead>
             <tbody>
-              {past.map((e: any, i: number) => {
+              {past.map((e: EarningsDate, i: number) => {
                 const beat =
                   e.reportedEPS != null && e.epsEstimate != null && e.reportedEPS >= e.epsEstimate;
                 const hasBoth = e.reportedEPS != null && e.epsEstimate != null;
                 return (
                   <tr
+                    // biome-ignore lint/suspicious/noArrayIndexKey: read-only rows, never reordered; the payload has no id
                     key={i}
                     className="hover:bg-[#111]"
                     style={{ borderBottom: "1px solid #1a1a1a" }}
@@ -3843,7 +3895,7 @@ function EarningsQualityTab({
   symbol,
   colors,
   isDark,
-}: { symbol: string; colors: any; isDark: boolean }) {
+}: { symbol: string; colors: typeof ceresColors.dark; isDark: boolean }) {
   const { data, isLoading, error } = useStockQuality(symbol);
   const flagCfg = data
     ? (QUALITY_COLORS[data.flag as keyof typeof QUALITY_COLORS] ?? QUALITY_COLORS.YELLOW)
@@ -4084,7 +4136,7 @@ function FearGreedDetailView({
     label: string;
   }>({
     queryKey: ["fear-greed-history", period],
-    queryFn: () => fetch(`/api/fear-greed/history?period=${period}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/fear-greed/history?period=${period}`),
     staleTime: 60 * 60 * 1000,
   });
 
@@ -4365,7 +4417,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   const fearGreedActive = visibleIndicators.some((i) => i.id === "fear-greed");
   const fearGreedQuery = useQuery<{ history: Array<{ time: string; value: number }> }>({
     queryKey: ["fear-greed-history", timePeriod],
-    queryFn: () => fetch(`/api/fear-greed/history?period=${timePeriod}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/fear-greed/history?period=${timePeriod}`),
     enabled: fearGreedActive,
     staleTime: 60 * 60 * 1000,
   });
@@ -4486,16 +4538,18 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   };
 
   const quote = quoteQuery.data;
+  // K/BE — strikes + expiry breakevens of the options held on this symbol.
+  const optionLevels = useOptionLevels(activeSymbol, quote?.regularMarketPrice ?? null);
   const isPositive = (quote?.regularMarketChangePercent ?? 0) >= 0;
   const dayColor = isPositive ? colors.positive : colors.negative;
 
   const rawChartData = useMemo(
-    () => (historyQuery.data?.quotes ?? []).filter((q: any) => q.close != null),
+    () => (historyQuery.data?.quotes ?? []).filter((q) => q.close != null),
     [historyQuery.data]
   );
   const chartData = useMemo(
     () =>
-      rawChartData.map((q: any) => ({
+      rawChartData.map((q) => ({
         date: q.date,
         price: q.close,
         label: fmtDateLabel(q.date, timePeriod),
@@ -4507,8 +4561,8 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   const ohlcvData: OhlcvBar[] = useMemo(
     () =>
       rawChartData
-        .filter((q: any) => q.open != null && q.high != null && q.low != null)
-        .map((q: any) => ({
+        .filter((q) => q.open != null && q.high != null && q.low != null)
+        .map((q) => ({
           time: isIntraday
             ? Math.floor(new Date(q.date as string).getTime() / 1000)
             : (q.date as string).slice(0, 10),
@@ -4533,24 +4587,20 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
   const vpIntradayOhlcv: OhlcvBar[] = useMemo(() => {
     const raw = vpIntradayQuery.data?.quotes ?? [];
     if (!raw.length) return [];
-    return (
-      raw
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .filter((q: any) => q.open != null && q.high != null && q.low != null)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .map((q: any) => ({
-          time: Math.floor(new Date(q.date as string).getTime() / 1000),
-          open: q.open,
-          high: q.high,
-          low: q.low,
-          close: q.close,
-          volume: q.volume ?? undefined,
-        }))
-        .sort((a: OhlcvBar, b: OhlcvBar) => (a.time as number) - (b.time as number))
-        .filter(
-          (bar: OhlcvBar, i: number, arr: OhlcvBar[]) => i === 0 || bar.time !== arr[i - 1].time
-        )
-    );
+    return raw
+      .filter((q) => q.open != null && q.high != null && q.low != null)
+      .map((q) => ({
+        time: Math.floor(new Date(q.date as string).getTime() / 1000),
+        open: q.open,
+        high: q.high,
+        low: q.low,
+        close: q.close,
+        volume: q.volume ?? undefined,
+      }))
+      .sort((a: OhlcvBar, b: OhlcvBar) => (a.time as number) - (b.time as number))
+      .filter(
+        (bar: OhlcvBar, i: number, arr: OhlcvBar[]) => i === 0 || bar.time !== arr[i - 1].time
+      );
   }, [vpIntradayQuery.data]);
 
   // When VP is active and we have intraday data OR intraday chart data, feed it
@@ -4628,7 +4678,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
             className="absolute top-full left-0 right-0 z-50 border border-t-0"
             style={{ backgroundColor: colors.surface, borderColor: colors.border }}
           >
-            {(searchResult.data as any[]).map((item: any) => (
+            {(searchResult.data as SymbolSearchItem[]).map((item) => (
               <button
                 type="button"
                 key={item.symbol}
@@ -4955,6 +5005,12 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                       onToggleHidden={toggleIndicatorHidden}
                       onSetAllHidden={setAllIndicatorsHidden}
                     />
+                    <OptionLevelsButton
+                      state={optionLevels}
+                      symbol={activeSymbol}
+                      border={colors.border}
+                      muted={colors.textSecondary}
+                    />
                     {/* Volume Profile toggle */}
                     {ohlcvData.some((d) => (d.volume ?? 0) > 0) && (
                       <button
@@ -5176,6 +5232,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                   drawingOverlay={chartDrawingOverlay}
                   eventMarkers={eventMarkers}
                   referencePriceLine={extendedHoursPriceLine(quote)}
+                  priceLines={optionLevels.lines}
                   onBarClick={handleChartClick}
                   onPointerMove={handlePointerMove}
                   futureRoomBars={drawingFutureRoom}

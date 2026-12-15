@@ -1,33 +1,17 @@
 import { useCallback, useRef } from "react";
+import { viewLoaders } from "../layout/view-loaders";
 
-// Keep in sync with dynamic() imports in ceres-terminal.tsx
-// Each import() triggers a chunk download; fire-and-forget, errors are silent
-const prefetchLoaders: Record<string, () => void> = {
-  news: () => {
-    import("../views/news-view");
-  },
-  heatmap: () => {
-    import("../views/heatmap-view");
-  },
-  stock: () => {
-    import("../views/stock-view");
-  },
-  bonds: () => {
-    import("../views/bonds");
-  },
-  portfolio: () => {
-    import("../views/portfolio-view");
-  },
-  calendar: () => {
-    import("../views/calendar");
-  },
-  fund: () => {
-    import("../views/fund");
-  },
-  options: () => {
-    import("../views/options");
-  },
-};
+// The same loaders ceres-terminal.tsx hands to dynamic(): one import() per view,
+// so a prefetch warms the very chunk the view opens with (view-loaders.ts says why).
+// Fire-and-forget; a failed chunk load is left to the normal navigation.
+const prefetchLoaders: Record<string, () => void> = Object.fromEntries(
+  Object.entries(viewLoaders).map(([id, load]) => [
+    id,
+    () => {
+      load().catch(() => {});
+    },
+  ])
+);
 
 export function useViewPrefetch() {
   const prefetchTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());

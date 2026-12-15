@@ -18,6 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useSetAtom } from "jotai";
 import { memo } from "react";
 import { currentViewAtom, marketSearchSymbolAtom, stockSearchSymbolAtom } from "../atoms";
+import { apiGet } from "../lib/api";
 import type { MarketItem } from "../types";
 
 interface GaugeColors {
@@ -103,12 +104,12 @@ function Gauge({
 function FooterGaugesImpl({ colors, inline = false }: { colors: GaugeColors; inline?: boolean }) {
   const { data: vol } = useQuery<{ items?: MarketItem[] }>({
     queryKey: ["volatility"],
-    queryFn: () => fetch("/api/volatility").then((r) => r.json()),
+    queryFn: () => apiGet("/api/volatility"),
     staleTime: 55_000,
   });
   const { data: fg } = useQuery<FearGreedNow>({
     queryKey: ["fear-greed-current"],
-    queryFn: () => fetch("/api/fear-greed").then((r) => r.json()),
+    queryFn: () => apiGet("/api/fear-greed"),
     staleTime: 4 * 60_000,
     refetchInterval: 5 * 60_000,
   });

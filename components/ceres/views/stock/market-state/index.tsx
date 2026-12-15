@@ -15,6 +15,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { apiGet, errorText } from "../../../lib/api";
 import type { ceresColors } from "../../../lib/theme-config";
 import { DiagnosticsSubTab } from "./DiagnosticsSubTab";
 import { EvolutionSubTab } from "./EvolutionSubTab";
@@ -76,7 +77,7 @@ export function MarketStateTab({ symbol, colors }: { symbol: string; colors: Col
     // A fit over ten years of daily bars takes about a second and the inputs
     // change once a day; an hour of staleness costs nothing and saves the fit.
     queryKey: ["market-state", symbol],
-    queryFn: () => fetch(`/api/market-state/${encodeURIComponent(symbol)}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/market-state/${encodeURIComponent(symbol)}`),
     staleTime: 3_600_000,
     enabled: Boolean(symbol),
     retry: false,
@@ -118,7 +119,7 @@ export function MarketStateTab({ symbol, colors }: { symbol: string; colors: Col
 
       {error != null && (
         <div className="text-xs font-mono py-8 text-center" style={{ color: colors.negative }}>
-          Market State unavailable for {symbol}
+          Market State unavailable for {symbol}: {errorText(error)}
         </div>
       )}
 

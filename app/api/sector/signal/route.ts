@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { PYTHON_API } from "@/lib/constants";
+import { NextResponse } from "next/server";
 
 export async function GET() {
   try {
@@ -11,7 +11,7 @@ export async function GET() {
       const text = await res.text().catch(() => "");
       return NextResponse.json(
         { error: `Backend ${res.status}`, detail: text },
-        { status: res.status },
+        { status: res.status }
       );
     }
     return NextResponse.json(await res.json());

@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { apiGet } from "../../lib/api";
 import type { SigmaPayload } from "./day-context";
 import type { OptionLot } from "./tabs/OptionsTab";
 import type { Trade } from "./types";
@@ -18,12 +19,6 @@ import type { Trade } from "./types";
  * `staleTime` per query mirrors the backend TTL for that endpoint, so a
  * background refetch never fires while the server would only replay its cache.
  */
-
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
 
 const acctParam = (accountId: string) =>
   accountId !== "all" ? `?account_id=${encodeURIComponent(accountId)}` : "";
@@ -81,7 +76,7 @@ export const portfolioQueries = {
       ? (["portfolio", "summary", currency, book] as const)
       : (["portfolio", "summary", currency] as const),
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<unknown>(
+      apiGet<unknown>(
         `/api/v2/portfolio/summary?base_currency=${currency}${
           book ? `&account_id=${encodeURIComponent(book)}` : ""
         }`,
@@ -93,7 +88,7 @@ export const portfolioQueries = {
   accounts: () => ({
     queryKey: ["portfolio", "accounts"] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<unknown>("/api/v2/portfolio/accounts", signal),
+      apiGet<unknown>("/api/v2/portfolio/accounts", signal),
     staleTime: 5 * 60_000,
   }),
 
@@ -102,7 +97,7 @@ export const portfolioQueries = {
     queryFn: ({ signal }: { signal?: AbortSignal }) => {
       const qs = new URLSearchParams({ base_currency: currency });
       if (accountId !== "all") qs.set("account_id", accountId);
-      return getJson<OpenPositionsPayload>(`/api/v2/portfolio/open-positions?${qs}`, signal);
+      return apiGet<OpenPositionsPayload>(`/api/v2/portfolio/open-positions?${qs}`, signal);
     },
     staleTime: 60_000,
   }),
@@ -111,7 +106,7 @@ export const portfolioQueries = {
   premarket: (accountId: string) => ({
     queryKey: ["portfolio", "premarket", accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<{ quotes?: Record<string, unknown> }>(
+      apiGet<{ quotes?: Record<string, unknown> }>(
         `/api/v2/portfolio/premarket${acctParam(accountId)}`,
         signal
       ),
@@ -122,7 +117,7 @@ export const portfolioQueries = {
   takeover: (currency: string, accountId: string) => ({
     queryKey: ["portfolio", "takeover", currency, accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<TakeoverPayload>(
+      apiGet<TakeoverPayload>(
         `/api/v2/portfolio/takeover?base_currency=${currency}${accountId !== "all" ? `&account_id=${encodeURIComponent(accountId)}` : ""}`,
         signal
       ),
@@ -133,7 +128,7 @@ export const portfolioQueries = {
   sigma: (currency: string, accountId: string) => ({
     queryKey: ["portfolio", "sigma", currency, accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<SigmaPayload>(
+      apiGet<SigmaPayload>(
         `/api/v2/portfolio/risk/sigma?base_currency=${currency}${accountId !== "all" ? `&account_id=${encodeURIComponent(accountId)}` : ""}`,
         signal
       ),
@@ -143,7 +138,7 @@ export const portfolioQueries = {
   costOverrides: (accountId: string) => ({
     queryKey: ["portfolio", "cost-overrides", accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<{ symbol: string; avg_cost: number }[]>(
+      apiGet<{ symbol: string; avg_cost: number }[]>(
         `/api/v2/portfolio/cost-overrides${acctParam(accountId)}`,
         signal
       ),
@@ -153,7 +148,7 @@ export const portfolioQueries = {
   thesesSummary: () => ({
     queryKey: ["portfolio", "theses-summary"] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      getJson<{ by_symbol?: Record<string, { count: number; status: string }> }>(
+      apiGet<{ by_symbol?: Record<string, { count: number; status: string }> }>(
         "/api/v2/theses/summary/by-symbol",
         signal
       ),

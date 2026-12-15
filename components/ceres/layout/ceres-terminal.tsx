@@ -54,39 +54,28 @@ import {
 } from "../layout/view-navigation";
 import { ceresColors } from "../lib/theme-config";
 import type { MarketItem } from "../types";
+import { ErrorBoundary } from "./error-boundary";
+
+import { viewLoaders } from "./view-loaders";
 
 // ── Eager: default landing view ────────────────────────────────────
 import { KeyIndicatorsBar, MarketView } from "../views/market-view";
 
 // ── Lazy: loaded only when user navigates to that view ─────────────
+// Each view's import() lives in view-loaders.ts, shared with useViewPrefetch:
+// two import() sites for one view build it twice (see that file).
+// (next/dynamic requires its options as an object literal at each call.)
 // HMAP — reached through the `heatmap(MARKET)` command (replaced GMOV 2026-09-25)
-const HeatmapView = dynamic(() => import("../views/heatmap-view").then((m) => m.HeatmapView), {
-  loading: () => <ViewSkeleton />,
-});
-const NewsView = dynamic(() => import("../views/news-view"), { loading: () => <ViewSkeleton /> });
-const StockView = dynamic(() => import("../views/stock-view"), { loading: () => <ViewSkeleton /> });
-const PortfolioView = dynamic(
-  () => import("../views/portfolio-view").then((m) => m.PortfolioView),
-  { loading: () => <ViewSkeleton /> }
-);
-const TailRiskView = dynamic(() => import("../views/tail-risk-view").then((m) => m.TailRiskView), {
-  loading: () => <ViewSkeleton />,
-});
-const BondView = dynamic(() => import("../views/bonds").then((m) => m.BondView), {
-  loading: () => <ViewSkeleton />,
-});
-const CalendarView = dynamic(() => import("../views/calendar").then((m) => m.CalendarView), {
-  loading: () => <ViewSkeleton />,
-});
-
-const FundView = dynamic(() => import("../views/fund").then((m) => m.FundView), {
-  loading: () => <ViewSkeleton />,
-});
-
+const HeatmapView = dynamic(viewLoaders.heatmap, { loading: () => <ViewSkeleton /> });
+const NewsView = dynamic(viewLoaders.news, { loading: () => <ViewSkeleton /> });
+const StockView = dynamic(viewLoaders.stock, { loading: () => <ViewSkeleton /> });
+const PortfolioView = dynamic(viewLoaders.portfolio, { loading: () => <ViewSkeleton /> });
+const TailRiskView = dynamic(viewLoaders.tail, { loading: () => <ViewSkeleton /> });
+const BondView = dynamic(viewLoaders.bonds, { loading: () => <ViewSkeleton /> });
+const CalendarView = dynamic(viewLoaders.calendar, { loading: () => <ViewSkeleton /> });
+const FundView = dynamic(viewLoaders.fund, { loading: () => <ViewSkeleton /> });
 // OPT — options analysis for one underlying (Shift+O)
-const OptionsView = dynamic(() => import("../views/options").then((m) => m.OptionsView), {
-  loading: () => <ViewSkeleton />,
-});
+const OptionsView = dynamic(viewLoaders.options, { loading: () => <ViewSkeleton /> });
 
 // Quick ASK drawer — pulls in the answer renderer, so only once it is opened.
 const AskDock = dynamic(() => import("../ask").then((m) => m.AskDock), { ssr: false });
@@ -100,6 +89,20 @@ const MemoBond = memo(BondView);
 const MemoCalendar = memo(CalendarView);
 const MemoFund = memo(FundView);
 const MemoOptions = memo(OptionsView);
+
+/** What a crashed view is called in its error box — the header button's word. */
+const VIEW_NAMES: Record<string, string> = {
+  market: "MKT",
+  news: "NEWS",
+  heatmap: "HMAP",
+  stock: "EQUITY",
+  portfolio: "PORT",
+  tail: "TAIL",
+  bonds: "BOND",
+  calendar: "CAL",
+  fund: "FUND",
+  options: "OPT",
+};
 
 function CeresTerminal() {
   const {
@@ -391,30 +394,32 @@ function CeresTerminal() {
   // ── Shared header (filter bar + key indicators merged in) ─────────────────
   const headerBlock = (
     <div className="shrink-0">
-      <TerminalHeader
-        isDarkMode={isDarkMode}
-        currentView={currentView}
-        navItems={navItems}
-        onSearchClick={() => setIsGlobalSearchOpen(true)}
-        onHelpClick={handleHelpClick}
-        onAskClick={handleAsk}
-        showYTD={showYTD}
-        onYTDToggle={() => setShowYTD((v) => !v)}
-        centerSlot={
-          currentView === "market" ? (
-            <KeyIndicatorsBar data={data} colors={headerColors} />
-          ) : VIEW_SUBTITLES[currentView] ? (
-            <span
-              className="text-[9px] font-mono px-2 tracking-widest"
-              style={{ color: headerColors.textSecondary, opacity: 0.55 }}
-            >
-              {VIEW_SUBTITLES[currentView]}
-            </span>
-          ) : undefined
-        }
-        onSettingsClick={() => setShowHeatmapSettings((v) => !v)}
-        onBack={currentView !== "market" ? handleEscape : undefined}
-      />
+      <ErrorBoundary name="HEADER" variant="strip" resetKey={currentView}>
+        <TerminalHeader
+          isDarkMode={isDarkMode}
+          currentView={currentView}
+          navItems={navItems}
+          onSearchClick={() => setIsGlobalSearchOpen(true)}
+          onHelpClick={handleHelpClick}
+          onAskClick={handleAsk}
+          showYTD={showYTD}
+          onYTDToggle={() => setShowYTD((v) => !v)}
+          centerSlot={
+            currentView === "market" ? (
+              <KeyIndicatorsBar data={data} colors={headerColors} />
+            ) : VIEW_SUBTITLES[currentView] ? (
+              <span
+                className="text-[9px] font-mono px-2 tracking-widest"
+                style={{ color: headerColors.textSecondary, opacity: 0.55 }}
+              >
+                {VIEW_SUBTITLES[currentView]}
+              </span>
+            ) : undefined
+          }
+          onSettingsClick={() => setShowHeatmapSettings((v) => !v)}
+          onBack={currentView !== "market" ? handleEscape : undefined}
+        />
+      </ErrorBoundary>
     </div>
   );
 
@@ -489,26 +494,49 @@ function CeresTerminal() {
       {headerBlock}
       {/* data-ask-screen: what ASK reads when asked about the page (ask/screen.ts). */}
       <div className="relative flex-1 min-h-0 overflow-hidden" data-ask-screen>
-        <Suspense fallback={<ViewSkeleton />}>{viewElement}</Suspense>
+        {/* A crash in a view stays in the view (layout/error-boundary.tsx); another
+            view, or another symbol on the equity page, clears it. */}
+        <ErrorBoundary
+          name={VIEW_NAMES[shownView] ?? shownView.toUpperCase()}
+          resetKey={shownView === "stock" ? `stock:${stockSymbol}` : shownView}
+        >
+          <Suspense fallback={<ViewSkeleton />}>{viewElement}</Suspense>
+        </ErrorBoundary>
         {/* Over the view, not beside it: no view gives up width for the chat. */}
-        <AskDock />
+        <ErrorBoundary name="ASK" variant="corner">
+          <AskDock />
+        </ErrorBoundary>
       </div>
       {/* Ribbon + crawl are desktop furniture: on a phone they eat ~40px of a
           ~700px screen for text too small to read, and the TAIL view has it all. */}
       {!isMobile && (
         <div className="flex h-[24px] shrink-0 min-w-0 overflow-hidden border-t border-[#292929] bg-black">
-          <TailRiskRibbon />
-          <GuardRibbon />
-          <MarginRibbon />
-          <NativeRibbon />
-          <AlertTicker />
+          <ErrorBoundary name="TAIL" variant="strip">
+            <TailRiskRibbon />
+          </ErrorBoundary>
+          <ErrorBoundary name="GUARD" variant="strip">
+            <GuardRibbon />
+          </ErrorBoundary>
+          <ErrorBoundary name="MARGIN" variant="strip">
+            <MarginRibbon />
+          </ErrorBoundary>
+          <ErrorBoundary name="NATIVE" variant="strip">
+            <NativeRibbon />
+          </ErrorBoundary>
+          <ErrorBoundary name="TICKER" variant="strip">
+            <AlertTicker />
+          </ErrorBoundary>
         </div>
       )}
       {isMobile && (
         <MobileNav currentView={currentView} navItems={navItems} colors={headerColors} />
       )}
-      <ChartWindowLayer />
-      {modals}
+      <ErrorBoundary name="CHART WINDOWS" variant="corner">
+        <ChartWindowLayer />
+      </ErrorBoundary>
+      <ErrorBoundary name="DIALOG" variant="corner">
+        {modals}
+      </ErrorBoundary>
     </TerminalLayout>
   );
 }

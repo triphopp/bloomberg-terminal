@@ -88,9 +88,17 @@ const RET_COLS: { key: keyof SectorReturns; label: string; title: string }[] = [
 function ReturnsStrip({ r, colors, cls }: { r: SectorReturns; colors: Colors; cls: string }) {
   if (RET_COLS.every((c) => r[c.key] == null)) return null;
   return (
-    <span className="grid mt-0.5 font-mono" style={{ gridTemplateColumns: "repeat(5, minmax(0,1fr))" }}>
+    <span
+      className="grid mt-0.5 font-mono"
+      style={{ gridTemplateColumns: "repeat(5, minmax(0,1fr))" }}
+    >
       {RET_COLS.map((c) => (
-        <span key={c.key} className={`${cls} text-right pr-1`} style={{ color: colors.textDimmed }} title={c.title}>
+        <span
+          key={c.key}
+          className={`${cls} text-right pr-1`}
+          style={{ color: colors.textDimmed }}
+          title={c.title}
+        >
           {c.label}
         </span>
       ))}
@@ -219,8 +227,7 @@ export const CheckPanel = memo(function CheckPanel({
   const applies = checkApplies(symbol);
   // An index / future is checked on the fund that tracks it (^GSPC → SPY).
   const target = checkTarget(symbol);
-  const proxyOf =
-    target && symbol && target !== symbol.toUpperCase() ? symbol.toUpperCase() : null;
+  const proxyOf = target && symbol && target !== symbol.toUpperCase() ? symbol.toUpperCase() : null;
   const { data, isLoading, isError, error, refetch } = usePrebuyCheck(target, applies);
   const news = useSymbolNews(target, applies);
   const openRisk = useOpenRisk();
@@ -281,7 +288,9 @@ export const CheckPanel = memo(function CheckPanel({
           <span style={{ color: "#FF9800" }}>{symbol}</span>
           {autoToggle}
         </div>
-        <span>No fund tracks it (lib/index-proxy.ts) — no sector, earnings or thesis to check.</span>
+        <span>
+          No fund tracks it (lib/index-proxy.ts) — no sector, earnings or thesis to check.
+        </span>
       </div>
     );
   }

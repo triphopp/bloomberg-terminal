@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { ChevronDown, ChevronRight, GitMerge } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { apiGet } from "../../../../lib/api";
 import type { Colors } from "../../helpers";
 import { QuickTopic } from "../theses/QuickTopic";
 import { NavRail, ThesisNavigator, useThesisList } from "../theses/ThesisNavigator";
@@ -40,12 +41,6 @@ function loadJson<T>(key: string, fallback: T): T {
     /* ignore */
   }
   return fallback;
-}
-
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.json()) as T;
 }
 
 /** The backend refuses with either a sentence or `{missing: [...]}` — show both as lines. */
@@ -157,7 +152,7 @@ export function QuestionBadges({ pending, watch }: { pending: number; watch: num
 export function useQuestionCounts() {
   return useQuery({
     queryKey: ["questions", "counts"],
-    queryFn: ({ signal }) => getJson<QCountsPayload>(`${API}/counts`, signal),
+    queryFn: ({ signal }) => apiGet<QCountsPayload>(`${API}/counts`, signal),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });
@@ -230,7 +225,7 @@ export function QuestionsTab({
   const { data: flatData, isFetching: flatFetching } = useQuery({
     queryKey: ["questions", "search", q],
     queryFn: ({ signal }) =>
-      getJson<{ questions: QNode[] }>(`${API}${q ? `?q=${encodeURIComponent(q)}` : ""}`, signal),
+      apiGet<{ questions: QNode[] }>(`${API}${q ? `?q=${encodeURIComponent(q)}` : ""}`, signal),
     enabled: flat,
     staleTime: 30_000,
   });
@@ -242,7 +237,7 @@ export function QuestionsTab({
   } = useQuery({
     queryKey: ["questions", "tree", thesisId],
     queryFn: ({ signal }) =>
-      getJson<QTree>(`${API}/tree?thesis_id=${encodeURIComponent(thesisId)}`, signal),
+      apiGet<QTree>(`${API}/tree?thesis_id=${encodeURIComponent(thesisId)}`, signal),
     enabled: !!thesisId,
     staleTime: 30_000,
   });
@@ -302,7 +297,7 @@ export function QuestionsTab({
 
   const { data: detail } = useQuery({
     queryKey: ["questions", "detail", selectedId],
-    queryFn: ({ signal }) => getJson<QDetail>(`${API}/${selectedId}`, signal),
+    queryFn: ({ signal }) => apiGet<QDetail>(`${API}/${selectedId}`, signal),
     enabled: !!selectedId,
     staleTime: 30_000,
   });

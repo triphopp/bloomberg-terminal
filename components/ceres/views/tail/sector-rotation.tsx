@@ -17,6 +17,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { apiGet, errorText } from "../../lib/api";
 
 type Tone = "good" | "watch" | "bad" | "unknown";
 
@@ -96,7 +97,7 @@ const BUCKET_TAG: Record<TiltRow["bucket"], string> = {
 export function useSectorRotation(window = 20) {
   return useQuery<TiltData>({
     queryKey: ["tail-sector-rotation", window],
-    queryFn: () => fetch(`/api/rotation/tilt?window=${window}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/rotation/tilt?window=${window}`),
     staleTime: 15 * 60_000,
     refetchInterval: 30 * 60_000,
   });
@@ -106,7 +107,7 @@ const bp = (v: number | null | undefined) =>
   v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(Math.round(v))}bp`;
 
 export function SectorRotationPanel({ window = 20 }: { window?: number }) {
-  const { data, isLoading } = useSectorRotation(window);
+  const { data, isLoading, error } = useSectorRotation(window);
   const box = "flex flex-col gap-1 p-2 border";
 
   if (isLoading || !data) {
@@ -115,7 +116,9 @@ export function SectorRotationPanel({ window = 20 }: { window?: number }) {
         <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>
           SECTOR ROTATION · US
         </span>
-        <span style={{ color: "#555", fontSize: 9.5 }}>loading…</span>
+        <span style={{ color: error ? "#8a6a3a" : "var(--bb-text-dim)", fontSize: 9.5 }}>
+          {error ? `NO DATA — ${errorText(error)}` : "loading…"}
+        </span>
       </div>
     );
   }

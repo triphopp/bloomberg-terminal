@@ -26,6 +26,11 @@ export interface SymbolLike {
   display_name?: string;
 }
 
+/** One row of `/api/stock?type=search`. */
+export interface SymbolSearchItem extends SymbolLike {
+  exchDisp?: string;
+}
+
 // Suffixes hidden from display. Extend here and in backend/symbol_names.py.
 const HIDDEN_SUFFIXES = [".BK"];
 

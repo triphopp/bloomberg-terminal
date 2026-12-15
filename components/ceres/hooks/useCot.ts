@@ -12,6 +12,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "../lib/api";
 
 export type CotGroup = "dealer" | "am" | "lev" | "other" | "nonrept" | "prod" | "swap" | "mm";
 
@@ -186,7 +187,7 @@ export function cotKeyFor(symbol: string | null | undefined): string | null {
 export function useCotSnapshot(enabled = true, window = 156) {
   return useQuery<CotSnapshot>({
     queryKey: ["cot-snapshot", window],
-    queryFn: () => fetch(`/api/cot/snapshot?window=${window}`).then((r) => r.json()),
+    queryFn: () => apiGet(`/api/cot/snapshot?window=${window}`),
     enabled,
     staleTime: 30 * 60_000,
     // First open on a machine starts the backfill; poll quickly until it lands.
@@ -197,10 +198,7 @@ export function useCotSnapshot(enabled = true, window = 156) {
 export function useCotHistory(key: string | null, weeks = 156) {
   return useQuery<CotHistory>({
     queryKey: ["cot-history", key, weeks],
-    queryFn: () =>
-      fetch(`/api/cot/history?code=${encodeURIComponent(key ?? "")}&weeks=${weeks}`).then((r) =>
-        r.json()
-      ),
+    queryFn: () => apiGet(`/api/cot/history?code=${encodeURIComponent(key ?? "")}&weeks=${weeks}`),
     enabled: !!key,
     staleTime: 30 * 60_000,
   });
