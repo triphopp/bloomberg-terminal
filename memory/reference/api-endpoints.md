@@ -82,6 +82,7 @@ Audit CLI: `python scripts/accounting_audit.py --api-url http://localhost:9317 -
 - `POST /api/options/smile-fit` — optional Raw SVI calibration from supplied observations; no market fetch. Body `{referencePrice, timeYears, reference?:"spot"|"forward", series:[{name:"call"|"put"|"otm",points:[{strike,ivPercent,spreadPct?}]}]}` (2026-12-02: `reference` only labels the coordinate `log(K/S)`/`log(K/F)`; `spreadPct` = IV(ask)−IV(bid) in vol points — on EVERY point of a series → residuals in bid/ask widths, `weighted:true` per series, width floored 0.2pp). IV input is **percent**, T is ACT/365 years. At most 2 unique series and 2000 points each; finite positive S/K/IV/T, T<=10, S/K<=1e12, IV<=10000. Invalid schema or duplicate names →422. A series with <8 distinct usable strikes, log-strike span<0.05 or failed convergence returns200 with `status:"unavailable"`, reason and no parameters. Successful series returns Raw SVI parameters, IV RMSE in percentage points and observed strike span. Synchronous optimizer — Rust `bt_native.svi` (18 deterministic starts) when built, else SciPy (six); `engine` per series says which — robust soft-L1 total-variance residuals, positive global minimum variance; no cross-expiry arbitrage constraints. Payload SHA-256 TTL cache300s/max200. Next proxy `app/api/options/smile-fit/route.ts` preserves status,30s timeout,502 transport errors. See `data-shapes.md` for exact result.
 - `GET /api/options/surface` (`?symbol=`) → Python `/api/options/{symbol}/surface` — every contract of the first 10 expiries with |moneyness| ≤ 40% and Yahoo IV > 1%: `{symbol, spot, expirations, surface:[{expiry, strike, moneyness (%), iv (%), type, bid, ask}], freshness}`. `bid`/`ask` added 2026-12-02 so readers keep two-sided quotes only (OPT term panel, ASK `options/term`). Cache `_options_surface_cache`
 - `GET /api/options/gex?symbol=&maxDte=&refresh=1` (Next, 90 s) → Python `GET /api/options/{symbol}/gex?maxDte=60&refresh=false` (2026-12-02) — gamma exposure of expiries ≤ `maxDte` (≤ 60) from the last US session's OI (`option_oi.py`: in session the chain is read on request when the kept one is from another session or > 1 h old; outside it the kept one is used, `live:false`). No snapshot yet → 200 `{available:false, reason}`. No options → 404. Shape in `data-shapes.md`. Cache 120 s keyed on the snapshot's `capturedAt`. `&sign=flow` (2026-12-04, Next passes it through) = dealer side per contract from the flow log (`option_flow.py` → `analytics/dealer_inventory.py`) instead of the convention, plus a `flow` block; anything else than `convention|flow` = 422
+- `GET /api/options/oi-profile?symbol=&maxDte=7|30|60&refresh=1` (Next, 90 s) → Python `GET /api/options/{symbol}/oi-profile` (2026-12-11, `analytics/oi_profile.py`) — open interest per strike, calls and puts apart, from the same OI snapshot as `/gex` (a read in US hours may take the capture); expiries ≤ `maxDte` days of the snapshot's session, those passed since left out. Feeds the chart's OI strip (MKT · ChartPanel · stock page). No snapshot → 200 `{available:false, reason}`; no listed options (US hours) → 404. Cache 120 s keyed on `capturedAt` + ET day. Shape in `data-shapes.md`
 - `GET /api/options/dte-buckets?symbol=&refresh=1` (Next, 90 s) → Python `GET /api/options/{symbol}/dte-buckets` (2026-12-04, engine `analytics/dte_buckets.py`) — 0–1 DTE vs 30–45 DTE from the same OI snapshot as `/gex`: GEX by OI (net, gross, share of ≤60 DTE, zero-gamma, walls, profile), gamma traded today by volume (gross only), per expiry ATM IV / 25Δ skew / ±1σ. No snapshot → 200 `{available:false, reason}`. Cache keyed on `capturedAt`. Shape in `data-shapes.md`
 - `GET /api/options/iv-minimum?symbol=&max_days=&max_expiries=&range_pct=` (Next, 120 s) → Python `GET /api/options/{symbol}/iv-minimum?min_days=2&max_days=400&max_expiries=10&range_pct=30&include=YYYY-MM-DD` (2026-12-09, engine `analytics/svi_surface.py`) — raw SVI per expiry (min_days..max_days, `max_expiries` spread over the span, plus `include` = the expiry the page shows when the chain lists it) on OTM quotes (puts < F, calls ≥ F, ±range_pct of F), log(K/F), IV = `/american-iv` CRR mid (B-76 on the parity forward for `^` index options); each slice's lowest-IV point in closed form (`svi.svi_minimum`), ATM IV, `inRange`, calendar check vs the previous fitted slice; `lowest` = lowest covered minimum; per slice `maximum` and `highest` = highest IV inside the quoted strikes (an end of the quotes). Per-slice `unavailable` + reason (no two-sided quotes outside US hours). Cache 5 min keyed on the head chain's `fetched_at`. Shape in `data-shapes.md`; ASK `get_page_data("options", "iv-min")`
 - Next proxies (2026-12-03, `app/api/tape/proxy.ts`): `GET /api/tape/status` · `/api/tape/hedge-test?symbol=&bar=&days=&flow=&gex=` · `/api/tape/hedge-power?symbol=&bar=&days=&flow=&gex=` (2026-12-04) · `/api/tape/dealer-posterior?symbol=&bar=&days=&flow=` (2026-12-04) (backend 404 `empty` → 200 `{empty:true, reason}`) · `/api/tape/bars?symbol=&date=&bar=` → the Python routes below
@@ -251,8 +252,30 @@ US listings only (EDGAR ไม่มี `.BK`/`.KS` → ใช้ `routers/sec_v
 - `GET /api/company/xbrl/{symbol}?period=quarterly|annual&limit=12` — as-reported จาก
   `data.sec.gov/api/xbrl/companyconcept`; margin คำนวณเอง; กรองช่วงเวลา 3 เดือน/12 เดือน
   (cash-flow tag บางบริษัทเป็น YTD → บางไตรมาสจะว่าง)
-- cache: CIK map 24h · filings 6h · outlook 6h · xbrl 24h
-- Next proxy: `app/api/company/[...path]/route.ts` (allowlist: outlook/filings/xbrl)
+- `GET /api/company/debt/{symbol}` — **bonds one by one** (stock page → DEBT, 2026-12-11; engine `backend/company_debt.py`).
+  Four free sources put together, each row says where it was seen (`sources`, `status`):
+  - **annual report XBRL notes** — newest 10-K / 20-F / 40-F with ≥2 notes: the filing's own `*_htm.xml` instance +
+    `*_lab.xml` labels (companyfacts drops the `DebtInstrumentAxis` dimension, so per-note facts are only there):
+    stated rate + carrying amount (else LongTermDebt / PrincipalOutstanding / FaceAmount) at `DocumentPeriodEndDate`;
+    maturity from `DebtInstrumentMaturityDate`, else read from the label / member name ("…DueMarch2027…").
+    Amount 0 at the balance date = repaid in the period, dropped.
+  - **424B2 / 424B5 filed after the balance date** (≤12): tranches from the cover ("$1,000,000,000 4.650% Notes due
+    2031"), else the fee table — principal when a price per unit follows the figure (NVDA `457(r) 3,500,000,000 $ 0.99957`,
+    AAPL `Rule 457(r) $ 1,000,000,000 99.951 %`), else the first $ figure marked `offering price` (INTC). A fee table
+    filed as the primary document (`ex107.htm`, `…filingfees.htm`) is read as one. Preliminary supplements and floaters
+    give no tranche.
+  - **OpenFIGI** `/v3/search` by issuer name (no key: 5 searches/min, 100 rows/page, ≤5 pages): ticker "INTC 4.875
+    02/10/28" = coupon + maturity; matched strict (coupon ±0.01, year, month) then loose (coupon, year). FIGI has no amounts,
+    keeps called bonds as live, misses bonds issued in another entity's name (municipal).
+  - **Yahoo** last 4 quarters: total / current / long-term debt, cash, short-term investments, interest expense.
+  Status: `in_filing` · `filing_only` (report has it, FIGI does not — only when FIGI answered) · `new_issue` · `figi_only`
+  (never counted). Report notes matured since the balance date are dropped (`maturedSinceReport`); a note with no year
+  that matches exactly one matured FIGI bond is dropped too. `reportItemised: false` when the report tags fewer than half
+  of FIGI's bonds (AAPL: 2 vs 56) — counted total is then partial. No CIK → `{available: false, reason}`.
+  Cache 6h per symbol per day; FIGI 24h, a failed / rate-limited search negative-cached 30 min (`figi.complete: false`).
+  First read 10–60 s (SEC 10 req/s + prospectuses); the proxy waits 90 s.
+- cache: CIK map 24h · filings 6h · outlook 6h · xbrl 24h · debt 6h
+- Next proxy: `app/api/company/[...path]/route.ts` (allowlist: outlook/filings/xbrl/debt)
 
 ## Macro (`routers/macro.py`)
 - `GET /api/macro` — FRED series (GDP, CPI, unemployment, yields, etc.) + AV fallback
@@ -516,7 +539,12 @@ The one calendar (the CAL view, key `7`). Read-only; logic in `backend/calendar_
   SEP's median, `dots` = every dot) from Figure 2 of `monetarypolicy/fomcprojtabl<YYYYMMDD>.htm` — FRED has only the
   summary and gets it days late. Pulled behind the request (`backend/cache/calendar_fomc.json`; a meeting read in full
   is never re-asked; not up yet / failed → 15 min, 6 h after three), `sources.macro.fomc_pending`; `source_url` = the
-  SEP or statement page. COMPANY = `stock_earnings_calendar` + `stock_dividends` per symbol, pulled on
+  SEP or statement page. **Fed Board speakers (2026-12-11)** — `fed_board_calendar.py` reads
+  `federalreserve.gov/json/calendar.json` (one file, the Board's own calendar): `FEDSPEAK` (speech / discussion of a
+  Board member), `TESTIMONY`, `BEIGE`, `tag` = surname, `detail` = form · time ET = Bangkok time · venue · live link;
+  Chair = high impact, other members + Beige = medium, Board staff = low. The 12 Reserve Bank presidents are not in it.
+  Pulled behind the request (`backend/cache/calendar_fed.json`, fresh 6 h · failed 30 min, 6 h after three · last good
+  30 d), `sources.macro.fed_speakers_*`; the Board lists 1–3 weeks ahead — `fed_speakers_through` / `_missing`. COMPANY = `stock_earnings_calendar` + `stock_dividends` per symbol, pulled on
   daemon threads and kept in `backend/cache/calendar_company.json` (fresh 6 h · failed 30 min, 6 h after three in a row
   · last good shown up to 30 d) — the request never waits, `sources.company.pending` lists what is still out; THESIS =
   `thesis_notes.watch_date`, `question_dates` (+ linked questions, tracked numbers), forecasts with only a `due_date`;

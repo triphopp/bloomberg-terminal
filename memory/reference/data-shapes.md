@@ -299,6 +299,19 @@ Frontend type `OptionRoundTrip` (`views/portfolio/ui/OptionRoundTripTable.tsx`).
 - `maximum` per slice / `highest` over the surface: `{logMoneyness, strike, distancePct, ivPct, totalVariance, wing:"put"|"call"}` — the highest fitted IV INSIDE the quoted strikes, always one end (SVI is convex with linear wings, no top).
 - TS: `IvMinimumResponse` in `components/ceres/lib/iv-minimum.ts`.
 
+## OI by strike (`GET /api/options/{sym}/oi-profile`, 2026-12-11)
+TS: `OiProfileResponse` in `components/ceres/chart/oi-profile-overlay.ts`.
+```json
+{ "symbol": "INTC", "available": true, "oiAsOf": "2026-12-10", "capturedAt": "2026-12-10 20:40:00",
+  "snapshotSpot": 53.28, "live": false, "maxDte": 60, "strikeBand": 0.35,
+  "strikes": [{ "strike": 50.0, "callOi": 12034.0, "putOi": 30211.0 }],
+  "expiries": ["2026-12-11", "2026-12-18"], "expiredDropped": [],
+  "callOi": 410233.0, "putOi": 344120.0,
+  "maxOiStrike": 50.0, "callMaxStrike": 60.0, "putMaxStrike": 45.0,
+  "notes": ["Open interest counts contracts outstanding (OCC, as of the prior close); it does not say who is long or short."] }
+```
+`{ "symbol", "available": false, "reason" }` before the first capture. A tie for a max keeps the lower strike.
+
 ## DTE groups (`GET /api/options/{sym}/dte-buckets`, 2026-12-04)
 ```json
 { "symbol": "SPY", "available": true, "spot": 739.9, "snapshotSpot": 740.1, "oiAsOf": "2026-12-03",
@@ -1085,6 +1098,32 @@ capex|gross_margin|operating_margin: [{ start, end, val, form, fy, fp, filed }] 
 `gross_margin`/`operating_margin` เป็น % ที่คำนวณเอง ไม่ใช่ tag ที่ยื่น.
 `GET /api/company/filings/MU` → `{ symbol, cik, filings: [{ form, filed, period, items,
 accession, url, index_url }] }`.
+
+## Company Debt (`GET /api/company/debt/INTC`) — stock page → DEBT
+```json
+{
+  "symbol": "INTC", "available": true, "cik": "0000050863", "issuer": "INTEL CORP",
+  "report": { "form": "10-K", "filed": "2026-01-23", "url": "…", "balanceDate": "2025-12-27", "notes": 43 },
+  "reportItemised": true,
+  "newIssues": [{ "form": "424B5", "filed": "2026-04-29", "url": "…",
+                  "tranches": [{ "coupon": 4.65, "maturityYear": 2031, "maturityMonth": null,
+                                 "amount": 1000000000.0, "amountKind": "principal" }] }],
+  "figi": { "query": "INTEL CORP", "outstanding": 45, "matured": 20, "complete": true, "error": null },
+  "rows": [{ "member": "FixedRateSeniorNotes375DueMarch2027Member", "label": "Fixed-rate Senior Notes, 3.75% due March 2027",
+             "coupon": 3.75, "amount": 1000000000.0, "amountTag": "DebtInstrumentCarryingAmount",
+             "maturityYear": 2027, "maturityMonth": 3, "maturityDate": "2027-03-25",
+             "status": "in_filing", "sources": ["filing", "figi"], "figi": "BBG00SNC4QV0",
+             "filed": "…(new_issue only)", "url": "…(new_issue only)" }],
+  "maturedSinceReport": 2, "ladder": [{ "year": 2027, "amount": 3250000000.0 }], "ladderNoYear": 0,
+  "countedTotal": 51235000000.0, "weightedCoupon": 4.37,
+  "counts": { "in_filing": 36, "filing_only": 5, "new_issue": 5, "figi_only": 4 },
+  "yahoo": { "source": "…", "quarters": [{ "end": "2026-09-30", "totalDebt": …, "currentDebt": …, "longTermDebt": …,
+             "cash": …, "shortTermInvestments": …, "cashAndShortTerm": …, "interestExpense": … }] },
+  "notes": ["2 notes in the report have matured since and are left out.", "…"]
+}
+```
+`coupon` in percent. `amount` USD, null on `figi_only`. `countedTotal` / `ladder` / `weightedCoupon` exclude `figi_only`.
+Not a US SEC filer → `{ symbol, available: false, reason }`. TS types: `components/ceres/lib/debt-summary.ts` (`CompanyDebt`).
 
 ## Stock Prediction Markets (`GET /api/polymarket/stock/MU`)
 ```json
@@ -2583,7 +2622,14 @@ TS: `components/ceres/views/calendar/types.ts` (`CalPayload`, `CalEvent`, `CalTh
     "macro":   {"ok": true, "releases_ok": true, "fomc_through": "2027-12-08", "fomc_missing": false,
                 // 2026-11-25: FRED release dates are pulled behind the request (fred_release_dates.py)
                 "fred_releases": 27, "pending": ["53:2027"], "failed": {"22:2026": "ValueError"},
-                "fomc_pending": ["2026-12-09"]},   // meetings whose statement / dot plot is still being read
+                "fomc_pending": ["2026-12-09"],    // meetings whose statement / dot plot is still being read
+                // 2026-12-11: Fed Board speakers (fed_board_calendar.py) — kinds FEDSPEAK / TESTIMONY / BEIGE,
+                // `tag` = the speaker's surname, impact high = the Chair, low = Board staff
+                "fed_speakers_ok": true, "fed_speakers_error": null,
+                "fed_speakers_pending": false,          // first pull still out: no speaker yet = loading
+                "fed_speakers_through": "2026-12-16",   // last day the Board lists an appearance
+                "fed_speakers_missing": true,           // the window runs past it
+                "fed_speakers_pulled": "2026-12-11T15:07"},
                 // releases_ok false only when a release failed with no last-good dates to show
     "company": {"ok": true, "symbols": 25, "loaded": 25, "pending": [], "failed": {"AJ": {"earnings": "HTTP 500"}},
                 "oldest_pull": "2026-10-08T20:43:27"},
