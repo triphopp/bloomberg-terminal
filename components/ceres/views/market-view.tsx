@@ -90,6 +90,7 @@ import { CompareChart } from "../chart/CompareChart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
+import { OIProfileControls } from "../chart/OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { RegressionControls } from "../chart/RegressionControls";
@@ -1732,6 +1733,11 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     togglePriceRange: toggleMktPriceRange,
     drawingArmed: mktDrawingArmed,
     toggleVolumeProfile: toggleHeatmapVP,
+    showOIProfile: mktShowOI,
+    toggleOIProfile: toggleMktOI,
+    oiEligible: mktOIEligible,
+    oiMaxDte: mktOIMaxDte,
+    setOIMaxDte: setMktOIMaxDte,
     showVolumeEvents: heatmapShowVolumeEvents,
     toggleVolumeEvents: toggleHeatmapVolumeEvents,
     supportsEvents: heatmapSupportsEvents,
@@ -3525,6 +3531,16 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 </button>
               );
             })()}
+            {mktOIEligible && (
+              <OIProfileControls
+                shown={mktShowOI}
+                maxDte={mktOIMaxDte}
+                onToggle={toggleMktOI}
+                onMaxDte={setMktOIMaxDte}
+                border={colors.border}
+                muted={colors.textSecondary}
+              />
+            )}
             {(() => {
               const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
               return (
@@ -3768,7 +3784,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               {scalingUnit === "NATIVE" && heatmapIndicators.length > 0 && (
                 <IndicatorLegend
                   count={heatmapIndicators.length}
-                  right={heatmapShowVP ? 132 : 72}
+                  right={(heatmapShowVP ? 132 : 72) + (mktShowOI && mktOIEligible ? 70 : 0)}
                   muted={colors.textSecondary}
                   accent={colors.accent}
                   panelRef={setIndicatorLegendEl}

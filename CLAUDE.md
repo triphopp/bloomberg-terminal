@@ -373,6 +373,11 @@ An FOMC day that has come carries the decision (range, move, vote) and, on an SE
 median per year, above / at / below the rate set, the previous SEP's median — read from federalreserve.gov
 (`backend/fomc_decisions.py`, cache `backend/cache/calendar_fomc.json`, drawn by `views/calendar/FomcDotPlot.tsx`;
 2026-12-10). FRED has only the SEP summary, days late — the dots are not there.
+Who on the Fed Board speaks / testifies, where and when (+ the Beige Book) comes from the Board's own
+`federalreserve.gov/json/calendar.json` (`backend/fed_board_calendar.py`, kinds FEDSPEAK · TESTIMONY · BEIGE, `tag` =
+surname, cache `backend/cache/calendar_fed.json`; 2026-12-11). It lists 1–3 weeks ahead and has **no Reserve Bank
+presidents** — the 12 Banks' sites differ and several block scripts; a Bank added later is its own function feeding
+the same rows, never a scraped commercial calendar.
 A macro event belongs to no thesis by itself — the user ties one by writing a note on that day; never infer the link.
 Company dates are pulled behind the request (daemon threads, `backend/cache/calendar_company.json`, a failed symbol is
 negative-cached): the route never waits on Yahoo and lists what is `pending`. Reminders: `calendar_scheduler.py` writes

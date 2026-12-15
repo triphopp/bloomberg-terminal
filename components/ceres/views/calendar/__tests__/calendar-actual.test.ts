@@ -40,6 +40,14 @@ test("a FRED release that has printed shows its headline figure in the cell", ()
   assert.equal(cellLabel(gdp), "GDP 4.30%");
 });
 
+test("a Fed Board appearance shows who, not the kind code", () => {
+  const speech = { kind: "FEDSPEAK", tag: "Cook", impact: "medium" as const };
+  assert.equal(cellLabel(macro(speech)), "Cook");
+  assert.equal(cellLabel(macro({ kind: "TESTIMONY", tag: "Bowman" })), "ให้การ Bowman");
+  assert.equal(cellLabel(macro({ kind: "FEDSPEAK", tag: null })), "Fed พูด");
+  assert.equal(cellLabel(macro({ kind: "BEIGE" })), "Beige Book");
+});
+
 test("a release not printed yet, or not from FRED, shows its kind alone", () => {
   assert.equal(cellLabel(macro({ actual: [] })), "GDP");
   assert.equal(cellLabel(macro({ actual: null })), "GDP");

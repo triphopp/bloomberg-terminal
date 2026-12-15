@@ -99,7 +99,7 @@
     "components/ceres/views/calendar/DayPanel.tsx": 11,
     "components/ceres/views/calendar/FomcDotPlot.tsx": 3,
     "components/ceres/views/calendar/GooglePanel.tsx": 5,
-    "components/ceres/views/calendar/index.tsx": 11,
+    "components/ceres/views/calendar/index.tsx": 9,
     "components/ceres/views/check-panel.tsx": 31,
     "components/ceres/views/depth-panel.tsx": 36,
     "components/ceres/views/discover-lists.tsx": 8,

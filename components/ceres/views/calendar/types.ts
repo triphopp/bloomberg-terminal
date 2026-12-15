@@ -50,7 +50,7 @@ export interface CalEvent {
   /** YYYY-MM-DD */
   date: string;
   category: CalCategory;
-  /** FOMC · CPI · … | EARNINGS · DIVIDEND · SPLIT | NOTE · QDATE · TRACK | EXPIRY · REVIEW */
+  /** FOMC · CPI · FEDSPEAK · TESTIMONY · BEIGE · … | EARNINGS · DIVIDEND · SPLIT | NOTE · QDATE · TRACK | EXPIRY · REVIEW */
   kind: string;
   title: string;
   symbol: string | null;
@@ -68,7 +68,7 @@ export interface CalEvent {
   ref: CalRef | null;
   /** MACRO from FRED once its day has come: what it printed ([] = not on FRED yet). null elsewhere. */
   actual?: CalActual[] | null;
-  /** Sub-kind: a note's kind (CATALYST…), a question date's kind (FILING…). */
+  /** Sub-kind: a note's kind (CATALYST…), a question date's kind (FILING…), a Fed speaker's surname. */
   tag: string | null;
   days_until: number;
 }
@@ -79,6 +79,16 @@ export interface CalSources {
     releases_ok?: boolean;
     fomc_through?: string;
     fomc_missing?: boolean;
+    /** Fed Board speakers / testimony / Beige Book (backend/fed_board_calendar.py). */
+    fed_speakers_ok?: boolean;
+    fed_speakers_error?: string | null;
+    /** The first pull is still out — no speaker on screen means "loading". */
+    fed_speakers_pending?: boolean;
+    /** Last day the Board lists an appearance (it announces 1–3 weeks ahead). */
+    fed_speakers_through?: string | null;
+    /** The window runs past `fed_speakers_through`. */
+    fed_speakers_missing?: boolean;
+    fed_speakers_pulled?: string | null;
     /** FRED releases on the calendar (every one the backend reads a series from). */
     fred_releases?: number;
     /** "<release id>:<year>" still being pulled from FRED behind the request. */

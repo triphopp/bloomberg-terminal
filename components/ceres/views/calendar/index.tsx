@@ -38,6 +38,8 @@ const VIEW_KEY = "bloomberg_calendar_view";
 const GOOGLE_KEY = "bloomberg_calendar_google";
 /** Lines a grid cell shows before "+N" — the rest is in the day panel. */
 const CELL_LINES = 4;
+/** Amber of a notice that something may be missing from the grid. */
+const NOTICE_WARN = "#B06000";
 
 type ViewMode = "month" | "agenda";
 
@@ -233,7 +235,7 @@ export function CalendarView() {
   if (failed.length)
     notices.push({
       text: `Yahoo อ่านไม่ได้ ${failed.length} บริษัท: ${failed.slice(0, 6).join(", ")}${failed.length > 6 ? "…" : ""} — แสดงวันล่าสุดที่เคยอ่านได้ ลองใหม่เอง`,
-      color: "#B06000",
+      color: NOTICE_WARN,
     });
   if (src?.macro?.pending?.length)
     notices.push({
@@ -244,7 +246,7 @@ export function CalendarView() {
   if (src?.macro && src.macro.releases_ok === false)
     notices.push({
       text: `FRED ไม่ตอบ — ${Object.keys(src.macro.failed ?? {}).length || "บาง"} release ยังไม่มีวัน ลองใหม่เอง`,
-      color: "#B06000",
+      color: NOTICE_WARN,
       title: Object.entries(src.macro.failed ?? {})
         .map(([k, v]) => `${k} ${v}`)
         .join(", "),
@@ -252,7 +254,22 @@ export function CalendarView() {
   if (src?.macro?.fomc_missing)
     notices.push({
       text: `FOMC ใส่ไว้ถึง ${src.macro.fomc_through} — หลังจากนั้น "ไม่มี FOMC" แปลว่ายังไม่ได้ใส่`,
-      color: "#B06000",
+      color: NOTICE_WARN,
+    });
+  if (src?.macro?.fed_speakers_pending)
+    notices.push({
+      text: "กำลังอ่านตารางผู้พูดของเฟดจาก federalreserve.gov…",
+      color: colors.textSecondary,
+    });
+  else if (src?.macro && src.macro.fed_speakers_ok === false)
+    notices.push({
+      text: `federalreserve.gov ไม่ตอบ (${src.macro.fed_speakers_error ?? "?"}) — ตารางผู้พูดของเฟดอาจขาด ลองใหม่เอง`,
+      color: NOTICE_WARN,
+    });
+  if (src?.macro?.fed_speakers_missing)
+    notices.push({
+      text: `เฟดประกาศผู้พูดล่วงหน้า 1–3 สัปดาห์ — ลงไว้ถึง ${src.macro.fed_speakers_through} หลังจากนั้น "ไม่มีใครพูด" แปลว่ายังไม่ประกาศ (ประธานเฟดสาขา 12 แห่งไม่อยู่ในตารางนี้)`,
+      color: colors.textSecondary,
     });
   for (const [key, label] of [
     ["notes", "โน้ตของ thesis"],

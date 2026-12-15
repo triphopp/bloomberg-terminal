@@ -146,6 +146,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                          "MARKET STATE tab: the regime (probability, expected duration), trend / momentum / volatility scores, what it rests on"),
         "rate-stress": ("/api/ir-stress/{symbol}", {},
                         "RATE STRESS tab: debt ladder and interest cost, equity duration, measured sensitivity to 2Y and 10Y yields"),
+        "debt": ("/api/company/debt/{symbol}", {},
+                 "DEBT tab (US SEC filers): each bond with coupon, maturity, amount and where it was seen (annual "
+                 "report XBRL, a prospectus since, OpenFIGI only — FIGI-only rows have no amount and are not counted), "
+                 "the maturity ladder, the counted total against Yahoo's total debt, cash, interest expense"),
         "dcf": ("/api/dcf/{symbol}", {},
                 "DCF tab: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
     },

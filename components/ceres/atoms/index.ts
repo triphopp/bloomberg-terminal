@@ -299,6 +299,20 @@ export const chartShowVolumeProfileAtom = atomWithStorage<boolean>(
   undefined,
   { getOnInit: true }
 );
+/**
+ * OI strip beside the price scale (chart/oi-profile-overlay.ts): open interest per
+ * strike from the last US session's snapshot, options-listed symbols only.
+ */
+export const chartShowOIProfileAtom = atomWithStorage<boolean>(
+  "chart:oi-profile",
+  false,
+  undefined,
+  { getOnInit: true }
+);
+/** Expiries the OI strip sums: within 7 / 30 / 60 days of the snapshot's session. */
+export const chartOIMaxDteAtom = atomWithStorage<7 | 30 | 60>("chart:oi-max-dte", 60, undefined, {
+  getOnInit: true,
+});
 export const chartShowFootprintAtom = atomWithStorage<boolean>(
   "chart:footprint",
   false,

@@ -413,6 +413,17 @@ def company_filings(
     return {"symbol": symbol.upper(), "cik": cik, "filings": rows[:limit]}
 
 
+@router.get("/api/company/debt/{symbol}")
+def company_debt_route(symbol: str):
+    """A US company's bonds, one row per note: the annual report's XBRL notes,
+    424B prospectuses filed since, OpenFIGI's list, Yahoo's totals
+    (backend/company_debt.py). Stock page → DEBT. 200 `{available:false, reason}`
+    when the symbol is no SEC filer."""
+    import company_debt
+
+    return company_debt.build(symbol)
+
+
 @router.get("/api/company/outlook/{symbol}")
 def company_outlook(symbol: str):
     """Forward guidance + the CEO's own words, from the latest earnings 8-K and MD&A."""

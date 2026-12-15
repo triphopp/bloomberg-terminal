@@ -82,6 +82,10 @@ def env(tmp_path, monkeypatch):
         raise RuntimeError("no federalreserve.gov in tests")
 
     monkeypatch.setattr(fomc, "_get", no_fed)
+    fedcal = feed.fed_board_calendar
+    monkeypatch.setattr(fedcal, "_store", PersistentStore(None, max_age=fedcal.KEEP_S))
+    monkeypatch.setattr(fedcal, "_inflight", False)
+    monkeypatch.setattr(fedcal, "_get", lambda: no_fed(fedcal.URL))
     calls: list[str] = []
 
     def fake_fetch(symbol):
@@ -107,7 +111,8 @@ def env(tmp_path, monkeypatch):
 def _drain(feed, timeout=10.0):
     """Let the background company and FRED pulls finish."""
     deadline = time.time() + timeout
-    while not (feed.idle() and feed.fred_release_dates.idle() and feed.fomc_decisions.idle()):
+    while not (feed.idle() and feed.fred_release_dates.idle() and feed.fomc_decisions.idle()
+               and feed.fed_board_calendar.idle()):
         assert time.time() < deadline, "background pulls did not finish"
         time.sleep(0.005)
 
@@ -933,3 +938,28 @@ def test_mcp_cuts_an_oversized_calendar_on_an_event_boundary(env, mcp):
     assert len(text) <= mcp.MAX_CHARS and 0 < kept < 400 and out["events"] == events[:kept]
     assert out["complete"] is False and out["next_offset"] == kept and out["total_matching"] == 400
     assert f"offset={kept}" in out["notes"][-1] and "total_matching" in out["notes"][-1]
+
+
+def test_fed_board_speakers_are_macro_rows_one_per_appearance(env):
+    """federalreserve.gov's calendar → FEDSPEAK / TESTIMONY rows (2026-12-11). Two
+    appearances of one person on one day stay two rows; a speaker is tagged with
+    the surname, so an agent's kind filter finds them; the agenda says how far
+    ahead the Board has announced."""
+    from tests.test_fed_board_calendar import RAW
+    fedcal = env.feed.fed_board_calendar
+    env.monkeypatch.setattr(fedcal, "_get", lambda: RAW)
+    env.feed.macro_events(date(2026, 12, 1), date(2026, 12, 31), today=date(2026, 12, 11))
+    _drain(env.feed)
+    events, src = env.feed.macro_events(date(2026, 12, 1), date(2026, 12, 31),
+                                        today=date(2026, 12, 11), fetch=False)
+    fed = [e for e in events if e["kind"] in ("FEDSPEAK", "TESTIMONY")]
+    assert len(fed) == 4 and len({e["id"] for e in fed}) == 4
+    bowman = [e for e in fed if e["tag"] == "Bowman"]
+    assert {e["kind"] for e in bowman} == {"FEDSPEAK", "TESTIMONY"} and {e["date"] for e in bowman} == {"2026-12-15"}
+    assert all(e["category"] == "MACRO" and e["theses"] == [] and not e["estimated"] for e in fed)
+    assert src["fed_speakers_through"] == "2026-12-15" and src["fed_speakers_missing"] is True
+
+    payload = env.feed.build(date(2026, 12, 1), date(2026, 12, 31), date(2026, 12, 11), fetch=False)
+    page = env.feed.agenda(payload, kinds=["COOK"])
+    assert [e["tag"] for e in page["events"]] == ["Cook"]
+    assert any("1–3 weeks ahead" in n for n in page["notes"])
