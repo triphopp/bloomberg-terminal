@@ -26,6 +26,7 @@ import { FitRow } from "./FitRow";
 import { IndicatorLegend } from "./IndicatorLegend";
 import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
+import { OIProfileControls } from "./OIProfileControls";
 import { PriceRangeControls } from "./PriceRangeControls";
 import { RegressionControls } from "./RegressionControls";
 import { TimeframeControls } from "./TimeframeRow";
@@ -149,6 +150,11 @@ export function ChartPanel({
     toggleWindowUnit,
     showVolumeProfile,
     toggleVolumeProfile,
+    showOIProfile,
+    toggleOIProfile,
+    oiEligible,
+    oiMaxDte,
+    setOIMaxDte,
     showVolumeEvents,
     toggleVolumeEvents,
     regressionChannels,
@@ -406,6 +412,16 @@ export function ChartPanel({
             >
               VP
             </button>
+            {oiEligible && (
+              <OIProfileControls
+                shown={showOIProfile}
+                maxDte={oiMaxDte}
+                onToggle={toggleOIProfile}
+                onMaxDte={setOIMaxDte}
+                border={colors.border}
+                muted={colors.textSecondary}
+              />
+            )}
             <button
               type="button"
               className="text-[8px] px-1 py-0 font-bold border"
@@ -498,7 +514,11 @@ export function ChartPanel({
                 {indicators.length > 0 && ohlcv.length > 0 && (
                   <IndicatorLegend
                     count={indicators.length}
-                    right={showVolumeProfile && hasVolume ? 132 : 72}
+                    right={
+                      72 +
+                      (showVolumeProfile && hasVolume ? 60 : 0) +
+                      (showOIProfile && oiEligible ? 70 : 0)
+                    }
                     muted={colors.textSecondary}
                     accent={colors.accent}
                     panelRef={setLegendEl}

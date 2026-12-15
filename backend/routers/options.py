@@ -1017,6 +1017,56 @@ def _thin_quotes_note(snap: dict, notes: list[str]) -> None:
                         f"{option_oi.THIN_QUOTES:.0%} are quoted.")
 
 
+_oi_profile_cache = TTLCache(ttl=120, maxsize=100)
+
+
+@router.get("/api/options/{symbol}/oi-profile")
+def options_oi_profile(symbol: str,
+                       max_dte: int = Query(60, ge=0, le=60, alias="maxDte"),
+                       refresh: bool = Query(False)):
+    """Open interest per strike, calls and puts apart — the OI strip beside the MKT
+    price chart (analytics/oi_profile.py). Same snapshot as GEX (option_oi.py):
+    taken / refreshed on read while the US session is open, the last one kept
+    otherwise; `available: false` + `reason` before the first capture. Strikes
+    are those the snapshot keeps (±MONEYNESS_BAND of its spot)."""
+    import option_oi
+    from analytics import oi_profile
+
+    symbol = symbol.upper()
+    notes: list[str] = []
+    snap = _oi_snapshot(symbol, refresh, notes)
+    if not snap:
+        return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
+
+    today = et_today()
+    key = f"{symbol}:{max_dte}:{snap.get('capturedAt')}:{today}"
+    cached = _oi_profile_cache.get(key)
+    if cached is not None:
+        return cached
+
+    result = oi_profile.by_strike(snap.get("contracts", []), date.fromisoformat(snap["sessionDate"]),
+                                  max_dte, date.fromisoformat(today))
+    if result["expiredDropped"]:
+        notes.append(f"{len(result['expiredDropped'])} expiries in the snapshot have passed since it was "
+                     "taken and are left out.")
+    notes.append("Open interest counts contracts outstanding (OCC, as of the prior close); it does not "
+                 "say who is long or short.")
+    out = {
+        "symbol": symbol,
+        "available": True,
+        "oiAsOf": snap["sessionDate"],
+        "capturedAt": snap["capturedAt"],
+        "snapshotSpot": snap.get("spot"),
+        "live": option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
+        "maxDte": max_dte,
+        "strikeBand": option_oi.MONEYNESS_BAND,
+        **result,
+        "notes": notes,
+    }
+    _oi_profile_cache.set(key, out)
+    return out
+
+
 @router.get("/api/options/{symbol}/dte-buckets")
 def options_dte_buckets(symbol: str, refresh: bool = Query(False)):
     """0–1 DTE against 30–45 DTE from the last OI snapshot (analytics/dte_buckets.py):

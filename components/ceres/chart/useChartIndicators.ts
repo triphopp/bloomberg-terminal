@@ -19,8 +19,10 @@ import {
   type IndicatorSpec,
   chartHiddenIndicatorsAtom,
   chartIndicatorSpecsAtom,
+  chartOIMaxDteAtom,
   chartRegressionOptsAtom,
   chartShowFootprintAtom,
+  chartShowOIProfileAtom,
   chartShowPEAtom,
   chartShowVolumeEventsAtom,
   chartShowVolumeProfileAtom,
@@ -59,6 +61,13 @@ import {
   sameTrendBar,
 } from "./indicators/trend-line";
 import { createValuation } from "./indicators/valuation";
+import {
+  type OiMaxDte,
+  type OiProfile,
+  type OiProfileResponse,
+  createOIProfileOverlay,
+  oiProfileEligible,
+} from "./oi-profile-overlay";
 import type {
   BarInterval,
   CanvasOverlay,
@@ -193,6 +202,8 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const [hiddenIds, setHiddenIds] = useAtom(chartHiddenIndicatorsAtom);
   const [showVolumeProfile, setShowVolumeProfile] = useAtom(chartShowVolumeProfileAtom);
   const [showFootprint, setShowFootprint] = useAtom(chartShowFootprintAtom);
+  const [showOIProfile, setShowOIProfile] = useAtom(chartShowOIProfileAtom);
+  const [oiMaxDte, setOIMaxDte] = useAtom(chartOIMaxDteAtom);
   const [showPE, setShowPE] = useAtom(chartShowPEAtom);
   const [valuationMode, setValuationMode] = useAtom(chartValuationModeAtom);
   const [showVolumeEvents, setShowVolumeEvents] = useAtom(chartShowVolumeEventsAtom);
@@ -366,6 +377,42 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   // ── Footprint data fetching ──
   const fpEnabled = showFootprint && isCryptoSymbol && chartType === "candle";
   const footprintQuery = useFootprintData(fpEnabled ? symbol : null, barInterval, fpEnabled);
+
+  // ── OI strip: open interest per strike (options-listed symbols) ──
+  // One snapshot per US session (backend option_oi.py); while the session is
+  // open the backend retakes it at most hourly, so a 10-min re-read is plenty.
+  const oiEligible = oiProfileEligible(symbol);
+  const oiEnabled = showOIProfile && oiEligible;
+  const oiQuery = useQuery<OiProfileResponse>({
+    queryKey: ["oi-profile", symbol, oiMaxDte],
+    queryFn: async () => {
+      const r = await fetch(
+        `/api/options/oi-profile?symbol=${encodeURIComponent(symbol ?? "")}&maxDte=${oiMaxDte}`
+      );
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${r.status}`);
+      return body as OiProfileResponse;
+    },
+    enabled: oiEnabled && !!symbol,
+    staleTime: 5 * 60 * 1000,
+    refetchInterval: (q) => (q.state.data?.available && q.state.data.live ? 10 * 60 * 1000 : false),
+    retry: false,
+  });
+  const oiProfile: OiProfile | null =
+    oiQuery.data?.available === true ? (oiQuery.data as OiProfile) : null;
+  const oiStatus: string | null = oiEnabled
+    ? oiQuery.isLoading
+      ? "loading…"
+      : oiQuery.error
+        ? /no options/i.test(String(oiQuery.error))
+          ? "no listed options"
+          : "unavailable"
+        : oiQuery.data && oiQuery.data.available === false
+          ? "no snapshot yet — taken in US hours"
+          : oiProfile && oiProfile.strikes.length === 0
+            ? "no open interest in window"
+            : null
+    : null;
 
   // ── Event markers: dividends, earnings, splits ──
   //
@@ -607,6 +654,9 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     if (showFootprint && footprintQuery.data) {
       result.push(createFootprintOverlay(footprintQuery.data));
     }
+    if (oiEnabled && (oiProfile || oiStatus)) {
+      result.push(createOIProfileOverlay(oiProfile, oiStatus, { vpOn: showVolumeProfile }));
+    }
     // The other half of S/D zones: trap candles + labels, over the candles.
     const sdTraps = sdZonesConfig ? createSdTrapsOverlay(sdZonesConfig) : null;
     if (sdTraps) result.push(sdTraps);
@@ -626,6 +676,9 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     vpConfig,
     showFootprint,
     footprintQuery.data,
+    oiEnabled,
+    oiProfile,
+    oiStatus,
     showVolumeEvents,
   ]);
 
@@ -686,6 +739,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     [setShowVolumeProfile]
   );
   const toggleFootprint = useCallback(() => setShowFootprint((v) => !v), [setShowFootprint]);
+  const toggleOIProfile = useCallback(() => setShowOIProfile((v) => !v), [setShowOIProfile]);
   const toggleVolumeEvents = useCallback(
     () => setShowVolumeEvents((v) => !v),
     [setShowVolumeEvents]
@@ -1049,6 +1103,14 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     // Volume events — chips on the price pane + <VolumeEventPanel data={bars}>
     showVolumeEvents,
     toggleVolumeEvents,
+    // OI strip — open interest per strike (oi-profile-overlay.ts)
+    showOIProfile,
+    toggleOIProfile,
+    oiEligible,
+    oiMaxDte: oiMaxDte as OiMaxDte,
+    setOIMaxDte,
+    oiProfile,
+    oiStatus,
     // Footprint
     showFootprint,
     toggleFootprint,
