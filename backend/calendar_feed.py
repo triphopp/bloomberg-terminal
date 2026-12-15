@@ -5,7 +5,9 @@ Nothing new is stored here. Four kinds of date lived in four places, each with
 its own screen, and none of them knew about the others:
 
   MACRO    event_calendar.py — FOMC, rule dates (TAIL strip); fred_release_dates.py —
-           the release dates of every FRED series the backend reads
+           the release dates of every FRED series the backend reads;
+           fed_board_calendar.py — who on the Fed Board speaks / testifies, where
+           and when, and the Beige Book (federalreserve.gov's own calendar)
   COMPANY  earnings and dividends per symbol, from Yahoo (stock view, chart rail)
   THESIS   thesis_notes.watch_date and question_dates, with the tracked numbers
            that wait on them (PORT → TOOLS)
@@ -40,6 +42,7 @@ from typing import Optional
 
 import account_scope
 import event_calendar as ec
+import fed_board_calendar
 import fomc_decisions
 import fred_release_dates
 from db import get_db
@@ -109,7 +112,7 @@ def _event(eid: str, day: str, category: str, kind: str, title: str, *, symbol: 
 
 def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = False,
                  today: Optional[date] = None) -> tuple[list[dict], dict]:
-    """FOMC + FRED release dates + rule dates in [start, end].
+    """FOMC + FRED release dates + rule dates + Fed Board speakers in [start, end].
 
     FOMC and rule dates need no network. FRED release dates — every release the
     backend reads a series from, not only the ones TAIL watches — come from
@@ -149,6 +152,18 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
                                           if e.get("series") else "")) if rid else ""),
             actual=e.get("actual"),
         )
+
+    # Fed Board speeches / testimony / Beige Book: pulled behind the request too.
+    # Two appearances on one day (Bowman 2026-12-15: a speech and a hearing) stay
+    # apart — the id carries the clock time and the speaker.
+    speakers, fed = fed_board_calendar.events(start, end, fetch=fetch, force=force)
+    for e in speakers:
+        key = f"{e['at']}|{e['tag'] or ''}|{e['label']}"
+        eid = f"macro:{e['kind']}:{e['date']}:{hashlib.sha1(key.encode()).hexdigest()[:6]}"
+        out[eid] = _event(eid, e["date"], "MACRO", e["kind"], e["label"], impact=e["impact"],
+                          source="federalreserve.gov calendar", source_url=e["source_url"],
+                          detail=e["detail"], tag=e["tag"])
+
     last = _d(ec.FOMC_CALENDAR_THROUGH)
     return list(out.values()), {
         "ok": fred["ok"], "releases_ok": fred["ok"],
@@ -158,6 +173,11 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
         "fomc_through": ec.FOMC_CALENDAR_THROUGH,
         # Asked for days past the hardcoded list: "no FOMC" there means "not entered".
         "fomc_missing": end > last,
+        # Fed Board speakers: the Board lists an appearance 1–3 weeks ahead, so
+        # past `fed_speakers_through` "no speaker" means "not announced yet".
+        "fed_speakers_ok": fed["ok"], "fed_speakers_error": fed["error"],
+        "fed_speakers_pending": fed["pending"], "fed_speakers_through": fed["through"],
+        "fed_speakers_missing": fed["missing"], "fed_speakers_pulled": fed["pulled"],
     }
 
 
@@ -654,8 +674,11 @@ FIELDS = {
     "days_until": "days from `as_of` (negative = past)",
     "category": "MACRO (releases, FOMC, rule dates) · COMPANY (earnings, ex-dividend, splits of thesis symbols and holdings) · "
                 "THESIS (dated notes, question-calendar dates, tracked numbers) · PORT (option expiries, HOLD reviews)",
-    "kind": "what it is inside the category (CPI, FOMC, EARNINGS, DIVIDEND, NOTE, QDATE, TRACK, EXPIRY, REVIEW, …)",
-    "tag": "sub-kind: a note's kind (CATALYST, RISK, …), a question date's kind (EARNINGS, FILING, …), a metric's role",
+    "kind": "what it is inside the category (CPI, FOMC, FEDSPEAK, TESTIMONY, BEIGE, EARNINGS, DIVIDEND, NOTE, QDATE, TRACK, EXPIRY, REVIEW, …). "
+            "FEDSPEAK / TESTIMONY = a Fed Board member (Chair, Vice Chair, Governor) speaking or before Congress; "
+            "the twelve Reserve Bank presidents are NOT on this calendar",
+    "tag": "sub-kind: a note's kind (CATALYST, RISK, …), a question date's kind (EARNINGS, FILING, …), a metric's role, "
+           "a Fed speaker's surname (kind=COOK finds Cook's appearances)",
     "estimated": "true = the date is not announced by its publisher (a rule, Yahoo's calendar, an agent's estimate) — say so when quoting it",
     "impact": "MACRO only: high / medium / low",
     "source": "where the date came from; `source_url` when there is a link",
@@ -739,6 +762,13 @@ def agenda(payload: dict, *, categories: Optional[list[str]] = None, kinds: Opti
         notes.append("FRED did not answer: CPI / NFP / PCE / GDP and the other release dates are missing; FOMC and rule dates stand.")
     if macro.get("fomc_missing"):
         notes.append(f"The window runs past the published FOMC schedule (through {macro.get('fomc_through')}): later meetings are not listed.")
+    if macro.get("fed_speakers_pending"):
+        notes.append("Fed Board speakers are still loading from federalreserve.gov: FEDSPEAK / TESTIMONY rows are missing, not absent — ask again in a few seconds.")
+    elif macro.get("fed_speakers_ok") is False:
+        notes.append(f"federalreserve.gov's calendar did not answer ({macro.get('fed_speakers_error')}): Fed speakers may be missing.")
+    if macro.get("fed_speakers_missing"):
+        notes.append(f"The Fed Board announces speakers 1–3 weeks ahead; none is listed after {macro.get('fed_speakers_through')} — "
+                     "after that day 'no Fed speaker' means not announced yet.")
     company = sources.get("company") or {}
     if company.get("pending"):
         notes.append("Company dates are still loading for " + ", ".join(company["pending"][:20])

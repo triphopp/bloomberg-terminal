@@ -144,6 +144,10 @@ const KIND_SHORT: Record<string, string> = {
   TRACK: "ตัวเลข",
   EXPIRY: "OPT หมดอายุ",
   REVIEW: "ทบทวน HOLD",
+  // Fed Board appearances (backend/fed_board_calendar.py) — the macro codes stay as they are.
+  FEDSPEAK: "Fed พูด",
+  TESTIMONY: "Fed ให้การ",
+  BEIGE: "Beige Book",
 };
 
 /** Short kind name: the macro code as it is (FOMC, CPI), Thai for the rest. */
@@ -154,6 +158,10 @@ export function kindLabel(kind: string): string {
 /** What a grid cell says about one event — it has ~14 characters. */
 export function cellLabel(e: CalEvent): string {
   // A release that has printed shows its headline figure: "GDP 4.30%".
+  // A Fed speaker shows who: "Cook" · "ให้การ Bowman"; the Beige Book its name.
+  if (e.kind === "FEDSPEAK") return e.tag ?? kindLabel(e.kind);
+  if (e.kind === "TESTIMONY") return e.tag ? `ให้การ ${e.tag}` : kindLabel(e.kind);
+  if (e.kind === "BEIGE") return kindLabel(e.kind);
   if (e.category === "MACRO") return e.actual?.length ? `${e.kind} ${e.actual[0].text}` : e.kind;
   if (e.category === "COMPANY" || e.category === "PORT")
     return `${e.symbol ?? ""} ${kindLabel(e.kind)}`.trim();

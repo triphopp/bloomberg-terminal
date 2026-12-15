@@ -254,6 +254,21 @@ export function CalendarView() {
       text: `FOMC ใส่ไว้ถึง ${src.macro.fomc_through} — หลังจากนั้น "ไม่มี FOMC" แปลว่ายังไม่ได้ใส่`,
       color: "#B06000",
     });
+  if (src?.macro?.fed_speakers_pending)
+    notices.push({
+      text: "กำลังอ่านตารางผู้พูดของเฟดจาก federalreserve.gov…",
+      color: colors.textSecondary,
+    });
+  else if (src?.macro && src.macro.fed_speakers_ok === false)
+    notices.push({
+      text: `federalreserve.gov ไม่ตอบ (${src.macro.fed_speakers_error ?? "?"}) — ตารางผู้พูดของเฟดอาจขาด ลองใหม่เอง`,
+      color: "#B06000",
+    });
+  if (src?.macro?.fed_speakers_missing)
+    notices.push({
+      text: `เฟดประกาศผู้พูดล่วงหน้า 1–3 สัปดาห์ — ลงไว้ถึง ${src.macro.fed_speakers_through} หลังจากนั้น "ไม่มีใครพูด" แปลว่ายังไม่ประกาศ (ประธานเฟดสาขา 12 แห่งไม่อยู่ในตารางนี้)`,
+      color: colors.textSecondary,
+    });
   for (const [key, label] of [
     ["notes", "โน้ตของ thesis"],
     ["dates", "ปฏิทินคำถาม"],
