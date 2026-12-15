@@ -42,6 +42,7 @@ import {
 } from "../chart";
 import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
+import { OIProfileControls } from "../chart/OIProfileControls";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
@@ -70,9 +71,10 @@ import { PinGroupPicker } from "../pins/PinGroupPicker";
 import { type PinTarget, usePinActions } from "../pins/usePinActions";
 import { OptionsTab } from "./options-tab";
 import { CotTab } from "./stock/cot";
-import { PerpStrip } from "./stock/perp-strip";
 import { DcfTab } from "./stock/dcf";
+import { DebtTab } from "./stock/debt";
 import { MarketStateTab } from "./stock/market-state";
+import { PerpStrip } from "./stock/perp-strip";
 import { RateStressTab } from "./stock/rate-stress";
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
@@ -96,6 +98,7 @@ type AnalysisTab =
   | "strategy-fit"
   | "dcf"
   | "rate-stress"
+  | "debt"
   | "market-state"
   | "cot";
 
@@ -4321,6 +4324,11 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     handleChartClick,
     handlePointerMove,
     toggleVolumeProfile,
+    showOIProfile,
+    toggleOIProfile,
+    oiEligible,
+    oiMaxDte,
+    setOIMaxDte,
     showVolumeEvents,
     toggleVolumeEvents,
     vpConfig,
@@ -4963,6 +4971,16 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                         VP
                       </button>
                     )}
+                    {oiEligible && (
+                      <OIProfileControls
+                        shown={showOIProfile}
+                        maxDte={oiMaxDte}
+                        onToggle={toggleOIProfile}
+                        onMaxDte={setOIMaxDte}
+                        border={colors.border}
+                        muted={colors.textSecondary}
+                      />
+                    )}
                     {/* Volume Events toggle — chips on the bars + list below */}
                     {ohlcvData.some((d) => (d.volume ?? 0) > 0) && (
                       <button
@@ -5277,6 +5295,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                 { id: "strategy-fit", label: "STRATEGY FIT" },
                 { id: "dcf", label: "DCF" },
                 { id: "rate-stress", label: "RATE STRESS" },
+                { id: "debt", label: "DEBT" },
                 { id: "market-state", label: "REGIME" },
                 // Futures positioning — only where the symbol maps to a CFTC contract
                 ...(cotKeyFor(activeSymbol) ? [{ id: "cot", label: "COT" }] : []),
@@ -5313,6 +5332,9 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
           )}
           {analysisTab === "rate-stress" && activeSymbol && (
             <RateStressTab symbol={activeSymbol} colors={colors} />
+          )}
+          {analysisTab === "debt" && activeSymbol && (
+            <DebtTab symbol={activeSymbol} colors={colors} />
           )}
           {analysisTab === "market-state" && activeSymbol && (
             <MarketStateTab symbol={activeSymbol} colors={colors} />
