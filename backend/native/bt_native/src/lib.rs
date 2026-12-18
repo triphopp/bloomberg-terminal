@@ -23,6 +23,8 @@
 //!             profiles around events, day-clustered means (analytics/evstudy.py, research)
 //!   sip — SIP prints: NBBO quote-rule signing + session reduce to grid / bars / blocks / sweeps, footprint candles + levels (sip_prints.py)
 //!   rolling — trailing-window statistics: robust volume z, OLS slope t, percentile rank (rolling_stats.py)
+//!   signals — the watchlist signal panel: EMA, RSI, RVOL, MACD, Donchian, 52w, ATR (signal_panel.py)
+//!   rotation — cap-weighted group index + weekly RRG ratio / momentum (rotation_calc.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -37,6 +39,8 @@ mod hmm;
 mod iv;
 mod paths;
 mod rolling;
+mod rotation;
+mod signals;
 mod sip;
 mod svi;
 mod symsearch;
@@ -90,5 +94,11 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let rolling_mod = PyModule::new(py, "rolling")?;
     rolling::register(&rolling_mod)?;
     m.add_submodule(&rolling_mod)?;
+    let signals_mod = PyModule::new(py, "signals")?;
+    signals::register(&signals_mod)?;
+    m.add_submodule(&signals_mod)?;
+    let rotation_mod = PyModule::new(py, "rotation")?;
+    rotation::register(&rotation_mod)?;
+    m.add_submodule(&rotation_mod)?;
     Ok(())
 }
