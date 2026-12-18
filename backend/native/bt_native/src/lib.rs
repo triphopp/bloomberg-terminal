@@ -22,6 +22,7 @@
 //!   evstudy — reversal patterns × order flow on SIP bars: events, bar features,
 //!             profiles around events, day-clustered means (analytics/evstudy.py, research)
 //!   sip — SIP prints: NBBO quote-rule signing + session reduce to grid / bars / blocks / sweeps, footprint candles + levels (sip_prints.py)
+//!   rolling — trailing-window statistics: robust volume z, OLS slope t, percentile rank (rolling_stats.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -35,6 +36,7 @@ mod hedgesim;
 mod hmm;
 mod iv;
 mod paths;
+mod rolling;
 mod sip;
 mod svi;
 mod symsearch;
@@ -85,5 +87,8 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let sip_mod = PyModule::new(py, "sip")?;
     sip::register(&sip_mod)?;
     m.add_submodule(&sip_mod)?;
+    let rolling_mod = PyModule::new(py, "rolling")?;
+    rolling::register(&rolling_mod)?;
+    m.add_submodule(&rolling_mod)?;
     Ok(())
 }

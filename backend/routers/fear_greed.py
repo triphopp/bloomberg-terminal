@@ -16,6 +16,7 @@ from typing import Optional
 import requests
 from fastapi import APIRouter, Query
 
+import rolling_stats
 from cache import TTLCache
 
 router = APIRouter(prefix="/api/fear-greed", tags=["fear-greed"])
@@ -129,6 +130,13 @@ def _build_current_from_cnn(raw: dict) -> dict:
 
 # ── Synthetic fallback (percentile-ranked, matches CNN methodology better) ────
 
+def _pct_rank(series, window: int = 504):
+    """Percentile (0-100) of each value among the window before it: 0 = lowest, 100 = highest."""
+    import pandas as pd
+    rank = rolling_stats.rank_fraction(series, window, min_periods=63, strict=True)
+    return pd.Series(rank * 100, index=series.index)
+
+
 def _synthetic_current() -> dict:
     """Compute approximate F&G from yfinance (fallback when CNN unreachable)."""
     try:
@@ -143,28 +151,22 @@ def _synthetic_current() -> dict:
             if s not in close.columns:
                 close[s] = float("nan")
 
-        def pct_rank(series: pd.Series, window: int = 504) -> pd.Series:
-            """Rolling percentile rank (0-100), 0=all-time low, 100=all-time high."""
-            return series.rolling(window, min_periods=63).apply(
-                lambda x: (x[-1] > x[:-1]).mean() * 100, raw=True
-            )
-
         # 1. VIX percentile — inverted (low VIX = greed)
-        c1 = 100 - pct_rank(close["^VIX"])
+        c1 = 100 - _pct_rank(close["^VIX"])
 
         # 2. Momentum: SPY vs 125-day SMA percentile
         mom  = (close["SPY"] - close["SPY"].rolling(125, min_periods=63).mean()) / close["SPY"].rolling(125, min_periods=63).mean() * 100
-        c2   = pct_rank(mom)
+        c2   = _pct_rank(mom)
 
         # 3. Safe-haven demand: SPY vs TLT 20-day relative return percentile
         diff = (close["SPY"].pct_change(20) - close["TLT"].pct_change(20)) * 100
-        c3   = pct_rank(diff)
+        c3   = _pct_rank(diff)
 
         # 4. Junk bond demand: HYG/LQD ratio percentile
-        c4 = pct_rank(close["HYG"] / close["LQD"])
+        c4 = _pct_rank(close["HYG"] / close["LQD"])
 
         # 5. Breadth: RSP/SPY ratio percentile
-        c5 = pct_rank(close["RSP"] / close["SPY"])
+        c5 = _pct_rank(close["RSP"] / close["SPY"])
 
         composite = (
             c1.fillna(50) * 0.25 +
@@ -201,18 +203,13 @@ def _synthetic_history(period: str = "1y") -> list[dict]:
             if s not in close.columns:
                 close[s] = float("nan")
 
-        def pct_rank(series: pd.Series, window: int = 504) -> pd.Series:
-            return series.rolling(window, min_periods=63).apply(
-                lambda x: (x[-1] > x[:-1]).mean() * 100, raw=True
-            )
-
-        c1 = 100 - pct_rank(close["^VIX"])
+        c1 = 100 - _pct_rank(close["^VIX"])
         mom = (close["SPY"] - close["SPY"].rolling(125, min_periods=63).mean()) / close["SPY"].rolling(125, min_periods=63).mean() * 100
-        c2  = pct_rank(mom)
+        c2  = _pct_rank(mom)
         diff = (close["SPY"].pct_change(20) - close["TLT"].pct_change(20)) * 100
-        c3  = pct_rank(diff)
-        c4  = pct_rank(close["HYG"] / close["LQD"])
-        c5  = pct_rank(close["RSP"] / close["SPY"])
+        c3  = _pct_rank(diff)
+        c4  = _pct_rank(close["HYG"] / close["LQD"])
+        c5  = _pct_rank(close["RSP"] / close["SPY"])
 
         composite = (
             c1.fillna(50) * 0.25 +

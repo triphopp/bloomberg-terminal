@@ -33,6 +33,8 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+import rolling_stats
+
 SEVERITIES = ("WATCH", "ACTIVE", "SEVERE")
 SEV_RANK = {s: i + 1 for i, s in enumerate(SEVERITIES)}
 
@@ -1352,7 +1354,7 @@ def run(panel: pd.DataFrame, *, anchor: str = "SPY", snapshot_ctx: dict | None =
     # 1-year percentile of the margin LEVELS — a crack at the 95th percentile
     # is information even on a day it did not move.
     pct_series = {
-        k: p.raw[k].rolling(252, min_periods=120).apply(lambda w: (w <= w[-1]).mean() * 100, raw=True)
+        k: pd.Series(rolling_stats.rank_fraction(p.raw[k], 252, min_periods=120) * 100, index=p.raw[k].index)
         for k in ("DIESEL_CRACK", "CRACK_321", "GAS_CRACK", "BRENT_WTI") if k in p.raw
     }
 
