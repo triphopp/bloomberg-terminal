@@ -24,6 +24,7 @@ import { useOptionsSurface } from "../../hooks/useStockData";
 import { fmtPriceStd } from "../../lib/number-format";
 import { type SurfacePoint, type TermRow, termShape, termStructure } from "../../lib/options-term";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
+import { listedStrikes } from "../../lib/surface-columns";
 import type { ceresColors } from "../../lib/theme-config";
 
 type Colors = typeof ceresColors.dark;
@@ -70,6 +71,11 @@ export function useTermStructure(
     noQuotes: rows.length > 0 && rows.every((r) => r.n === 0 && r.unquoted > 0),
     shape: useMemo(() => termShape(rows), [rows]),
     spot: data?.symbol === symbol ? data.spot : null,
+    /** Every strike these expiries list, quoted or not (the vol surface's columns). */
+    strikes: useMemo(
+      () => (data && data.symbol === symbol ? listedStrikes(data.surface ?? []) : []),
+      [data, symbol]
+    ),
     loading: query.isPending && !!symbol,
     fetching: query.isFetching,
     /** ms epoch of the last successful read (0 = none yet). */

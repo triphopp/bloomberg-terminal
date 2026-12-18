@@ -19,6 +19,7 @@ import { smileFitMinimum } from "../lib/iv-minimum";
 import {
   MONEYNESS_LABEL,
   type MoneynessZone,
+  SIDE_COLOR,
   SMILE_TENOR_MONTHS,
   type SmileFitMode,
   type SmileSide,
@@ -32,7 +33,9 @@ import {
   zoneOfZ,
 } from "../lib/iv-smile";
 import { fmtPriceStd } from "../lib/number-format";
+import { SD_COUNTS, SD_INSIDE, type SdCount, sdLevels } from "../lib/options-term";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
+import type { ListedStrike } from "../lib/surface-columns";
 import type { ceresColors } from "../lib/theme-config";
 import { type SurfaceCellPick, SviSurfaceHeatmap } from "./options/svi-surface-heatmap";
 
@@ -55,11 +58,21 @@ export interface IvSmilePanelProps {
   surfaceRefetchMs?: number | false;
   /** A surface cell clicked: OPT opens that expiry and strike in its CHAIN (the panel stays). */
   onSelectSurfaceCell?: (cell: SurfaceCellPick) => void;
+  /**
+   * ±1σ move to an expiry, percent of spot. OPT passes the term structure's, so the σ lines are
+   * the header's ±1σ; without it (or for an expiry it lacks) the smile's own ATM IV is used.
+   */
+  movePctOf?: (expiry: string) => number | null;
+  /** Strikes the expiries list — what the surface's columns are picked from. */
+  surfaceStrikes?: ListedStrike[];
 }
 
 const LS_PANEL_VIEW = "bloomberg_opt_smile_view";
 
-const TENOR_COLORS = ["#4CC9F0", "#FFB347", "#DC88EF", "#62D9A2", "#929BFF"];
+const TENOR_COLORS = [SIDE_COLOR.call, SIDE_COLOR.put, "#DC88EF", "#62D9A2", "#929BFF"];
+const SELECT_CLASS =
+  "px-0.5 py-0.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#777]";
+const SD_COLOR = TENOR_COLORS[4];
 const tenorColor = (months: number[], index: number) =>
   TENOR_COLORS[
     months.length
@@ -72,6 +85,9 @@ const WING_TITLE =
 
 const ZONES_TITLE =
   "Moneyness bands, call's view (a put reads the mirror: C ITM = P OTM). A strike is placed by z = ln(K/F) ÷ (ATM IV·√T) — how many one-standard-deviation moves to expiry it sits from the forward: |z| ≤ 0.25 ATM (call Δ ≈ 0.40–0.60), 0.25–1 ITM / OTM, beyond 1 DEEP (call Δ past ≈ 0.84 / 0.16). Scaled by the expiry's own ATM IV and days, so a weekly and a one-year smile read alike. MULTI: bands follow the first expiry.";
+
+const SD_TITLE =
+  "Expected move to expiry: S ± n × S·ATM IV·√(days/365) — the ±1σ of the header, drawn on the strikes. If the IV is right and returns are normal, about 68% of outcomes end inside ±1σ, 95% inside ±2σ, 99.7% inside ±3σ; real tails are fatter. The strike window widens when a line falls outside it. MULTI: lines follow the first expiry. A range the options price in, not a forecast.";
 
 /** Band shading: ATM lit, DEEP darkest so the far wings read as such. */
 const ZONE_FILL: Record<MoneynessZone, { fill: string; opacity: number }> = {
@@ -93,6 +109,8 @@ export function IvSmilePanel({
   withSurface = false,
   surfaceRefetchMs = false,
   onSelectSurfaceCell,
+  movePctOf,
+  surfaceStrikes,
 }: IvSmilePanelProps) {
   // SMILE | SURFACE, remembered per browser (OPT only — the compact MKT panel has no room).
   const [panelView, setPanelViewState] = useState<"smile" | "surface">(() => {
@@ -127,7 +145,8 @@ export function IvSmilePanel({
   } = model;
   const fitted = fitMode === "raw_svi";
   const oiSlice = model.slices.find((slice) => slice.expiry === model.oiExpiry);
-  const oi = model.showOi && oiSlice?.data ? buildIvSmileOi(oiSlice.data, rangePercent) : null;
+  const oi =
+    model.showOi && oiSlice?.data ? buildIvSmileOi(oiSlice.data, oiSlice.rangePercent) : null;
   const oiVisible = model.showOi && !!oi?.available;
   const contracts = (value: number | null | undefined) =>
     value == null
@@ -186,6 +205,8 @@ export function IvSmilePanel({
   const distinctStrikes = new Set(curves.flatMap((c) => c.points.map((p) => p.strike))).size;
   const fontSize = compact ? 8 : 11;
   const muted = { color: "#a0a0a0" };
+  const bright = { color: colors.text };
+  const sdInk = { color: SD_COLOR, fontWeight: 700 };
   const control = { background: "transparent", color: "#f1f1f1", borderColor: "transparent" };
   const selectControl = { ...control, appearance: "none" as const, cursor: "pointer" as const };
   const expirations = model.expirations.filter((value) => expiryDays(value) >= 0);
@@ -241,6 +262,26 @@ export function IvSmilePanel({
           plotRows.at(-1)?.strike ?? 0
         )
       : [];
+  // ±1…±n σ to expiry on the strike axis (first expiry in MULTI, as the bands).
+  const sdRow = sdLevels(
+    lineSpot,
+    (zoneSlice?.expiry ? movePctOf?.(zoneSlice.expiry) : null) ?? zoneSlice?.movePct,
+    model.sdCount
+  );
+  const sdLines = sdRow.flatMap((l) => [
+    ...(l.low != null ? [{ n: l.n, sign: "−", at: l.low }] : []),
+    { n: l.n, sign: "+", at: l.high },
+  ]);
+  // Every chosen line stays on the axis, with room for its label, even past the last strike.
+  const sdEdge = (side: "min" | "max", strike: number) => {
+    const span = (plotRows.at(-1)?.strike ?? 0) - (plotRows[0]?.strike ?? 0);
+    const pad = span * 0.03;
+    return sdLines.reduce(
+      (edge, l) => (side === "min" ? Math.min(edge, l.at - pad) : Math.max(edge, l.at + pad)),
+      strike
+    );
+  };
+  const drawnRange = zoneSlice?.rangePercent ?? rangePercent;
   // Which side(s) the band labels speak for: a call's ITM is a put's OTM.
   const zoneSides: ("call" | "put")[] =
     side === "call" ? ["call"] : side === "put" ? ["put"] : ["call", "put"];
@@ -340,7 +381,18 @@ export function IvSmilePanel({
       </div>
       {showSurface && symbol ? (
         <SviSurfaceHeatmap
+          key={symbol}
           symbol={symbol}
+          strikes={surfaceStrikes}
+          movePctOf={(value) =>
+            movePctOf?.(value) ?? model.slices.find((s) => s.expiry === value)?.movePct ?? null
+          }
+          chainOf={(value) => {
+            const slice = model.slices.find((s) => s.expiry === value);
+            return slice?.data
+              ? { chain: slice.data, contracts: slice.american?.contracts ?? null }
+              : null;
+          }}
           spot={lineSpot ?? 0}
           colors={colors}
           autoLoad
@@ -389,7 +441,7 @@ export function IvSmilePanel({
                 aria-label="IV smile fit model"
                 value={fitMode}
                 onChange={(e) => model.setFitMode(e.target.value as SmileFitMode)}
-                className="px-0.5 py-0.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#777]"
+                className={SELECT_CLASS}
                 style={selectControl}
               >
                 <option value="observed">OBSERVED</option>
@@ -401,7 +453,7 @@ export function IvSmilePanel({
               value={side}
               onChange={(e) => model.setSide(e.target.value as SmileSide)}
               title="OTM uses puts below spot and calls at/above spot; no ITM substitution."
-              className="px-0.5 py-0.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#777]"
+              className={SELECT_CLASS}
               style={selectControl}
             >
               <option value="both">CALL + PUT</option>
@@ -425,12 +477,31 @@ export function IvSmilePanel({
               aria-label="IV smile strike range"
               value={rangePercent}
               onChange={(e) => model.setRangePercent(Number(e.target.value))}
-              className="px-0.5 py-0.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#777]"
+              className={SELECT_CLASS}
               style={selectControl}
             >
               <option value={25}>K ±25%</option>
               <option value={50}>K ±50%</option>
               <option value={0}>ALL K</option>
+            </select>
+            {!compare && drawnRange !== rangePercent && (
+              <span title="Widened so the strikes reach the last σ line">
+                → {drawnRange === 0 ? "ALL" : `±${drawnRange}%`}
+              </span>
+            )}
+            <select
+              aria-label="Standard deviations drawn on the smile"
+              value={model.sdCount}
+              onChange={(e) => model.setSdCount(Number(e.target.value) as SdCount)}
+              title={SD_TITLE}
+              className={SELECT_CLASS}
+              style={selectControl}
+            >
+              {SD_COUNTS.map((n) => (
+                <option key={n} value={n}>
+                  {n === 0 ? "SD OFF" : `±${n} SD`}
+                </option>
+              ))}
             </select>
             <button
               type="button"
@@ -482,6 +553,25 @@ export function IvSmilePanel({
               {model.showZones ? "ITM/OTM" : "ITM/OTM OFF"}
             </button>
           </div>
+          {model.sdCount > 0 && zoneSlice && (
+            <div
+              className="px-2 pb-1 shrink-0 flex flex-wrap items-center gap-x-4 gap-y-0.5 tabular-nums"
+              style={muted}
+              title={SD_TITLE}
+            >
+              {compare && <span>{zoneSlice.expiry}</span>}
+              {!sdRow.length && <span>±SD — no ATM IV or no time left for this expiry</span>}
+              {sdRow.map((l) => (
+                <span key={l.n} className="whitespace-nowrap">
+                  <span style={sdInk}>±{l.n}σ</span> {fmtPriceStd(l.move)} ({l.movePct.toFixed(1)}%){" "}
+                  <span style={bright}>
+                    {l.low != null ? fmtPriceStd(l.low) : "0"} – {fmtPriceStd(l.high)}
+                  </span>
+                  {!compact && ` ~${SD_INSIDE[l.n]}`}
+                </span>
+              ))}
+            </div>
+          )}
           {model.showOi && (
             <div
               className="px-2 pb-1 shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1"
@@ -493,7 +583,7 @@ export function IvSmilePanel({
               {compare && (
                 <select
                   aria-label="Open interest expiry"
-                  className="px-0.5 py-0.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#777]"
+                  className={SELECT_CLASS}
                   style={selectControl}
                   value={model.oiExpiry ?? ""}
                   disabled={!model.slices.some((s) => s.expiry)}
@@ -557,7 +647,7 @@ export function IvSmilePanel({
                     domain={
                       plotRows.length === 1 && plotRows[0].strike != null
                         ? [plotRows[0].strike - 1, plotRows[0].strike + 1]
-                        : ["dataMin", "dataMax"]
+                        : [(min: number) => sdEdge("min", min), (max: number) => sdEdge("max", max)]
                     }
                     tickCount={compact ? 4 : 7}
                     tick={{ fontSize, fill: colors.textSecondary }}
@@ -705,6 +795,35 @@ export function IvSmilePanel({
                       stroke="#3a4048"
                       strokeDasharray="1 3"
                       ifOverflow="hidden"
+                    />
+                  ))}
+                  {sdLines.map(({ n, sign, at }) => (
+                    <ReferenceLine
+                      key={`sd_${sign}${n}`}
+                      yAxisId="iv"
+                      x={at}
+                      stroke={SD_COLOR}
+                      strokeOpacity={1 - (n - 1) * 0.25}
+                      strokeWidth={n === 1 ? 1.4 : 1}
+                      strokeDasharray={n === 1 ? undefined : n === 2 ? "6 3" : "2 3"}
+                      ifOverflow="hidden"
+                      label={(props: { viewBox?: { x: number; y: number } }) =>
+                        props.viewBox ? (
+                          <text
+                            x={props.viewBox.x}
+                            y={props.viewBox.y - 5}
+                            textAnchor="middle"
+                            fontSize={fontSize}
+                            fill={SD_COLOR}
+                            pointerEvents="none"
+                          >
+                            {sign}
+                            {n}σ{compact ? "" : ` ${fmtPriceStd(at)}`}
+                          </text>
+                        ) : (
+                          <g />
+                        )
+                      }
                     />
                   ))}
                   {spotVisible && (

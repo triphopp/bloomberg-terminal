@@ -19,6 +19,7 @@ import {
 import { useOptions } from "../hooks/useStockData";
 import { bsDelta, bsGamma, bsTheta, bsVega, daysToExpiry } from "../lib/bs-greeks";
 import { atmIvPct, atmIvSigma } from "../lib/options-units";
+import { listedStrikes } from "../lib/surface-columns";
 import type { ceresColors } from "../lib/theme-config";
 import { SviSurfaceHeatmap } from "./options/svi-surface-heatmap";
 import { StrategyBuilder } from "./strategy-builder";
@@ -460,7 +461,7 @@ function StatCard({
 export interface ChainFocus {
   expiry: string;
   strike: number;
-  /** The OTM side at that strike — its bid / ask are marked. */
+  /** The side picked at that strike — its bid / ask are marked. */
   side: "call" | "put";
   nonce: number;
 }
@@ -648,8 +649,9 @@ function ChainView({
         </tbody>
       </table>
       <p className="text-[9px] mt-2 text-center" style={{ color: colors.textSecondary }}>
-        ▶ = ATM (near spot ${spot.toFixed(2)}) · ◆ = the strike picked on the vol surface (its OTM
-        side's bid / ask marked) · shaded = in the money · — = no two-sided quote · ±18% of spot
+        ▶ = ATM (near spot ${spot.toFixed(2)}) · ◆ = the strike picked on the vol surface (the
+        picked side's bid / ask marked) · shaded = in the money · — = no two-sided quote · ±18% of
+        spot
       </p>
     </div>
   );
@@ -1424,7 +1426,14 @@ export function OptionsTab({
       )}
 
       {subView === "surface" && !hideSurface && (
-        <SviSurfaceHeatmap symbol={symbol} spot={data.spot} colors={colors} />
+        <SviSurfaceHeatmap
+          symbol={symbol}
+          spot={data.spot}
+          colors={colors}
+          strikes={listedStrikes(
+            [...data.calls, ...data.puts].map((o) => ({ expiry: data.expiry, strike: o.strike }))
+          )}
+        />
       )}
     </div>
   );

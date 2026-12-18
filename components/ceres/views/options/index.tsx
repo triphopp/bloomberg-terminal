@@ -122,6 +122,8 @@ export function OptionsView() {
   const age = fmtDataAge(updatedAt, now);
   const expiry = smile.expiry;
   const row = term.rows.find((r) => r.expiry === expiry);
+  // One ±1σ for the page: the header's, the term table's and the lines on the smile.
+  const movePctOf = (value: string) => term.rows.find((r) => r.expiry === value)?.movePct ?? null;
   // SPOT = the live price (the stock page's quote: stream + poll). The smile, term and
   // ±1σ were computed from the chain, read at its own underlying price minutes ago
   // (backend cache + 5-min poll) — shown beside SPOT when the two differ.
@@ -283,6 +285,8 @@ export function OptionsView() {
                 liveSpot={livePx}
                 withSurface
                 surfaceRefetchMs={chainMs}
+                movePctOf={movePctOf}
+                surfaceStrikes={term.strikes}
                 onSelectSurfaceCell={(cell) => {
                   // The cell's expiry drives the page; the chain below scrolls to its strike.
                   if (cell.expiry !== expiry) smile.selectExpiry(cell.expiry);
@@ -296,7 +300,12 @@ export function OptionsView() {
               <PanelTabs tabs={RIGHT_TABS} value={right} onPick={setRight} colors={colors} />
               <div className="flex-1 min-h-0">
                 {right === "gex" ? (
-                  <GexPanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
+                  <GexPanel
+                    symbol={symbol}
+                    colors={colors}
+                    liveSpot={livePx}
+                    onOpenTape={() => setRight("tape")}
+                  />
                 ) : right === "dte" ? (
                   <DtePanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
                 ) : right === "tape" ? (

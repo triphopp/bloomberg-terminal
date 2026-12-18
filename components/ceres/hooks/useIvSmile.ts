@@ -16,7 +16,9 @@ import {
   parityForward,
   selectSmileTenors,
   smileSamples,
+  smileWingMetrics,
 } from "../lib/iv-smile";
+import { SD_COUNTS, type SdCount, rangeForSd } from "../lib/options-term";
 
 class ChainError extends Error {
   status: number;
@@ -58,6 +60,7 @@ async function fetchAmericanIv(symbol: string, expiry: string, signal: AbortSign
 
 /** Index options (Yahoo `^` symbols) are European: Black-76 on the parity forward, no tree. */
 const LS_ZONES = "bloomberg_smile_zones";
+const LS_SD = "bloomberg_smile_sd";
 export const isEuropeanOptionSymbol = (symbol: string | null) => !!symbol?.startsWith("^");
 
 /**
@@ -91,6 +94,24 @@ export function useIvSmile(
     setShowZonesState(on);
     try {
       localStorage.setItem(LS_ZONES, on ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
+  // ±1…±n σ lines by expiry; ±1 unless chosen otherwise (per browser).
+  const [sdCount, setSdCountState] = useState<SdCount>(() => {
+    if (typeof window === "undefined") return 1;
+    try {
+      const saved = localStorage.getItem(LS_SD);
+      return SD_COUNTS.find((n) => String(n) === saved) ?? 1;
+    } catch {
+      return 1;
+    }
+  });
+  const setSdCount = (n: SdCount) => {
+    setSdCountState(n);
+    try {
+      localStorage.setItem(LS_SD, String(n));
     } catch {
       /* ignore */
     }
@@ -168,11 +189,11 @@ export function useIvSmile(
         ? parityForward(chain, timeYears)
         : null;
     // Never draw Yahoo's IV while the tree is on its way: the curve would jump under the user.
-    const prepared =
+    const build = (range: number) =>
       chain && !treePending
         ? buildIvSmile(
             chain,
-            rangePercent,
+            range,
             quotedOnly,
             treeData
               ? { source: "crr", contracts: treeData.contracts }
@@ -187,6 +208,16 @@ export function useIvSmile(
           )
         : null;
     const reference = treeData?.forward ?? parity?.forward ?? chain?.spot ?? 0;
+    let prepared = build(rangePercent);
+    // ±1σ to this expiry in percent, from this smile's own ATM IV (calendar days, as the header).
+    const atm = smileWingMetrics(prepared?.points ?? [], reference, timeYears).atm;
+    const movePct =
+      atm != null && tenor.days != null && tenor.days > 0
+        ? atm * Math.sqrt(tenor.days / 365)
+        : null;
+    // The strikes reach as far as the σ lines: ±3σ beyond K ±25% widens the window, not the gap.
+    const range = compare ? rangePercent : rangeForSd(rangePercent, movePct, sdCount);
+    if (range !== rangePercent) prepared = build(range);
     const samples = prepared && chain ? smileSamples(prepared.points, side, reference) : [];
     return {
       ...tenor,
@@ -198,6 +229,9 @@ export function useIvSmile(
       american: treeData,
       americanError: wantTree ? (tree?.error ?? null) : null,
       reference,
+      movePct,
+      /** Strike window drawn (± % of spot, 0 = all): wider than K when the σ lines need it. */
+      rangePercent: range,
       dataVersion: query.dataUpdatedAt,
       loading: !!tenor.expiry && (query.isPending || treePending),
       fetching: query.isFetching,
@@ -215,7 +249,7 @@ export function useIvSmile(
         symbol,
         slice.expiry ?? `missing-${slice.months.join("-")}`,
         slice.dataVersion,
-        rangePercent,
+        slice.rangePercent,
         quotedOnly,
         side,
         slice.timeYears,
@@ -265,6 +299,8 @@ export function useIvSmile(
     setShowOi,
     showZones,
     setShowZones,
+    sdCount,
+    setSdCount,
     oiExpiry:
       oiSelection?.symbol === symbol && slices.some((s) => s.expiry === oiSelection.expiry)
         ? oiSelection.expiry

@@ -170,3 +170,58 @@ export function termShape(
     back,
   };
 }
+
+/** How many standard deviations the smile can draw; 0 = off. */
+export const SD_COUNTS = [0, 1, 2, 3] as const;
+export type SdCount = (typeof SD_COUNTS)[number];
+/** Share of outcomes inside ±n σ of a normal distribution. */
+export const SD_INSIDE: Record<number, string> = { 1: "68%", 2: "95%", 3: "99.7%" };
+
+export interface SdLevel {
+  n: number;
+  /** n·σ in price. */
+  move: number;
+  /** n·σ, percent of spot. */
+  movePct: number;
+  /** null when n·σ is the whole price or more. */
+  low: number | null;
+  high: number;
+}
+
+/**
+ * ±1…±count σ by expiry around `spot`, from the ±1σ move in percent (`TermRow.movePct`) — the
+ * same symmetric rule as MOVE above, so ±1σ on the smile is the header's ±1σ to the cent.
+ */
+export function sdLevels(
+  spot: number | null | undefined,
+  movePct: number | null | undefined,
+  count: number
+): SdLevel[] {
+  if (spot == null || !(spot > 0) || movePct == null || !(movePct > 0)) return [];
+  return Array.from({ length: Math.max(0, count) }, (_, i) => {
+    const n = i + 1;
+    const move = (spot * movePct * n) / 100;
+    return {
+      n,
+      move,
+      movePct: movePct * n,
+      low: move < spot ? spot - move : null,
+      high: spot + move,
+    };
+  });
+}
+
+/**
+ * The strike window (± % of spot, 0 = every strike) that shows quotes out to ±count σ: the
+ * chosen one, or wider when the last line would fall outside it.
+ */
+export function rangeForSd(
+  rangePercent: number,
+  movePct: number | null | undefined,
+  count: number
+): number {
+  if (rangePercent <= 0 || movePct == null || !(movePct > 0) || count <= 0) return rangePercent;
+  const need = Math.ceil(movePct * count * 1.08);
+  if (need <= rangePercent) return rangePercent;
+  return need >= 95 ? 0 : need;
+}

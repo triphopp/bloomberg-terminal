@@ -148,7 +148,10 @@ export function sliceIvAt(slice: IvMinimumSlice, strike: number): number | null 
     fit.maxStrike == null
   )
     return null;
-  if (!(strike > 0) || strike < fit.minStrike || strike > fit.maxStrike) return null;
+  // 1e-9: a column placed on the last quoted strike comes back from % of spot a hair off it.
+  const slack = strike * 1e-9;
+  if (!(strike > 0) || strike < fit.minStrike - slack || strike > fit.maxStrike + slack)
+    return null;
   if (!(fit.timeYears > 0) || !(fit.referencePrice > 0)) return null;
   const { a, b, rho, m, sigma } = fit.parameters;
   const x = Math.log(strike / fit.referencePrice) - m;

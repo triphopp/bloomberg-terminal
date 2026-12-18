@@ -121,6 +121,41 @@ const SIGN_CHOICES = [
   ],
 ] as const;
 
+/**
+ * Value printed beside a vertical reference line, at the top of the plot. `side` puts it left or
+ * right of the line so the spot and zero-Γ tags point away from each other and do not overlap.
+ * A dark halo (paint-order stroke) keeps it legible over a bar.
+ */
+function LineTag({
+  viewBox,
+  text,
+  fill,
+  halo,
+  side,
+}: {
+  viewBox?: { x?: number; y?: number };
+  text: string;
+  fill: string;
+  halo: string;
+  side: "left" | "right";
+}) {
+  if (viewBox?.x == null || viewBox.y == null) return null;
+  return (
+    <text
+      x={viewBox.x + (side === "left" ? -3 : 3)}
+      y={viewBox.y + 9}
+      fill={fill}
+      fontSize={9}
+      textAnchor={side === "left" ? "end" : "start"}
+      stroke={halo}
+      strokeWidth={3}
+      paintOrder="stroke"
+    >
+      {text}
+    </text>
+  );
+}
+
 const M1 = numberFormat(1, 1);
 const INT = numberFormat(0, 0);
 /** $ → millions, 1 dp; the unit is in the label, never a suffix on the value. */
@@ -192,11 +227,15 @@ export function GexPanel({
   symbol,
   colors,
   onOpenTape,
+  liveSpot,
 }: {
   symbol: string;
   colors: Colors;
   /** Opens OPT → TAPE · HEDGE CHECK (the chip beside the regime). */
   onOpenTape?: () => void;
+  /** The live quote (OPT header SPOT). The spot line, its tag and the % to each level follow it;
+   *  without it they stay at the price the chain was read at. */
+  liveSpot?: number | null;
 }) {
   const [maxDte, setMaxDte] = useState<number>(() => {
     if (typeof window === "undefined") return 60;
@@ -241,7 +280,29 @@ export function GexPanel({
   // Whether the stock's tape shows the hedging the sign assumes (TAPE panel).
   const tape = verdict(useHedgeTest(symbol).data);
   const sec = { color: colors.textSecondary };
-  const spot = d?.spot ?? null;
+  const spot = liveSpot ?? d?.spot ?? null;
+  // Spot's tag goes on the side away from zero Γ (and zero Γ's the other way).
+  const spotSide: "left" | "right" =
+    spot != null && d?.zeroGamma != null && spot < d.zeroGamma ? "left" : "right";
+  const zeroSide = spotSide === "left" ? "right" : "left";
+  const spotTag =
+    spot != null ? (
+      <LineTag
+        text={`SPOT ${fmtPriceStd(spot)}`}
+        fill={colors.text}
+        halo={colors.bg}
+        side={spotSide}
+      />
+    ) : undefined;
+  const zeroTag =
+    d?.zeroGamma != null ? (
+      <LineTag
+        text={`ZERO Γ ${fmtPriceStd(d.zeroGamma)}`}
+        fill={ACCENT}
+        halo={colors.bg}
+        side={zeroSide}
+      />
+    ) : undefined;
   const net = d?.net ?? null;
   const empty = !!d?.available && !d.contracts;
   const regime = net == null || empty ? null : net >= 0 ? "LONG Γ" : "SHORT Γ";
@@ -473,9 +534,16 @@ export function GexPanel({
                   }}
                 />
                 <ReferenceLine y={0} stroke="#444" />
-                {spot != null && <ReferenceLine x={spot} stroke="#888" strokeDasharray="2 2" />}
+                {spot != null && (
+                  <ReferenceLine x={spot} stroke="#888" strokeDasharray="2 2" label={spotTag} />
+                )}
                 {d.zeroGamma != null && (
-                  <ReferenceLine x={d.zeroGamma} stroke={ACCENT} strokeDasharray="4 2" />
+                  <ReferenceLine
+                    x={d.zeroGamma}
+                    stroke={ACCENT}
+                    strokeDasharray="4 2"
+                    label={zeroTag}
+                  />
                 )}
                 <Bar dataKey="netGex" isAnimationActive={false} barSize={4}>
                   {(d.strikes ?? []).map((s) => (
@@ -531,9 +599,16 @@ export function GexPanel({
                   }}
                 />
                 <ReferenceLine y={0} stroke="#444" />
-                {spot != null && <ReferenceLine x={spot} stroke="#888" strokeDasharray="2 2" />}
+                {spot != null && (
+                  <ReferenceLine x={spot} stroke="#888" strokeDasharray="2 2" label={spotTag} />
+                )}
                 {d.zeroGamma != null && (
-                  <ReferenceLine x={d.zeroGamma} stroke={ACCENT} strokeDasharray="4 2" />
+                  <ReferenceLine
+                    x={d.zeroGamma}
+                    stroke={ACCENT}
+                    strokeDasharray="4 2"
+                    label={zeroTag}
+                  />
                 )}
                 <Line
                   dataKey="netGex"
