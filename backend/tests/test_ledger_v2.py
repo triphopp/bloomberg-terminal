@@ -71,10 +71,10 @@ def test_decimal_money_sums_exactly(env):
 def test_buy_cash_rounds_to_minor_unit_and_counts_fees(env):
     db, L, _ = env
     with db.get_db() as c:
-        e = L.post_trade(c, account_id="dime", side="BUY", symbol="SNDK", qty="6.0552718",
-                         price="1648.8074", trade_date=D1, currency="USD", fee="1.50", vat="0.11")
-        # 6.0552718 × 1648.8074 = 9983.977… + 1.61 fees = 9985.587 → half-up
-        assert e["net_cash"] == "-9985.59"
+        e = L.post_trade(c, account_id="dime", side="BUY", symbol="SNDK", qty="6.2512345",
+                         price="1248.5074", trade_date=D1, currency="USD", fee="1.50", vat="0.11")
+        # 6.2512345 × 1248.5074 = 7804.712… + 1.61 fees = 7806.322 → half-up
+        assert e["net_cash"] == "-7806.32"
         assert e["wallet"] == "USD" and e["fee_basis"] == "POSTED"
 
 

@@ -22,7 +22,7 @@ is set, when the history sells more than it bought (I6), or when a row exits
 before it entered (I7): a replay would only move the error somewhere else.
 Every changed row gets an AVCO_REPAIR audit record.
 
-An account with sub-ports (Finansia 6065151 / 6065157) pools each one apart:
+An account with sub-ports (Finansia 1000002 / 1000003) pools each one apart:
 `replay()` runs once per sub-port of the symbol (see sub_port.py).
 """
 from __future__ import annotations

@@ -145,9 +145,9 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 | NAV backfill validation shows a reassuring zero median | Comparison includes the script's own `source='backfill'` snapshots | Filter `source='live'` on both overlap start and sample selection; no valid overlap is unavailable evidence. Fixed and regression tested. |
 | SQLite backup loses recent committed transactions | Copying only `.db` excludes pending WAL | Use `sqlite3.Connection.backup()` and `integrity_check`; fixed in ledger migration script and tested with uncheckpointed committed WAL. |
 | Cash looks reconciled while reconstructed history drops below zero | EDIT offsets mask gaps; imported opening holdings may be modelled as dated cash BUYs; Dime BUY currency does not identify whether Save THB, Dime! USD or FCD funded the order | H1/H2 inspect source rows and pre-offset daily balances. H2 is a model diagnostic, not a claim the broker account overdrew. Finansia/Dime still need opening and payment-wallet evidence; see [cash-gap session](../sessions/2026-09-25-accounting-cash-gap.md). |
-| Summary realized/cash differs from latest NAV history | Saved snapshots retain historical inputs after source edits | C1 detects the difference; do not rewrite history automatically. Dime/all difference ≈฿540.89 in this run; see [risk/evidence](../reports/accounting-validation-risk-report.md). |
+| Summary realized/cash differs from latest NAV history | Saved snapshots retain historical inputs after source edits | C1 detects the difference; do not rewrite history automatically. Dime/all difference ≈฿… in this run; see [risk/evidence](../reports/accounting-validation-risk-report.md). |
 | D1 says a Finansia subaccount dividend is missing although both rows exist | The check evaluated each dividend row against holdings across both subaccounts, ignoring the matching sibling payout on the same XD | Include sibling rows with the same account/asset/XD/currency/per-unit before claiming missing. Existing OR/TASCO/DCON pairs now clear in local audit; test a truly missing sibling still warns. Original acquisition dates of inherited positions remain unknown. |
-| OR in 6065151 and 6065157 show the same ENTRY (13.6333); OR 6065151 appears as two rows | `/sell`, `_rebase_open_lots_to_avco` and `avco_replay` pooled every open lot of (account, symbol) across sub-ports; `mergePositions` keyed rows on the whole note; partial sales wrote the split row with `note=""` (lost its sub-port) | 2026-09-30: `backend/sub_port.py` — pool = leading "Name (id)" tag, only on accounts with ≥2 tags (`split_accounts`; Dime's lone "TH DIME" stays one pool). Parser takes the FIRST segment only: the old "any segment ending in (…)" rule read `price-match; was 2026-06-06` as a Dime sub-port. Repair: `scripts/apply_subport_split.py` (dry run default). Frontend twin `views/portfolio/sub-ports.ts`. |
+| OR in 1000002 and 1000003 show the same ENTRY; OR 1000002 appears as two rows | `/sell`, `_rebase_open_lots_to_avco` and `avco_replay` pooled every open lot of (account, symbol) across sub-ports; `mergePositions` keyed rows on the whole note; partial sales wrote the split row with `note=""` (lost its sub-port) | 2026-09-30: `backend/sub_port.py` — pool = leading "Name (id)" tag, only on accounts with ≥2 tags (`split_accounts`; Dime's lone "TH DIME" stays one pool). Parser takes the FIRST segment only: the old "any segment ending in (…)" rule read `price-match; was 2026-06-06` as a Dime sub-port. Repair: `scripts/apply_subport_split.py` (dry run default). Frontend twin `views/portfolio/sub-ports.ts`. |
 
 Preview `/ledger/check` explicitly labels skipped C1/N1 and partial D1; these are not audit passes. Stock-card preview is reconstructed legacy, not a posted journal. `ledger_events` must not enter sync's UPDATE/restamp path before append-only sync is implemented.
 
@@ -369,7 +369,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | NAV chart empty / `portfolio_nav_snapshots` 0 rows | `_batch_fetch_prices` return shape changed float→dict (aeb4ee4) but `_maybe_capture_nav` still does `(price - entry)` → TypeError swallowed by `except Exception: pass` | **FIXED 2026-07-03** — unpacked `quote.get("price")`, `except` now `logger.exception`. Pattern stays: never `except: pass` around DB writes. ⚠️ Synthetic backfill (`backend/scripts/backfill_nav.py`) was tried and **reverted same day** — `trades.date_exit`/`date_entry` contain placeholders (21 exits on Sat 2026-06-06, 22 entries 2025-01-01) so reconstruction inflates NAV with long-sold positions. NAV history accrues from live capture-on-view only, starting 2026-07-03. See `memory/reports/analytics-db-nav-risk-report.md` |
 | Dividend/trade total looks ~30x inflated in ANALYTICS (THB) but correct-looking in native-currency views | Row's `currency` column mislabeled (e.g. `USD` on a value the user actually entered in THB) — `total_*_base` multiplies by FX on top of an already-converted number | Sanity-check `amount_per_unit` against the ticker's real dividend/share (or price) history before trusting a currency tag; a value 30-35x too big for its labeled currency in THB/USD terms is the tell. Fixed 2026-07-14 for 7 Dime dividend rows (JEPQ/UNH/META/ABBV/VT/MSFT) — see `sessions/2026-07-14-cash-transfer-followup.md` |
 | Open-position `cost_basis_base` changes between two reads seconds apart with no new trade | Cloud Sync (`backend/sync/`) pulled a fresher `trades` row from another device mid-session, changing the weighted-avg `price_entry` — **not benign**, confirmed inflated vs real broker cost by ~12-15% on 3/7 Dime positions (GOOGL/NFLX/MSFT) | Do not treat as "just FX drift" — verify against broker statement before trusting `OPEN COST BASIS`/`MARKET VALUE`/CASH tile for accounts with sync active. See `reports/dime-sync-cost-basis-risk-report.md` (2026-07-14) |
-| NAV / PORTFOLIO VALUE steps up sharply overnight with no market move | NAV = `open_cost + unrealized` only, **cash is never counted** ([portfolio_v2.py:2105](../../backend/routers/portfolio_v2.py)). Buying with untracked idle cash converts invisible cash → counted holdings, so NAV jumps by the purchase cost. Snapshot is once/day capture-on-view, so a buy made after that day's snapshot lands on the *next* day → the step looks like an overnight gain | Expected by design — read the chart as "market value of what's held", not total wealth. `invested_capital` staying flat across the step proves no deposit happened. Verified 2026-07-16: 07-15→07-16 +฿395,653 = ฿371,000 BH cost injection + ฿24,653 real MTM |
+| NAV / PORTFOLIO VALUE steps up sharply overnight with no market move | NAV = `open_cost + unrealized` only, **cash is never counted** ([portfolio_v2.py:2105](../../backend/routers/portfolio_v2.py)). Buying with untracked idle cash converts invisible cash → counted holdings, so NAV jumps by the purchase cost. Snapshot is once/day capture-on-view, so a buy made after that day's snapshot lands on the *next* day → the step looks like an overnight gain | Expected by design — read the chart as "market value of what's held", not total wealth. `invested_capital` staying flat across the step proves no deposit happened. Verified 2026-07-16: 07-15→07-16 +฿… = ฿… BH cost injection + ฿… real MTM |
 | `open_cost_basis` drifts ±0.3%/day on days with **no** trade writes at all | USD trades with `exchange_rate = 1.0` sentinel fail the `stored > 1` test in `convert_amount` → fall through to dated `fx_rate` lookup → if `fx_rates` lacks that date it fail-softs to **live** FX, re-marking held positions' cost every day | Dormant since 2026-07-14 (fx_rates backfilled 2016→2026). Returns for any USD trade dated **after** `MAX(fx_rates.date)`. THB-account cost is immune (`src == dst` early return) — a THB-only account staying flat while a USD one wobbles is the tell. See `reports/nav-entry-fx-sentinel-risk-report.md` |
 
 ### Next.js / Proxy
@@ -634,7 +634,7 @@ Only reproduces with `uvicorn --reload`, and only reliably when `next dev` is ru
 
 **Fix:** Yahoo ships `preMarketTime` / `postMarketTime` alongside the prices, in the same `.info` payload already fetched — no extra call. `_fetch_session_quote` nulls each side whose timestamp is not today's exchange-local date (`market_session.is_today_at`), and keeps `pre_date` / `post_date` in the payload so the UI can explain the gap.
 
-**Related improvement:** when the regular session has not opened but an extended-hours session IS live, the DAY P&L cell now renders that move (`PRE +฿682 (+1.50%)`) instead of a blank — it is the only live number for that position. The "Today" total still sums regular-session P&L only, tagged "(N pending)".
+**Related improvement:** when the regular session has not opened but an extended-hours session IS live, the DAY P&L cell now renders that move (`PRE +฿… (+1.50%)`) instead of a blank — it is the only live number for that position. The "Today" total still sums regular-session P&L only, tagged "(N pending)".
 
 **Rule:** never gate an extended-hours price on `marketState` alone — check the price's own timestamp.
 
@@ -1857,9 +1857,9 @@ Dallas) ห้ามเฉลี่ยตรงๆ ต้องหารด้�
 
 ## น้ำหนักพอร์ตคิดจาก market value ไม่ใช่ cost (2026-09-20)
 
-หัวกลุ่มบัญชีใน POSITIONS เคยเขียน `Cost ฿1.85M · 46.6% of NAV` ติดกัน ทั้งที่ % มาจาก
-`navPct(groupMv)` คนละตัวกับ `groupCost` — บัญชีที่จ่ายไป ฿1.00M กับ ฿1.85M จึงมีน้ำหนัก
-เท่ากันได้ (Dime mv ฿1.02M vs Finansia mv ฿1.01M เพราะ Finansia −45%) อ่านแล้วเหมือนบั๊ก
+หัวกลุ่มบัญชีใน POSITIONS เคยเขียน `Cost ฿… · 46.6% of NAV` ติดกัน ทั้งที่ % มาจาก
+`navPct(groupMv)` คนละตัวกับ `groupCost` — บัญชีที่จ่ายไป ฿… กับ ฿… จึงมีน้ำหนัก
+เท่ากันได้ (Dime mv ฿… vs Finansia mv ฿… เพราะ Finansia −45%) อ่านแล้วเหมือนบั๊ก
 
 **ตัวเลขถูกแล้ว** — น้ำหนักต้องคิดจากของที่ถือวันนี้ ถ้าคิดจาก cost บัญชีที่ขาดทุนหนักจะดู
 ใหญ่เกินจริง แก้ที่ป้าย: พิมพ์ `MV` คั่นกลางเสมอ (`OpenPositionsTab.tsx` หัวกลุ่ม)
@@ -1872,7 +1872,7 @@ Dallas) ห้ามเฉลี่ยตรงๆ ต้องหารด้�
 `/api/v2/portfolio/sell` คิด P&L จาก AVCO ของ open lots ทั้งหมด **แต่ไม่เคยเขียนค่านั้นกลับลง row**
 ผลคือ lot ที่เหลือยังถือ `price_entry` เดิมของตัวเอง — ขาย lot ถูกออกไป ราคาเฉลี่ยที่เหลือเลยสูงขึ้นเอง
 
-SNDK: ก่อนขาย AVCO = **1616.2403** (ตรง broker) หลังขาย 4 หุ้น ENTRY เด้งเป็น **1648.8074**
+SNDK: ก่อนขาย AVCO = **1210.0081** (ตรง broker) หลังขาย 4 หุ้น ENTRY เด้งเป็น **1248.5074**
 
 ซ้ำร้ายกว่านั้น `SellModal` ยิงทีละ lot (loop `for lot of allLots`) ดังนั้นทุก call หลังตัวแรก
 เห็น pool ที่ call ก่อนหน้าทำเพี้ยนไปแล้ว — closed row ของ "การขายครั้งเดียว" จึงได้ต้นทุนคนละราคา
@@ -2002,7 +2002,7 @@ VT `date_exit` 03-17 < `date_entry` 06-01, GC=F 03-03 ×2 identical rows (possib
 
 `portfolio_nav_snapshots.dividends` stores the cumulative dividend total as the table read on capture day.
 On 2026-07-28 14:13 every dividend row was updated (USD dividends re-tagged) → stored cumulative
-40,094 → 146,989 THB between the 07-27 and 08-03 captures, which TWR read as +10.6% on 08-03 (Growth
+more than tripled between the 07-27 and 08-03 captures, which TWR read as +10.6% on 08-03 (Growth
 +18.41% instead of +11.66%). `get_nav_history` now recomputes dividends by pay_date from the current
 table (`dividends_stored` keeps the old number). Same class as the Dime backfill: any restated
 money field read from a snapshot turns an edit into performance. realized_pnl / open_cost are still
@@ -2033,7 +2033,7 @@ all decisions are Wednesdays carries it as the one exception.
 
 `cash_ledger.investment` คือ capital flow แบบมีเครื่องหมาย (ฝาก +, ถอน −) และเป็นตัวเดียวที่ summary /
 NAV / nav-index อ่าน (`SUM(investment)`). แถว "Case Out" จาก Excel เป็น `income=+X, investment=−X`
-แต่ตาราง CASH เขียน `c.investment > 0 ? … : "—"` → **เงินถอน ฿320K ทั้งหมดแสดงเป็นขีด** และฟอร์มมีแค่
+แต่ตาราง CASH เขียน `c.investment > 0 ? … : "—"` → **เงินถอน ฿… ทั้งหมดแสดงเป็นขีด** และฟอร์มมีแค่
 INCOME/INVESTMENT ไม่มีทางบอกว่าเป็นการถอน. ตอนนี้ฟอร์มส่ง `flow_type` + `amount` (บวกเสมอ) และ
 backend ใส่เครื่องหมายเอง. `income` เป็น display-only (gross จาก Excel) ไม่มีสูตรไหนอ่าน.
 
@@ -2048,17 +2048,17 @@ backend ใส่เครื่องหมายเอง. `income` เป็�
 ไม่รู้ว่าซื้อจริงกี่หุ้นที่ราคาเท่าไร. กู้ได้จาก log: ราคา = `fields_changed.price_entry.old` ที่เก่าสุดของ
 root lot (action ระบบ) หรือ `SELL_PARTIAL_CREATED` ของลูก (snapshot ราคา parent) — **ห้ามใช้**
 `AVCO_REPAIR` ของแถวลูก (นั่นคือ avg ตอนขาย). จำนวน = volume root + ลูกทั้งหมด. ทำไว้แล้วใน
-`backend/ledger_backfill.py`. ยืนยันด้วย SNDK: replay ได้ avg 1616.2403 ตรง broker
+`backend/ledger_backfill.py`. ยืนยันแล้ว: replay ได้ avg ตรง broker
 
 **ซื้อ-ขายวันเดียวกัน:** ใต้ AVCO ลำดับในวันเปลี่ยน avg/P&L — วันที่อย่างเดียวไม่พอ ต้องมีเวลา
 (`ledger_events.trade_time`). backfill ใช้ `created_at` ของแถว/audit = เวลาที่กรอก ไม่ใช่เวลาที่ match จริง
 
 **เงินสดบัญชี USD:** อย่ารวมเป็น THB ด้วย FX คนละวันแล้วเทียบ broker — ส่วนต่างค่าเงินดูเหมือนเงินหาย
-(Dime −฿98K ปลอม). คิดในสกุลบัญชี: เงินฝาก THB แปลงเป็น USD ณ วันฝาก
+(Dime −฿… ปลอม). คิดในสกุลบัญชี: เงินฝาก THB แปลงเป็น USD ณ วันฝาก
 
 ## launcher รัน backend แบบไม่มี `--reload` — แก้ router แล้วต้อง restart (2026-09-25) — FIXED
 
-อาการ: frontend ใหม่คุยกับ backend เก่า → pydantic ทิ้ง field ที่ไม่รู้จัก → CASH บันทึก `+฿0` สำเร็จแบบเงียบ.
+อาการ: frontend ใหม่คุยกับ backend เก่า → pydantic ทิ้ง field ที่ไม่รู้จัก → CASH บันทึก `+฿…` สำเร็จแบบเงียบ.
 **แก้แล้ว (วันเดียวกัน):** launcher เปิด `--reload` เป็นค่าเริ่มต้น + `GET /api/dev/status` + แถบเตือนบนสุด
 (OLD CODE / DOWN) — ดู `tools/launcher/README.md`. กันซ้ำใน CASH: backend 400 แถวไม่มียอด, `CashTab` error ถ้า
 response ไม่มี `entry_type`.
@@ -2072,7 +2072,7 @@ path absolute → ต้องส่ง path เต็ม. แถบ DOWN หล
 (07-09) → ไปขึ้นวันที่ snapshot ถัดไปจับได้ (07-15). **แก้:** `get_nav_history` คำนวณ `invested_capital` ใหม่จาก
 `cash_ledger` ตามวันที่ทุกครั้ง (`invested_stored` = ค่าเดิม) — แบบเดียวกับ dividends. `realized_pnl`/`open_cost_basis`
 ยังอ่านจาก snapshot (ยังเสี่ยงแบบเดิมถ้าแก้ trade ย้อนหลัง).
-**ตัวที่สอง:** nav-index รวม cash EDIT offset เข้า `flow` → GROWTH วาดยอดปรับ ฿72.6K เป็น "Deposit". ตอนนี้แยก
+**ตัวที่สอง:** nav-index รวม cash EDIT offset เข้า `flow` → GROWTH วาดยอดปรับ ฿… เป็น "Deposit". ตอนนี้แยก
 `capital_flow` (▲▼) กับ `adjustment_flow` (◆ เทา, "Cash adj."). TWR ยังหักทั้งคู่เหมือนเดิม
 
 ## NAV ก่อน 2026-07-03 = backfill จากราคาปิด (2026-09-25)
@@ -2082,7 +2082,7 @@ snapshot เก็บแบบ capture-on-view เริ่ม 07-03 → GROWTH 
 (column ใหม่, default `'live'`), nav-index คืน `estimated` + `estimated_until`, GROWTH แรเงา "EST.".
 **ก่อน apply ต้องแก้วันที่ก่อน** (ทำแล้ว, backup `portfolio.db.bak-20260925-121919-pre-2026-date-fix`):
 - Finansia 15 lot วันที่ `2025-01-01` = ถือจริงก่อน มิ.ย. 2024 (ราคาซื้อไม่เคยเทรดตั้งแต่นั้น) → คงไว้;
-  "เงินฝาก" ฿1,883,714 วันที่ 2026-02-08 = **ยอดยกมาของหุ้นเหล่านั้น** → ย้ายเป็น 2025-12-31 (ไม่งั้น 02-08 ขาดทุนปลอม)
+  "เงินฝาก" ฿… วันที่ 2026-02-08 = **ยอดยกมาของหุ้นเหล่านั้น** → ย้ายเป็น 2025-12-31 (ไม่งั้น 02-08 ขาดทุนปลอม)
 - Dime 6 lot `2025-01-01` ถูกกรอกเป็นยอดคงเหลือเมื่อ 2026-05-22 ด้วยราคาเฉลี่ย broker → วันที่ประมาณจาก price-match
   (ผู้ใช้ยืนยัน): GOOGL 05-06 / 04-30, GRID 05-07, MSFT 05-07, NFLX 04-20, SGOV 05-01 — PATCH พร้อม `adjustment_reason`
 **Validation:** rebuild ช่วง live 44 วันเทียบของจริง: ALL median |Δ| 0.43%, p90 1.47% (Dime ก.ย. สูงกว่าเพราะ option
@@ -2098,8 +2098,8 @@ XIRR ของ `/returns` คิดจาก trade: ซื้อ −, ขาย/
 เพิ่ม `xirr_capital_pct` (เงินฝาก/ถอน − กับ NAV วันนี้ +) พร้อม `xirr_capital_flag` (`opening_balance_at_cost` เมื่อ
 cash_ledger มี note "opening balance"/"ยอดยกมา" — Finansia −40.7% ต่ำเกินจริงเพราะยอดยกมาลงที่ราคาทุน)
 **ตัวที่สอง:** ปันผล 7 แถวเป็นยอดบาทติดป้าย USD (×33) — ดู `reports/dividend-currency-override-risk-report.md`.
-แปลงเป็น USD แล้ว; DIVIDENDS ฿155.6K → ฿48.7K, TOTAL RETURN −18.3% → −23.3%.
-**⚠️ ผลต่อ cash reconcile:** offset ของ EDIT cash คำนวณตอนปันผลยังเกิน → หลังแก้ CASH Dime ต่ำกว่า broker ฿106,895.36
+แปลงเป็น USD แล้ว; DIVIDENDS ฿… → ฿…, TOTAL RETURN −18.3% → −23.3%.
+**⚠️ ผลต่อ cash reconcile:** offset ของ EDIT cash คำนวณตอนปันผลยังเกิน → หลังแก้ CASH Dime ต่ำกว่า broker ฿…
 พอดี → ลง offset คืนเท่านั้นที่ 2026-09-16 (reconcile แรก) ด้วย `/cash/reconcile`. **กฎ:** แก้ยอดเงินย้อนหลังในบัญชีที่
 reconcile แล้ว ต้องลง offset ชดเชยเท่ากับ Δ ไม่งั้น CASH ที่เคยตรง broker จะเพี้ยนเงียบๆ
 
@@ -2109,21 +2109,21 @@ Dime แสดงปันผลหุ้น US เป็น**บาท**. ก�
 → เลือก THB ก็ไม่ได้ และแก้แล้วถูกย้อนตอน EDIT ครั้งถัดไป. ตอนนี้: สกุลที่ต่างจากสกุลบัญชีถือเป็นการเลือก, `dividend_check`
 บล็อก (422) ค่าที่สเกลห่างจากปันผลจริง ≈ อัตราแลกเปลี่ยน, ฟอร์มมีปุ่มแก้. **ต่อหน่วย = ต่อหุ้น gross** ตามที่ตลาดประกาศ;
 **ยอดรวม = ที่ได้รับจริง** (หลังภาษี 10%/15% ได้). ตรวจยอดรวม: หุ้นที่ถือ ณ ex-date × ต่อหน่วย, ช่วงที่ยอมรับ 0.5–1.1×.
-Finansia มีสองบัญชีย่อย (note `Finansia (6065151)` / `(6065157)`) — ปันผลที่เท่ากับ lot เดียวพอดี = อีกบัญชีย่อยยังไม่ได้ลง
+Finansia มีสองบัญชีย่อย (note `Finansia (1000002)` / `(1000003)`) — ปันผลที่เท่ากับ lot เดียวพอดี = อีกบัญชีย่อยยังไม่ได้ลง
 (`matches_one_lot`). ตรวจทั้งหมด: `python backend/scripts/audit_dividends.py`
 
 ## XIRR หลัก = รายปี (YTD) ไม่ใช่สะสม (2026-09-25)
 
 XIRR สะสม (ตั้งแต่ trade แรก) ติดธงถาวรถ้าประวัติต้นๆ ไม่ครบ — ขึ้นปีใหม่ก็ไม่หาย. ตัวเลขหลักจึงเป็น `periods` ของ `/returns`:
 เริ่มจาก NAV ต้นปี (เงินที่อยู่ในพอร์ตแล้ว) + flow เดียวกับ GROWTH → ไม่เห็นประวัติก่อนช่วง. ตรวจ: ALL 2026 period +21.15% ≈ GROWTH TWR +21.12%.
-**ต้องนับ cash EDIT offset เป็น flow** — ไม่นับ NAV ปลายช่วงจะมี +฿266K ที่ไม่ใช่กำไร (ได้ +37.7% ผิด). `~` = ช่วงมีวัน backfill;
+**ต้องนับ cash EDIT offset เป็น flow** — ไม่นับ NAV ปลายช่วงจะมี +฿… ที่ไม่ใช่กำไร (ได้ +37.7% ผิด). `~` = ช่วงมีวัน backfill;
 ตั้งแต่ 2027 NAV 1 ม.ค. จะเป็น live. ปีที่ยังไม่จบ: อ่าน period % ก่อน annualised
 
 ## ยอดปรับ EDIT cash กลบความผิดพลาดได้ — อย่าใช้แทนการหาที่มา (2026-09-25)
 
-EDIT cash (reconcile) บังคับ CASH = broker โดยเก็บ "ส่วนต่าง" — ตัวเลขข้างบนจึงดูถูกเสมอ แม้ ledger ผิด. เคสจริง: ถอน ฿84,015
+EDIT cash (reconcile) บังคับ CASH = broker โดยเก็บ "ส่วนต่าง" — ตัวเลขข้างบนจึงดูถูกเสมอ แม้ ledger ผิด. เคสจริง: ถอน ฿…
 ถูกลงซ้ำใน Dime (ยอดเดียวกับ Finansia Case Out 03-27/28) แล้ว EDIT +84,015 กลบ → Withdrawals/Cash adj. พองคู่กันเงียบๆ.
-รวม offset ณ วันนี้ ฿266K ≈ 12% ของ NAV. **กฎ:** offset ต้องมี note บอกที่มา; offset ใหญ่ = ไปหารายการที่ขาด/ซ้ำก่อน.
+รวม offset ณ วันนี้ ฿… ≈ 12% ของ NAV. **กฎ:** offset ต้องมี note บอกที่มา; offset ใหญ่ = ไปหารายการที่ขาด/ซ้ำก่อน.
 **ทุกสูตรผลตอบแทนนับ offset เป็น flow** (GROWTH, XIRR รายปี, XIRR เงินทุน — แก้ให้ตรงกัน 2026-09-25).
 ตรวจเร็ว: ยอดเงินสดคงเหลือรายวันตาม ledger ห้ามติดลบ (Dime ติดลบ พ.ค.–ส.ค. = ประวัติก่อน 05-22 ไม่ครบ).
 รายงานเต็ม: `reports/accounting-audit-2026-09-25.md`
@@ -2166,12 +2166,12 @@ inline `(sym) => …` or a fresh `.filter()` array silently defeats `memo`.
 
 ## I4 cash check counted trades typed after the broker target (2026-09-25)
 
-**Symptom:** ACCOUNTING CHECK I4 Dime 2026-09-25 "unexplained" $8,554.59 — a day earlier it was $3,418.
+**Symptom:** ACCOUNTING CHECK I4 Dime 2026-09-25 "unexplained" more than doubled overnight.
 **Cause:** `ledger_backfill.check` summed every event with `trade_date <= adj.date`. The day's cash
-EDIT (target ฿409,217.78) was typed 05:41 UTC; COST×2 + SNDK were recorded 13:49–13:50 UTC the same
-day, so their −$5.1K was charged against a balance that never contained them.
+EDIT (target ฿…) was typed 05:41 UTC; COST×2 + SNDK were recorded 13:49–13:50 UTC the same
+day, so their cost was charged against a balance that never contained them.
 **Fix:** on the adjustment's own date, skip events whose `trade_time` > `cash_adjustments.created_at`
-(both UTC `datetime('now')`); count them in `after_target`. Now $3,407.41.
+(both UTC `datetime('now')`); count them in `after_target`.
 **Rule:** a typed broker balance is a point in time, not a day-end — compare only what existed when it was typed.
 
 ## Dime Activity times are Thai local (2026-09-26)
@@ -2184,7 +2184,7 @@ day, so their −$5.1K was charged against a balance that never contained them.
 Dime shows cost = qty × price (GOOGL/COST/UNH broker cost = DB lots exactly), so fees live in `trades.fee_entry` / `fee_exit`. `fee_exit` is inside `pnl_amount`; `fee_entry` is charged to realized P&L on the buy date via `portfolio_currency.entry_fee_in_report` in all four cash paths (summary, NAV snapshot, `/returns`, `scripts/backfill_nav.py`) — add it to any new cash/realized aggregate or cash identity checks (C1) break. Ledger rebuild posts buy fees as separate `FEE` events. Dime schedule fitted to confirmations: 0.15% + VAT 7% of the *unrounded* commission; sells + SEC (≈$21.1/M, ceil) + TAF ($0.000166/sh, min 0.01). Estimates can be ±$0.01 — type the confirmation value to override.
 
 ## A portfolio taken over is a transfer in kind, not a buy (2026-09-26)
-Finansia 6065151/6065157 (AJ, DCON×2, DMT, LOXLEY, OR×2, TASCO×2, XPG) were handed over for management on 2026-02-08, but were booked as 2025-01-01 buys at the previous owner's cost (฿1,457,602) with the ฿1.88M funding moved to 2025-12-31 → NAV negative through 2025 and the owner's −฿872K pre-takeover loss counted as ours. Fund practice (GIPS): `acquisition_type='TRANSFER_IN'`, `price_entry` = close on/before the transfer date, capital in = fair value (+ cash brought in), prior cost kept in `original_price_entry` (memo, `/takeover`). Applied by `backend/scripts/apply_portfolio_takeover.py` (also re-bases live NAV snapshots' `open_cost_basis` by the same delta and deletes `source='backfill'` rows → rebuild with `scripts/backfill_nav.py`). A same-day TWR with a weekend/in-kind flow must put that flow in the base (`before` in `/nav-index`) or the first Monday shows +10% on a ฿106K base. TTW/ICHI/BH on 6065151 were real buys after takeover (2026-02-20 / 03-05) — not transfer lots. Broker statements still show the previous owner's average cost for the transfer lots.
+Ten Finansia lots in two sub-accounts were handed over for management on 2026-02-08, but were booked as 2025-01-01 buys at the previous owner's cost (฿…) with the ฿… funding moved to 2025-12-31 → NAV negative through 2025 and the owner's −฿… pre-takeover loss counted as ours. Fund practice (GIPS): `acquisition_type='TRANSFER_IN'`, `price_entry` = close on/before the transfer date, capital in = fair value (+ cash brought in), prior cost kept in `original_price_entry` (memo, `/takeover`). Applied by a one-off script, since removed (it listed the real lots); it also re-based live NAV snapshots' `open_cost_basis` by the same delta and deleted `source='backfill'` rows → rebuild with `scripts/backfill_nav.py`. A same-day TWR with a weekend/in-kind flow must put that flow in the base (`before` in `/nav-index`) or the first Monday shows +10% on a ฿… base. Lots bought after the takeover are real buys — not transfer lots. Broker statements still show the previous owner's average cost for the transfer lots.
 
 ## Live number lags 20s–3min at random / LAST and CHG disagree (2026-09-26)
 - **Cause 1 — query never polls.** `useMarketDataQuery` and `useFxTicks` had `refetchInterval: false`; the index/FX rows refreshed only when something remounted them. Any quote query must poll on the real-time cadence (60s / 5m) — grep for `refetchInterval: false` on price data.
@@ -2207,7 +2207,7 @@ A long-lived connection (the frontend's stream) keeps the old worker alive; `/ap
 ENTRY preselects the slip's account, but account, symbol match and currency can be changed before SAVE, and the duplicate check looked inside one account only. `slip_evidence.mismatch` (broker → account by `BROKER_ACCOUNT`, else the broker's name in the account's `name` / `broker`; currency; market) and `slip_evidence.booked` (any account) now run in all three write paths: `/trades`, `/sell-lots`, `option_fills.plan`. A new slip parser → its broker in `BROKER_ACCOUNT`; a new path that takes a slip → both calls. Not covered: a symbol changed after reading drops the slip from the request, so the row is a manual one. What started it was no wrong entry: the violet `TH` beside a symbol in POSITIONS meant "has a thesis" and read as Thailand — the mark is gone (the row's THESIS / +THESIS action, violet when there is one, says it).
 
 ## Dime slip: shown price is rounded, value is not (2026-09-26)
-COST 2.0751791 × 914.11 = 1,896.94 but the slip's มูลค่าหุ้น is 1,896.96 → true fill 914.1187. Book `price_entry = value / qty` (4 dp) or qty × price drifts from the broker by cents. Dime commission 2.84 where the schedule rounds 2.85 — the slip wins (`broker_fees` is ±1¢).
+Made-up fill: 2.6086934 × 612.34 = 1,597.41 but the slip's มูลค่าหุ้น is 1,597.43 → true fill 612.3487. Book `price_entry = value / qty` (4 dp) or qty × price drifts from the broker by cents. Dime's commission can be a cent off the schedule — the slip wins (`broker_fees` is ±1¢).
 
 ## FRED `THREEFFTP10` is not "the 10Y term premium" (2026-09-26)
 Kim-Wright on FRED has two lookalikes: `THREEFYTP10` = TP on the 10Y zero (the number people quote) and `THREEFFTP10` = *instantaneous forward* TP 10 years hence (runs higher, moves differently). BOND showed the forward one labelled "10Y TERM PREMIUM" from 2026-09-25. Check `fred/series` title before wiring a FRED id. And KW ≠ ACM: the level commentary quotes (0.645%, 10y high 0.895% May-2025) is NY Fed ACM — `/api/bonds/decomposition` reads the ACM `.xls`; the KPI strip's TP is KW and labelled so.
@@ -2279,8 +2279,8 @@ Traps:
 FastAPI runs `def` routes in anyio's worker pool (40 threads). `/api/stock/history` blocked on `future.result(timeout=22)` for the Yahoo fetch, so a burst of chart requests held every worker and unrelated sync routes queued — BOND's endpoints took 60–82 s. Now `stock_history_route` is `async`: cache hit → no thread; miss → `await asyncio.wrap_future(history_future(...))` first, then the unchanged sync body in the threadpool finds a finished fetch. Measured: BOND 40–620 ms while 40 uncached history requests are in flight. Other sync routes that wait on `market_requests` futures (quote, snapshots) have the same shape. Report: `reports/history-bk-retry-risk-report.md` (pre-existing `.BK` retry miss found alongside).
 
 ## Two machines show different cash with zero sync conflicts (found 2026-09-27)
-Mac showed cash ≈ −฿629K while Windows showed +฿243,081. Drive snapshots: device `alvis_local` differed from
-Windows (`user`) on 23 `trades` rows — the Finansia takeover re-booking (cost gap ฿872,149) plus Dime fixes —
+Mac showed cash ≈ −฿… while Windows showed +฿…. Drive snapshots: device `alvis_local` differed from
+Windows (`user`) on 23 `trades` rows — the Finansia takeover re-booking (cost gap ฿…) plus Dime fixes —
 with **identical `updated_at`** on both sides. `backend/sync/merge.py:120-126` (neither side "changed" vs its own
 ancestor) keeps the LOCAL value on each device, so both converge on themselves forever and `last_conflicts` stays 0.
 Diagnose: compare `snapshots/<device>.json` rows in the Drive sync folder (`manifest.json` lists devices and last push).
@@ -2515,7 +2515,7 @@ simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-pr
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
 Some closed lots have `price_entry` = the average cost of the whole earlier position but `date_entry` = a later buy
-(SMR 2026-02-02 at 45.46 while SMR traded ~17; ORCL 2026-01-22 at 309.045 = the Oct-2025 cost). Anything that replays a
+(an entry of 45 on a day the stock traded near 17). Anything that replays a
 trade from its entry date (MAE/MFE, stop counterfactual) must check the entry against that day's range —
 `trade_guard.entry_consistent` (±10%) — or it books the pre-date loss as a day-1 gap. Related: `plans/port-avco-dated-replay.md`.
 
@@ -2561,7 +2561,7 @@ L6 shows them; run PROJECT.
 
 ## Dime cash in the ledger: THB wallet large, USD wallet negative (2026-09-29)
 Legacy `cash_ledger` deposits are THB and trades are USD with **no FX conversion recorded**; the derived cash hid this by
-converting at a rate. In ledger v2 the pilot copy showed THB +฿816,640 / USD −$24,062 (L2). Not a ledger bug: post the real
+converting at a rate. In ledger v2 the pilot copy showed THB +฿… / USD negative (L2). Not a ledger bug: post the real
 FX_CONVERT legs from Dime's statement (LEDGER → FX CONVERT) before closing a period.
 
 ## Thai ticker typed without `.BK` → empty chart / "no data" (2026-09-30)
@@ -2582,11 +2582,11 @@ Reloader ถือ port แต่ worker เก่าไม่ยอมออก
 [risk report](../reports/dime-gold-fee-estimate-risk-report.md).
 
 ## Ledger cutover: history before the start day is an OPENING, not a replay (2026-09-30)
-Dime went SHADOW with `ledger_cutover = 2026-09-29`: wallets USD 10,408.21 / FCD 2,442.63 (USD) / SAVE 10,000.34 THB from the
+Dime went SHADOW with `ledger_cutover = 2026-09-29`: wallets USD / FCD (USD) / SAVE (THB) from the
 app screens 2026-09-30 00:54, closed through 2026-09-29. Legacy rows dated ≤ cutover are never projected — editing them changes
 legacy screens but not the ledger; L10 reports it against the baseline stored at cutover. A forgotten pre-cutover trade must be
 posted as today's event, not back-dated. Dime display rate that day = 33.55 THB/USD for USD and FCD alike. Legacy CASH tile
-(derived) still differs from the app by ≈฿2.6K of FX mixing — the ledger is the reconciled figure. Backup before setup:
+(derived) still differs from the app by ≈฿… of FX mixing — the ledger is the reconciled figure. Backup before setup:
 `backend/backups/portfolio-before-ledger-dime-20260930.db`.
 
 ## UPSERT on a synced table fails with "UNIQUE constraint failed: sync_pending" (2026-09-30)
@@ -2597,7 +2597,7 @@ second save (before a flush) fails with a 500. Use UPDATE, then INSERT if rowcou
 ## Ledger cutover is a MOMENT, not a day (2026-09-30)
 Dime's snapshot was 00:54 Bangkok on 30 Sep, but US trades filled 01:46–01:51 the same night carry trade date 29 Sep (= the
 cutover day). With a date-only cutover they were treated as "inside the opening" and skipped while their sales (dated 30 Sep)
-were posted → USD wallet overstated by $13,135.98. `portfolio_accounts.ledger_cutover_at` (UTC) now marks the snapshot; an
+were posted → USD wallet overstated. `portfolio_accounts.ledger_cutover_at` (UTC) now marks the snapshot; an
 event dated ≤ cutover day is in the opening only if the book knew of it before that moment (slip `executed_at`, else row
 `created_at`, `ledger._in_opening`). Later ones are booked the day after the cutover so the agreed close stays put.
 Always give `cutover_at` when switching an account to SHADOW.
@@ -2647,8 +2647,8 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - The picker only renders `select` + number boxes — a `type:"boolean"` param shows as a 1/0 number field. Use a select (On/Off) for new indicators.
 
 ## A difference of two rounded percentiles is quantised (WHAT-IF "ทำ − ไม่ทำ", fixed 2026-10-02)
-- Symptom: WHAT-IF showed the same "ทำ − ไม่ทำ ≈ +฿871.52" in −2 SD and in the random-market run.
-- Cause: the UI computed `start × (do.final_p50 − hold.final_p50) / 100` from medians the backend had rounded to 2 dp of a percent → steps of 0.01 % of NAV (฿218 on a ฿2.18M book); 871.52 = 4 steps. A difference of medians is also not the median difference.
+- Symptom: WHAT-IF showed the same "ทำ − ไม่ทำ ≈ +฿400.00" in −2 SD and in the random-market run.
+- Cause: the UI computed `start × (do.final_p50 − hold.final_p50) / 100` from medians the backend had rounded to 2 dp of a percent → steps of 0.01 % of NAV (฿100 on a ฿1M book); 400 = 4 steps. A difference of medians is also not the median difference.
 - Fix: `stop_sim.simulate` returns `diff_value {p10,p50,p90}` from the per-path gap (same draws on both sides) + `p_do_better`. Rule: compute a DO−DON'T gap per path on the server, never from two rounded summary numbers.
 
 ## ERC parity weighted by COST (`/risk/risk-parity`, fixed 2026-10-02)
@@ -3205,7 +3205,7 @@ which a hidden tab / background pane may not get for a long time.
 
 `fx_rates` USD/THB stopped at 2026-07-14 until nav_pipeline began fetching FX daily on 2026-12-08. `_capture_thb_rate`
 → `_lookup_dated_rate` returned the 07-14 row (33.51) for every USD buy/sell in between and stored it on 75 trades;
-`convert_amount` trusts any stored rate > 1, so the wrong rate never gets looked up again (≈ ฿14K cost, ≈ ฿2.6K
+`convert_amount` trusts any stored rate > 1, so the wrong rate never gets looked up again (≈ ฿… cost, ≈ ฿…
 realized in THB). Any dated lookup that falls back to "latest ≤ date" needs an age limit before it is written into a
 row. Report: `reports/trade-fx-frozen-33-51-risk-report.md`.
 
@@ -3230,8 +3230,8 @@ refetch (10-min cooldown) and, still stale, stores no rate (read later by dated 
 ## Pattern: THB NAV of a USD book flat while USD/THB moves — cash not revalued (fixed 2026-12-09)
 `/nav-history` derives cash from amounts each held at the rate of the day it moved (deposits THB, realized at exit FX,
 open cost at entry FX), so USD sitting in a wallet never picked up later FX moves. All-cash Dime book 2026-10-29 → 11-26:
-TWR 0.00 % every day while USD/THB rose 1.04 % (≈ ฿8.4K) and the SPY line, translated daily, did carry FX. USD cash
-adjustments were also reconverted at each snapshot's rate and `/nav-index` read the drift as ±฿10–130 deposits/withdrawals.
+TWR 0.00 % every day while USD/THB rose 1.04 % (≈ ฿…) and the SPY line, translated daily, did carry FX. USD cash
+adjustments were also reconverted at each snapshot's rate and `/nav-index` read the drift as ±฿…–130 deposits/withdrawals.
 Fix: `backend/cash_fx.py` adds Σ wallet balance (prev day, native, from `ledger_events`) × Δ rate, from the ledger cutover
 on; offsets are converted at their own date. Before a cutover no wallet records which currency the cash was in, so those
 days stay unrevalued. A USD wallet that goes negative (a buy funded from SAVE THB with no FX_CONVERT posted) is revalued

@@ -33,13 +33,13 @@ def _manifest(folder, *, sale_amount=False):
     payload = {"account_id": "dime", "broker": "Dime", "images": {image.name: digest},
         "executions": [
             {"symbol": "GRID", "side": "BUY", "executed_at_display": "2026-05-05T20:43:33",
-             "quantity": "3.1392246", "unit_price": "191.13", "order_amount": "600.00",
+             "quantity": "3.3050012", "unit_price": "187.6", "order_amount": "620.02",
              "order_ccy": "USD", "source_image": image.name},
             {"symbol": "GRID", "side": "SELL", "executed_at_display": "2026-06-22T22:48:12",
-             "quantity": "24.8755543", "unit_price": "196.2960", "source_image": image.name},
+             "quantity": "22.7455229", "unit_price": "193.1250", "source_image": image.name},
         ]}
     if sale_amount:
-        payload["executions"][1].update(order_amount="4882", order_ccy="USD")
+        payload["executions"][1].update(order_amount="4393", order_ccy="USD")
     manifest = folder / "manifest.json"
     manifest.write_text(json.dumps(payload), encoding="utf-8")
     return manifest, image

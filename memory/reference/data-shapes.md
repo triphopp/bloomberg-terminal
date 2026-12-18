@@ -588,7 +588,7 @@ interface NavIndexResponse { benchmark: string; benchmark_currency: string | nul
 
 `port_index`/`bench_index` both start at 100 on the first snapshot. TWR is NOT the XIRR on the
 RETURNS card: XIRR is money-weighted (it rewards the timing of deposits), TWR is what an index is.
-Real data 2026-07-03→09-20: TWR +18.36% THB / +18.87% USD vs SPY +2.43%, net flow ฿77.6K stripped.
+Real data 2026-07-03→09-20: TWR +18.36% THB / +18.87% USD vs SPY +2.43%, net flow stripped.
 
 ---
 
@@ -836,7 +836,7 @@ TS: `Thesis` in `tabs/theses/types.ts`; `NavState` / `NavCounts` in `tabs/theses
 
 ```json
 { "thesis": {"id": "uuid", "symbol": "PLTR", "title": "...", "category": "CORE",
-             "sub_portfolio": "0153717", "strategy": "growth", "status": "active",
+             "sub_portfolio": "1000001", "strategy": "growth", "status": "active",
              "conviction": 4, "time_horizon": "3Y+", "target_price": 45, "stop_price": 18,
              "body": "## Claim
 …", "source_file": "PLTR-ai-thesis.md",
@@ -2096,13 +2096,13 @@ Source: `backend/sector_map.py` (`classify()`), tests in `tests/test_sector_map.
 
 ```jsonc
 // partial
-{ "ok": true, "action": "partial_sell", "avg_cost": 1616.2403,
+{ "ok": true, "action": "partial_sell", "avg_cost": 1210.0081,
   "sold_trade_id": "...", "remaining_trade_id": "...",
-  "sold_volume": 1.5923943, "remaining_volume": 4.4628775,
-  "pnl_amount": 217.15, "pnl_percent": 8.44, "win_loss": "W" }
+  "sold_volume": 0.6757038, "remaining_volume": 5.5755307,
+  "pnl_amount": 75.27, "pnl_percent": 9.21, "win_loss": "W" }
 // full
-{ "ok": true, "action": "full_sell", "avg_cost": 1616.2403, "trade_id": "...",
-  "pnl_amount": 185.82, "pnl_percent": 8.44, "win_loss": "W" }
+{ "ok": true, "action": "full_sell", "avg_cost": 1210.0081, "trade_id": "...",
+  "pnl_amount": 167.23, "pnl_percent": 9.21, "win_loss": "W" }
 ```
 
 `avg_cost` is the pooled average the sale was priced at **and** the value written into
@@ -2795,7 +2795,7 @@ The calendar for agents (MCP `get_calendar`); no TypeScript consumer.
     "DCON.BK": {"sigma_pct": 7.4511, "sigma_eff_pct": 7.4511, "tick_pct": 6.25, "coarse": true, "obs": 252}
   },
   "accounts":  {"dime": Block},                       // key = account_id
-  "sub_ports": {"finansia::6065151": Block},          // key = `${account_id}::${sub_port}` ("" when none)
+  "sub_ports": {"finansia::1000002": Block},          // key = `${account_id}::${sub_port}` ("" when none)
   "total": Block                                      // null when there are no priced positions
 }
 // Block

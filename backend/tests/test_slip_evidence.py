@@ -11,7 +11,7 @@ from slip_ocr import parse_tokens
 from slip_ocr.layout import Token
 
 FIXTURE = Path(__file__).parents[1] / "slip_ocr" / "tests" / "fixtures" / "dime_buy_cost_tokens.json"
-REF = "STKBMF20260925014541145317"
+REF = "STKBMF20260925099990000001"
 
 
 @pytest.fixture()
@@ -63,9 +63,9 @@ def test_slip_trade_carries_provenance_and_evidence(env):
     e = _one(db, "SELECT * FROM broker_executions WHERE id=?", r["evidence_id"])
     assert e["trade_id"] == r["id"] and e["order_ref"] == REF
     assert (e["quantity"], e["unit_price"], e["gross_value"], e["commission"], e["vat"]) == (
-        "2.0751791", "914.11", "1896.96", "2.84", "0.20")
+        "2.6086934", "612.34", "1597.43", "2.40", "0.17")
     assert (e["side"], e["executed_at_local"], e["display_timezone"]) == ("BUY", "2026-09-25T20:45:00", "Asia/Bangkok")
-    assert (e["order_amount"], e["exchange"], e["order_type"]) == ("1900.00", "NASDAQ", "MARKET")
+    assert (e["order_amount"], e["exchange"], e["order_type"]) == ("1600.00", "NASDAQ", "MARKET")
     assert (ev.slip_dir() / e["source_image"]).is_file()
 
 
@@ -142,8 +142,8 @@ def _sell_slip(ev, out, ref=SELL_REF, tag=b"one"):
 
 def _sell(mod, lots, sha, **kw):
     body = dict(lots=[mod.SellLotIn(trade_id=t, sell_volume=v) for t, v in lots],
-                sell_price=950, sell_date="2026-09-28", commission=3.04,
-                fee_exit_breakdown={"commission": "2.84", "vat": "0.20"}, slip_sha256=sha)
+                sell_price=950, sell_date="2026-09-28", commission=2.57,
+                fee_exit_breakdown={"commission": "2.40", "vat": "0.17"}, slip_sha256=sha)
     body.update(kw)
     return mod.sell_lots(mod.SellLotsIn(**body))
 
@@ -158,7 +158,7 @@ def test_a_sell_slip_is_kept_with_the_sale(env):
     assert (e["side"], e["order_ref"], e["trade_id"], e["source_sha256"]) == (
         "SELL", SELL_REF, r["sold_trade_ids"][0], sha)
     detail = json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", lot)["fee_detail"])
-    assert detail["exit"] == {"total": 3.04, "source": "slip", "commission": 2.84, "vat": 0.2}
+    assert detail["exit"] == {"total": 2.57, "source": "slip", "commission": 2.40, "vat": 0.17}
     assert detail["entry"] == entry                          # the buy's own detail stays
 
 
@@ -182,8 +182,8 @@ def test_a_sell_over_two_lots_keeps_the_order_fee_whole(env):
     r = _sell(mod, [(a, 0), (b, 0)], _sell_slip(ev, out))
     details = [json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", t)["fee_detail"])["exit"]
                for t in r["sold_trade_ids"]]
-    assert [d["total"] for d in details] == [0.76, 2.28]    # shared by volume, as the fee is
-    order = {"total": 3.04, "source": "slip", "commission": 2.84, "vat": 0.2}
+    assert [d["total"] for d in details] == [0.6425, 1.9275]    # shared by volume, as the fee is
+    order = {"total": 2.57, "source": "slip", "commission": 2.40, "vat": 0.17}
     assert all(d["source"] == "slip" and d["order"] == order for d in details)
 
 

@@ -798,7 +798,10 @@ def resolve_symbol(q: str = Query(..., min_length=1), account_id: str = Query(..
 def list_accounts(account_id: Optional[str] = Query(None)):
     """The accounts of one book: the personal accounts by default, a fund's
     with `account_id=fund:<id>`. A fund account is never listed with the
-    personal ones (account_scope.py)."""
+    personal ones (account_scope.py).
+
+    `sub_ports` = the sub-account tags its trades carry ("Finansia (1000002)"),
+    read from the book: real account numbers never go into the code."""
     if not isinstance(account_id, str):
         account_id = None
     _scope_sql, _scope_params = account_scope.accounts_where(account_id)
@@ -807,7 +810,11 @@ def list_accounts(account_id: Optional[str] = Query(None)):
             f"SELECT * FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql} ORDER BY created_at",
             _scope_params,
         ).fetchall()
-    return [dict(r) for r in rows]
+        tags: dict[str, set[str]] = {}
+        for r in conn.execute("SELECT DISTINCT account_id, note FROM trades WHERE note LIKE '%(%)%'"):
+            if tag := sub_port_segment(r["note"]):
+                tags.setdefault(r["account_id"], set()).add(tag)
+    return [{**dict(r), "sub_ports": sorted(tags.get(r["id"], ()))} for r in rows]
 
 
 @router.post("/accounts", status_code=201)
@@ -1687,7 +1694,7 @@ def get_takeover(account_id: Optional[str] = Query(None), base_currency: str = Q
     # Takeover debt: the inherited loss belongs to the sub-portfolio that was
     # taken over, and any profit that sub-portfolio makes afterwards — on the
     # transferred lots or on anything bought with its cash — pays it down.
-    # Scope = account + sub-port (Finansia 6065151 ≠ 0153717). Realized here;
+    # Scope = account + sub-port (Finansia 1000002 ≠ 1000001). Realized here;
     # the frontend adds the unrealized P&L of the scope's open positions.
     scopes: dict[tuple[str, str], dict] = {}
     for t, lot in zip(rows, lots):
@@ -1857,7 +1864,7 @@ def _sell_lot(conn, body: SellIn) -> dict:
         raise HTTPException(status_code=400, detail=f"Sell volume ({sell_vol}) exceeds position volume ({total_volume})")
 
     # The sub-port this lot sits in: a sale is priced off that pool only —
-    # 6065151 and 6065157 hold the same stock as two positions at the broker.
+    # 1000002 and 1000003 hold the same stock as two positions at the broker.
     pool = pool_of(conn, pos["account_id"], pos.get("note"))
 
     # Cost override takes priority; fall back to AVCO across the pool's open lots

@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 DAY = "2026-09-21"
-LOTS = ((1648.8074, 6.0552718), (1528.65, 1.0450004), (1538.69, 1.3626053))
+LOTS = ((1248.5074, 6.2512345), (1131.25, 1.5012345), (1142.85, 1.8230617))
 KEEP = ("price_entry", "price_exit", "volume", "pnl_amount", "pnl_percent", "win_loss",
         "date_exit", "fee_exit")
 
@@ -57,7 +57,7 @@ def _rows(db):
 def _order(mod, volumes=(0, 0, 0), **kw):
     lots = [mod.SellLotIn(trade_id=f"lot{i}", sell_volume=v, held_volume=LOTS[i][1])
             for i, v in enumerate(volumes)]
-    args = dict(lots=lots, sell_price=1752.61, sell_date=DAY, commission=3.0)
+    args = dict(lots=lots, sell_price=1321.40, sell_date=DAY, commission=3.0)
     args.update(kw)
     return mod.SellLotsIn(**args)
 
@@ -77,7 +77,7 @@ def test_same_rows_as_one_sell_call_per_lot(tmp_path, monkeypatch, volumes, over
     shares = [round(3.0 * v / sum(sold), 6) for v in sold]
     shares[-1] = round(3.0 - sum(shares[:-1]), 6)
     for i, v in enumerate(volumes):
-        mod.sell_position(mod.SellIn(trade_id=f"lot{i}", sell_volume=v, sell_price=1752.61,
+        mod.sell_position(mod.SellIn(trade_id=f"lot{i}", sell_volume=v, sell_price=1321.40,
                                      sell_date=DAY, commission=shares[i]))
     want = [{k: r[k] for k in KEEP} for r in _rows(db)]
 

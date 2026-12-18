@@ -5,7 +5,7 @@ Two ways a dividend goes wrong without anyone noticing:
 * **Currency scale.** Dime shows US dividends in baht. Typing that baht figure
   into a row labelled USD multiplies it by USD/THB a second time on every
   report — JEPQ $17.77/unit when the fund paid $0.44 (2026-09-25: seven rows,
-  DIVIDENDS ฿155.6K instead of ฿48.7K, Dime XIRR +276%).
+  DIVIDENDS three times too high, an absurd Dime XIRR).
 * **Total vs holding.** total_received should be about units held on the
   ex-date × per-unit (less withholding tax). A total 30× that, or for a stock
   not held, is a typo or the wrong row.

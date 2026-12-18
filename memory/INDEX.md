@@ -135,7 +135,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 - [IV dropdown contrast](sessions/2026-09-26-iv-dropdown-contrast.md) — ✅ fixed 2026-09-26; กำหนด dark native popup + option colors ให้ select แบบ text-only อ่านได้บน Windows
 - [IV text-only controls](sessions/2026-09-26-iv-text-only-controls.md) — ✅ done 2026-09-26; ตัวเลือกไม่มีกรอบหรือพื้นหลัง, scrollbar บางแบบ watchlist
 - [Compact Status Strip](plans/completed/compact-status-strip.md) — ✅ done 2026-09-26; TAIL/LIVE แถวเดียว 24px, TAIL เหตุการณ์เสี่ยง top 3, ไม่มีช่องว่างก่อน LIVE; [session](sessions/2026-09-26-status-strip-gap.md)
-- **2026-09-26 portfolio takeover** — Finansia 6065151/6065157 booked as an in-kind transfer at fair value on 2026-02-08 (commit `20b4294`); TWR start-of-day flows (`840ecaa`); details `reference/gotchas.md` → "A portfolio taken over is a transfer in kind"
+- **2026-09-26 portfolio takeover** — Finansia 1000002/1000003 booked as an in-kind transfer at fair value on 2026-02-08 (commit `20b4294`); TWR start-of-day flows (`840ecaa`); details `reference/gotchas.md` → "A portfolio taken over is a transfer in kind"
 - **2026-09-26 2024-25 reconciliation** — workbook `Downloads/Portfolio Reconciliation 2024-2025 v2.xlsx` (price-checked dates, AVCO replay, missing buys, cash books); 20 trades imported
 - **2026-09-26 commit split** — the 2026-09-25/26 working tree landed as 17 topic commits `4d6df64..669bbeb` on `feat/port-accounting-ledger`
 

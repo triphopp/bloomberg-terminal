@@ -144,7 +144,7 @@ export function AvgCostModal({
             step="any"
             className={iCls}
             style={{ ...iSty, borderColor: valid ? "#f59e0b55" : colors.border }}
-            placeholder="e.g. 1089.3570"
+            placeholder="e.g. 1234.5670"
             value={newAvg}
             onChange={(e) => setNewAvg(e.target.value)}
           />

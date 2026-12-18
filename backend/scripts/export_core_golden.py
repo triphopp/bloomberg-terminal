@@ -168,7 +168,7 @@ def _synthetic_stat_rows(trades: list[dict]) -> tuple[list[dict], list[dict]]:
     """The synthetic lots as /analytics rows, plus option-shaped and edge rows."""
     sectors = ["Tech", " Tech ", "Energy", None, "\u00a0Banks", "Energy"]
     strategies = ["swing", "", "core", None]
-    notes = ["Dime (6065151) | first", "Finansia (123) | x", None, "VAT: 7 | y", "plain note"]
+    notes = ["Dime (1000002) | first", "Finansia (123) | x", None, "VAT: 7 | y", "plain note"]
     closed, open_ = [], []
     for i, t in enumerate(trades):
         row = dict(t, sector=sectors[i % len(sectors)], strategy_name=strategies[i % len(strategies)],

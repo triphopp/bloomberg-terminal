@@ -297,7 +297,7 @@ Core portfolio tables first; the full per-table notes follow.
 portfolio_accounts  (id, name, broker, country, currency, account_type, is_active, markets JSON, fund_id, created_at, updated_at)
                     -- fund_id (2026-10-13): NULL = personal account; set = the account belongs to that fund and is never part of
                     --   `all`. Every `account_id` filter goes through backend/account_scope.py (all · fund:<id> · one account)
-                    -- finansia (THB, sub-accounts 0153717 / 6065151 / 6065157 live in trades.note — leading "Finansia (id)" tag; AVCO pooled per sub-port, backend/sub_port.py), dime (USD), innovestx (THB crypto)
+                    -- finansia (THB, sub-accounts 1000001 / 1000002 / 1000003 live in trades.note — leading "Finansia (id)" tag; AVCO pooled per sub-port, backend/sub_port.py), dime (USD), innovestx (THB crypto)
 trades              (id, account_id, symbol, sector, date_entry, date_exit, price_entry, price_exit,
                      price_stoploss, price_target, volume, amount, pnl_amount, win_loss W|L|P, pnl_percent,
                      currency, exchange_rate, exit_exchange_rate, resolved_symbol, market, is_reinvest,
@@ -672,11 +672,11 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 ## Known Issues / Limitations
 
 ### Portfolio data (2026-09-26)
-1. **Finansia 0153717 cash gap ≈ −฿33,360** — replaying the 2024-25 workbook (deposits + trades + 0.1678% commission) leaves the account ~฿33K short between 2025-01-20 and 2025-05-13; most likely an unrecorded deposit or a reconstructed re-buy that did not happen. Needs the broker statement. Workbooks: `Downloads/Portfolio Reconciliation 2024-2025 v2.xlsx`.
+1. **Finansia 1000001 cash gap** — replaying the 2024-25 workbook (deposits + trades + 0.1678% commission) leaves the account short between 2025-01-20 and 2025-05-13; most likely an unrecorded deposit or a reconstructed re-buy that did not happen. Needs the broker statement. Workbooks: `Downloads/Portfolio Reconciliation 2024-2025 v2.xlsx`.
 2. **2024-25 history mostly not in `trades`** — 20 of 165 reconciled closed trades were imported (`backend/scripts/apply_portfolio_reconciliation_2024_2025.py`); 145 are `REVIEW_REQUIRED` in `portfolio_history_review`. Until more are imported, a NAV backfill before 2026 would be a near-flat line, so `portfolio_nav_snapshots` starts 2026-01-01 and GROWTH shows 2026 only.
-3. **Takeover cash is derived** — the 2026-02-08 takeover booked ฿585,453 in-kind (closes of 2026-02-06) + ฿426,112.06 cash = recorded ฿1,883,714.06 − previous owner's cost ฿1,457,602. Replace with the statement figure when available. Finansia statements still show the previous owner's average cost for those lots.
-4. **Ledger check** (`/api/v2/portfolio/ledger/check`): H2 negative pre-offset cash remains (Finansia −฿37,185 on 2025-01-20 = item 1; Dime −$5,078), I4 reconstructed cash ≠ recorded broker cash for both accounts, C1/N1 not evaluated. No posted journal, no broker statements → read switch blocked.
-5. **Dime row typos in the source workbook** — EXEL buy 22 @373.118 (2025-10-09, traded 38.27–39.47) and a duplicate of the 2025-10-08 EXEL sale; InnovestX alt-coins bought 2024-12-08 never sold while the account ends holding BTC only.
+3. **Takeover cash is derived** — the 2026-02-08 takeover booked the securities in kind (closes of 2026-02-06) + cash = the recorded total − previous owner's cost. Replace with the statement figure when available. Finansia statements still show the previous owner's average cost for those lots.
+4. **Ledger check** (`/api/v2/portfolio/ledger/check`): H2 negative pre-offset cash remains (Finansia on 2025-01-20 = item 1; Dime), I4 reconstructed cash ≠ recorded broker cash for both accounts, C1/N1 not evaluated. No posted journal, no broker statements → read switch blocked.
+5. **Dime row typos in the source workbook** — one EXEL buy with a misplaced decimal and one duplicated EXEL sale; InnovestX alt-coins bought 2024-12-08 never sold while the account ends holding BTC only.
 
 ### Code / data sources
 6. ~~**`test_iv_scheduler::test_run_once_skips_without_touching_the_network`** failed date-dependently~~ — the scheduler compared a `date.today()` row against an ET close; fixed 2026-10-06 with the IV session date (see 19); the file passes.
@@ -795,7 +795,7 @@ Rule (memory/AGENTS.md §6b): a new plan adds a `- [ ]` line here; a finished pl
 - [x] **Backend reload on Windows** — done 2026-10-06 (PR #87): `backend/dev_server.py`, launcher `--local-only`
 
 - [x] **PINS redesign** — done 2026-09-30: one symbol = one pin in one group (`ux_pa_symbol` + dedupe migration), `PUT /api/pins/by-symbol/{symbol}` upsert (create/move, `new_group` in the same transaction), shared `PinGroupPicker` + `usePinActions` with "+ New group…" in search / stock view / WATCHLIST ADD (`plans/completed/pins-redesign.md`)
-- [x] **Portfolio takeover as in-kind transfer** — done 2026-09-26 (no plan file): Finansia 6065151/6065157 lots re-booked at fair value on 2026-02-08 (`acquisition_type='TRANSFER_IN'`, previous owner's cost as memo, `/api/v2/portfolio/takeover`, TAKEOVER strip in POSITIONS); script `backend/scripts/apply_portfolio_takeover.py`; commit `20b4294`
+- [x] **Portfolio takeover as in-kind transfer** — done 2026-09-26 (no plan file): Finansia 1000002/1000003 lots re-booked at fair value on 2026-02-08 (`acquisition_type='TRANSFER_IN'`, previous owner's cost as memo, `/api/v2/portfolio/takeover`, TAKEOVER strip in POSITIONS); the one-off script was removed 2026-12-19 (it listed the real lots); commit `20b4294`
 - [x] **NAV index start-of-day flows** — done 2026-09-26 (no plan file): capital dated before the snapshot day counts in that day's base (`invested_before_day`); commit `840ecaa`
 - [x] **2024-25 history reconciliation** — done 2026-09-26 (partial import by design): workbook v2 with price-checked dates, AVCO replay, missing buys, cash books; 20/165 trades imported, 145 `REVIEW_REQUIRED` (`sessions/2026-09-26-portfolio-history-db-backfill.md`)
 - [x] **Terminal Navigation Accessibility** — done 2026-09-26: เรียงคีย์เมนู, รองรับผังแป้นพิมพ์ไทย, เปิดเมนูด้วย Ctrl+click (`plans/completed/terminal-navigation-accessibility.md`)

@@ -7,6 +7,8 @@ export interface Account {
   country: string;
   currency: string;
   account_type: string;
+  /** Sub-account tags its trades carry, e.g. "Finansia (1000002)". */
+  sub_ports?: string[];
 }
 
 export interface Trade {

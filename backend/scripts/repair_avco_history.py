@@ -6,7 +6,7 @@ Why this exists
 that instant, but never wrote that average back to the rows. Two consequences:
 
 1. The lot left behind kept its own `price_entry`, so selling a cheap lot
-   re-priced the remainder upward — SNDK's ENTRY jumped 1616.2403 -> 1648.8074.
+   re-priced the remainder upward — SNDK's ENTRY jumped 1210.0081 -> 1248.5074.
 2. SellModal fills a multi-lot sale one lot at a time, so every call after the
    first saw a pool the previous call had already skewed, and each closed row
    booked P&L at a different average.

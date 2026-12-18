@@ -1,7 +1,7 @@
 """slip_ocr engine: parse + validate + map, from recorded OCR tokens (no model needed).
 
-Engine-only: nothing from the host app is imported. Fixtures are real OCR
-output of one Dime slip with the account number replaced (80000001234).
+Engine-only: nothing from the host app is imported. Fixtures are OCR
+output of one Dime slip; account, order number and every amount are made up.
 """
 import json
 from dataclasses import replace
@@ -36,7 +36,7 @@ def test_schedule_check_is_skipped_without_a_schedule():
 def test_schedule_mismatch_warns_but_keeps_slip_fees():
     out = parse_tokens(_tokens(), fee_schedule=lambda *a: {"commission": 9.0, "vat": 0.63, "total": 9.63})
     assert {c["id"]: c["level"] for c in out["checks"]}["schedule"] == "warn"
-    assert out["form"]["fee_entry"] == "3.04" and out["status"] == "review"
+    assert out["form"]["fee_entry"] == "2.57" and out["status"] == "review"
 
 
 def test_both_ocr_backends_give_the_same_form():
@@ -52,16 +52,16 @@ def test_dime_buy_slip_fills_entry_form():
     f = out["form"]
     assert f["side"] == "buy" and f["account_hint"] is None   # host decides the account
     assert f["symbol"] == "COST"
-    assert f["volume"] == "2.0751791"
+    assert f["volume"] == "2.6086934"
     assert f["date_entry"] == "2026-09-25"
-    # the 2 dp price that reproduces the value, not the truncated 914.11 on screen
-    assert f["price_entry"] == "914.12"
-    assert f["fee_entry"] == "3.04"
-    assert f["fee_breakdown"] == {"commission": "2.84", "vat": "0.20"}
-    assert f["broker_order_ref"] == "STKBMF20260925014541145317"
+    # the 2 dp price that reproduces the value, not the truncated 612.34 on screen
+    assert f["price_entry"] == "612.35"
+    assert f["fee_entry"] == "2.57"
+    assert f["fee_breakdown"] == {"commission": "2.40", "vat": "0.17"}
+    assert f["broker_order_ref"] == "STKBMF20260925099990000001"
     fields = out["slip"]["fields"]
     assert fields["exchange"]["value"] == "NASDAQ"          # OCR read "nasdao"
-    assert fields["order_amount"]["value"] == "1900.00"
+    assert fields["order_amount"]["value"] == "1600.00"
     assert fields["order_type"]["value"] == "MARKET"
     assert fields["settlement"]["value"] == {"wallet": "DIME! USD", "account_tail": "1234"}
     assert {c["id"]: c["level"] for c in out["checks"]} == {
@@ -69,17 +69,17 @@ def test_dime_buy_slip_fills_entry_form():
 
 
 def test_misread_digit_is_caught():
-    toks = [replace(t, text="1,996.96 usd") if t.text == "1,896.96 usd" else t for t in _tokens()]
+    toks = [replace(t, text="1,697.43 usd") if t.text == "1,597.43 usd" else t for t in _tokens()]
     out = parse_tokens(toks)
     assert out["status"] == "review"
     assert {c["id"] for c in out["checks"] if c["level"] == "error"} == {"value", "total"}
 
 
 def test_missing_value_is_derived_from_order_total():
-    toks = [t for t in _tokens() if t.text != "1,896.96 usd"]
+    toks = [t for t in _tokens() if t.text != "1,597.43 usd"]
     out = parse_tokens(toks)
-    assert out["slip"]["fields"]["gross_value"]["value"] == "1896.96"
-    assert out["form"]["price_entry"] == "914.12"
+    assert out["slip"]["fields"]["gross_value"]["value"] == "1597.43"
+    assert out["form"]["price_entry"] == "612.35"
     assert out["status"] == "review"
 
 
@@ -128,26 +128,26 @@ def _validate_price(qty, px, gross):
 
 
 def test_shown_price_is_kept_when_it_reproduces_the_value():
-    # SNDK 5.0035766 × 1,735.97 = 8,686.0588 → 8,686.06 = the slip's value
-    assert _validate_price("5.0035766", "1735.97", "8686.06") == "1735.97"
-    # MU 1.7491668 × 1,075.43 = 1,881.109 → 1,881.11
-    assert _validate_price("1.7491668", "1075.43", "1881.11") == "1075.43"
+    # 4.3035766 × 1,285.97 = 5,534.2704 → 5,534.27 = the slip's value
+    assert _validate_price("4.3035766", "1285.97", "5534.27") == "1285.97"
+    # 1.9091668 × 842.43 = 1,608.3394 → 1,608.34
+    assert _validate_price("1.9091668", "842.43", "1608.34") == "842.43"
 
 
 def test_rounded_shown_price_is_derived_from_value():
-    # COST 2.0751791 × 914.11 = 1,896.94 but the slip says 1,896.96 → the
+    # COST 2.6086934 × 612.34 = 1,597.41 but the slip says 1,597.43 → the
     # fewest-decimals price that reproduces it, nearest value / qty
-    assert _validate_price("2.0751791", "914.11", "1896.96") == "914.12"
+    assert _validate_price("2.6086934", "612.34", "1597.43") == "612.35"
 
 
 def test_a_shares_sized_market_order_reads_whole():
-    """2026-10-19 layout: "ซื้อ SKHU / 600 หุ้น" header, total under ยอดที่ต้องชำระ,
+    """2026-10-19 layout: "ซื้อ TXXC / 500 หุ้น" header, total under ยอดที่ต้องชำระ,
     "NYSE Arca" chip, a commission promo line above the fee rows, and the symbol's
-    OCR box starting inside the side word's (") SKHU")."""
+    OCR box starting inside the side word's (") TXXC")."""
     out = parse_tokens(_tokens(Path(__file__).parent / "fixtures" / "dime_buy_shares_market_rapidocr.json"))
     f = {k: v["value"] for k, v in out["slip"]["fields"].items()}
     assert out["status"] == "ok", out["checks"]
-    assert (f["side"], f["symbol"], f["exchange"], f["quantity"]) == ("BUY", "SKHU", "ARCA", "600")
+    assert (f["side"], f["symbol"], f["exchange"], f["quantity"]) == ("BUY", "TXXC", "ARCA", "500")
     assert (f["price"], f["gross_value"], f["commission"], f["vat"], f["order_amount"]) == (
-        "13.08", "7853.76", "7.80", "0.55", "7862.11")
-    assert out["form"]["price_entry"] == "13.0896" and out["form"]["fee_entry"] == "8.35"
+        "21.34", "10673.10", "10.67", "0.75", "10684.52")
+    assert out["form"]["price_entry"] == "21.3462" and out["form"]["fee_entry"] == "11.42"

@@ -1,11 +1,11 @@
 """Broker fee schedules: commission, VAT and US regulatory fees per trade.
 
-Dime US stocks, fitted to Dime order confirmations (2026-09):
+Dime US stocks, fitted to Dime order confirmations (2026-09). Made-up orders that show it:
 
-    SNDK sell 4.4628776 @ 1,754.96 = 7,832.17 → commission 11.74, VAT 0.82,
-                                                 SEC 0.17, TAF 0.01
-    MU   sell 1.1351884 @ 1,048.42 = 1,190.16 → commission 1.79, VAT 0.12,
-                                                 SEC 0.03, TAF 0.01
+    sell 5.5755308 @ 1,330.60 = 7,418.8 → commission 11.13, VAT 0.78,
+                                            SEC 0.16, TAF 0.01
+    sell 1.2051884 @ 992.42 = 1,196.05 → commission 1.79, VAT 0.13,
+                                            SEC 0.03, TAF 0.01
     buys: order amount − qty × price = 0.1605 % (0.15 % + 7 % VAT)
 
 Commission is 0.15 % of the trade value and VAT is 7 % of the commission, on
@@ -66,7 +66,7 @@ def estimate(profile: str, side: str, qty: float, price: float) -> dict:
     value = q * px
     raw_commission = value * p["commission_rate"]
     commission = _money(raw_commission)
-    # VAT is on the unrounded commission: MU 1.78525 × 7 % = 0.12, not 0.13.
+    # VAT is on the unrounded commission: 1.78525 × 7 % = 0.12, not 0.13.
     vat = _money(raw_commission * p["vat_rate"])
     sec = taf = Decimal(0)
     if side == "SELL":

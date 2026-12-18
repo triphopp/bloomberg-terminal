@@ -130,7 +130,7 @@
     "components/ceres/views/options/tape-power.tsx": 2,
     "components/ceres/views/options/term-panel.tsx": 12,
     "components/ceres/views/pinned-assets.tsx": 150,
-    "components/ceres/views/portfolio/constants.ts": 47,
+    "components/ceres/views/portfolio/constants.ts": 44,
     "components/ceres/views/portfolio/helpers.ts": 7,
     "components/ceres/views/portfolio/index.tsx": 15,
     "components/ceres/views/portfolio/modals/AvgCostModal.tsx": 17,

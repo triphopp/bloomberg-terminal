@@ -25,13 +25,7 @@ import {
   posCurrency,
   toBaseCcy,
 } from "../book-day";
-import {
-  type ColName,
-  GROUP_COLORS,
-  POSITION_COLS,
-  SUBPORT_COLORS,
-  headerShade,
-} from "../constants";
+import { type ColName, GROUP_COLORS, POSITION_COLS, headerShade, subPortColor } from "../constants";
 import {
   type SigmaBlock,
   type ZTone,
@@ -60,7 +54,7 @@ import { SellModal } from "../modals/SellModal";
 import { StockCardModal } from "../modals/StockCardModal";
 import { TradeEditModal } from "../modals/TradeEditModal";
 import { type OpenPositionsPayload, portfolioQueries } from "../queries";
-import { subPortOf, subPortSections } from "../sub-ports";
+import { subPortOf, subPortSections, subPortsIn } from "../sub-ports";
 import { TRANSFER_PX, transferCostHint } from "../takeover-hint";
 import type { Summary, Trade } from "../types";
 import { AccBadge } from "../ui/AccBadge";
@@ -480,7 +474,7 @@ function mergePositions(positions: Trade[]): MergedPosition[] {
   const map = new Map<string, Trade[]>();
   for (const p of positions) {
     // Keep sub-ports separate so lots from different sub-accounts (DCON held
-    // in both 6065151 and 6065157) never merge into one row — and lots of ONE
+    // in both 1000002 and 1000003) never merge into one row — and lots of ONE
     // sub-port do, whatever else their notes say (the backend pools average
     // cost per sub-port, backend/sub_port.py).
     const key = `${p.account_id}::${p.symbol}::${subPortOf(p.note)}`;
@@ -863,6 +857,7 @@ export function OpenPositionsTab({
   const pinFirst = displayCols[0] === "SYMBOL";
 
   const merged = useMemo(() => mergePositions(positions), [positions]);
+  const subPorts = useMemo(() => subPortsIn(positions), [positions]);
 
   const filtered = useMemo(() => {
     if (!filter.trim()) return merged;
@@ -1272,7 +1267,7 @@ export function OpenPositionsTab({
             return {
               key: secKey,
               label: many ? section.sub || "NO SUB-PORT" : null,
-              color: SUBPORT_COLORS[section.sub] ?? colors.textSecondary,
+              color: subPortColor(section.sub, subPorts, colors.textSecondary),
               pnl: many ? statsOf(section.rows).pnl : 0,
               day: many ? mobileDay(section.rows) : null,
               collapsed: many && !!collapsed[secKey],
@@ -1765,7 +1760,7 @@ export function OpenPositionsTab({
                         const secKey = `${gk}::${section.sub}`;
                         const secCollapsed = sections.length > 1 && !!collapsed[secKey];
                         const sec = sections.length > 1 ? statsOf(section.rows) : null;
-                        const secColor = SUBPORT_COLORS[section.sub] ?? "#555";
+                        const secColor = subPortColor(section.sub, subPorts, "#555");
                         const secDebt = subTakeoverDebt.get(
                           `${section.rows[0]?.account_id ?? ""}::${section.sub}`
                         );
@@ -2018,8 +2013,11 @@ export function OpenPositionsTab({
                                           <span
                                             className="text-[7px]"
                                             style={{
-                                              color:
-                                                SUBPORT_COLORS[subPortLabel(p) as string] ?? "#555",
+                                              color: subPortColor(
+                                                subPortLabel(p),
+                                                subPorts,
+                                                "#555"
+                                              ),
                                             }}
                                           >
                                             {subPortLabel(p)}

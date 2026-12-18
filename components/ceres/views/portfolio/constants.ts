@@ -46,11 +46,14 @@ export const GROUP_COLORS: Record<string, string> = {
   InnovestX: "#06b6d4", // cyan
 };
 
-// Distinct accent per Finansia sub-port — none shared with an account above.
-export const SUBPORT_COLORS: Record<string, string> = {
-  "0153717": "#38bdf8", // sky
-  "6065157": "#d946ef", // fuchsia
-  "6065151": "#8b5cf6", // violet
+// Accents for an account's sub-ports, given out in sorted order — none shared
+// with an account above. Never key them by account number: the repo is public.
+const SUBPORT_PALETTE = ["#38bdf8", "#8b5cf6", "#d946ef"]; // sky · violet · fuchsia
+
+/** The accent of `sub` among the sub-ports on screen (sorted, `subPortsIn`). */
+export const subPortColor = (sub: string | null, all: string[], fallback: string): string => {
+  const i = sub ? all.indexOf(sub) : -1;
+  return i < 0 ? fallback : SUBPORT_PALETTE[i % SUBPORT_PALETTE.length];
 };
 
 /** Solid header background: the colour mixed into black (pct = how much colour). */
@@ -205,7 +208,8 @@ export const BLANK_FORM = {
 
 // ── Sub-accounts ──────────────────────────────────────────────────────────────
 // Sub-ports work for any account, not just Finansia. Persisted per account_id —
-// "+ Add new sub-port" in the UI appends here, no code edit needed.
+// "+ Add new sub-port" in the UI appends here; the ones already in the book come
+// with the account (`Account.sub_ports`). No account number in the code.
 
 export const ACCOUNT_NAMES: Record<string, string> = {
   finansia: "Finansia",
@@ -213,13 +217,7 @@ export const ACCOUNT_NAMES: Record<string, string> = {
   innovestx: "InnovestX",
 };
 
-const SUB_PORTS_DEFAULT: Record<string, string[]> = {
-  finansia: ["Finansia (0153717)", "Finansia (6065157)", "Finansia (6065151)"],
-};
-export const subPortsAtom = atomWithStorage<Record<string, string[]>>(
-  "bloomberg_sub_ports",
-  SUB_PORTS_DEFAULT
-);
+export const subPortsAtom = atomWithStorage<Record<string, string[]>>("bloomberg_sub_ports", {});
 
 // ── Chart colors ──────────────────────────────────────────────────────────────
 
@@ -259,9 +257,6 @@ export const SECTOR_COLORS: Record<string, string> = {
   "Put Option": "#fb923c",
   Others: "#374151",
   Other: "#374151",
-  "Finansia (0153717)": "#3b82f6",
-  "Finansia (6065157)": "#f59e0b",
-  "Finansia (6065151)": "#22c55e",
   Dime: "#a855f7",
   InnovestX: "#ef4444",
   finansia: "#3b82f6",

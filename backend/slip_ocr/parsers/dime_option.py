@@ -3,7 +3,7 @@
 Layout, top to bottom (a long slip is often sent as two screenshots; the host
 stacks their tokens, so any subset of these rows may be present):
     ซื้อ | ขาย                        [ออปชันสหรัฐฯ]
-    INTC Put 40.00 USD                              underlying, type, strike
+    TXXA Put 40.00 USD                              underlying, type, strike
     วันหมดอายุ: 1 พฤษภาคม 2569                        expiry, Buddhist Era
     10 สัญญา / = 1,000 หุ้น                          contracts, shares → multiplier
     ราคาที่คุณตั้ง   ราคาที่ได้จริง/หุ้น                 limit, fill premium (stacked)

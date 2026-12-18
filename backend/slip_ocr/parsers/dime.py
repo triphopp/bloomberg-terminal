@@ -2,19 +2,19 @@
 
 Layout, top to bottom:
     ซื้อ COST                    [NASDAQ]     side + symbol, exchange chip
-    1,900.00 USD                              order amount (what was sent)
+    1,600.00 USD                              order amount (what was sent)
     ใช้ราคาตลาด (Market)
     ราคาที่ได้จริง   จำนวนหุ้น                  stacked: labels, values below
-    914.11 USD      2.0751791
-    มูลค่าหุ้น                1,896.96 USD      label left, value right
-    ค่าคอมมิชชัน                 2.84 USD
-    ภาษีมูลค่าเพิ่ม 7% (VAT)       0.20 USD
+    612.34 USD      2.6086934
+    มูลค่าหุ้น                1,597.43 USD      label left, value right
+    ค่าคอมมิชชัน                 2.40 USD
+    ภาษีมูลค่าเพิ่ม 7% (VAT)       0.17 USD
     ประเภทคำสั่ง · ช่วงเวลาส่งคำสั่ง · ช่วงเวลาที่คำสั่งมีผล
     วันที่ส่งคำสั่ง / วันที่คำสั่งสำเร็จ   25 ก.ย. 69 - 20:45 น.   Thai local time
-    บัญชีชำระเงิน   Dime! USD 80000472719   (a sell slip: บัญชีรับเงิน — Dime! USD / Dime! FCD)
-    เลขที่คำสั่ง     STKBMF2026092501454 1145317   (wraps onto two lines)
+    บัญชีชำระเงิน   Dime! USD 80000001234   (a sell slip: บัญชีรับเงิน — Dime! USD / Dime! FCD)
+    เลขที่คำสั่ง     STKBMF2026092509999 0000001   (wraps onto two lines)
 
-A market order sized in shares (2026-10-19, "ซื้อ SKHU / 600 หุ้น") prints the
+A market order sized in shares (2026-10-19, "ซื้อ TXXC / 500 หุ้น") prints the
 quantity under the header instead of a จำนวนหุ้น column, and the total under
 ยอดที่ต้องชำระ (a sell: ยอดที่ได้รับ) instead of the big number; the chip may be
 two words ("NYSE Arca" = ARCA). A promo line "คุณได้รับอัตราค่าคอมมิชชันพิเศษ
@@ -83,10 +83,10 @@ def _header(tokens: list[Token]) -> tuple[dict, dict, dict]:
         cand = rest.split()[0] if rest else ""
         if not _SYMBOL.match(cand):
             # The symbol's box can start inside the side word's ("ซื้อ" ends at
-            # x 166, ") SKHU" starts at 150), so the row is taken by centre.
+            # x 166, ") TXXC" starts at 150), so the row is taken by centre.
             nxt = sorted((r for r in tokens if r is not t and abs(r.cy - t.cy) <= t.h * 0.7
                           and (r.x0 + r.x1) / 2 > t.x1), key=lambda r: r.x0)
-            # OCR can lead the symbol with a stray mark: ") SKHU".
+            # OCR can lead the symbol with a stray mark: ") TXXC".
             cand = re.sub(r"^[^A-Z0-9]+", "", nxt[0].text.strip().upper()) if nxt else ""
         if _SYMBOL.match(cand) and cand not in _EXCHANGES:
             symbol = _field(cand, t)
@@ -144,7 +144,7 @@ def parse(tokens: list[Token]) -> dict:
 
     side_y = next((t.cy for t in tokens if side["raw"] and t.text == side["raw"]), None)
     if quantity["value"] is None:
-        # Shares-sized order: "600 หุ้น" under the header.
+        # Shares-sized order: "500 หุ้น" under the header.
         for t in sorted(tokens, key=lambda t: t.y0):
             if px_lab is not None and t.cy >= px_lab.cy:
                 break
