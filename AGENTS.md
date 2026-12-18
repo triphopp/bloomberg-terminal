@@ -6,6 +6,63 @@
 > scope, ASK, number format, chart rules …). This file holds what an agent needs before the first edit; where the two
 > differ, CLAUDE.md wins.
 
+## Before every commit: check for sensitive data (the user's rule, 2026-12-19)
+
+**The repository is public. Every agent checks what is staged before every commit, however small, docs and tests
+included. No check, no commit.** A pushed secret cannot be taken back: forks and caches keep it, so it has to be replaced
+at the provider. The git hooks do not do this check.
+
+1. **Stage by name, then read what is staged.** `git status --short`, `git add <paths>`, `git diff --cached`. Never
+   `git add .` or `-A` in this checkout: another session may be working in the same folder.
+2. **Compare the staged files with the real keys of this machine.** Git Bash, from the repo root; it prints names, never
+   values. Anything but `OK` stops the commit.
+
+   ```bash
+   python - <<'PY'
+   import gzip, pathlib, re, subprocess, sys
+   git = lambda *a: subprocess.run(["git", *a], capture_output=True, check=True).stdout
+   root = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()).parent
+   keys = {}
+   for f in ("backend/.env", ".env.local"):
+       if (root / f).exists():
+           for line in (root / f).read_text("utf-8", "replace").splitlines():
+               m = re.match(r"\s*(?:export\s+)?(\w*(?:KEY|TOKEN|SECRET|PASS|CLIENT|CRED)\w*)\s*=\s*(\S+)", line)
+               if m and len(m[2].strip("'\"")) >= 8:
+                   keys[m[1]] = m[2].strip("'\"").encode()
+   if not keys:
+       sys.exit("STOP: no keys found to compare with")
+   shape = rb"AKIA[0-9A-Z]{16}|\bsk-[\w-]{24,}|gh[pousr]_\w{30,}|github_pat_\w{20,}|AIza[\w-]{35}|GOCSPX-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY"
+   files = [p for p in git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR").decode().split("\0") if p]
+   bad = []
+   for p in files:
+       data = git("show", ":" + p)
+       data = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+       bad += [f"{p}: {name}" for name, value in keys.items() if value in data]
+       bad += [f"{p}: looks like a key"] if re.search(shape, data) else []
+   print("\n".join(bad) or f"OK: {len(files)} staged files, {len(keys)} keys compared")
+   sys.exit(bool(bad))
+   PY
+   ```
+3. **Look for what the command cannot know.** None of these goes into a commit:
+
+   | Never commit | Use instead |
+   |--------------|-------------|
+   | Keys, tokens, passwords, cookies, `Authorization` headers, also inside a command, a log or a doc | the variable's name; the value stays in `backend/.env` |
+   | `.env*` (except `.env.example`, with empty values), `.claude/`, `*.db`, backups, logs, token files | nothing: they stay ignored, never `git add -f` |
+   | Real broker account numbers, names of people, phone numbers, e-mails, transfer or trade slips | made-up ones |
+   | The real book: prices, quantities, cost, NAV, P&L, order numbers, also as test data or as an example in `memory/` | made-up numbers that show the same case |
+   | Real option chains, SIP / Webull data and figures drawn from them, notebook output | altered numbers, symbol `TXXX`; notebooks with outputs cleared |
+
+4. **Found something → do not commit.** Take it out, stage again, check again. Already committed but not pushed → tell the
+   user before rewriting the commit. Already pushed → tell the user at once which key and which commit, never the value;
+   the user replaces it at the provider. Deleting the file or rewriting history is not a fix.
+5. **Say it was done.** When reporting a commit, give the result of the check in one line. "Nothing found" covers only what
+   was compared: say so when the check was partial. Before a push, the same check covers every commit being pushed, not only
+   the last one.
+
+Some real account numbers and trade figures were committed before this rule. They are not a precedent: do not copy them
+into new files.
+
 ## Direction — Rust first (the user's call, 2026-12-18)
 
 ceres began as a Python backend. From here on **anything new in the backend is written in Rust first**. Python is used

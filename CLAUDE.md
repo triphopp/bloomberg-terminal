@@ -151,6 +151,7 @@ client must call `upstream_health.record(source, kind, target=…)`. Failed fetc
 be negative-cached, or "empty = expired" re-fires them on every request.
 
 ## Rules
+- **Before every commit, check the staged files for sensitive data** (the user's rule, 2026-12-19): keys, tokens, account numbers, the real book, real chains. The repo is public. The steps and the command are in [`AGENTS.md`](AGENTS.md) → Before every commit; no check, no commit
 - **CI checks the frontend in full (2026-12-11):** `tsc --noEmit` · `npm run lint` (= `biome check .`: lint + format + imports; `backend/**`, CSS and `tsconfig.json` are outside it) · `npm test` (every `test:*` suite) · `next build`, on Node 24 (the `.ts` tests need Node's type stripping). A new `__tests__` folder goes into a `test:*` script, or it never runs
 - Never fetch Yahoo Finance directly from Next.js — always go through the Python backend
 - Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
