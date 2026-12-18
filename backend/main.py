@@ -91,6 +91,7 @@ from routers.chart_drawings import init_chart_drawings_schema
 from routers import dev as dev_router
 from routers import margin as margin_router
 from routers import calendar_feed as calendar_router
+from routers import rs_rating as rs_rating_router
 from routers import gcal as gcal_router
 from routers import ledger as ledger_router
 import ledger as ledger_core
@@ -112,6 +113,7 @@ import fact_sheet_scheduler
 import tail_snapshots
 import news_archive
 import macro_themes
+import rs_rating
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -239,6 +241,9 @@ news_archive.start_background_recorder()
 # MACRO themes: a weekly DeepSeek pass proposes keywords / themes from the archived
 # MACRO headlines; the user accepts them on the tab. macro_themes.py · MACRO_THEMES=off.
 macro_themes.start_background()
+# RS Rating: relative strength of every US stock, once per session after the close
+# (rs_rating.py, files under <SYNC_DIR>/rs-rating/, one machine computes). RS_RATING=off.
+rs_rating.start_background()
 
 # ── Mount routers ─────────────────────────────────────────────────────────────
 app.include_router(dev_router.router)
@@ -331,6 +336,7 @@ app.include_router(webull.router, tags=["Webull"])
 app.include_router(tape.router, tags=["Tape"])
 from routers import prebuy_check as prebuy_check_router  # noqa: E402
 app.include_router(prebuy_check_router.router, tags=["Pre-buy CHECK"])
+app.include_router(rs_rating_router.router, tags=["RS Rating"])
 from routers import volume_profile as volume_profile_router  # noqa: E402
 app.include_router(volume_profile_router.router, tags=["Volume profile"])
 

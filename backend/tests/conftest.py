@@ -30,6 +30,7 @@ os.environ["TAPE_INTERVAL"] = "0"
 # Same for the news archive (news_archive.py): every NEWS test would write headlines
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
+os.environ["RS_RATING"] = "off"
 
 
 import pytest

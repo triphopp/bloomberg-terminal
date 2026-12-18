@@ -64,6 +64,1115 @@
         ],
         "title": "ProvidersOut",
         "type": "object"
+      },
+      "RsCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "downloaded": {
+            "title": "Downloaded",
+            "type": "integer"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "integer"
+          },
+          "members": {
+            "description": "index members in the holdings file",
+            "title": "Members",
+            "type": "integer"
+          },
+          "ranked": {
+            "title": "Ranked",
+            "type": "integer"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "members",
+          "universe",
+          "downloaded",
+          "ranked",
+          "liquid"
+        ],
+        "title": "RsCounts",
+        "type": "object"
+      },
+      "RsHistoryPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs"
+          },
+          "rs_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs Raw"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "rs",
+          "rs_raw"
+        ],
+        "title": "RsHistoryPoint",
+        "type": "object"
+      },
+      "RsIndustry": {
+        "additionalProperties": false,
+        "properties": {
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "median": {
+            "description": "median member RS percentile",
+            "title": "Median",
+            "type": "number"
+          },
+          "median_3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 3M"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percentile among industries",
+            "title": "Rs"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "top": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Top",
+            "type": "array"
+          }
+        },
+        "required": [
+          "industry",
+          "sector",
+          "n",
+          "median",
+          "median_3m",
+          "top",
+          "rs"
+        ],
+        "title": "RsIndustry",
+        "type": "object"
+      },
+      "RsListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "adv50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "average $ volume, 50 sessions",
+            "title": "Adv50"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last adjusted close of the session",
+            "title": "Close"
+          },
+          "exch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exch"
+          },
+          "falling": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "the price itself is falling: ret3m < 0 and below the 200-session average; null when one of them is unknown",
+            "title": "Falling"
+          },
+          "from_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "% from the 52-week high (≤ 0)",
+            "title": "From High"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "industry_rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the industry's percentile among industries",
+            "title": "Industry Rs"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "boolean"
+          },
+          "mcap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcap"
+          },
+          "mom12_1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "12-month return skipping the last 21 sessions, %",
+            "title": "Mom12 1"
+          },
+          "mom_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mom Pct"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ret3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)",
+            "title": "Ret3M"
+          },
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile today",
+            "title": "Rs"
+          },
+          "rs_1m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile with data cut 20 sessions back",
+            "title": "Rs 1M"
+          },
+          "rs_3m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 3M"
+          },
+          "rs_6m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 6M"
+          },
+          "rs_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(1+S_stock)/(1+S_SPY)*100 over the same dates",
+            "title": "Rs Raw"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "symbol": {
+            "description": "Yahoo spelling (BRK-B)",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "vs200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "% the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history",
+            "title": "Vs200"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "sector",
+          "industry",
+          "exch",
+          "mcap",
+          "close",
+          "rs_raw",
+          "rs",
+          "rs_1m",
+          "rs_3m",
+          "rs_6m",
+          "mom12_1",
+          "mom_pct",
+          "from_high",
+          "adv50",
+          "liquid",
+          "industry_rs"
+        ],
+        "title": "RsListItem",
+        "type": "object"
+      },
+      "RsListOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rs/list — one session's rows, filtered and sorted.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RsListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "boolean"
+          },
+          "not_falling": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sort=fall only: names left out because their price is not falling",
+            "title": "Not Falling"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "price_fields": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "the session's rows carry ret3m / vs200 (false = computed before 2026-12-15)",
+            "title": "Price Fields"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "sort": {
+            "title": "Sort",
+            "type": "string"
+          },
+          "total_matching": {
+            "title": "Total Matching",
+            "type": "integer"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "session",
+          "computed_at",
+          "sort",
+          "liquid",
+          "total_matching",
+          "returned",
+          "offset",
+          "complete",
+          "counts",
+          "items"
+        ],
+        "title": "RsListOut",
+        "type": "object"
+      },
+      "RsRow": {
+        "additionalProperties": false,
+        "description": "One ranked US stock of a session. Percentiles are 0–99 over every ranked name.",
+        "properties": {
+          "adv50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "average $ volume, 50 sessions",
+            "title": "Adv50"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last adjusted close of the session",
+            "title": "Close"
+          },
+          "exch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exch"
+          },
+          "from_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "% from the 52-week high (≤ 0)",
+            "title": "From High"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "boolean"
+          },
+          "mcap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcap"
+          },
+          "mom12_1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "12-month return skipping the last 21 sessions, %",
+            "title": "Mom12 1"
+          },
+          "mom_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mom Pct"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ret3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)",
+            "title": "Ret3M"
+          },
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile today",
+            "title": "Rs"
+          },
+          "rs_1m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile with data cut 20 sessions back",
+            "title": "Rs 1M"
+          },
+          "rs_3m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 3M"
+          },
+          "rs_6m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 6M"
+          },
+          "rs_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(1+S_stock)/(1+S_SPY)*100 over the same dates",
+            "title": "Rs Raw"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "symbol": {
+            "description": "Yahoo spelling (BRK-B)",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "vs200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "% the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history",
+            "title": "Vs200"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "sector",
+          "industry",
+          "exch",
+          "mcap",
+          "close",
+          "rs_raw",
+          "rs",
+          "rs_1m",
+          "rs_3m",
+          "rs_6m",
+          "mom12_1",
+          "mom_pct",
+          "from_high",
+          "adv50",
+          "liquid"
+        ],
+        "title": "RsRow",
+        "type": "object"
+      },
+      "RsStatusOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rs/status — the nightly job on this machine and the latest file.",
+        "properties": {
+          "claim": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "who is computing expected_session (device, heartbeat)",
+            "title": "Claim"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "computed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed By"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "expected_session": {
+            "description": "the latest US session whose data should be out",
+            "title": "Expected Session",
+            "type": "string"
+          },
+          "last_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run"
+          },
+          "latest_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Session"
+          },
+          "mode": {
+            "description": "auto · never · off (RS_RATING)",
+            "title": "Mode",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "universe · metadata · prices · compute",
+            "title": "Phase"
+          },
+          "root": {
+            "description": "drive (shared folder) or local",
+            "title": "Root",
+            "type": "string"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why the run is paused (Yahoo cooldown)",
+            "title": "Waiting"
+          }
+        },
+        "required": [
+          "mode",
+          "root",
+          "device",
+          "expected_session",
+          "latest_session",
+          "sessions",
+          "counts",
+          "computed_at",
+          "computed_by",
+          "claim",
+          "running",
+          "phase",
+          "done",
+          "total",
+          "waiting",
+          "last_error",
+          "last_run",
+          "last_check"
+        ],
+        "title": "RsStatusOut",
+        "type": "object"
+      },
+      "RsSymbolOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not).",
+        "properties": {
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RsHistoryPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "History"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsIndustry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ranked": {
+            "title": "Ranked",
+            "type": "boolean"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsRow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "symbol",
+          "session",
+          "computed_at",
+          "ranked",
+          "counts"
+        ],
+        "title": "RsSymbolOut",
+        "type": "object"
+      },
+      "RsUniverse": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "date of the member list used",
+            "title": "As Of"
+          },
+          "id": {
+            "description": "sp500",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "as_of"
+        ],
+        "title": "RsUniverse",
+        "type": "object"
       }
     }
   },

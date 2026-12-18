@@ -26,6 +26,8 @@ generators. A frontend type for that response imports from
 """
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -57,5 +59,136 @@ class ProvidersOut(_Shape):
     providers: list[ProviderStatus]
 
 
+# ── /api/rs/* (backend/rs_rating.py) ────────────────────────────────────────
+
+
+class RsRow(_Shape):
+    """One ranked US stock of a session. Percentiles are 0–99 over every ranked name."""
+
+    symbol: str = Field(description="Yahoo spelling (BRK-B)")
+    name: str | None
+    sector: str | None
+    industry: str | None
+    exch: str | None
+    mcap: float | None
+    close: float | None = Field(description="last adjusted close of the session")
+    rs_raw: float | None = Field(description="(1+S_stock)/(1+S_SPY)*100 over the same dates")
+    rs: int | None = Field(description="RS percentile today")
+    rs_1m: int | None = Field(description="RS percentile with data cut 20 sessions back")
+    rs_3m: int | None
+    rs_6m: int | None
+    mom12_1: float | None = Field(description="12-month return skipping the last 21 sessions, %")
+    mom_pct: int | None
+    from_high: float | None = Field(description="% from the 52-week high (≤ 0)")
+    ret3m: float | None = Field(
+        None, description="price return over the last 63 sessions, %, NOT against SPY "
+        "(absent in files computed before 2026-12-15)")
+    vs200: float | None = Field(
+        None, description="% the last close is above (+) / below (−) its 200-session average; "
+        "null under 200 sessions of history")
+    adv50: float | None = Field(description="average $ volume, 50 sessions")
+    liquid: bool
+
+
+class RsListItem(RsRow):
+    industry_rs: int | None = Field(description="the industry's percentile among industries")
+    falling: bool | None = Field(
+        None, description="the price itself is falling: ret3m < 0 and below the 200-session "
+        "average; null when one of them is unknown")
+
+
+class RsUniverse(_Shape):
+    id: str = Field(description="sp500")
+    name: str
+    source: str
+    as_of: str | None = Field(description="date of the member list used")
+
+
+class RsCounts(_Shape):
+    members: int = Field(description="index members in the holdings file")
+    universe: int
+    downloaded: int
+    ranked: int
+    liquid: int
+
+
+class RsIndustry(_Shape):
+    industry: str
+    sector: str | None
+    n: int
+    median: float = Field(description="median member RS percentile")
+    median_3m: float | None
+    top: list[str]
+    rs: int | None = Field(description="percentile among industries")
+
+
+class RsListOut(_Shape):
+    """GET /api/rs/list — one session's rows, filtered and sorted."""
+
+    session: str | None
+    computed_at: str | None
+    sort: str
+    liquid: bool
+    total_matching: int
+    returned: int
+    offset: int
+    complete: bool
+    universe: RsUniverse | None = None
+    counts: RsCounts | None
+    price_fields: bool | None = Field(
+        None, description="the session's rows carry ret3m / vs200 (false = computed before 2026-12-15)")
+    not_falling: int | None = Field(
+        None, description="sort=fall only: names left out because their price is not falling")
+    items: list[RsListItem]
+    error: str | None = None
+
+
+class RsHistoryPoint(_Shape):
+    session: str
+    rs: int | None
+    rs_raw: float | None
+
+
+class RsSymbolOut(_Shape):
+    """GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not)."""
+
+    symbol: str
+    session: str | None
+    computed_at: str | None
+    ranked: bool
+    universe: RsUniverse | None = None
+    counts: RsCounts | None
+    row: RsRow | None = None
+    industry: RsIndustry | None = None
+    history: list[RsHistoryPoint] | None = None
+    error: str | None = None
+
+
+class RsStatusOut(_Shape):
+    """GET /api/rs/status — the nightly job on this machine and the latest file."""
+
+    mode: str = Field(description="auto · never · off (RS_RATING)")
+    root: str = Field(description="drive (shared folder) or local")
+    device: str
+    expected_session: str = Field(description="the latest US session whose data should be out")
+    latest_session: str | None
+    sessions: int
+    universe: RsUniverse | None = None
+    counts: RsCounts | None
+    computed_at: str | None
+    computed_by: str | None
+    claim: dict | None = Field(description="who is computing expected_session (device, heartbeat)")
+    running: bool
+    phase: str | None = Field(description="universe · metadata · prices · compute")
+    done: int
+    total: int
+    waiting: str | None = Field(description="why the run is paused (Yahoo cooldown)")
+    last_error: str | None
+    last_run: dict | None
+    last_check: str | None
+
+
 #: Every model that goes into lib/api-schema.json, in a stable order.
-SCHEMAS: list[type[BaseModel]] = [ProvidersOut]
+SCHEMAS: list[type[BaseModel]] = [
+    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut,
+]

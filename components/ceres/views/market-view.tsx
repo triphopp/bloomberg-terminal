@@ -157,7 +157,7 @@ import {
 import { TICK_HEAD, TICK_NOTE, TICK_REGION, TICK_SUBGROUP, TICK_TABLE } from "../lib/tick-grammar";
 import type { MarketItem } from "../types";
 import { CheckChip } from "./check-panel";
-import { FrequentSearchList, MostActiveList } from "./discover-lists";
+import { FrequentSearchList, MostActiveList, RsRankList } from "./discover-lists";
 import { PinnedAssets } from "./pinned-assets";
 import { SectorRegimeHeatmap } from "./sector-regime-heatmap";
 
@@ -397,12 +397,17 @@ function readStoredMainSymbol(): StoredMainSymbol | null {
 }
 
 /** Feeds that share the MKT left panel's top slot (see views/discover-lists.tsx). */
-type LeftFeed = "watch" | "freq" | "active";
+type LeftFeed = "watch" | "freq" | "active" | "rs";
 const LS_LEFT_FEED = "bloomberg_mkt_left_feed";
 const LEFT_FEEDS: { key: LeftFeed; label: string; desc: string }[] = [
   { key: "watch", label: "WATCH", desc: "Your pinned watchlist" },
   { key: "freq", label: "FREQ", desc: "Top 30 symbols you open most from a search box" },
   { key: "active", label: "ACTIVE", desc: "Top 30 most-traded US stocks by share volume today" },
+  {
+    key: "rs",
+    label: "RS",
+    desc: "S&P 500 members ranked by relative strength vs SPY (IBD-style, 0–99), computed after each close — momentum, context only",
+  },
 ];
 
 const PANEL_LABELS: Record<PanelId, string> = {
@@ -2405,6 +2410,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             )}
             {leftFeed === "active" && (
               <MostActiveList colors={colors} onSymbolClick={handleWatchlistPick} />
+            )}
+            {leftFeed === "rs" && (
+              <RsRankList colors={colors} onSymbolClick={handleWatchlistPick} />
             )}
           </div>
         </div>

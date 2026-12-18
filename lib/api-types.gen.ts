@@ -38,6 +38,371 @@ export interface components {
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
         };
+        /** RsCounts */
+        RsCounts: {
+            /** Downloaded */
+            downloaded: number;
+            /** Liquid */
+            liquid: number;
+            /**
+             * Members
+             * @description index members in the holdings file
+             */
+            members: number;
+            /** Ranked */
+            ranked: number;
+            /** Universe */
+            universe: number;
+        };
+        /** RsHistoryPoint */
+        RsHistoryPoint: {
+            /** Rs */
+            rs: number | null;
+            /** Rs Raw */
+            rs_raw: number | null;
+            /** Session */
+            session: string;
+        };
+        /** RsIndustry */
+        RsIndustry: {
+            /** Industry */
+            industry: string;
+            /**
+             * Median
+             * @description median member RS percentile
+             */
+            median: number;
+            /** Median 3M */
+            median_3m: number | null;
+            /** N */
+            n: number;
+            /**
+             * Rs
+             * @description percentile among industries
+             */
+            rs: number | null;
+            /** Sector */
+            sector: string | null;
+            /** Top */
+            top: string[];
+        };
+        /** RsListItem */
+        RsListItem: {
+            /**
+             * Adv50
+             * @description average $ volume, 50 sessions
+             */
+            adv50: number | null;
+            /**
+             * Close
+             * @description last adjusted close of the session
+             */
+            close: number | null;
+            /** Exch */
+            exch: string | null;
+            /**
+             * Falling
+             * @description the price itself is falling: ret3m < 0 and below the 200-session average; null when one of them is unknown
+             * @default null
+             */
+            falling: boolean | null;
+            /**
+             * From High
+             * @description % from the 52-week high (≤ 0)
+             */
+            from_high: number | null;
+            /** Industry */
+            industry: string | null;
+            /**
+             * Industry Rs
+             * @description the industry's percentile among industries
+             */
+            industry_rs: number | null;
+            /** Liquid */
+            liquid: boolean;
+            /** Mcap */
+            mcap: number | null;
+            /**
+             * Mom12 1
+             * @description 12-month return skipping the last 21 sessions, %
+             */
+            mom12_1: number | null;
+            /** Mom Pct */
+            mom_pct: number | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Ret3M
+             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @default null
+             */
+            ret3m: number | null;
+            /**
+             * Rs
+             * @description RS percentile today
+             */
+            rs: number | null;
+            /**
+             * Rs 1M
+             * @description RS percentile with data cut 20 sessions back
+             */
+            rs_1m: number | null;
+            /** Rs 3M */
+            rs_3m: number | null;
+            /** Rs 6M */
+            rs_6m: number | null;
+            /**
+             * Rs Raw
+             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             */
+            rs_raw: number | null;
+            /** Sector */
+            sector: string | null;
+            /**
+             * Symbol
+             * @description Yahoo spelling (BRK-B)
+             */
+            symbol: string;
+            /**
+             * Vs200
+             * @description % the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history
+             * @default null
+             */
+            vs200: number | null;
+        };
+        /**
+         * RsListOut
+         * @description GET /api/rs/list — one session's rows, filtered and sorted.
+         */
+        RsListOut: {
+            /** Complete */
+            complete: boolean;
+            /** Computed At */
+            computed_at: string | null;
+            counts: components["schemas"]["RsCounts"] | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /** Items */
+            items: components["schemas"]["RsListItem"][];
+            /** Liquid */
+            liquid: boolean;
+            /**
+             * Not Falling
+             * @description sort=fall only: names left out because their price is not falling
+             * @default null
+             */
+            not_falling: number | null;
+            /** Offset */
+            offset: number;
+            /**
+             * Price Fields
+             * @description the session's rows carry ret3m / vs200 (false = computed before 2026-12-15)
+             * @default null
+             */
+            price_fields: boolean | null;
+            /** Returned */
+            returned: number;
+            /** Session */
+            session: string | null;
+            /** Sort */
+            sort: string;
+            /** Total Matching */
+            total_matching: number;
+            /** @default null */
+            universe: components["schemas"]["RsUniverse"] | null;
+        };
+        /**
+         * RsRow
+         * @description One ranked US stock of a session. Percentiles are 0–99 over every ranked name.
+         */
+        RsRow: {
+            /**
+             * Adv50
+             * @description average $ volume, 50 sessions
+             */
+            adv50: number | null;
+            /**
+             * Close
+             * @description last adjusted close of the session
+             */
+            close: number | null;
+            /** Exch */
+            exch: string | null;
+            /**
+             * From High
+             * @description % from the 52-week high (≤ 0)
+             */
+            from_high: number | null;
+            /** Industry */
+            industry: string | null;
+            /** Liquid */
+            liquid: boolean;
+            /** Mcap */
+            mcap: number | null;
+            /**
+             * Mom12 1
+             * @description 12-month return skipping the last 21 sessions, %
+             */
+            mom12_1: number | null;
+            /** Mom Pct */
+            mom_pct: number | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Ret3M
+             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @default null
+             */
+            ret3m: number | null;
+            /**
+             * Rs
+             * @description RS percentile today
+             */
+            rs: number | null;
+            /**
+             * Rs 1M
+             * @description RS percentile with data cut 20 sessions back
+             */
+            rs_1m: number | null;
+            /** Rs 3M */
+            rs_3m: number | null;
+            /** Rs 6M */
+            rs_6m: number | null;
+            /**
+             * Rs Raw
+             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             */
+            rs_raw: number | null;
+            /** Sector */
+            sector: string | null;
+            /**
+             * Symbol
+             * @description Yahoo spelling (BRK-B)
+             */
+            symbol: string;
+            /**
+             * Vs200
+             * @description % the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history
+             * @default null
+             */
+            vs200: number | null;
+        };
+        /**
+         * RsStatusOut
+         * @description GET /api/rs/status — the nightly job on this machine and the latest file.
+         */
+        RsStatusOut: {
+            /**
+             * Claim
+             * @description who is computing expected_session (device, heartbeat)
+             */
+            claim: {
+                [key: string]: unknown;
+            } | null;
+            /** Computed At */
+            computed_at: string | null;
+            /** Computed By */
+            computed_by: string | null;
+            counts: components["schemas"]["RsCounts"] | null;
+            /** Device */
+            device: string;
+            /** Done */
+            done: number;
+            /**
+             * Expected Session
+             * @description the latest US session whose data should be out
+             */
+            expected_session: string;
+            /** Last Check */
+            last_check: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Run */
+            last_run: {
+                [key: string]: unknown;
+            } | null;
+            /** Latest Session */
+            latest_session: string | null;
+            /**
+             * Mode
+             * @description auto · never · off (RS_RATING)
+             */
+            mode: string;
+            /**
+             * Phase
+             * @description universe · metadata · prices · compute
+             */
+            phase: string | null;
+            /**
+             * Root
+             * @description drive (shared folder) or local
+             */
+            root: string;
+            /** Running */
+            running: boolean;
+            /** Sessions */
+            sessions: number;
+            /** Total */
+            total: number;
+            /** @default null */
+            universe: components["schemas"]["RsUniverse"] | null;
+            /**
+             * Waiting
+             * @description why the run is paused (Yahoo cooldown)
+             */
+            waiting: string | null;
+        };
+        /**
+         * RsSymbolOut
+         * @description GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not).
+         */
+        RsSymbolOut: {
+            /** Computed At */
+            computed_at: string | null;
+            counts: components["schemas"]["RsCounts"] | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * History
+             * @default null
+             */
+            history: components["schemas"]["RsHistoryPoint"][] | null;
+            /** @default null */
+            industry: components["schemas"]["RsIndustry"] | null;
+            /** Ranked */
+            ranked: boolean;
+            /** @default null */
+            row: components["schemas"]["RsRow"] | null;
+            /** Session */
+            session: string | null;
+            /** Symbol */
+            symbol: string;
+            /** @default null */
+            universe: components["schemas"]["RsUniverse"] | null;
+        };
+        /** RsUniverse */
+        RsUniverse: {
+            /**
+             * As Of
+             * @description date of the member list used
+             */
+            as_of: string | null;
+            /**
+             * Id
+             * @description sp500
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
     };
     responses: never;
     parameters: never;

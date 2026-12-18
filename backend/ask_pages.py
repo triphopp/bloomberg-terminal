@@ -90,6 +90,25 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                   "TRADE GUARD caps) and the open questions (no thesis, no kill line, no holding rules), tier A/B/C "
                   "and the size it allows, the symbol's events this month. A list of conflicts, never a buy / sell "
                   "call — say which facts conflict, not what to do"),
+        "rs": ("/api/rs/list", {"sort": "rs", "liquid": "false", "limit": 100},
+               "MKT left panel → RS: S&P 500 members (SPY holdings) ranked by IBD-style relative strength vs SPY, "
+               "computed once per session after the close — RS percentile 0–99 among the members only, not the "
+               "whole market (99 = stronger than 99% of them), the same 1/3/6 months ago, 12-1 momentum and its "
+               "percentile, % from the 52-week high, the price's own 3-month return (ret3m, not against SPY) and "
+               "% vs its 200-day average (vs200), sector, industry and the industry's RS, market cap, average "
+               "$ volume. Momentum as context — never a buy / sell call or a score"),
+        "rs_fall": ("/api/rs/list", {"sort": "fall", "liquid": "false", "limit": 100},
+                    "MKT → RS → FALL: the same members, RS dropping fastest (RS now − 3 months ago) first, kept "
+                    "only when the price itself is falling too — 3-month return < 0 and below the 200-day average "
+                    "(falling: null = under 200 sessions, kept unchecked); not_falling = how many were left out "
+                    "because RS fell while the price did not. Weakness as context — never a put / sell call"),
+        "rs_symbol": ("/api/rs/symbol/{symbol}", {"history": 20},
+                      "RS Rating of one S&P 500 member: its row (as in rs), its industry (median member "
+                      "percentile, rank among industries, top names) and the last 20 sessions of its RS "
+                      "percentile; ranked: false = not a member (or under 120 sessions)"),
+        "rs_industries": ("/api/rs/industries", {},
+                          "RS by industry inside the S&P 500: Yahoo industries with ≥ 3 members — median RS "
+                          "percentile, the same 3 months ago, rank among industries, strongest names"),
         "breadth": ("/api/webull/breadth", {},
                     "STRUCTURE → BRDTH: every US sector — names up, down and unchanged, the sector's move and value — "
                     "and the same counted over the whole market (Webull, today's session)"),
