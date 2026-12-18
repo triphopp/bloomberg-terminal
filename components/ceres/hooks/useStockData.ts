@@ -2,7 +2,7 @@
 
 import { QUERY_RETRY_ONCE } from "@/lib/constants";
 import { type StockQuote, marketJson, quoteQueryOptions } from "@/lib/market-data-client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
@@ -208,6 +208,40 @@ export function useStockHistory(
   }, [bars, quotePrice, quoteTs, qc, symbol, period, interval]);
 
   return query;
+}
+
+/**
+ * `useStockHistory` for a list (the COMPARE chart): same keys, same cache, same
+ * live last candle, one query per symbol in the order given. A new window is
+ * pending until it lands (`useQueries` has no previous query to hold on to) —
+ * the chart keeps the bars it drew.
+ */
+export function useStockHistories(symbols: readonly string[], period: string, interval = "") {
+  const qc = useQueryClient();
+  const queries = useQueries({
+    queries: symbols.map((symbol) => ({
+      queryKey: ["stock", "history", symbol, period, interval],
+      queryFn: ({ signal }: { signal: AbortSignal }): Promise<StockHistory> =>
+        stockFetch({ symbol, type: "history", period, ...(interval ? { interval } : {}) }, signal),
+      staleTime: interval && !["1d", "1wk", ""].includes(interval) ? 120_000 : 300_000,
+      // The age of the backend's own history cache: the stream moves the last
+      // candle, this only brings Yahoo's bar (and covers a stream that is down).
+      refetchInterval: 300_000,
+    })),
+  });
+
+  const streamed = symbols.map((s, i) => queries[i]?.data?.yf_symbol ?? s.toUpperCase());
+  useQuoteStream(streamed, (ticks) => {
+    symbols.forEach((symbol, i) => {
+      const t = ticks[streamed[i]];
+      if (!t) return;
+      qc.setQueryData<StockHistory>(["stock", "history", symbol, period, interval], (prev) =>
+        prev ? applyTickToBars(prev, t) : prev
+      );
+    });
+  });
+
+  return queries;
 }
 
 /**

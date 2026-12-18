@@ -19,7 +19,7 @@
     "components/ceres/chart/ChartPanel.tsx": 11,
     "components/ceres/chart/ChartSplitArea.tsx": 3,
     "components/ceres/chart/ChartWindowLayer.tsx": 1,
-    "components/ceres/chart/CompareChart.tsx": 17,
+    "components/ceres/chart/CompareChart.tsx": 12,
     "components/ceres/chart/DetachedChartWindow.tsx": 2,
     "components/ceres/chart/EventDetailPopover.tsx": 3,
     "components/ceres/chart/FloatingChartWindow.tsx": 1,

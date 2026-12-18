@@ -44,6 +44,11 @@ export interface AutoExtendOptions {
   /** Set false to pin the chart to the user's window (paused/minimized panels). */
   enabled?: boolean;
   /**
+   * Load a wider window than picked so indicators have warmed up by its first
+   * bar (`warmupPeriod`). Set false on a chart that draws none.
+   */
+  indicatorWarmup?: boolean;
+  /**
    * Warm a window into the caller's cache without displaying it.
    *
    * Called with the rung above whatever is loaded, once the chart settles and
@@ -90,6 +95,7 @@ export function useAutoExtendRange({
   barCount,
   isLoading,
   enabled = true,
+  indicatorWarmup = true,
   onPrefetch,
 }: AutoExtendOptions): AutoExtendState {
   // Tagged with the view it was reached on. The reset effect below runs AFTER
@@ -136,7 +142,7 @@ export function useAutoExtendRange({
     }
   }, [barCount]);
 
-  const warmPeriod = enabled ? warmupPeriod(period, interval) : null;
+  const warmPeriod = enabled && indicatorWarmup ? warmupPeriod(period, interval) : null;
   const effectivePeriod = extendedPeriod ?? warmPeriod ?? period;
   const atMaxHistory = nextWider(buildLadder(ladderSteps(interval)), effectivePeriod) === null;
 
