@@ -1,10 +1,11 @@
 "use client";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useAtomValue } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import { MessageSquare, Search, Settings } from "lucide-react";
 import type React from "react";
 import { askBusyAtom, askDrawerShownAtom } from "../ask";
+import { mktHeaderSlotAtom } from "../atoms/header-slot";
 import { ceresColors } from "../lib/theme-config";
 import { ProviderSwitch } from "./provider-switch";
 import { SyncStatus } from "./sync-status";
@@ -30,6 +31,8 @@ type TerminalHeaderProps = {
   showYTD: boolean;
   onYTDToggle: () => void;
   centerSlot?: React.ReactNode;
+  /** Just left of the status controls; gives way when the row is tight. */
+  rightSlot?: React.ReactNode;
   onSettingsClick?: () => void;
   onBack?: () => void;
 };
@@ -44,6 +47,7 @@ export function TerminalHeader({
   showYTD,
   onYTDToggle,
   centerSlot,
+  rightSlot,
   onSettingsClick,
   onBack,
 }: TerminalHeaderProps) {
@@ -68,6 +72,8 @@ export function TerminalHeader({
   );
   const sep = `1px solid ${colors.border}33`;
   const isMobile = useIsMobile();
+  const setMktSlot = useSetAtom(mktHeaderSlotAtom);
+  const onMarket = currentView === "market";
 
   // Phone: nav lives in <MobileNav> at the bottom, and the key-indicator strip,
   // provider/sync lights, HELP and Esc have no room (or no keyboard) — keep the
@@ -131,7 +137,15 @@ export function TerminalHeader({
 
   return (
     <div
-      className="font-mono select-none flex items-stretch"
+      // The sides take equal shares, so the centre slot sits in the middle of the
+      // window; when there is no room for that it gives way, never overlaps.
+      // On MKT the centre is the chart's symbol and price: it starts right after
+      // the nav and takes all the room there is.
+      className={`font-mono select-none grid items-stretch ${
+        onMarket
+          ? "grid-cols-[max-content_minmax(0,1fr)_max-content]"
+          : "grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]"
+      }`}
       style={{
         backgroundColor: colors.background,
         borderBottom: `1px solid ${colors.border}`,
@@ -139,8 +153,8 @@ export function TerminalHeader({
         minHeight: 22,
       }}
     >
-      {/* LEFT — nav items, scrollable if viewport too narrow */}
-      <div className="flex items-center overflow-x-auto shrink-0" style={{ maxWidth: "55%" }}>
+      {/* LEFT — nav items */}
+      <div className="flex items-center">
         {navItems.map((item) => {
           const isActive = currentView === item.id;
           return (
@@ -171,13 +185,20 @@ export function TerminalHeader({
         })}
       </div>
 
-      {/* CENTER — key indicators ticker (only when market data available) */}
-      <div className="flex-1 min-w-0 overflow-hidden flex items-center" style={{ borderLeft: sep }}>
+      {/* CENTER — on MKT the chart's symbol and price, drawn by MarketView
+          (atoms/header-slot.ts); on other views their subtitle */}
+      <div className="min-w-0 overflow-hidden flex items-center">
+        <div
+          ref={setMktSlot}
+          data-ask-screen-extra
+          className={onMarket ? "flex-1 min-w-0 flex items-center pl-2" : "hidden"}
+        />
         {centerSlot}
       </div>
 
       {/* RIGHT — status controls, always visible */}
-      <div className="flex items-center shrink-0">
+      <div className="flex items-center justify-end">
+        {rightSlot}
         {/* Quote provider switch + health */}
         <ProviderSwitch isDarkMode={isDarkMode} />
 

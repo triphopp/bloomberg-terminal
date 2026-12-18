@@ -276,6 +276,7 @@ components/ceres/
 | `chart/ChartWindowLayer.tsx` | `ChartWindowLayer` |
 | `chart/ChartSplitArea.tsx` | `ChartSplitArea` |
 | `chart/split-layout.ts` | `addPane`, `removePane`, `layoutRects`, `splitDirFor`, `sanitizeSplit`, `isSplitGesture`, `MAX_SPLIT_PANES` |
+| `atoms/header-slot.ts` | `mktHeaderSlotAtom` — the element in the app header where MKT draws its chart's symbol · price · DETAILS · CHECK with a portal (2026-12-19). One chart on desktop = two bars above the chart: header (nav + quote + F&G/VIX/MOVE, the gauges hidden under 1200px) and search + chart tools + restore chips. Split charts and phones keep the quote row in the pane (`quoteInHeader` in `market-view.tsx`). The slot carries `data-ask-screen-extra`, so ASK's `read_screen` still reads the price |
 | `atoms/chart-split.ts` | `chartSplitAtom`, `focusedSplitPaneAtom`, `splitChartRequestAtom` |
 | `chart/FloatingChartWindow.tsx` | `FloatingChartWindow` |
 | `chart/ChartPanel.tsx` | `ChartPanel`, `ChartPanelProps` |
@@ -311,7 +312,7 @@ components/ceres/
 
 | `chart/DetachedChartWindow.tsx` | `DetachedChartWindow` |
 | `chart/TimeframeRow.tsx` | `TimeframeRow`, `TimeframeControls`, `IntervalPicker`, `TimeframeRowProps` |
-| `chart/FooterGauges.tsx` | `FooterGauges` — F&G · VIX · MOVE + % vs prev close, centred in the MKT chart footer between `TimeframeControls` and the O/H/L/C stats. VIX/MOVE share the `["volatility"]` query, F&G = `/api/fear-greed` (`previous_close`). VIX/MOVE up = red, F&G up = green; gauges that do not fit wrap out of the 1-line box (whole, never half) |
+| `chart/FooterGauges.tsx` | `FooterGauges` — F&G · VIX · MOVE + % vs prev close, in the app header on MKT, left of the status lights (`inline`; `TerminalHeader` `rightSlot`). VIX/MOVE share the `["volatility"]` query, F&G = `/api/fear-greed` (`previous_close`). VIX/MOVE up = red, F&G up = green; gauges that do not fit wrap out of the 1-line box (whole, never half) |
 | `chart/useAnchoredPanel.ts` | `useAnchoredPanel()` → `{ open, setOpen, toggle, pos, wrapRef, triggerRef }` |
 | `chart/useChartTimeframe.ts` | `useChartTimeframe()`, plus pure `applyPeriod(p, interval, chartType)` / `applyInterval(iv, period)` for components that store the timeframe outside React state |
 | `chart/useAutoExtendRange.ts` | `useAutoExtendRange({symbol, period, interval, barCount, isLoading, enabled})` → `{ effectivePeriod, onLogicalRange, atMaxHistory, extended, viewportKey }` — ซูมออกสุดข้อมูล → ไต่ period ladder โหลดประวัติเพิ่มเอง; plus `periodSpanDays`, `ladderSteps` |

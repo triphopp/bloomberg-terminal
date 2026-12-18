@@ -138,7 +138,7 @@ function FooterGaugesImpl({ colors, inline = false }: { colors: GaugeColors; inl
 
   return (
     <div
-      // inline: the app header's centre slot (MKT) — fixed width, never squeezed
+      // inline: the app header, left of the status controls (MKT) — fixed width, never squeezed
       // by a split chart. Otherwise one line high and wrapping: a gauge that does
       // not fit drops to a second line the box clips, so whole gauges only.
       className={

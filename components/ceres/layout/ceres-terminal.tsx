@@ -412,15 +412,18 @@ function CeresTerminal() {
           showYTD={showYTD}
           onYTDToggle={() => setShowYTD((v) => !v)}
           centerSlot={
-            currentView === "market" ? (
-              <KeyIndicatorsBar data={data} colors={headerColors} />
-            ) : VIEW_SUBTITLES[currentView] ? (
+            VIEW_SUBTITLES[currentView] ? (
               <span
                 className="text-[9px] font-mono px-2 tracking-widest"
                 style={{ color: headerColors.textSecondary, opacity: 0.55 }}
               >
                 {VIEW_SUBTITLES[currentView]}
               </span>
+            ) : undefined
+          }
+          rightSlot={
+            currentView === "market" ? (
+              <KeyIndicatorsBar data={data} colors={headerColors} />
             ) : undefined
           }
           onSettingsClick={() => setShowHeatmapSettings((v) => !v)}

@@ -6,7 +6,9 @@
  * displayed — and needs no code in any view. Charts drawn on a canvas are not
  * text and are not in it; the data behind them is what `get_page_data` is for.
  *
- * The shell marks the view area `data-ask-screen`; ASK's own surfaces carry
+ * The shell marks the view area `data-ask-screen`, and a place outside it that a
+ * view draws into (MKT's symbol and price, in the app header)
+ * `data-ask-screen-extra`, read first; ASK's own surfaces carry
  * `data-ask-surface` and are left out (the model has the conversation already).
  */
 
@@ -75,6 +77,10 @@ export function readScreen(): string {
   if (!root) return "";
   const out: string[] = [];
   try {
+    for (const extra of document.querySelectorAll("[data-ask-screen-extra]")) {
+      walk(extra, out);
+      out.push("\n");
+    }
     walk(root, out);
   } catch {
     return "";
