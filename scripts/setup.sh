@@ -266,9 +266,10 @@ setup_node() {
   fi
 }
 
-# ── 4. rust IV kernel ─────────────────────────────────────────────────────────
+# ── 4. rust kernels + sidecar ─────────────────────────────────────────────────
+# Every kernel in src/, not one caller's: a build from before a pull still has a current `iv`.
 native_status() {
-  (cd backend && "$BACKEND_PY" -c 'import analytics.american_iv as a; print(a.NATIVE_STATUS)' 2>/dev/null) || echo "unknown (backend packages missing)"
+  (cd backend && "$BACKEND_PY" -c 'import native_ext; print(native_ext.build_status())' 2>/dev/null) || echo "unknown (the check did not run)"
 }
 
 setup_rust() {

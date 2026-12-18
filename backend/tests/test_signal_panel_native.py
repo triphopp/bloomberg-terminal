@@ -4,6 +4,12 @@ the watchlist scan against the code it replaced (2026-12-18).
 Kernel = twin bit for bit (the kernel repeats pandas' ewm recursion and numpy's
 pairwise sum). The router's answer — labels, score, rounding — is the same dict as
 before the move, on either engine.
+
+One exception, measured on this machine and not guessed from its name: where pandas'
+own build fuses `old_wt * y + alpha * x` into one rounding (FMA — the arm64 Mac
+wheel), its ewm differs from the plain recursion in the last bits, so the slots that
+come out of an ewm are held to 1e-12 of the price there. Every other slot stays bit
+for bit everywhere.
 """
 from typing import Any, Optional
 
@@ -20,6 +26,51 @@ except ImportError:
     _installed = None
 
 needs_build = pytest.mark.skipif(_installed is None, reason="bt_native not installed")
+
+
+def _plain_ewm(x: np.ndarray, span: int) -> np.ndarray:
+    """pandas' ewm(span, adjust=False) recursion, each product rounded by itself."""
+    alpha = 1.0 / (1.0 + (span - 1) / 2.0)
+    out = [float(x[0])]
+    for cur in x[1:].tolist():
+        out.append(((1.0 - alpha) * out[-1] + alpha * cur) / ((1.0 - alpha) + alpha))
+    return np.array(out)
+
+
+def _pandas_fuses() -> bool:
+    x = 40 * np.exp(np.cumsum(np.random.default_rng(3).normal(0, 0.02, 400)))
+    return any(not np.array_equal(pd.Series(x).ewm(span=s, adjust=False).mean().to_numpy(), _plain_ewm(x, s))
+               for s in (9, 12, 20, 26, 50, 200))
+
+
+PANDAS_FUSES = _pandas_fuses()
+EWM_REL_TOL = 1e-12
+EWM_SLOTS = ("ema20", "ema50", "ema200", "macd_hist", "atr_pct")
+
+
+def _hist_is_noise(twin: np.ndarray) -> bool:
+    """A MACD histogram of 0 but for rounding (a straight line): its sign, and the
+    bars since the sign changed, are then only the rounding's."""
+    return bool(abs(twin[sp.S["macd_hist"]]) <= EWM_REL_TOL * abs(twin[sp.S["last"]]))
+
+
+def _differing(rust: np.ndarray, twin: np.ndarray, fuses: bool) -> dict[str, tuple[float, float]]:
+    """Slots where the two engines disagree: any bit, or — where pandas fuses —
+    more than the tolerance for what an ewm produced."""
+    loose = set(EWM_SLOTS) if fuses else set()
+    if fuses and _hist_is_noise(twin):
+        loose |= {"macd_sign", "macd_bars"}
+    out = {}
+    for i, name in enumerate(sp.SLOTS):
+        a, b = float(rust[i]), float(twin[i])
+        if a == b or (np.isnan(a) and np.isnan(b)):
+            continue
+        if name in loose and np.isfinite(a) and np.isfinite(b):
+            scale = max(abs(twin[sp.S["last"]]), abs(b))
+            if name in ("macd_sign", "macd_bars") or abs(a - b) <= EWM_REL_TOL * scale:
+                continue
+        out[name] = (a, b)
+    return out
 
 
 def frames() -> dict[str, pd.DataFrame]:
@@ -71,9 +122,25 @@ def test_kernel_equals_twin_bit_for_bit(name):
     rust = _installed.signals.signal_panel(c, h, lo, v)
     twin = sp._panel_twin(c, h, lo, v)
     assert len(rust) == len(sp.SLOTS) == _installed.signals.N_SLOTS
-    assert np.array_equal(rust, twin, equal_nan=True), {
-        sp.SLOTS[i]: (rust[i], twin[i]) for i in range(len(rust))
-        if not (rust[i] == twin[i] or (np.isnan(rust[i]) and np.isnan(twin[i])))}
+    assert _differing(rust, twin, PANDAS_FUSES) == {}
+
+
+def test_the_tolerance_lets_only_rounding_through():
+    twin = sp._panel_twin(*_arrays(frames()["walk300"]))
+
+    def moved(name, by):
+        other = twin.copy()
+        other[sp.S[name]] += by
+        return other
+
+    last_bits = moved("ema20", 1e-14)
+    assert _differing(last_bits, twin, fuses=False).keys() == {"ema20"}   # strict where pandas does not fuse
+    assert _differing(last_bits, twin, fuses=True) == {}
+    for name, by in (("ema20", 1e-6), ("macd_hist", 1e-6), ("macd_bars", 1.0), ("rsi", 1e-13)):
+        assert _differing(moved(name, by), twin, fuses=True).keys() == {name}
+    gone = twin.copy()
+    gone[sp.S["ema20"]] = np.nan
+    assert _differing(gone, twin, fuses=True).keys() == {"ema20"}
 
 
 @needs_build
@@ -193,7 +260,11 @@ def test_scan_answers_as_before_the_move(name, engine, monkeypatch):
     else:
         monkeypatch.setattr(sp, "_native", _installed.signals)
     df = frames()[name]
-    assert _new_numbers(ws._scan(df)) == _old_numbers(df)
+    new, old = _new_numbers(ws._scan(df)), _old_numbers(df)
+    if engine == "rust" and PANDAS_FUSES and old is not None and _hist_is_noise(sp._panel_twin(*_arrays(df))):
+        for numbers in (new, old):
+            numbers["macd"] = {"hist": numbers["macd"]["hist"]}
+    assert new == old
 
 
 def test_rsi_wrapper_kept_for_alerts():

@@ -123,6 +123,32 @@ def load(kernel: str, version: int) -> tuple[Optional[ModuleType], str]:
     return module, "rust"
 
 
+def build_status() -> str:
+    """"rust" when the installed build holds every kernel of this checkout, built
+    from its current source — or what is wrong, naming the kernels. For
+    scripts/setup.sh: asking one caller (it was `iv`) calls a build current that
+    lacks the kernels added since. The kernels are the files in src/, so a new one
+    is covered without a list here; needs no backend package. No KERNEL_VERSION
+    check: a build of this very source has this source's versions."""
+    try:
+        crate = _import_crate()
+    except ImportError:
+        return f"not installed ({REBUILD_HINT})"
+    names = sorted(p.stem for p in SOURCES.glob("*.rs") if p.stem != "lib") if SOURCES.is_dir() else []
+    missing = [n for n in names if getattr(crate, n, None) is None]
+    per_kernel = getattr(crate, "KERNEL_SOURCE_HASHES", None)
+    problems = []
+    if missing:
+        problems.append(f"build has no {', '.join(missing)}")
+    if isinstance(per_kernel, dict):
+        stale = [n for n in names if n not in missing and per_kernel.get(n) != kernel_hash(n)]
+        if stale:
+            problems.append(f"older source: {', '.join(stale)}")
+    elif names and getattr(crate, "SOURCE_HASH", None) != source_hash():
+        problems.append("older source")
+    return f"{'; '.join(problems)} ({REBUILD_HINT})" if problems else "rust"
+
+
 # kernel -> {"version", "status"} for every load_logged() in this process.
 _loaded: dict[str, dict] = {}
 _loaded_lock = threading.Lock()

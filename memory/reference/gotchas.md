@@ -2931,6 +2931,7 @@ reports a delay and React Query retries something that cannot succeed. Test:
 | Raw SVI draws a sharp V | Noisy, near-linear quotes do not identify sigma; the weighted fit ran it to the 0.001 bound for an RMSE 0.004 pp better than sigma 0.05 | Sigma floor `SIGMA_FLOOR_SHARE`·√median(w) in `analytics/svi.py` — do not lower it to chase RMSE |
 | Deep-ITM call before an ex-date shows no IV in IV CRR | Price ≈ exercise value; vega ~0, so any vol fits and the tree's last cent would decide it | Intended (`MIN_VEGA_PER_PT`, `EEP_ERR_SHARE` in `analytics/american_iv.py`) |
 | `bt_native built from older source than native/bt_native/src` in the log | A pull changed a Rust kernel and this machine did not rebuild. The build carries `SOURCE_HASH` (FNV over `src/*.rs`, `build.rs`); `native_ext.load` compares it with the checkout and refuses a stale build | `bash scripts/setup.sh` (step 4) or `python backend/native/bt_native/build.py`, then restart the backend. `tests/test_american_iv_native.py::test_installed_build_is_current_and_in_use` fails on such a machine on purpose |
+| `setup.sh --check` said `bt_native installed and current` while kernels were missing (Mac, 2026-12-19: 6 of 14) | It asked one caller, `american_iv`, and `iv` had not changed in the pull | Fixed the same day: `native_ext.build_status()` checks every `src/*.rs` (present + source hash) and names what is missing or old. A new kernel is covered by its file; never check one kernel for the whole build |
 | IV CRR slow again (~0.6–1.5 s per expiry) / `engine: "numpy"` in `/api/options/{s}/american-iv` | `bt_native` not installed on this machine, or refused by `native_ext.load` (log: `bt_native … using numpy`): another `iv` KERNEL_VERSION, or a stale build | `bash scripts/setup.sh` or `python backend/native/bt_native/build.py`, then restart the backend (or save `analytics/american_iv.py` so dev_server reloads). Plain `pip install ./backend/native/bt_native` fails on Windows when maturin.exe is not on PATH — use the script. Change a kernel → change its numpy twin the same way; `tests/test_american_iv_native.py` holds them equal. (The crate was `crr_tree` until 2026-12-02: `pip uninstall crr-tree` if a machine still has it.) |
 
 ### Option IV "Insufficient IV points" / a 3% ATM IV before the US open (2026-12-02)
@@ -3400,3 +3401,12 @@ fixture monkeypatches `greeks.date` + `portfolio_options.date` (each module read
 the module that calls `date.today()`, not `datetime`). Never loosen the tolerance instead: the 150-step theta near a
 discrete dividend jumps 0.0003–0.0024 from one T to the next (lattice alignment), so a moving T fails at random.
 Report: `memory/reports/port-option-greeks-date-risk-report.md`.
+
+## Rust = pandas "bit for bit" fails on an Apple-silicon Mac only (2026-12-19)
+18 tests of `tests/test_signal_panel_native.py` failed on the Mac with a fresh build and passed elsewhere. pandas' ewm there
+differs from its own written recursion in the last bits (≤ 6e-14 on a price of 64): the arm64 wheel appears to fuse
+`old_wt * y + alpha * x` into one rounding (FMA; redoing one case with `math.fma` gave pandas' value). Rust does not fuse. The kernel is right.
+- The test measures it (`PANDAS_FUSES`: pandas against the plain recursion) and only there holds the ewm slots to 1e-12 of the
+  price; where pandas does not fuse it stays bit for bit. Do not loosen it by platform name or for every machine, and do not put `mul_add` in the kernel.
+- A MACD histogram that is 0 but for rounding (a straight line) has no real sign: `barsSinceCross` read 11 on one engine and 1 on the other.
+- CI (Linux) does not build `bt_native`, so every `needs_build` test is skipped there: run them on the machine after touching a kernel.
