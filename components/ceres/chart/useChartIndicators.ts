@@ -19,7 +19,10 @@ import {
   type IndicatorSpec,
   chartHiddenIndicatorsAtom,
   chartIndicatorSpecsAtom,
+  chartOILinesAtom,
   chartOIMaxDteAtom,
+  chartOISdAtom,
+  chartOIStyleAtom,
   chartRegressionOptsAtom,
   chartShowFootprintAtom,
   chartShowOIProfileAtom,
@@ -68,6 +71,7 @@ import {
   createOIProfileOverlay,
   oiProfileEligible,
 } from "./oi-profile-overlay";
+import { createOiSdOverlay } from "./oi-sd-overlay";
 import type {
   BarInterval,
   CanvasOverlay,
@@ -205,6 +209,9 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const [showFootprint, setShowFootprint] = useAtom(chartShowFootprintAtom);
   const [showOIProfile, setShowOIProfile] = useAtom(chartShowOIProfileAtom);
   const [oiMaxDte, setOIMaxDte] = useAtom(chartOIMaxDteAtom);
+  const [oiLines] = useAtom(chartOILinesAtom);
+  const [oiStyle] = useAtom(chartOIStyleAtom);
+  const [oiSd] = useAtom(chartOISdAtom);
   const [showPE, setShowPE] = useAtom(chartShowPEAtom);
   const [valuationMode, setValuationMode] = useAtom(chartValuationModeAtom);
   const [showVolumeEvents, setShowVolumeEvents] = useAtom(chartShowVolumeEventsAtom);
@@ -396,7 +403,14 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     },
     enabled: oiEnabled && !!symbol,
     staleTime: 5 * 60 * 1000,
-    refetchInterval: (q) => (q.state.data?.available && q.state.data.live ? 10 * 60 * 1000 : false),
+    // A kept snapshot is answered at once while a fresh one is taken behind it
+    // (`refreshing`, 2026-12-16): read again in a few seconds to pick it up.
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (!d?.available) return false;
+      if (d.refreshing) return 4000;
+      return d.live ? 10 * 60 * 1000 : false;
+    },
     retry: false,
   });
   const oiProfile: OiProfile | null =
@@ -645,15 +659,21 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       result.push(createBbVolumeOverlay(bbVolumeConfig));
     }
     if (sdZonesConfig) result.push(createSdZonesOverlay(sdZonesConfig));
-    if (showVolumeProfile) {
-      result.push(createSessionVPOverlay(intradayData, vpConfig));
-      result.push(createCompositeVPOverlay(vpConfig, intradayData));
+    if (showVolumeProfile) result.push(createSessionVPOverlay(intradayData, vpConfig));
+    // Before the composite VP: the OI strip lays the backdrop both strips share,
+    // and VP's bars paint over it (oi-profile-overlay.ts).
+    if (oiEnabled && (oiProfile || oiStatus)) {
+      result.push(
+        createOIProfileOverlay(oiProfile, oiStatus, {
+          vpOn: showVolumeProfile,
+          lines: oiLines,
+          style: oiStyle,
+        })
+      );
     }
+    if (showVolumeProfile) result.push(createCompositeVPOverlay(vpConfig, intradayData));
     if (showFootprint && footprintQuery.data) {
       result.push(createFootprintOverlay(footprintQuery.data));
-    }
-    if (oiEnabled && (oiProfile || oiStatus)) {
-      result.push(createOIProfileOverlay(oiProfile, oiStatus, { vpOn: showVolumeProfile }));
     }
     // The other half of S/D zones: trap candles + labels, over the candles.
     const sdTraps = sdZonesConfig ? createSdTrapsOverlay(sdZonesConfig) : null;
@@ -677,8 +697,17 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     oiEnabled,
     oiProfile,
     oiStatus,
+    oiLines,
+    oiStyle,
     showVolumeEvents,
   ]);
+
+  // ±SD of the OI tool: in `drawingOverlay`, not `overlays`, so stepping through
+  // ±1 / ±2 / ±3 repaints in place. The lines follow the last bar's close.
+  const sdOverlay = useMemo(
+    () => (oiEnabled && oiProfile && oiSd > 0 ? createOiSdOverlay(oiProfile.sd, oiSd) : null),
+    [oiEnabled, oiProfile, oiSd]
+  );
 
   // User drawings — REG channels + trend lines — go to <ModularChart
   // drawingOverlay>, which repaints in place. Kept out of `overlays` because a
@@ -693,6 +722,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
         showLabel: channel.id === activeRegression?.id,
       })
     );
+    if (sdOverlay) parts.unshift(sdOverlay); // under the user's own drawings
     if (trendLines.length > 0 || trendPending) {
       parts.push(
         createTrendLineOverlay(
@@ -721,6 +751,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       },
     };
   }, [
+    sdOverlay,
     regressionChannels,
     activeRegression?.id,
     trendLines,
@@ -1106,6 +1137,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     toggleOIProfile,
     oiEligible,
     oiMaxDte: oiMaxDte as OiMaxDte,
+    oiStyle,
     setOIMaxDte,
     oiProfile,
     oiStatus,

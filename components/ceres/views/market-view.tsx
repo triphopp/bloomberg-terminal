@@ -97,6 +97,7 @@ import { RegressionControls } from "../chart/RegressionControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
+import { oiStripRoom } from "../chart/oi-profile-overlay";
 import { scaleBars, usdPriceSymbol } from "../chart/price-scaling";
 import { MAIN_PANE_ID, findLeaf, isSplitGesture } from "../chart/split-layout";
 import { periodStartIndex, useAutoExtendRange } from "../chart/useAutoExtendRange";
@@ -1763,6 +1764,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     oiEligible: mktOIEligible,
     oiMaxDte: mktOIMaxDte,
     setOIMaxDte: setMktOIMaxDte,
+    oiStyle: mktOIStyle,
     showVolumeEvents: heatmapShowVolumeEvents,
     toggleVolumeEvents: toggleHeatmapVolumeEvents,
     supportsEvents: heatmapSupportsEvents,
@@ -3856,7 +3858,10 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               {scalingUnit === "NATIVE" && heatmapIndicators.length > 0 && (
                 <IndicatorLegend
                   count={heatmapIndicators.length}
-                  right={(heatmapShowVP ? 132 : 72) + (mktShowOI && mktOIEligible ? 70 : 0)}
+                  right={
+                    (heatmapShowVP ? 132 : 72) +
+                    (mktShowOI && mktOIEligible ? oiStripRoom(mktOIStyle) : 0)
+                  }
                   muted={colors.textSecondary}
                   accent={colors.accent}
                   panelRef={setIndicatorLegendEl}

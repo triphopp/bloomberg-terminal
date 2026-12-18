@@ -26,6 +26,28 @@ current snapshot without the page being open in US hours.
 Every capture also adds its volume, last print and quotes to the session's flow
 log (option_flow.py — the data behind flow-signed GEX), and one capture is taken
 in the last 20 minutes of the session so that log sees the day's last volume.
+
+Two parts of a snapshot (2026-12-15)
+------------------------------------
+`contracts` = expiries within MAX_DTE, strikes within MONEYNESS_BAND of spot, with
+IV / quotes / volume: what GEX, the 0DTE buckets and the flow log read. It is the
+same set it always was, so their numbers do not move.
+
+`outer` = the open interest of everything else the chain lists — strikes outside
+the band, and every expiry past MAX_DTE (LEAPS run ~2 years: SPY 30 expiries to
+766 days, 2026-12-15; past 60 days sat 42–59% of SPY / NVDA / INTC OI, and the band
+dropped over half of NVDA's ≤60-day OI). Count only (expiry, strike, side, OI): it
+feeds the chart's OI strip (analytics/oi_profile.py), nothing that prices gamma.
+OI moves once a day, so the far expiries are read once per session
+(`outerExpiries` / `outerCapturedAt`) and carried by the later captures of that
+session — the hourly retake still asks Yahoo only for the near ones.
+
+The chains themselves (2026-12-18)
+----------------------------------
+What a capture read is also filed whole by chain_store.py — quotes, IV, volume of every
+strike and expiry — so the smile, surface and term structure can be opened while the
+market is shut. Quotes do move, so the far expiries are read again for it when theirs are
+missing, were read before quotes filled in, or are hours old (`chain_store.far_due`).
 """
 from __future__ import annotations
 
@@ -35,6 +57,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -44,9 +67,19 @@ import us_session
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache" / "options_oi"
-#: Expiries kept: the near ones carry almost all the gamma.
+#: Expiries in `contracts` (GEX's set): the near ones carry almost all the gamma.
 MAX_DTE = 60
-MAX_EXPIRIES = 12
+#: A guard on Yahoo calls, not a window: it was 12 until 2026-12-15, which cut SPY's
+#: 13th expiry inside 60 days (2027-01-29), so "≤60 days" stopped at ~38 there.
+MAX_EXPIRIES = 40
+#: Far expiries (past MAX_DTE) read for `outer`; Yahoo lists ~2 years.
+MAX_OUTER_EXPIRIES = 40
+#: Chains a capture reads at once (2026-12-16; `OI_FETCH_WORKERS`). One by one, a
+#: first capture of the session was 26 round trips of ~77 ms back to back (TSLA
+#: 2.5 s, QQQ 3.3 s). The same requests either way — only their overlap changes.
+#: 10 (2026-12-16, was 6): SPY 0.72 → ~0.5 s; past ~12 the slowest round trip is the
+#: floor. Lower it with OI_FETCH_WORKERS if Yahoo starts answering 429 (logs/upstream.jsonl).
+FETCH_WORKERS = 10
 #: |strike / spot − 1| kept.
 MONEYNESS_BAND = 0.35
 #: A capture younger than this is reused during the session.
@@ -149,6 +182,38 @@ def _utc(value) -> datetime | None:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+def fetch_workers() -> int:
+    """Chains read at once by a capture (`OI_FETCH_WORKERS`, default FETCH_WORKERS, 1 = one by one)."""
+    raw = os.getenv("OI_FETCH_WORKERS", "").strip()
+    try:
+        return max(1, int(raw)) if raw else FETCH_WORKERS
+    except ValueError:
+        return FETCH_WORKERS
+
+
+def _read_chains(ticker, symbol: str, expiries: list[str]) -> tuple[dict, dict]:
+    """(ticker.info, expiry → its chain), all read over one small pool — the quote
+    (~0.5–1 s cold) overlaps the chains. An expiry that fails is left out (logged),
+    as one bad expiry must not lose the rest; a failed `info` raises, as before."""
+    def one(exp: str):
+        try:
+            return ticker.option_chain(exp)
+        except Exception as exc:  # noqa: BLE001
+            logger.info("oi snapshot %s %s: %s", symbol, exp, exc)
+            return None
+
+    workers = min(fetch_workers(), len(expiries) + 1)
+    if workers <= 1:
+        info = ticker.info or {}
+        chains = [one(e) for e in expiries]
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="oi-chain") as pool:
+            info_f = pool.submit(lambda: ticker.info or {})
+            chains = list(pool.map(one, expiries))
+            info = info_f.result()
+    return info, {e: c for e, c in zip(expiries, chains) if c is not None}
+
+
 def capture(symbol: str, now: datetime | None = None) -> dict:
     """Read OI / IV / quotes of the near expiries and write the snapshot file.
 
@@ -169,28 +234,39 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
         expirations = list(ticker.options or [])
         if not expirations:
             raise LookupError(f"No options available for {symbol}")
-        info = ticker.info or {}
+        chosen = [e for e in expirations if 0 <= (date.fromisoformat(e) - session).days <= MAX_DTE]
+        chosen = (chosen or expirations[:1])[:MAX_EXPIRIES]
+        far = [e for e in expirations
+               if (date.fromisoformat(e) - session).days > MAX_DTE and e not in chosen][:MAX_OUTER_EXPIRIES]
+        # Far expiries already read this session are carried; only those missing are asked for.
+        same_session = bool(current) and current.get("sessionDate") == session.isoformat()
+        carried = set(current.get("outerExpiries") or []) & set(far) if same_session else set()
+        outer: list[dict] = ([r for r in current.get("outer") or [] if r["expiry"] in carried]
+                             if carried else [])
+        to_read_far = [e for e in far if e not in carried]
+        # Every chain of the capture (near + the far ones not carried) and the quote, at
+        # once: the Yahoo round trips were ~90% of a capture when taken one after another.
+        info, chains = _read_chains(ticker, symbol, [*chosen, *to_read_far])
         spot = _num(info.get("regularMarketPrice") or info.get("currentPrice"))
         if spot <= 0:
             raise LookupError(f"No spot price for {symbol}")
-        chosen = [e for e in expirations if 0 <= (date.fromisoformat(e) - session).days <= MAX_DTE]
-        chosen = (chosen or expirations[:1])[:MAX_EXPIRIES]
+        outer_read: list[str] = []
         lo, hi = spot * (1 - MONEYNESS_BAND), spot * (1 + MONEYNESS_BAND)
         contracts: list[dict] = []
         flow_rows: list[dict] = []
         total_oi = 0.0
         for exp in chosen:
-            try:
-                chain = ticker.option_chain(exp)
-            except Exception as exc:  # noqa: BLE001 — one bad expiry must not lose the rest
-                logger.info("oi snapshot %s %s: %s", symbol, exp, exc)
+            chain = chains.get(exp)
+            if chain is None:
                 continue
             for is_call, df in ((True, chain.calls), (False, chain.puts)):
-                for _, row in df.iterrows():
+                for row in df.to_dict("records"):
                     k = _num(row.get("strike"))
                     oi = _num(row.get("openInterest"))
                     total_oi += oi
                     if not lo <= k <= hi:
+                        if oi > 0:
+                            outer.append({"expiry": exp, "strike": k, "call": is_call, "oi": oi})
                         continue
                     bid, ask, volume = _num(row.get("bid")), _num(row.get("ask")), _num(row.get("volume"))
                     if oi > 0 or volume > 0:
@@ -209,6 +285,20 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
                     })
         if total_oi <= 0:
             raise NoOpenInterest(f"{symbol}: open interest is 0 on every contract")
+        for exp in to_read_far:
+            chain = chains.get(exp)
+            if chain is None:  # retried by the next capture of the session
+                continue
+            for is_call, df in ((True, chain.calls), (False, chain.puts)):
+                for row in df.to_dict("records"):
+                    oi = _num(row.get("openInterest"))
+                    if oi > 0:
+                        outer.append({"expiry": exp, "strike": _num(row.get("strike")),
+                                      "call": is_call, "oi": oi})
+            outer_read.append(exp)
+        outer_expiries = sorted(carried | set(outer_read))
+        outer_at = (current.get("outerCapturedAt") if carried and not outer_read and current
+                    else now.strftime("%Y-%m-%d %H:%M:%S"))
         try:
             option_flow.record(CACHE_DIR, symbol, session, now, flow_rows)
         except Exception as exc:  # noqa: BLE001 — the flow log must never cost the OI snapshot
@@ -221,6 +311,9 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
             "maxDte": MAX_DTE,
             "expiries": chosen,
             "contracts": contracts,
+            "outerExpiries": outer_expiries,
+            "outerCapturedAt": outer_at,
+            "outer": outer,
         }
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         path = _path(symbol)

@@ -35,6 +35,7 @@ import { TimeframeControls } from "./TimeframeRow";
 import { TrendLineControls } from "./TrendLineControls";
 import { ValuationStrip } from "./ValuationStrip";
 import { VolumeEventPanel } from "./VolumeEventPanel";
+import { oiStripRoom } from "./oi-profile-overlay";
 import type { BarInterval, OhlcvBar, TimePeriod } from "./types";
 import { periodStartIndex, useAutoExtendRange } from "./useAutoExtendRange";
 import { useChartIndicators } from "./useChartIndicators";
@@ -158,6 +159,7 @@ export function ChartPanel({
     oiEligible,
     oiMaxDte,
     setOIMaxDte,
+    oiStyle,
     showVolumeEvents,
     toggleVolumeEvents,
     regressionChannels,
@@ -535,7 +537,7 @@ export function ChartPanel({
                     right={
                       72 +
                       (showVolumeProfile && hasVolume ? 60 : 0) +
-                      (showOIProfile && oiEligible ? 70 : 0)
+                      (showOIProfile && oiEligible ? oiStripRoom(oiStyle) : 0)
                     }
                     muted={colors.textSecondary}
                     accent={colors.accent}

@@ -3,8 +3,10 @@ import copy
 import dataclasses
 import json
 import hashlib
+import logging
 import math
 import threading
+import time
 import uuid
 from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
@@ -962,13 +964,60 @@ _NO_OI_SNAPSHOT = (
 )
 
 
-def _oi_snapshot(symbol: str, refresh: bool, notes: list[str]) -> dict | None:
+logger = logging.getLogger(__name__)
+_oi_bg_running: set[str] = set()
+_oi_bg_started: dict[str, float] = {}
+_oi_bg_guard = threading.Lock()
+#: A background capture is started at most this often per symbol — one that failed
+#: (rate limit, Yahoo down) is not retried by every read.
+OI_BG_COOLDOWN_S = 60.0
+
+
+def _capture_in_background(symbol: str) -> bool:
+    """Retake the OI snapshot on a daemon thread. True while one is running for the
+    symbol (started now or before); False when none runs (cooling down after one)."""
+    import option_oi
+
+    with _oi_bg_guard:
+        if symbol in _oi_bg_running:
+            return True
+        if time.monotonic() - _oi_bg_started.get(symbol, -1e9) < OI_BG_COOLDOWN_S:
+            return False
+        _oi_bg_running.add(symbol)
+        _oi_bg_started[symbol] = time.monotonic()
+
+    def run():
+        try:
+            option_oi.capture(symbol)
+        except Exception as exc:  # noqa: BLE001 — the kept snapshot stays; the next read tries again
+            logger.info("oi background capture %s: %s", symbol, exc)
+        finally:
+            with _oi_bg_guard:
+                _oi_bg_running.discard(symbol)
+
+    threading.Thread(target=run, name=f"oi-capture-{symbol}", daemon=True).start()
+    return True
+
+
+def _oi_snapshot(symbol: str, refresh: bool, notes: list[str], background: bool = False,
+                 status: dict | None = None) -> dict | None:
     """The last OI snapshot (option_oi.py), retaken first when the session is open
-    and it is due (or `refresh`). None when none was ever captured."""
+    and it is due (or `refresh`). None when none was ever captured.
+
+    `background` (the chart's OI strip, 2026-12-16): when a snapshot is kept, answer
+    with it at once and retake it on a thread — the reader is not held for the
+    Yahoo round trips; `status["refreshing"]` says a newer one is on its way. With
+    no snapshot at all the capture is still waited for."""
     import option_oi
 
     snap = option_oi.load(symbol)
-    if option_oi.market_open() and (refresh or option_oi.needs_capture(snap)):
+    due = option_oi.market_open() and (refresh or option_oi.needs_capture(snap))
+    if due and background and snap:
+        running = _capture_in_background(symbol)
+        if status is not None:
+            status["refreshing"] = running
+        return snap
+    if due:
         try:
             snap = option_oi.capture(symbol)
         except option_oi.NoOpenInterest:
@@ -1023,33 +1072,51 @@ _oi_profile_cache = TTLCache(ttl=120, maxsize=100)
 
 @router.get("/api/options/{symbol}/oi-profile")
 def options_oi_profile(symbol: str,
-                       max_dte: int = Query(60, ge=0, le=60, alias="maxDte"),
+                       max_dte: int = Query(60, ge=0, le=3650, alias="maxDte"),
                        refresh: bool = Query(False)):
     """Open interest per strike, calls and puts apart — the OI strip beside the MKT
     price chart (analytics/oi_profile.py). Same snapshot as GEX (option_oi.py):
     taken / refreshed on read while the US session is open, the last one kept
-    otherwise; `available: false` + `reason` before the first capture. Strikes
-    are those the snapshot keeps (±MONEYNESS_BAND of its spot)."""
+    otherwise; `available: false` + `reason` before the first capture. Every
+    strike and expiry the snapshot holds: GEX's near set (`contracts`) plus its
+    `outer` part (far expiries, strikes outside the band) — `outerCaptured: false`
+    on a snapshot taken before that part was kept."""
     import option_oi
     from analytics import oi_profile
 
     symbol = symbol.upper()
     notes: list[str] = []
-    snap = _oi_snapshot(symbol, refresh, notes)
+    status: dict = {}
+    snap = _oi_snapshot(symbol, refresh, notes, background=True, status=status)
     if not snap:
         return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
+    refreshing = bool(status.get("refreshing"))
 
     today = et_today()
     key = f"{symbol}:{max_dte}:{snap.get('capturedAt')}:{today}"
     cached = _oi_profile_cache.get(key)
     if cached is not None:
-        return cached
+        return {**cached, "refreshing": refreshing}
 
-    result = oi_profile.by_strike(snap.get("contracts", []), date.fromisoformat(snap["sessionDate"]),
-                                  max_dte, date.fromisoformat(today))
+    outer_captured = "outer" in snap
+    session = date.fromisoformat(snap["sessionDate"])
+    result = oi_profile.by_strike(snap.get("contracts", []) + (snap.get("outer") or []), session,
+                                  max_dte, date.fromisoformat(today), near_dte=option_oi.MAX_DTE)
+    # ±1σ of the same window: only `contracts` carries IV, `outer` is a count of contracts.
+    sd = oi_profile.window_sd(snap.get("contracts", []), snap.get("spot"), session, max_dte,
+                              date.fromisoformat(today))
     if result["expiredDropped"]:
         notes.append(f"{len(result['expiredDropped'])} expiries in the snapshot have passed since it was "
                      "taken and are left out.")
+    if not outer_captured:
+        notes.insert(0, f"This snapshot predates the far expiries and the strikes beyond "
+                        f"±{option_oi.MONEYNESS_BAND:.0%} of spot: it holds expiries within "
+                        f"{option_oi.MAX_DTE} days, near strikes only. The next capture in US hours adds them.")
+    elif max_dte > option_oi.MAX_DTE and snap.get("outerCapturedAt"):
+        notes.append(f"Expiries past {option_oi.MAX_DTE} days read at {snap['outerCapturedAt']} UTC "
+                     "(once per session — open interest changes once a day).")
+    last_expiry = max((e for e in [*snap.get("expiries", []), *(snap.get("outerExpiries") or [])]),
+                      default=None)
     notes.append("Open interest counts contracts outstanding (OCC, as of the prior close); it does not "
                  "say who is long or short.")
     out = {
@@ -1060,12 +1127,16 @@ def options_oi_profile(symbol: str,
         "snapshotSpot": snap.get("spot"),
         "live": option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
         "maxDte": max_dte,
-        "strikeBand": option_oi.MONEYNESS_BAND,
+        "strikeBand": None if outer_captured else option_oi.MONEYNESS_BAND,
+        "outerCaptured": outer_captured,
+        "lastExpiry": last_expiry,
+        "lastExpiryDte": (date.fromisoformat(last_expiry) - session).days if last_expiry else None,
+        "sd": sd,
         **result,
         "notes": notes,
     }
     _oi_profile_cache.set(key, out)
-    return out
+    return {**out, "refreshing": refreshing}
 
 
 @router.get("/api/options/{symbol}/dte-buckets")
