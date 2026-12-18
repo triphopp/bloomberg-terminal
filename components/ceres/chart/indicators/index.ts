@@ -102,6 +102,7 @@ export { createFlowToxicity } from "./flow-toxicity.ts";
 export { createAbsorption } from "./absorption.ts";
 export { createStochastic } from "./stochastic.ts";
 export { createADX, adxColumns, ADX_COLORS } from "./adx.ts";
+export { createDrawdown, drawdownColumn, DRAWDOWN_COLOR } from "./drawdown.ts";
 export { createFearGreed, fearGreedZoneColor, fearGreedZoneName } from "./fear-greed.ts";
 export {
   createVolumeProfileOverlay,
@@ -145,6 +146,7 @@ import { ATR_REGIME_PARAMS, createATR } from "./atr.ts";
 import { createBollingerB } from "./bollinger-b.ts";
 import { createBollingerWidth } from "./bollinger-width.ts";
 import { createBollingerBands } from "./bollinger.ts";
+import { createDrawdown } from "./drawdown.ts";
 import { createEMA } from "./ema.ts";
 import { createFearGreed } from "./fear-greed.ts";
 import { createFlowToxicity } from "./flow-toxicity.ts";
@@ -411,6 +413,19 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
     factory: createBollingerWidth,
     outputs: [{ key: "width", label: "BB Width", unbounded: true }],
     alertLabels: BB_WIDTH_LABELS,
+  },
+  {
+    id: "drawdown",
+    name: "Drawdown",
+    category: "volatility",
+    type: "pane",
+    description:
+      "% below the highest close so far (0 = new high) — peak counted from the first bar loaded, MAX = all-time",
+    defaultParams: [],
+    factory: createDrawdown,
+    // Read by its depth against the axis: 80px leaves a 10% fall a few pixels tall.
+    preferredPaneHeight: 120,
+    // No alert outputs: the peak depends on how much history the chart loaded.
   },
   {
     id: "realized-vol",
