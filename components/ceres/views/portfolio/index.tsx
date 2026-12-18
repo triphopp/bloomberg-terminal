@@ -139,6 +139,13 @@ export function PortfolioView() {
     setOptionPrefill({ ...p, seq: Date.now() });
     setPortfolioSub("entry");
   };
+  // A prefill is for one visit. CASH and ENTRY apply it when they mount, so one
+  // still held when the person comes back would open the form again with a
+  // slip already saved — a second, duplicate row one SAVE away.
+  const onCashTab = topTab === "portfolio" && portfolioSub === "cash";
+  const onEntryTab = topTab === "portfolio" && portfolioSub === "entry";
+  if (!onCashTab && cashPrefill) setCashPrefill(null);
+  if (!onEntryTab && optionPrefill) setOptionPrefill(null);
   const [toolsSub, setToolsSub] = useState<ToolsSub>(() => toolsRequest?.sub ?? "theses");
   // Open questions across every thesis — the badge on TOOLS and on QUESTIONS.
   const { data: qCounts } = useQuestionCounts();
@@ -640,6 +647,7 @@ export function PortfolioView() {
                 variant="manual"
                 optionPrefill={optionPrefill}
                 onTransferSlip={openCashFromSlip}
+                onOptionPrefillDone={() => setOptionPrefill(null)}
               />
             )}
 

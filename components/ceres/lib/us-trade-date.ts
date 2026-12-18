@@ -33,8 +33,8 @@ export function usClosedReason(iso: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return null;
   const wd = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay();
-  if (wd === 6) return `${iso} เป็นวันเสาร์ — ตลาด US ปิด`;
-  if (wd === 0) return `${iso} เป็นวันอาทิตย์ — ตลาด US ปิด`;
-  if (NYSE_HOLIDAYS.has(iso)) return `${iso} เป็นวันหยุด NYSE`;
+  if (wd === 6) return `${iso} is a Saturday — US market closed`;
+  if (wd === 0) return `${iso} is a Sunday — US market closed`;
+  if (NYSE_HOLIDAYS.has(iso)) return `${iso} is an NYSE holiday`;
   return null;
 }

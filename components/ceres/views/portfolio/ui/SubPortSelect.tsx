@@ -54,7 +54,7 @@ export function SubPortSelect({
           ref={newPortRef}
           className="flex-1"
           style={inputStyle}
-          placeholder="เลขบัญชี e.g. 0153717"
+          placeholder="account no. e.g. 0153717"
           value={newPort}
           onChange={(e) => setNewPort(e.target.value)}
           onKeyDown={(e) => {
