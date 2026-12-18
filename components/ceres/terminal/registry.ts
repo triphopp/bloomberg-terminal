@@ -255,6 +255,24 @@ const SETTINGS: CommandDef[] = [
       return { kind: "action" };
     },
   },
+  {
+    name: "AREA",
+    group: "setting",
+    description: "Draw the chart as an area line",
+    handler: (_, ctx) => {
+      ctx.setChartType("area");
+      return { kind: "action" };
+    },
+  },
+  {
+    name: "CANDLE",
+    group: "setting",
+    description: "Draw the chart as candles",
+    handler: (_, ctx) => {
+      ctx.setChartType("candle");
+      return { kind: "action" };
+    },
+  },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────

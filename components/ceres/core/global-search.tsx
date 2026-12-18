@@ -443,7 +443,7 @@ export function GlobalSearch() {
   const perpSymbols = usePerpSymbols(isOpen).data?.symbols;
   const [isDarkMode] = useAtom(isDarkModeAtom);
   const { groups, pins, groupOf, ensureLoaded, pin: pinTo } = usePinActions();
-  const setCurrentView = useSetAtom(currentViewAtom);
+  const [currentView, setCurrentView] = useAtom(currentViewAtom);
   const setChartCompare = useSetAtom(chartCompareSymbolsAtom);
   const setChartScalingUnit = useSetAtom(chartScalingUnitAtom);
   const setChartType = useSetAtom(chartTypeAtom);
@@ -499,6 +499,15 @@ export function GlobalSearch() {
       setChartType("candle");
     },
     setChartScalingUnit: (unit) => setChartScalingUnit(unit),
+    setChartType: (type) => {
+      setChartType(type);
+      // A comparison and a converted price are always candles / lines of their
+      // own: left on, the command would change nothing on screen.
+      setChartCompare([]);
+      if (type === "area") setChartScalingUnit("NATIVE");
+      // The stock page draws from the same setting; anywhere else there is no chart.
+      if (currentView !== "stock") setCurrentView("market");
+    },
     openHeatmap: (market, metric) => {
       if (market) setHeatmapMarket(market);
       if (metric) setHeatmapMetric(metric);
