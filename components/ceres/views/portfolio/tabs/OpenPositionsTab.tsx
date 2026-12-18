@@ -1,8 +1,10 @@
 "use client";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom } from "jotai";
 import { AlertTriangle, ChevronDown, ChevronRight, Clock, Loader2, RefreshCw } from "lucide-react";
-import React, { useState, useCallback, useEffect, useMemo } from "react";
+import React, { useState, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { currentViewAtom, marketSearchSymbolAtom, optionsSymbolAtom } from "../../../atoms";
 import { SessionGlyph } from "../../../core/market-session";
 import { useLiveQuery } from "../../../hooks/useLiveQuery";
@@ -16,14 +18,14 @@ import {
   quadrantTint,
 } from "../../../lib/rrg-quadrant";
 import {
-  ALL_COLS,
-  type ColName,
-  DEFAULT_COLS,
-  DENSE_COLS,
-  GROUP_COLORS,
-  SUBPORT_COLORS,
-  headerShade,
-} from "../constants";
+  type NativeCurrency,
+  bookDay,
+  dayPnlBase,
+  marketValueBase,
+  posCurrency,
+  toBaseCcy,
+} from "../book-day";
+import { type ColName, GROUP_COLORS, POSITION_COLS, headerShade, subPortColor } from "../constants";
 import {
   type SigmaBlock,
   type ZTone,
@@ -42,6 +44,7 @@ import {
   fmtQty,
   fundScopeOf,
   groupKey,
+  isBookScope,
   pnlColor,
   subPortLabel,
 } from "../helpers";
@@ -55,6 +58,15 @@ import { subPortOf, subPortSections, subPortsIn } from "../sub-ports";
 import { TRANSFER_PX, transferCostHint } from "../takeover-hint";
 import type { Summary, Trade } from "../types";
 import { AccBadge } from "../ui/AccBadge";
+import {
+  type MobileAction,
+  MobileBookBar,
+  type MobileDay,
+  type MobileGroup,
+  MobileOptionsLine,
+  MobilePositions,
+  type MobileRow,
+} from "../ui/MobilePositions";
 import {
   type CompanyEventLike,
   type CorporateMark,
@@ -76,7 +88,7 @@ const NO_POSITIONS: never[] = [];
 
 // ── Inline derivatives summary (read-only, no form) ──────────────────────────
 
-// Columns actually rendered = user's showCols plus the auto PRE/POST column
+// Columns actually rendered = POSITION_COLS plus the auto PRE/POST column
 // injected while a live session is active. PRE/POST is intentionally NOT a
 // ColName so it can't be added/removed via the COLS picker. MGN is the same
 // kind of auto column: shown only while an account in view has margin on.
@@ -173,11 +185,11 @@ function DerivativesSection({
         aria-pressed={collapsed}
         type="button"
         // Wraps by whole figures on a narrow screen (nowrap inside each one).
-        className="w-full flex flex-wrap items-center gap-x-2 gap-y-0.5 whitespace-nowrap px-3 py-1 text-left text-[9px] font-bold"
+        className="w-full flex flex-wrap items-center gap-x-2 gap-y-0.5 whitespace-nowrap pl-[14px] pr-3 py-1 text-left text-[9px] font-bold"
         style={{ background: "#f59e0b0a", color: "#f59e0b" }}
         onClick={() => setCollapsed((c) => !c)}
       >
-        <span>{collapsed ? "▶" : "▼"}</span>
+        <span className="-mr-0.5 w-2 text-[7px]">{collapsed ? "▶" : "▼"}</span>
         DERIVATIVES · OPTIONS
         <span className="font-normal text-[8px] opacity-60">{lots.length} open · USD</span>
         <span className="font-normal text-[8px]" style={{ color: colors.text }}>
@@ -206,9 +218,7 @@ function DerivativesSection({
           Θ/day {totalTheta >= 0 ? "+" : "-"}${fmtAmt(Math.abs(totalTheta))}
         </span>
         {noGreeks > 0 && (
-          <span className="font-normal text-[8px]" style={{ color: "#f59e0b" }}>
-            {noGreeks} no-IV excluded
-          </span>
+          <span className="font-normal text-[8px] text-amber-500">{noGreeks} no-IV excluded</span>
         )}
         <span className="ml-auto flex items-center gap-0.5 font-normal opacity-60">
           <Clock className="w-2.5 h-2.5" /> ~15m delay
@@ -243,7 +253,7 @@ function DerivativesSection({
                 ].map((h) => (
                   <th
                     key={h}
-                    className={`px-2 py-0.5 font-bold ${LEFT_HEADERS.has(h) ? "text-left" : "text-right"}`}
+                    className={`${h === "Underlying" ? UNDERLYING_PAD : "px-2"} py-0.5 font-bold ${LEFT_HEADERS.has(h) ? "text-left" : "text-right"}`}
                     title={
                       h === "Γ exp"
                         ? "Γ × qty × 100 × spot² × 1% — dollar delta gained per 1% move (USD)"
@@ -268,7 +278,7 @@ function DerivativesSection({
                     key={l.id}
                     className={`border-b${onOpenOptions ? " cursor-pointer hover:bg-white/5" : ""}`}
                     style={{ borderColor: "#1a1a1a" }}
-                    title={onOpenOptions ? "Open PORT → OPTIONS" : undefined}
+                    title={onOpenOptions ? "Open the option lots" : undefined}
                     onClick={onOpenOptions}
                     onKeyDown={
                       onOpenOptions
@@ -278,7 +288,7 @@ function DerivativesSection({
                         : undefined
                     }
                   >
-                    <td className="px-2 py-1 font-bold">
+                    <td className={`${UNDERLYING_PAD} py-1 font-bold`}>
                       <button
                         type="button"
                         className="font-bold hover:underline"
@@ -408,21 +418,6 @@ function DerivativesSection({
   );
 }
 
-type NativeCurrency = "USD" | "USDT" | "THB";
-
-function toBaseCcy(v: number, from: NativeCurrency, display: string, thbPerUsd: number): number {
-  if ((from === "USD" || from === "USDT") && display === "THB") return v * thbPerUsd;
-  if (from === "THB" && display === "USD") return v / thbPerUsd;
-  return v;
-}
-
-// Native currency is per-instrument (pos_currency), not per-account — a .BK
-// position inside a USD account is THB. Fall back to acc_currency for rows
-// served before the backend added pos_currency.
-function posCurrency(p: Trade): NativeCurrency {
-  return (p.currency ?? p.pos_currency ?? p.acc_currency ?? "THB") as NativeCurrency;
-}
-
 /**
  * Position cost in the display currency.
  *
@@ -479,7 +474,7 @@ function mergePositions(positions: Trade[]): MergedPosition[] {
   const map = new Map<string, Trade[]>();
   for (const p of positions) {
     // Keep sub-ports separate so lots from different sub-accounts (DCON held
-    // in both 6065151 and 6065157) never merge into one row — and lots of ONE
+    // in both 1000002 and 1000003) never merge into one row — and lots of ONE
     // sub-port do, whatever else their notes say (the backend pools average
     // cost per sub-port, backend/sub_port.py).
     const key = `${p.account_id}::${p.symbol}::${subPortOf(p.note)}`;
@@ -538,6 +533,13 @@ function mergePositions(positions: Trade[]): MergedPosition[] {
 const Z_COLOR: Record<ZTone, string> = { quiet: "#555", normal: "#aaa", watch: "#f59e0b" };
 
 /** Right-aligned so digits line up by place value down the column. */
+/** Left padding of the SYMBOL column: the symbols start under the account name
+ *  (3px rule + px-3 + its ▼ and gap), not against the edge of the table. */
+const SYMBOL_PAD = "pl-[27px] pr-2";
+/** The same line for DERIVATIVES above it, whose table lacks the 3px account rule
+ *  (collapsed borders push the positions table in by about a pixel). */
+const UNDERLYING_PAD = "pl-[28px] pr-2";
+
 const NUMERIC_COLS = new Set<DisplayCol>([
   "ENTRY",
   "CURRENT",
@@ -579,6 +581,7 @@ export function OpenPositionsTab({
   colors,
   onOpenThesis,
   onOpenOptions,
+  bookRowSlot,
 }: {
   accountId: string;
   currency: "THB" | "USD";
@@ -587,6 +590,9 @@ export function OpenPositionsTab({
   onOpenThesis?: (symbol: string) => void;
   /** Jump to PORT → OPTIONS (a click on a derivatives row). */
   onOpenOptions?: () => void;
+  /** Where the host wants the book figures (PORT: the tab row, to save a line).
+   *  null = that element is not there yet; undefined = keep them above the table. */
+  bookRowSlot?: HTMLElement | null;
 }) {
   const setCurrentView = useSetAtom(currentViewAtom);
   const setMarketSearchSymbol = useSetAtom(marketSearchSymbolAtom);
@@ -634,77 +640,20 @@ export function OpenPositionsTab({
   useQuoteStream(streamSymbols, onTicks);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [expandedLots, setExpandedLots] = useState<Record<string, boolean>>({});
-  const [dense, setDense] = useState(false);
-  const [showCols, setShowCols] = useState<ColName[]>(() => {
-    if (typeof window === "undefined") return DEFAULT_COLS;
-    try {
-      const saved = localStorage.getItem("bloomberg_portfolio_cols");
-      if (saved) {
-        const parsed = JSON.parse(saved) as string[];
-        const valid = parsed.filter((c): c is ColName =>
-          (ALL_COLS as readonly string[]).includes(c)
-        );
-        // "% PORT" arrived after users had saved a selection. Add it once, next
-        // to COST; if they untick it afterwards the flag keeps it off. The flag
-        // is written by the persist effect below, NOT here: StrictMode runs this
-        // initializer twice, and a flag set on the first run made the second
-        // skip the insert.
-        if (
-          !valid.includes("% PORT") &&
-          !localStorage.getItem("bloomberg_portfolio_cols_port_added")
-        ) {
-          const i = valid.indexOf("COST");
-          valid.splice(i >= 0 ? i + 1 : valid.length, 0, "% PORT");
-        }
-        if (valid.length > 0) return valid;
-      }
-    } catch {
-      /* ignore */
-    }
-    return DEFAULT_COLS;
-  });
-  const [showColPicker, setShowColPicker] = useState(false);
+  // Phone: a compact list (ui/MobilePositions.tsx) instead of the table; the
+  // book figures and the toolbar fold behind DETAILS.
+  const isMobile = useIsMobile();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  // RRG: tint each row by where its sector sits on MKT → ROT (Leading /
+  // Each row is tinted by where its sector sits on MKT → ROT (Leading /
   // Improving / Weakening / Lagging). The tint describes the sector, not the
   // position, and its palette has no green/red — P&L keeps those.
-  const [rrgTint, setRrgTint] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      return localStorage.getItem("bloomberg_portfolio_rrg_tint") !== "0";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("bloomberg_portfolio_rrg_tint", rrgTint ? "1" : "0");
-    } catch {
-      /* ignore */
-    }
-  }, [rrgTint]);
-  const rrg = useSectorQuadrants(rrgTint);
+  const rrg = useSectorQuadrants(true);
   const [stockCard, setStockCard] = useState<{
     accountId: string;
     symbol: string;
     subPort?: string;
   } | null>(null);
-  // Sub-port chip: "" = every sub-port. Remembered across reloads.
-  const [subFilter, setSubFilter] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    try {
-      return localStorage.getItem("bloomberg_portfolio_subport") ?? "";
-    } catch {
-      return "";
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("bloomberg_portfolio_subport", subFilter);
-    } catch {
-      /* ignore */
-    }
-  }, [subFilter]);
   const [sellCtx, setSellCtx] = useState<{
     target: Trade;
     avgEntry?: number;
@@ -771,22 +720,14 @@ export function OpenPositionsTab({
     return map;
   }, [costRows]);
 
-  // Persist cols to localStorage whenever they change
-  useEffect(() => {
-    try {
-      localStorage.setItem("bloomberg_portfolio_cols", JSON.stringify(showCols));
-      localStorage.setItem("bloomberg_portfolio_cols_port_added", "1");
-    } catch {
-      /* ignore */
-    }
-  }, [showCols]);
-
   const positions = data?.positions ?? NO_POSITIONS; // stable while loading — `?? []` re-ran the memos below every render
   const thb_per_usd = data?.thb_per_usd ?? 33.5;
   const { breakdown: navParts, pct: navPct } = usePortfolioNav(accountId, currency);
   // Cash per account, for the account header lines. Same query the NAV hook
   // reads (one request), and a fund's own summary — never the personal one.
-  const { data: summaryRaw } = useQuery(portfolioQueries.summary(currency, fundScopeOf(accountId)));
+  const { data: summaryRaw, refetch: reloadSummary } = useQuery(
+    portfolioQueries.summary(currency, fundScopeOf(accountId))
+  );
   const cashByAccount = useMemo(() => {
     const map = new Map<string, { cash: number; reconciledAt: string | null }>();
     for (const a of (summaryRaw as Summary | undefined)?.accounts ?? []) {
@@ -795,6 +736,11 @@ export function OpenPositionsTab({
     }
     return map;
   }, [summaryRaw]);
+  // The one refresh button of PORT's desktop header: positions and book totals.
+  const refreshBook = () => {
+    load();
+    void reloadSummary();
+  };
   const csym = currency === "THB" ? "฿" : "$";
 
   // Portfolio taken over for management: returns start at the transfer-date
@@ -882,9 +828,8 @@ export function OpenPositionsTab({
     return out;
   }, [takeover, positions]);
 
-  const subPorts = useMemo(() => subPortsIn(positions), [positions]);
-  // A remembered sub-port that no longer holds anything shows everything.
-  const activeSub = subPorts.includes(subFilter) ? subFilter : "";
+  // No sub-port picker (chips removed 2026-12-19): the table already groups each
+  // account by sub-port, with the sub-port's own figures on its section line.
 
   // Auto PRE/POST column: appears only while ≥1 position is in a live pre- or
   // post-market session, collapses on its own once the session ends. Not a
@@ -900,28 +845,27 @@ export function OpenPositionsTab({
     accountId === "all" ? margin.enabledIds.size > 0 : margin.enabledIds.has(accountId);
 
   const displayCols = useMemo<DisplayCol[]>(() => {
-    const cols = [...showCols] as DisplayCol[];
+    const cols = [...POSITION_COLS] as DisplayCol[];
     if (sessionActive) {
       const i = cols.indexOf("CURRENT");
       cols.splice(i >= 0 ? i + 1 : cols.length, 0, "PRE/POST");
     }
     if (marginActive) cols.push("MGN");
     return cols;
-  }, [showCols, sessionActive, marginActive]);
-  // SYMBOL sticks to the left edge while the table scrolls sideways — only
-  // when it is the first column (COLS can move or hide it).
+  }, [sessionActive, marginActive]);
+  // SYMBOL sticks to the left edge while the table scrolls sideways.
   const pinFirst = displayCols[0] === "SYMBOL";
 
   const merged = useMemo(() => mergePositions(positions), [positions]);
+  const subPorts = useMemo(() => subPortsIn(positions), [positions]);
 
   const filtered = useMemo(() => {
-    const bySub = activeSub ? merged.filter((p) => subPortOf(p.note) === activeSub) : merged;
-    if (!filter.trim()) return bySub;
+    if (!filter.trim()) return merged;
     const q = filter.trim().toUpperCase();
-    return bySub.filter(
+    return merged.filter(
       (p) => p.symbol.toUpperCase().includes(q) || (p.sector || "").toUpperCase().includes(q)
     );
-  }, [merged, filter, activeSub]);
+  }, [merged, filter]);
 
   const toBase = (v: number, acc: NativeCurrency) => toBaseCcy(v, acc, currency, thb_per_usd);
   const posCcy = posCurrency;
@@ -989,25 +933,8 @@ export function OpenPositionsTab({
   }, 0);
   /** Today's P&L for one position in the display currency, or null when its
    *  market has printed no regular-session move yet. */
-  const dayPnlOf = (p: Trade): number | null => {
-    if (p.day_pnl_base != null) return p.day_pnl_base;
-    if (currency === "THB") return p.day_pnl_thb ?? null;
-    if (p.day_pnl == null) return null;
-    if (posCcy(p) === "USD" || posCcy(p) === "USDT") return p.day_pnl;
-    return p.day_pnl / thb_per_usd;
-  };
-  const marketValueOf = (p: Trade): number => {
-    if (p.market_value_base != null) return p.market_value_base;
-    const cost = p.cost_basis_base ?? toBase(p.price_entry * p.volume, posCcy(p));
-    const unreal =
-      p.unrealized_pnl_base ??
-      (currency === "THB"
-        ? (p.unrealized_pnl_thb ?? 0)
-        : posCcy(p) === "USD" || posCcy(p) === "USDT"
-          ? (p.unrealized_pnl ?? 0)
-          : (p.unrealized_pnl ?? 0) / thb_per_usd);
-    return cost + unreal;
-  };
+  const dayPnlOf = (p: Trade): number | null => dayPnlBase(p, currency, thb_per_usd);
+  const marketValueOf = (p: Trade): number => marketValueBase(p, currency, thb_per_usd);
   /**
    * Today's move of a set of rows against the value they STARTED the day at —
    * all of them, including the ones whose market has not traded yet (their move
@@ -1170,7 +1097,8 @@ export function OpenPositionsTab({
       </span>
     );
   };
-  const totalDayPnl = positions.reduce((a, p) => a + (dayPnlOf(p) ?? 0), 0);
+  const bookToday = bookDay(positions, currency, thb_per_usd);
+  const totalDayPnl = bookToday.pnl;
   const hasDayData = positions.some((p) => p.day_pnl != null);
   // Positions whose market has not traded today. Their day P&L is deliberately
   // absent, so the "Today" total covers only part of the book — say how much.
@@ -1187,18 +1115,7 @@ export function OpenPositionsTab({
    * sides. A market that has not opened contributes nothing to the numerator,
    * so leaving its value in the denominator would quietly dilute the figure.
    */
-  const dayReturnPct = (() => {
-    let pnl = 0;
-    let mv = 0;
-    for (const p of positions) {
-      const d = dayPnlOf(p);
-      if (d == null) continue;
-      pnl += d;
-      mv += marketValueOf(p);
-    }
-    const prior = mv - pnl;
-    return prior > 0 ? (pnl / prior) * 100 : null;
-  })();
+  const dayReturnPct = bookToday.pct; // book-day.ts — the phone header reads the same
   const maxWeight = Math.max(1e-9, ...filtered.map((p) => navPct(marketValueOf(p)) ?? 0));
   const totalCost = positions.reduce((a, p) => {
     if (p.cost_basis_base != null) return a + p.cost_basis_base;
@@ -1223,260 +1140,267 @@ export function OpenPositionsTab({
     return { pnl, cost, mv };
   };
 
-  const py = dense ? "py-0" : "py-0.5";
-  const rowH = dense ? "16px" : undefined;
+  /** Entry, current price and unrealized P&L of one row in the display
+   *  currency — a manual cost override (AVG COST) replaces the entry and the
+   *  P&L with it. The table and the phone list both read this. */
+  const rowPnl = (p: MergedPosition) => {
+    const acc = posCcy(p);
+    const backendPnl = (() => {
+      if (p.unrealized_pnl_base != null) return p.unrealized_pnl_base;
+      if (currency === "THB") return p.unrealized_pnl_thb ?? null;
+      if (acc === "USD" || acc === "USDT") return p.unrealized_pnl ?? null;
+      return p.unrealized_pnl != null ? p.unrealized_pnl / thb_per_usd : null;
+    })();
+    const overrideRaw = costOverrides[p.symbol];
+    const overrideNative = overrideRaw != null ? toBase(overrideRaw, acc) : null;
+    const entryNative = overrideNative ?? toBase(p.price_entry, acc);
+    const curNative = p.current_price != null ? toBase(p.current_price, acc) : null;
+    const pnl =
+      overrideNative != null && curNative != null
+        ? (curNative - overrideNative) * p.total_volume
+        : backendPnl;
+    const unrealPct =
+      overrideNative != null && curNative != null && overrideNative > 0
+        ? ((curNative - overrideNative) / overrideNative) * 100
+        : p.unrealized_pct;
+    return { overrideNative, entryNative, curNative, pnl, unrealPct };
+  };
 
-  return (
-    // Desktop: the strips above stay put and only the table scrolls. A phone
-    // has no room for that — the strips alone filled the screen — so there the
-    // whole tab scrolls and the table box is one screen tall: scroll the strips
-    // away and the table, with its sticky header, has the screen.
-    <div className={`flex flex-col ${WHOLE_TAB_SCROLL}`} style={{ height: "100%" }}>
-      {/* Fixed toolbar */}
+  /** Phone list (ui/MobilePositions.tsx): the same groups, sections and row
+   *  figures as the table, laid out as two-line rows. */
+  const mobileDay = (rows: Trade[]): MobileDay | null => {
+    const d = sessionDay(rows);
+    if (!d || d.pct == null) return null;
+    const label = d.session
+      ? `LAST ${d.session === "last" ? "SESSION" : d.session.slice(5)}`
+      : "TODAY";
+    return { label, pct: d.pct, pnl: d.pnl };
+  };
+  const mobileRow = (p: MergedPosition): MobileRow => {
+    const { curNative, pnl, unrealPct } = rowPnl(p);
+    const thesis = theses[p.symbol.toUpperCase()];
+    const actions: MobileAction[] = [
+      {
+        id: "chart",
+        label: "CHART",
+        tone: "sec",
+        run: () => openInMarket(p.yf_symbol || p.symbol),
+      },
+      {
+        id: "card",
+        label: "CARD",
+        tone: "sec",
+        run: () =>
+          setStockCard({
+            accountId: p.account_id,
+            symbol: p.symbol,
+            subPort: subPortOf(p.note) || undefined,
+          }),
+      },
+    ];
+    if (onOpenThesis)
+      actions.push({
+        id: "thesis",
+        label: thesis ? "THESIS" : "+THESIS",
+        tone: thesis ? "thesis" : "sec",
+        run: () => onOpenThesis(p.symbol),
+      });
+    actions.push(
+      {
+        id: "edit",
+        label: "EDIT",
+        tone: "accent",
+        run: () => {
+          setEditTarget(p.lots[0]);
+          setEditMeta({
+            mergedAvg: p.avg_entry,
+            volume: p.total_volume,
+            costOverride: costOverrides[p.symbol],
+            siblingLotIds: p.lots.slice(1).map((l) => l.id),
+          });
+        },
+      },
+      {
+        id: "sell",
+        label: "SELL",
+        tone: "down",
+        run: () =>
+          setSellCtx({
+            target: p.lots[0],
+            avgEntry: costOverrides[p.symbol] ?? p.avg_entry,
+            allLots: p.lots,
+          }),
+      }
+    );
+    return {
+      key: p.rowKey,
+      symbol: p.symbol,
+      lots: p.lots.length,
+      qty: fmtQty(p.total_volume),
+      last: curNative != null ? `${csym}${fmtPx(curNative)}` : null,
+      pnl,
+      pct: unrealPct ?? null,
+      dayPct: p.day_pct ?? null,
+      dimmed: anyLive && rowLive(p) === false,
+      actions,
+    };
+  };
+  const mobileGroups: MobileGroup[] = !isMobile
+    ? []
+    : orderedGroups.map(([gk, rows]) => {
+        const st = statsOf(rows);
+        const sections = subPortSections(rows);
+        const toggle = (k: string) => () => setCollapsed((c) => ({ ...c, [k]: !c[k] }));
+        return {
+          key: gk,
+          name: gk.toUpperCase(),
+          color: GROUP_COLORS[gk] ?? colors.accent,
+          count: rows.length,
+          mv: st.mv,
+          pnl: st.pnl,
+          day: mobileDay(rows),
+          collapsed: !!collapsed[gk],
+          onToggle: toggle(gk),
+          sections: sections.map((section) => {
+            const secKey = `${gk}::${section.sub}`;
+            const many = sections.length > 1;
+            return {
+              key: secKey,
+              label: many ? section.sub || "NO SUB-PORT" : null,
+              color: subPortColor(section.sub, subPorts, colors.textSecondary),
+              pnl: many ? statsOf(section.rows).pnl : 0,
+              day: many ? mobileDay(section.rows) : null,
+              collapsed: many && !!collapsed[secKey],
+              onToggle: toggle(secKey),
+              rows: section.rows.map(mobileRow),
+            };
+          }),
+        };
+      });
+
+  // Book stats, then the tint legend and refresh. Only the stats wrap: when the
+  // row is too narrow (110–125% zoom) they fold onto a second line under
+  // themselves and the controls stay where they are. Each stat is one unit
+  // (nowrap) — it moves to the next line whole, never splits between its label
+  // and its number. On a phone the controls go under the stats: kept beside
+  // them they squeezed every stat into a column of one word per line.
+  const bookRow = (
+    <div
+      className={
+        bookRowSlot
+          ? "flex items-center gap-x-4 px-2 text-[9px] font-mono"
+          : "flex flex-col gap-x-4 gap-y-0.5 px-3 py-0.5 text-[9px] font-mono md:grid md:grid-cols-[1fr_minmax(0,max-content)_1fr] md:items-start max-md:gap-y-1 max-md:py-2 max-md:text-[11px]"
+      }
+    >
+      {/* Desktop: the stats sit in the middle of the row — an empty first
+                column as wide as the controls' column keeps them centred. */}
+      {!bookRowSlot && <div className="max-md:hidden" />}
       <div
-        className="flex-shrink-0 border-b"
-        style={{ borderColor: colors.border, background: "#080808" }}
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 whitespace-nowrap md:justify-center ${bookRowSlot ? "flex-1" : ""}`}
       >
-        {/* Book stats left, table controls right. Only the stats wrap: when
-            the row is too narrow (110–125% zoom) they fold onto a second line
-            under themselves and the controls stay where they are. Each stat is
-            one unit (nowrap) — it moves to the next line whole, never splits
-            between its label and its number. On a phone the controls go under
-            the stats: kept beside them they took the width and squeezed every
-            stat into a column of one word per line. */}
-        <div className="flex flex-col gap-x-4 gap-y-0.5 px-3 py-0.5 text-[9px] font-mono md:flex-row md:items-start">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 whitespace-nowrap">
-            <span style={{ color: colors.textSecondary }} title={`${groups.length} accounts`}>
-              {filtered.length}
-              {filter || activeSub ? `/${merged.length}` : ""} sym · {positions.length} lots
+        {navParts && navParts.nav > 0 && (
+          <span
+            style={{ color: colors.textSecondary }}
+            title={`${merged.length} symbols · ${positions.length} lots · ${groups.length} accounts · cost ${csym}${fmtAmt(totalCost)}.\nNAV = equities ${csym}${fmtAmt(navParts.equity)} (${fmtWeight(navPct(navParts.equity))}) + options ${csym}${fmtAmt(navParts.options)} (${fmtWeight(navPct(navParts.options))}) + cash ${csym}${fmtAmt(navParts.cash)} (${fmtWeight(navPct(navParts.cash))})${accountId === "all" ? " (all accounts)" : ""}. Every % PORT is a share of this.${navParts.cashKnown ? "" : " Cash not loaded yet — counted as 0."}${navParts.unpriced ? ` ${navParts.unpriced} position(s) have no price and are left out.` : ""}`}
+          >
+            NAV{" "}
+            <span className="font-bold" style={{ color: colors.text }}>
+              {csym}
+              {fmtAmt(navParts.nav)}
             </span>
-            <span style={{ color: colors.textSecondary }}>
-              Cost{" "}
-              <span className="font-bold" style={{ color: colors.text }}>
-                {csym}
-                {fmtAmt(totalCost)}
+            {(!navParts.cashKnown || navParts.unpriced > 0) && (
+              <span className="ml-0.5 text-amber-500">*</span>
+            )}
+          </span>
+        )}
+        {hasDayData && (
+          <span>
+            Today{" "}
+            <span className="font-bold" style={{ color: pnlColor(totalDayPnl) }}>
+              {totalDayPnl >= 0 ? "+" : "-"}
+              {csym}
+              {fmtAmt(Math.abs(totalDayPnl))}
+            </span>
+            {dayReturnPct != null && (
+              <span
+                className="font-bold ml-1"
+                style={{ color: pnlColor(totalDayPnl) }}
+                title={`Daily return = today's P&L ÷ the market value the book started the day at (market value now − today's P&L). Covers only the positions whose market has moved today. Positions opened today are measured from the previous close, which is not a price you paid.${stalePositions > 0 ? `\n${stalePositions} position(s) sit on markets that have not opened today and are not counted.` : ""}`}
+              >
+                ({dayReturnPct >= 0 ? "+" : ""}
+                {dayReturnPct.toFixed(2)}%)
               </span>
-            </span>
-            {navParts && navParts.nav > 0 && (
+            )}
+            {(() => {
+              const z = zScore(dayOf(positions).pct, sigma?.total?.sigma_pct);
+              const tone = zTone(z);
+              return tone ? (
+                <span
+                  className="font-bold ml-1"
+                  style={{ color: Z_COLOR[tone] }}
+                  title={`Today's P&L ÷ the value the whole book started the day at, in daily sigmas (σ ±${sigma?.total?.sigma_pct?.toFixed(2)}%). Under 1σ is an ordinary day; 2σ or more is about one day in twenty.`}
+                >
+                  {fmtZ(z)}
+                </span>
+              ) : null;
+            })()}
+          </span>
+        )}
+        {sigma?.total?.sigma_pct != null &&
+          (() => {
+            const t = sigma.total;
+            const day = dayOf(positions);
+            const hit = breached(day, t.var_pct);
+            const amt = (pct: number | null) =>
+              pct == null ? "—" : `${csym}${fmtAmt((pct / 100) * day.prior)}`;
+            return (
               <span
                 style={{ color: colors.textSecondary }}
-                title={`NAV = equities ${csym}${fmtAmt(navParts.equity)} + options ${csym}${fmtAmt(navParts.options)} + cash ${csym}${fmtAmt(navParts.cash)}${accountId === "all" ? " (all accounts)" : ""}. Every % PORT is a share of this.${navParts.cashKnown ? "" : " Cash not loaded yet — counted as 0."}${navParts.unpriced ? ` ${navParts.unpriced} position(s) have no price and are left out.` : ""}`}
+                title={`Whole book, one day, on ${t.obs} days to ${sigma.as_of ?? "?"} (EWMA λ ${sigma.lambda}).\nσ — an ordinary day: ±${t.sigma_pct?.toFixed(2)}% = ±${amt(t.sigma_pct)} (price only).\nVaR95 — on 19 days out of 20 the loss stays under ${t.var_pct?.toFixed(2)}% = ${amt(t.var_pct)}.\nCVaR95 — the average loss on the 20th day: ${t.cvar_pct?.toFixed(2)}%.\nAll three stand on the value and weights at the last close — fixed for the day.\nVaR and CVaR include currency moves; options are not in these figures.${t.coverage_pct < 99.5 ? `\nCovers ${t.coverage_pct.toFixed(0)}% of the value.` : ""}`}
               >
-                NAV{" "}
+                CVaR95{" "}
                 <span className="font-bold" style={{ color: colors.text }}>
-                  {csym}
-                  {fmtAmt(navParts.nav)}
+                  {amt(t.cvar_pct)}
                 </span>
-                <span className="ml-1">
-                  EQ {fmtWeight(navPct(navParts.equity))}
-                  {navParts.options !== 0 && ` · OPT ${fmtWeight(navPct(navParts.options))}`}
-                  {` · CASH ${fmtWeight(navPct(navParts.cash))}`}
-                </span>
-                {(!navParts.cashKnown || navParts.unpriced > 0) && (
-                  <span className="ml-0.5" style={{ color: "#f59e0b" }}>
-                    *
-                  </span>
-                )}
+                {hit && <span className="font-bold ml-1 text-red-500">VaR95 PASSED</span>}
               </span>
-            )}
-            {hasDayData && (
-              <span>
-                Today{" "}
-                <span className="font-bold" style={{ color: pnlColor(totalDayPnl) }}>
-                  {totalDayPnl >= 0 ? "+" : "-"}
-                  {csym}
-                  {fmtAmt(Math.abs(totalDayPnl))}
-                </span>
-                {dayReturnPct != null && (
-                  <span
-                    className="font-bold ml-1"
-                    style={{ color: pnlColor(totalDayPnl) }}
-                    title="Daily return = today's P&L ÷ the market value the book started the day at (market value now − today's P&L). Covers only the positions whose market has moved today. Positions opened today are measured from the previous close, which is not a price you paid."
-                  >
-                    ({dayReturnPct >= 0 ? "+" : ""}
-                    {dayReturnPct.toFixed(2)}%)
-                  </span>
-                )}
-                {(() => {
-                  const z = zScore(dayOf(positions).pct, sigma?.total?.sigma_pct);
-                  const tone = zTone(z);
-                  return tone ? (
-                    <span
-                      className="font-bold ml-1"
-                      style={{ color: Z_COLOR[tone] }}
-                      title={`Today's P&L ÷ the value the whole book started the day at, in daily sigmas (σ ±${sigma?.total?.sigma_pct?.toFixed(2)}%). Under 1σ is an ordinary day; 2σ or more is about one day in twenty.`}
-                    >
-                      {fmtZ(z)}
-                    </span>
-                  ) : null;
-                })()}
-                {stalePositions > 0 && (
-                  <span
-                    className="text-[8px] ml-0.5"
-                    style={{ color: colors.textSecondary }}
-                    title={`${stalePositions} position(s) sit on markets that have not opened today. Their regular-session move does not exist yet, so they are excluded here — any pre-market move is shown per row instead.`}
-                  >
-                    ({stalePositions} pending)
-                  </span>
-                )}
-              </span>
-            )}
-            {sigma?.total?.sigma_pct != null &&
-              (() => {
-                const t = sigma.total;
-                const day = dayOf(positions);
-                const hit = breached(day, t.var_pct);
-                const amt = (pct: number | null) =>
-                  pct == null ? "—" : `${csym}${fmtAmt((pct / 100) * day.prior)}`;
-                return (
-                  <span
-                    style={{ color: colors.textSecondary }}
-                    title={`Whole book, one day, on ${t.obs} days to ${sigma.as_of ?? "?"} (EWMA λ ${sigma.lambda}).\nσ — an ordinary day: ±${t.sigma_pct?.toFixed(2)}% = ±${amt(t.sigma_pct)} (price only).\nVaR95 — on 19 days out of 20 the loss stays under ${t.var_pct?.toFixed(2)}%.\nCVaR95 — the average loss on the 20th day: ${t.cvar_pct?.toFixed(2)}%.\nAll three stand on the value and weights at the last close — fixed for the day.\nVaR and CVaR include currency moves; options are not in these figures.${t.coverage_pct < 99.5 ? `\nCovers ${t.coverage_pct.toFixed(0)}% of the value.` : ""}`}
-                  >
-                    σ{" "}
-                    <span className="font-bold" style={{ color: colors.text }}>
-                      ±{t.sigma_pct?.toFixed(2)}%
-                    </span>
-                    {" · "}VaR95{" "}
-                    <span className="font-bold" style={{ color: hit ? "#ef4444" : colors.text }}>
-                      {amt(t.var_pct)}
-                      {hit && " PASSED"}
-                    </span>
-                    {" · "}CVaR95{" "}
-                    <span className="font-bold" style={{ color: colors.text }}>
-                      {amt(t.cvar_pct)}
-                    </span>
-                  </span>
-                );
-              })()}
-            {totalUnreal !== 0 && (
-              <span>
-                Unreal{" "}
-                <span className="font-bold" style={{ color: pnlColor(totalUnreal) }}>
-                  {csym}
-                  {fmtAmt(Math.abs(totalUnreal))} {totalUnreal >= 0 ? "▲" : "▼"}
-                </span>
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 md:ml-auto md:shrink-0 md:flex-nowrap">
-            {subPorts.length > 1 && (
-              <fieldset
-                className="flex items-center gap-1.5 text-[8px] font-bold border-0 p-0 m-0"
-                aria-label="Sub-port"
-              >
-                {["", ...subPorts].map((sp) => (
-                  <button
-                    type="button"
-                    key={sp || "all"}
-                    aria-pressed={activeSub === sp}
-                    onClick={() => setSubFilter(sp)}
-                    title={sp ? `Only sub-port ${sp}` : "Every sub-port"}
-                    style={{
-                      color:
-                        activeSub === sp
-                          ? sp
-                            ? (SUBPORT_COLORS[sp] ?? colors.accent)
-                            : colors.accent
-                          : colors.textSecondary,
-                    }}
-                  >
-                    {sp || "ALL"}
-                  </button>
-                ))}
-              </fieldset>
-            )}
-            <input
-              className="text-[8px] px-1.5 py-0.5 border-b outline-none font-mono w-[110px]"
-              style={{ background: "transparent", borderColor: colors.border, color: colors.text }}
-              placeholder="filter sym / sector"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            <button
-              type="button"
-              onClick={() =>
-                setDense((d) => {
-                  const next = !d;
-                  setShowCols(next ? DENSE_COLS : DEFAULT_COLS);
-                  return next;
-                })
-              }
-              className="text-[8px] font-bold"
-              style={{ color: dense ? colors.accent : colors.textSecondary }}
-            >
-              DENSE
-            </button>
-            <button
-              type="button"
-              aria-pressed={rrgTint}
-              onClick={() => setRrgTint((v) => !v)}
-              className="text-[8px] font-bold"
-              style={{ color: rrgTint ? colors.accent : colors.textSecondary }}
-              title={`Row tint = the sector's quadrant on MKT → ROT (weekly RRG vs ${rrg.bench.US ?? "SPY"} / ${rrg.bench.TH ?? "SET"})${rrg.asOf ? ` · as of ${rrg.asOf}` : ""}\nUS = GICS sector (SPDR) · TH = the SET's sector for the symbol (label if the SET list lacks it) · ETF / crypto / other: no tint\nColours are not gain / loss — those stay green / red`}
-            >
-              RRG
-            </button>
-            {rrgTint && (
-              <span className="flex items-center gap-1.5 text-[7px] font-mono">
-                {QUADRANTS.map((q) => (
-                  <span
-                    key={q}
-                    className="cursor-help"
-                    style={{ color: QUAD_COLOR[q] }}
-                    title={`${QUAD_MEANING[q]}
-สีแถว = quadrant ของ sector บน MKT → ROT — ไม่ใช่กำไร/ขาดทุน`}
-                  >
-                    ■{q[0]}
-                  </span>
-                ))}
-              </span>
-            )}
-            <div className="relative">
-              <button
-                aria-pressed={showColPicker}
-                type="button"
-                onClick={() => setShowColPicker((v) => !v)}
-                className="text-[8px] font-bold"
-                style={{ color: showColPicker ? colors.accent : colors.textSecondary }}
-              >
-                COLS ▾
-              </button>
-              {showColPicker && (
-                <div
-                  className="absolute top-full right-0 z-50 mt-0.5 border p-2 flex flex-col gap-0.5"
-                  style={{ background: "#0a0a0a", borderColor: colors.border, minWidth: 130 }}
+            );
+          })()}
+        {totalUnreal !== 0 && (
+          <span>
+            Unreal{" "}
+            <span className="font-bold" style={{ color: pnlColor(totalUnreal) }}>
+              {csym}
+              {fmtAmt(Math.abs(totalUnreal))} {totalUnreal >= 0 ? "▲" : "▼"}
+            </span>
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 md:justify-end md:flex-nowrap">
+        {/* Table controls: the phone list has its own filter and refresh,
+                and no columns to pick or pack. The desktop filter box went
+                2026-12-19 (the phone keeps one in its book bar). */}
+        {!isMobile && (
+          <>
+            <span className="flex items-center gap-1.5 text-[7px] font-mono">
+              {QUADRANTS.map((q) => (
+                <span
+                  key={q}
+                  className="cursor-help"
+                  style={{ color: QUAD_COLOR[q] }}
+                  title={`${QUAD_MEANING[q]}
+สีแถว = quadrant ของ sector บน MKT → ROT (RRG รายสัปดาห์ เทียบ ${rrg.bench.US ?? "SPY"} / ${rrg.bench.TH ?? "SET"}${rrg.asOf ? ` · ${rrg.asOf}` : ""}) — ไม่ใช่กำไร/ขาดทุน`}
                 >
-                  {ALL_COLS.map((col) => (
-                    <label
-                      key={col}
-                      className="flex items-center gap-1.5 cursor-pointer text-[8px] font-mono hover:opacity-80"
-                      style={{ color: showCols.includes(col) ? colors.text : colors.textSecondary }}
-                    >
-                      <input
-                        type="checkbox"
-                        className="w-2.5 h-2.5"
-                        checked={showCols.includes(col)}
-                        onChange={(e) =>
-                          setShowCols((prev) => {
-                            return e.target.checked
-                              ? [...prev, col]
-                              : prev.filter((c) => c !== col);
-                          })
-                        }
-                      />
-                      {col}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
+                  ■{q[0]}
+                </span>
+              ))}
+            </span>
             <button
               type="button"
-              onClick={() => load()}
+              onClick={refreshBook}
               disabled={loading}
               className="p-0.5 hover:opacity-70"
-              title="Refresh positions"
+              title="Refresh positions and book totals"
             >
               {loading ? (
                 <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.accent }} />
@@ -1484,91 +1408,124 @@ export function OpenPositionsTab({
                 <RefreshCw className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
               )}
             </button>
-          </div>
-        </div>
-
-        {takeoverMemo && (
-          <div
-            className="flex flex-wrap items-center gap-x-4 gap-y-0.5 whitespace-nowrap px-3 py-0.5 border-t text-[9px] font-mono"
-            style={{ borderColor: colors.border }}
-            title="Fund practice: lots received in kind are carried at fair value on the transfer date, so every return in PORT starts there. The previous owner's cost is memo only."
-          >
-            <span className="font-bold tracking-widest" style={{ color: colors.textSecondary }}>
-              TAKEOVER {takeoverMemo.dates.join(", ")}
-            </span>
-            <span style={{ color: colors.textSecondary }}>
-              Prior cost{" "}
-              <span style={{ color: colors.text }}>
-                {csym}
-                {fmtAmt(takeoverMemo.original_cost)}
-              </span>
-            </span>
-            <span style={{ color: colors.textSecondary }}>
-              Value at transfer{" "}
-              <span style={{ color: colors.text }}>
-                {csym}
-                {fmtAmt(takeoverMemo.transfer_value)}
-              </span>
-            </span>
-            <span
-              style={{ color: colors.textSecondary }}
-              title="Loss/gain before the takeover. Fixed; not part of your returns."
-            >
-              Before takeover{" "}
-              <span className="font-bold" style={{ color: pnlColor(takeoverMemo.inherited_pnl) }}>
-                {takeoverMemo.inherited_pnl >= 0 ? "+" : "-"}
-                {csym}
-                {fmtAmt(Math.abs(takeoverMemo.inherited_pnl))}
-              </span>
-            </span>
-            <span
-              style={{ color: colors.textSecondary }}
-              title="Realized + unrealized P&L of the transferred lots since the transfer date — your result on them."
-            >
-              Since takeover{" "}
-              <span className="font-bold" style={{ color: pnlColor(takeoverMemo.since) }}>
-                {takeoverMemo.since >= 0 ? "+" : "-"}
-                {csym}
-                {fmtAmt(Math.abs(takeoverMemo.since))}
-              </span>
-            </span>
-            <span
-              style={{ color: colors.textSecondary }}
-              title="Before + since = result against the previous owner's cost."
-            >
-              vs prior cost{" "}
-              <span className="font-bold" style={{ color: pnlColor(takeoverMemo.total) }}>
-                {takeoverMemo.total >= 0 ? "+" : "-"}
-                {csym}
-                {fmtAmt(Math.abs(takeoverMemo.total))}
-              </span>
-            </span>
-          </div>
+          </>
         )}
       </div>
+    </div>
+  );
+
+  return (
+    // Desktop: the strips above stay put and only the table scrolls. A phone
+    // has no room for that — the strips alone filled the screen — so there the
+    // whole tab scrolls and the table box is one screen tall: scroll the strips
+    // away and the table, with its sticky header, has the screen.
+    <div className={`flex flex-col ${WHOLE_TAB_SCROLL}`} style={{ height: "100%" }}>
+      {isMobile && (
+        <MobileBookBar
+          count={`${filtered.length}${filter ? `/${merged.length}` : ""} sym · ${positions.length} lots`}
+          filter={filter}
+          setFilter={setFilter}
+          detailsOpen={detailsOpen}
+          setDetailsOpen={setDetailsOpen}
+          onRefresh={load}
+          refreshing={loading}
+        />
+      )}
+      {/* Fixed toolbar — on a phone, the DETAILS fold */}
+      {bookRowSlot && createPortal(bookRow, bookRowSlot)}
+      {(isMobile ? detailsOpen : bookRowSlot === undefined || !!takeoverMemo) && (
+        <div
+          className="flex-shrink-0 border-b"
+          style={{ borderColor: colors.border, background: "#080808" }}
+        >
+          {bookRowSlot === undefined && bookRow}
+
+          {takeoverMemo && (
+            <div
+              className="flex flex-wrap items-center gap-x-4 gap-y-0.5 whitespace-nowrap px-3 py-0.5 border-t text-[9px] font-mono max-md:py-2 max-md:text-[11px]"
+              style={{ borderColor: colors.border }}
+              title="Fund practice: lots received in kind are carried at fair value on the transfer date, so every return in PORT starts there. The previous owner's cost is memo only."
+            >
+              <span className="font-bold tracking-widest" style={{ color: colors.textSecondary }}>
+                TAKEOVER {takeoverMemo.dates.join(", ")}
+              </span>
+              <span style={{ color: colors.textSecondary }}>
+                Prior cost{" "}
+                <span style={{ color: colors.text }}>
+                  {csym}
+                  {fmtAmt(takeoverMemo.original_cost)}
+                </span>
+              </span>
+              <span style={{ color: colors.textSecondary }}>
+                Value at transfer{" "}
+                <span style={{ color: colors.text }}>
+                  {csym}
+                  {fmtAmt(takeoverMemo.transfer_value)}
+                </span>
+              </span>
+              <span
+                style={{ color: colors.textSecondary }}
+                title="Loss/gain before the takeover. Fixed; not part of your returns."
+              >
+                Before takeover{" "}
+                <span className="font-bold" style={{ color: pnlColor(takeoverMemo.inherited_pnl) }}>
+                  {takeoverMemo.inherited_pnl >= 0 ? "+" : "-"}
+                  {csym}
+                  {fmtAmt(Math.abs(takeoverMemo.inherited_pnl))}
+                </span>
+              </span>
+              <span
+                style={{ color: colors.textSecondary }}
+                title="Realized + unrealized P&L of the transferred lots since the transfer date — your result on them."
+              >
+                Since takeover{" "}
+                <span className="font-bold" style={{ color: pnlColor(takeoverMemo.since) }}>
+                  {takeoverMemo.since >= 0 ? "+" : "-"}
+                  {csym}
+                  {fmtAmt(Math.abs(takeoverMemo.since))}
+                </span>
+              </span>
+              <span
+                style={{ color: colors.textSecondary }}
+                title="Before + since = result against the previous owner's cost."
+              >
+                vs prior cost{" "}
+                <span className="font-bold" style={{ color: pnlColor(takeoverMemo.total) }}>
+                  {takeoverMemo.total >= 0 ? "+" : "-"}
+                  {csym}
+                  {fmtAmt(Math.abs(takeoverMemo.total))}
+                </span>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Derivatives first, outside the scroll box: the riskiest lines of the
           book stay in sight however far the stock table is scrolled. */}
-      <DerivativesSection
-        lots={data?.options ?? []}
-        colors={colors}
-        pct={navPct}
-        onOpenOptions={onOpenOptions}
-      />
+      {isMobile ? (
+        <MobileOptionsLine lots={data?.options ?? []} onOpen={onOpenOptions} />
+      ) : (
+        <DerivativesSection
+          lots={data?.options ?? []}
+          colors={colors}
+          pct={navPct}
+          onOpenOptions={onOpenOptions}
+        />
+      )}
 
       {/* Scrollable positions zone */}
       {positions.length === 0 && !loading ? (
         <div className="py-8 text-center text-[10px]" style={{ color: colors.textSecondary }}>
-          No open positions{accountId !== "all" ? " for this account" : ""}
+          No open positions{isBookScope(accountId) ? "" : " for this account"}
         </div>
+      ) : isMobile ? (
+        <MobilePositions groups={mobileGroups} sym={csym} />
       ) : (
         <div
           // Small screen: one screen tall inside the tab's own scroll (see the root).
           className={`flex-1 overflow-y-auto overflow-x-auto ${TABLE_BOX_SMALL}`}
           style={{ scrollbarWidth: "thin", scrollbarColor: "#333 transparent" }}
-          onClick={() => setShowColPicker(false)}
-          onKeyDown={() => setShowColPicker(false)}
-          role="presentation"
         >
           {/* Query container as wide as the visible area (the scroll box's
               own cqw would include its scrollbar), so the group headers can pin
@@ -1594,7 +1551,7 @@ export function OpenPositionsTab({
                   {displayCols.map((h, i) => (
                     <th
                       key={h}
-                      className={`px-2 whitespace-nowrap text-[7px] font-bold tracking-wider border-b ${NUMERIC_COLS.has(h) ? "text-right" : "text-left"} ${pinFirst && i === 0 ? "sticky left-0" : ""}`}
+                      className={`whitespace-nowrap text-[7px] font-bold tracking-wider border-b ${NUMERIC_COLS.has(h) ? "text-right" : "text-left"} ${pinFirst && i === 0 ? `sticky left-0 ${SYMBOL_PAD}` : "px-2"}`}
                       style={{
                         color: colors.textSecondary,
                         borderColor: colors.border,
@@ -1612,21 +1569,11 @@ export function OpenPositionsTab({
                 const isCollapsed = !!collapsed[gk];
                 const { pnl: groupPnl, cost: groupCost, mv: groupMv } = statsOf(groupPositions);
                 const acctId = groupPositions[0]?.account_id ?? "";
-                // Filtered to one sub-port: the header speaks for that sub-port only.
-                const subDebt = activeSub
-                  ? subTakeoverDebt.get(`${acctId}::${activeSub}`)
-                  : undefined;
-                const groupDebt = activeSub
-                  ? subDebt && { ...subDebt, subs: [activeSub] }
-                  : takeoverDebt.get(acctId);
-                // Cash belongs to the account, not to one of its sub-ports.
-                const groupCash = activeSub ? undefined : cashByAccount.get(acctId);
+                const groupDebt = takeoverDebt.get(acctId);
+                const groupCash = cashByAccount.get(acctId);
                 const sections = subPortSections(groupPositions);
                 const groupShut = anyLive && !groupPositions.some((p) => rowLive(p) !== false);
-                // One sub-port in view → its own sigma, not the account's.
-                const groupSigma = activeSub
-                  ? sigma?.sub_ports[`${acctId}::${activeSub}`]
-                  : sigma?.accounts[acctId];
+                const groupSigma = sigma?.accounts[acctId];
 
                 return (
                   <tbody key={gk}>
@@ -1813,7 +1760,7 @@ export function OpenPositionsTab({
                         const secKey = `${gk}::${section.sub}`;
                         const secCollapsed = sections.length > 1 && !!collapsed[secKey];
                         const sec = sections.length > 1 ? statsOf(section.rows) : null;
-                        const secColor = SUBPORT_COLORS[section.sub] ?? "#555";
+                        const secColor = subPortColor(section.sub, subPorts, "#555");
                         const secDebt = subTakeoverDebt.get(
                           `${section.rows[0]?.account_id ?? ""}::${section.sub}`
                         );
@@ -1976,30 +1923,9 @@ export function OpenPositionsTab({
                             {!secCollapsed &&
                               section.rows.map((p: MergedPosition) => {
                                 const acc = posCcy(p);
-                                const backendPnl = (() => {
-                                  if (p.unrealized_pnl_base != null) return p.unrealized_pnl_base;
-                                  if (currency === "THB") return p.unrealized_pnl_thb ?? null;
-                                  if (acc === "USD" || acc === "USDT")
-                                    return p.unrealized_pnl ?? null;
-                                  return p.unrealized_pnl != null
-                                    ? p.unrealized_pnl / thb_per_usd
-                                    : null;
-                                })();
                                 const sym = csym;
-                                const overrideRaw = costOverrides[p.symbol];
-                                const overrideNative =
-                                  overrideRaw != null ? toBase(overrideRaw, acc) : null;
-                                const entryNative = overrideNative ?? toBase(p.price_entry, acc);
-                                const curNative =
-                                  p.current_price != null ? toBase(p.current_price, acc) : null;
-                                const pnl =
-                                  overrideNative != null && curNative != null
-                                    ? (curNative - overrideNative) * p.total_volume
-                                    : backendPnl;
-                                const unrealPct =
-                                  overrideNative != null && curNative != null && overrideNative > 0
-                                    ? ((curNative - overrideNative) / overrideNative) * 100
-                                    : p.unrealized_pct;
+                                const { overrideNative, entryNative, curNative, pnl, unrealPct } =
+                                  rowPnl(p);
                                 // Use backend's entry-date-FX cost basis (matches badge/ANALYTICS totals);
                                 // only fall back to live-FX entry when backend didn't supply one
                                 // (no live quote) or the user set a manual cost override.
@@ -2023,9 +1949,12 @@ export function OpenPositionsTab({
                                 // Market shut and the day was ordinary → step back.
                                 const dimmed =
                                   anyLive && rowLive(p) === false && rowTone !== "watch";
-                                const sq = rrgTint
-                                  ? holdingQuadrant(rrg.map, rrg.setSectorOf, p.sector, p.yf_symbol)
-                                  : null;
+                                const sq = holdingQuadrant(
+                                  rrg.map,
+                                  rrg.setSectorOf,
+                                  p.sector,
+                                  p.yf_symbol
+                                );
                                 const sqArrow =
                                   sq?.momDir === "up" ? " ↗" : sq?.momDir === "down" ? " ↘" : "";
 
@@ -2042,7 +1971,7 @@ export function OpenPositionsTab({
                                               [lotKey]: !lotsExpanded,
                                             }));
                                           }}
-                                          className="opacity-60 hover:opacity-100"
+                                          className="-ml-3.5 opacity-60 hover:opacity-100"
                                         >
                                           {lotsExpanded ? (
                                             <ChevronDown
@@ -2084,8 +2013,11 @@ export function OpenPositionsTab({
                                           <span
                                             className="text-[7px]"
                                             style={{
-                                              color:
-                                                SUBPORT_COLORS[subPortLabel(p) as string] ?? "#555",
+                                              color: subPortColor(
+                                                subPortLabel(p),
+                                                subPorts,
+                                                "#555"
+                                              ),
                                             }}
                                           >
                                             {subPortLabel(p)}
@@ -2106,11 +2038,6 @@ export function OpenPositionsTab({
                                             {m.estimated ? "≈" : ""}
                                           </span>
                                         )
-                                      )}
-                                      {thesis && (
-                                        <span className="text-[7px]" style={{ color: "#a78bfa" }}>
-                                          TH
-                                        </span>
                                       )}
                                     </div>
                                   ),
@@ -2147,9 +2074,7 @@ export function OpenPositionsTab({
                                     >
                                       {sym}
                                       {fmtPx(entryNative)}
-                                      {overrideNative && (
-                                        <span style={{ color: "#f59e0b" }}>*</span>
-                                      )}
+                                      {overrideNative && <span className="text-amber-500">*</span>}
                                     </span>
                                   ),
                                   CURRENT:
@@ -2389,7 +2314,6 @@ export function OpenPositionsTab({
                                       className={`group hover:bg-[#111] ${dimmed ? "opacity-[0.45] hover:opacity-100" : ""}`}
                                       style={{
                                         borderBottom: "1px solid #141414",
-                                        height: rowH,
                                         // An image layer, not background-color, so hover:bg-[#111]
                                         // still shows underneath the tint.
                                         backgroundImage: sq
@@ -2407,7 +2331,7 @@ export function OpenPositionsTab({
                                           // is. Opaque, so it repeats the row's tint and bar.
                                           <td
                                             key={col}
-                                            className={`px-2 ${py} whitespace-nowrap sticky left-0 z-[1] bg-black group-hover:bg-[#111]`}
+                                            className={`${SYMBOL_PAD} py-0.5 whitespace-nowrap sticky left-0 z-[1] bg-black group-hover:bg-[#111]`}
                                             style={{
                                               backgroundImage: sq
                                                 ? `linear-gradient(${quadrantTint(sq.quadrant, ROT_TINT)}, ${quadrantTint(sq.quadrant, ROT_TINT)})`
@@ -2422,7 +2346,7 @@ export function OpenPositionsTab({
                                         ) : (
                                           <td
                                             key={col}
-                                            className={`px-2 ${py} whitespace-nowrap ${NUMERIC_COLS.has(col) ? "text-right" : ""}`}
+                                            className={`px-2 py-0.5 whitespace-nowrap ${NUMERIC_COLS.has(col) ? "text-right" : ""}`}
                                           >
                                             {cellMap[col]}
                                           </td>
@@ -2433,9 +2357,7 @@ export function OpenPositionsTab({
                                 a touch screen: there the buttons are always shown (no
                                 hover), and pinned they covered half of every row on a
                                 phone — they sit at the row's end, a sideways scroll away. */}
-                                      <td
-                                        className={`px-2 ${py} whitespace-nowrap text-right sticky right-0 [@media(hover:none)]:static`}
-                                      >
+                                      <td className="px-2 py-0.5 whitespace-nowrap text-right sticky right-0 [@media(hover:none)]:static">
                                         <div
                                           className={`inline-flex gap-2 text-[8px] font-bold px-1 bg-[#111] ${ROW_ACTION}`}
                                         >
@@ -2527,7 +2449,7 @@ export function OpenPositionsTab({
                                           >
                                             <td
                                               colSpan={displayCols.length + 1}
-                                              className="px-4 py-0.5"
+                                              className="pl-[27px] pr-4 py-0.5"
                                             >
                                               <div className="flex items-center gap-4 text-[8px] font-mono">
                                                 <span className="opacity-40">└ Lot {li + 1}</span>

@@ -1,3 +1,5 @@
+import type { ChainOrigin } from "./saved-chain.ts";
+
 /** Current-expiry Yahoo IV quotes. IV is a fraction here, percent in chart rows. */
 export interface IvSmileOption {
   contractSymbol?: string;
@@ -9,7 +11,7 @@ export interface IvSmileOption {
   ask?: number | null;
 }
 
-export interface IvSmileChain {
+export interface IvSmileChain extends Partial<ChainOrigin> {
   symbol: string;
   spot: number;
   expiry: string;
@@ -311,6 +313,11 @@ export function buildIvSmileOi(
 
 export const SMILE_TENOR_MONTHS = [1, 3, 5, 7, 9] as const;
 export type SmileSide = "both" | "otm" | "call" | "put";
+/** Call / put hues of the smile and the vol surface. */
+export const SIDE_COLOR = {
+  call: "#4CC9F0", // hex-ok: one definition for both panels
+  put: "#FFB347", // hex-ok: one definition for both panels
+} as const;
 export type SmileFitMode = "observed" | "raw_svi";
 export interface SviSample {
   strike: number;

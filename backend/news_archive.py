@@ -36,7 +36,7 @@ Rows never carry an exception message (requests puts the URL in it): only the
 class name and HTTP status.
 
 Env: NEWS_ARCHIVE = auto (local + Drive, default) · local · off.
-     NEWS_ARCHIVE_INTERVAL = seconds between background pulls (default 900, 0 = none;
+     NEWS_ARCHIVE_INTERVAL = seconds of one background round (default 900, 0 = none;
      the NEWS view's own pulls are still recorded).
 """
 from __future__ import annotations
@@ -221,6 +221,8 @@ def record_pull(*, origin: str, symbol: str, via: str, ok: bool, n: int = 0, new
                "n": int(n), "new": int(new), "error": error}
         with _lock:
             _buf["coverage"].append(row)
+        if ok and new:
+            _last_new[(origin, symbol, via)] = time.time()
     except Exception as exc:  # noqa: BLE001
         logger.info("news archive: record_pull failed (%s)", error_label(exc))
 
@@ -617,26 +619,100 @@ def _watchlist_symbols() -> list[str]:
     return out[:30]
 
 
-def pull_once() -> dict:
-    """One background round: the watchlist, the default ROT groups and the MACRO
-    newswire (its default topics + every curated RSS feed), through the routes' own
-    caches (a pull still fresh is not repeated)."""
+# ── The background round ──────────────────────────────────────────────────────
+# Until 2026-12-17 a round asked for everything at once: ~250 pulls inside one
+# minute, every 15 minutes, 92 % of them bringing nothing new — and Google answered
+# the burst with 429. Now a round is a list of small jobs spread over the interval,
+# and a (symbol, source) that has been quiet is asked less often. Replayed on the
+# pulls recorded 2026-12-09 … 17: 56 % fewer pulls, 84 % of new headlines still
+# seen within one interval, the rest at most an hour late.
+
+#: Nasdaq refuses this client (403) all day: not asked in the background. The NEWS
+#: view still may, when the user keeps it ticked.
+_NOT_IN_BACKGROUND = {"nasdaq"}
+_QUIET_S = ((6 * 3600, 1), (24 * 3600, 2))   # last new headline this recent → every n rounds
+_QUIET_MAX = 4
+_QUIET_CAP_S = 3600
+_SPREAD = 0.8                                # share of the interval the jobs are spread over
+
+_last_new: dict[tuple[str, str, str], float] = {}     # (origin, symbol, via) → epoch
+_last_asked: dict[tuple[str, str, str], float] = {}
+
+
+def _load_last_new() -> None:
+    """When each pair last brought something, from the recorded pulls of two days."""
+    today = _utcnow().date()
+    for day in (today - timedelta(days=1), today):
+        for r in read_day("coverage", day.isoformat()):
+            if r.get("ok") and r.get("new"):
+                key = (r.get("origin"), r.get("symbol"), r.get("via"))
+                at = datetime.fromisoformat(r["ts"].replace("Z", "+00:00")).timestamp()
+                _last_new[key] = max(at, _last_new.get(key, 0.0))
+
+
+def _due(key: tuple[str, str, str], interval: int, now: float) -> bool:
+    """Is this pair's turn in the round that starts at `now`?"""
+    asked = _last_asked.get(key)
+    if asked is None:
+        return True
+    quiet = now - _last_new.get(key, 0.0)
+    rounds = next((n for limit, n in _QUIET_S if quiet < limit), _QUIET_MAX)
+    every = max(interval, min(rounds * interval, _QUIET_CAP_S))
+    # Half a round of slack: a job's place in the round moves as the list changes.
+    return now - asked >= every - interval / 2
+
+
+def round_jobs(interval: int, now: float) -> list:
+    """The pulls of one background round, as functions to call one after another."""
     from routers import news, news_rotation, news_watchlist
-    done: dict = {}
-    news._build_feed(list(news.DEFAULT_TOPICS), 150)
-    done["macro"] = len(news._RSS_FEEDS) + len(news.DEFAULT_TOPICS)
-    symbols = _watchlist_symbols()
-    if symbols:
-        news_watchlist.watchlist_news(
-            symbols=",".join(symbols), per_symbol=6, per_source=6, sources="all",
-            polymarket=0, fresh=0, wait=None, settle=0,
-        )
-        done["watchlist"] = len(symbols)
-    for market, kind in (("US", "sector"), ("US", "theme"), ("TH", "industry")):
-        news_rotation.rotation_news(market=market, kind=kind, fresh=0, wait=None,
-                                    group="", headlines=0)
-        done[f"rotation:{market}:{kind}"] = True
+
+    def watchlist(symbol: str, sources: list[str]):
+        def job() -> None:
+            for src in sources:
+                _last_asked[("watchlist", symbol, src)] = time.time()
+            news_watchlist.watchlist_news(
+                symbols=symbol, per_symbol=6, per_source=6, sources=",".join(sources),
+                polymarket=0, fresh=0, wait=None, settle=0,
+            )
+        return job
+
+    def group(market: str, row: dict):
+        def job() -> None:
+            _last_asked[("rotation", row["id"], "rotation")] = time.time()
+            news_rotation.background_pull(market, row)
+        return job
+
+    jobs = [lambda: news._build_feed(list(news.DEFAULT_TOPICS), 150)]
+    for sym in _watchlist_symbols():
+        due = [src for src in news_watchlist._SOURCES if src not in _NOT_IN_BACKGROUND
+               and _due(("watchlist", sym, src), interval, now)]
+        if due:
+            jobs.append(watchlist(sym, due))
+    for market, row in news_rotation.background_groups():
+        if _due(("rotation", row["id"], "rotation"), interval, now):
+            jobs.append(group(market, row))
+    return jobs
+
+
+def pull_round(interval: int, sleep=time.sleep) -> int:
+    """One background round, through the routes' own caches (a pull still fresh is not
+    repeated), spread over the interval. Returns how many jobs ran."""
+    started = time.time()
+    jobs = round_jobs(interval, started)
+    step = interval * _SPREAD / max(1, len(jobs))
+    done = 0
+    for i, job in enumerate(jobs):
+        sleep(max(0.0, started + i * step - time.time()))
+        if not _state.get("lease"):
+            break                       # another machine records now
+        try:
+            job()
+            done += 1
+        except Exception as exc:  # noqa: BLE001 - one job must not end the round
+            _state["pull_error"] = error_label(exc)
+            logger.warning("news archive: background pull (%s)", error_label(exc))
     _state["last_pull"] = _iso(_utcnow())
+    _state["last_jobs"] = done
     return done
 
 
@@ -670,15 +746,20 @@ def _flush_loop() -> None:
 
 def _pull_loop(interval: int) -> None:
     time.sleep(STARTUP_DELAY)
+    try:
+        _load_last_new()
+    except Exception as exc:  # noqa: BLE001 - then every pair starts as quiet
+        logger.info("news archive: quiet pairs not read (%s)", error_label(exc))
     while True:
+        started = time.time()
         try:
             if _state.get("lease"):
-                pull_once()
                 _state["pull_error"] = None
+                pull_round(interval)
         except Exception as exc:  # noqa: BLE001
             _state["pull_error"] = error_label(exc)
             logger.warning("news archive: background pull (%s)", error_label(exc))
-        time.sleep(interval)
+        time.sleep(max(30.0, started + interval - time.time()))
 
 
 def start_background_recorder() -> None:

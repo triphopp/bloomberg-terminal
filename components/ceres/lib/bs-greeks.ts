@@ -4,10 +4,10 @@
  * (`views/options/svi-surface-heatmap.tsx`). Moved out of options-tab.tsx unchanged (2026-12-09).
  */
 
-/** Calendar days to 16:00 local on the expiry date, never negative. */
-export function daysToExpiry(expiryStr: string): number {
+/** Calendar days from `now` (a saved chain's moment, else this one) to 16:00 local on the
+ *  expiry date, never negative. */
+export function daysToExpiry(expiryStr: string, now = new Date()): number {
   const exp = new Date(`${expiryStr}T16:00:00`);
-  const now = new Date();
   return Math.max(0, (exp.getTime() - now.getTime()) / 86_400_000);
 }
 

@@ -92,15 +92,22 @@ import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
 import { OIProfileControls } from "../chart/OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
+import { OrderFlowToggles } from "../chart/OrderFlowToggles";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { RegressionControls } from "../chart/RegressionControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
+import { oiStripRoom } from "../chart/oi-profile-overlay";
 import { scaleBars, usdPriceSymbol } from "../chart/price-scaling";
 import { MAIN_PANE_ID, findLeaf, isSplitGesture } from "../chart/split-layout";
 import { periodStartIndex, useAutoExtendRange } from "../chart/useAutoExtendRange";
-import { arrowPeriods, arrowShortcutAllowed, stepIn } from "../chart/useChartTimeframe";
+import {
+  applyInterval,
+  arrowPeriods,
+  arrowShortcutAllowed,
+  stepIn,
+} from "../chart/useChartTimeframe";
 import { useSdBands } from "../chart/useSdBands";
 import { COT_KEY_BY_RATE_ID, CotChip } from "../core/cot-chip";
 import {
@@ -155,9 +162,10 @@ import {
   visibleRows,
 } from "../lib/tick-board";
 import { TICK_HEAD, TICK_NOTE, TICK_REGION, TICK_SUBGROUP, TICK_TABLE } from "../lib/tick-grammar";
+import { chartIntervalFor, fmtYieldChangeBp, isYieldSymbol } from "../lib/yield-series";
 import type { MarketItem } from "../types";
 import { CheckChip } from "./check-panel";
-import { FrequentSearchList, MostActiveList } from "./discover-lists";
+import { FrequentSearchList, MostActiveList, RsRankList } from "./discover-lists";
 import { PinnedAssets } from "./pinned-assets";
 import { SectorRegimeHeatmap } from "./sector-regime-heatmap";
 
@@ -219,8 +227,8 @@ type TickSection = TickSectionId;
 const TICK_SECTIONS: TickSection[] = [...BUILTIN_TICK_SECTIONS];
 
 const BUILTIN_LABEL: Record<BuiltinTickSection, string> = {
-  ratesUS: "RATES · US",
-  ratesJP: "RATES · JP",
+  ratesUS: "US TREASURY YIELD",
+  ratesJP: "JGB YIELD",
   americas: "AMERICAS",
   emea: "EMEA",
   asiaPacific: "ASIA PACIFIC",
@@ -345,15 +353,12 @@ function fmtFxPrice(id: string, n: number | null | undefined): string {
   return (id.toUpperCase().includes("JPY") ? FX_3DP : FX_5DP).format(n);
 }
 
-/** The 4 UST tenors that have a yfinance series — see `_UST_CHART` in rates.py. */
-const RATE_CHART_SYMBOLS = new Set(["^IRX", "^FVX", "^TNX", "^TYX"]);
-
 /** Chart-panel quote formatting. Rates and FX now reach this panel from the
  *  MARKET MONITOR board, and neither is denominated in dollars: a 10Y yield is
  *  `4.745%`, EUR/USD is `1.15274`, and only equities/indices get a "$". */
 function fmtQuote(symbol: string, n: number | null | undefined): string {
   if (n == null) return "—";
-  if (RATE_CHART_SYMBOLS.has(symbol)) return `${n.toFixed(3)}%`;
+  if (isYieldSymbol(symbol)) return `${n.toFixed(3)}%`;
   if (symbol.toUpperCase().endsWith("=X")) return fmtFxPrice(symbol, n);
   return `$${fmtPrice(n)}`;
 }
@@ -397,12 +402,17 @@ function readStoredMainSymbol(): StoredMainSymbol | null {
 }
 
 /** Feeds that share the MKT left panel's top slot (see views/discover-lists.tsx). */
-type LeftFeed = "watch" | "freq" | "active";
+type LeftFeed = "watch" | "freq" | "active" | "rs";
 const LS_LEFT_FEED = "bloomberg_mkt_left_feed";
 const LEFT_FEEDS: { key: LeftFeed; label: string; desc: string }[] = [
   { key: "watch", label: "WATCH", desc: "Your pinned watchlist" },
   { key: "freq", label: "FREQ", desc: "Top 30 symbols you open most from a search box" },
   { key: "active", label: "ACTIVE", desc: "Top 30 most-traded US stocks by share volume today" },
+  {
+    key: "rs",
+    label: "RS",
+    desc: "S&P 500 members ranked by relative strength vs SPY (IBD-style, 0–99), computed after each close — momentum, context only",
+  },
 ];
 
 const PANEL_LABELS: Record<PanelId, string> = {
@@ -870,6 +880,25 @@ function TickNotice({
   );
 }
 
+/** The header's move: %chg, or bp for a yield (a % of a yield means nothing),
+ *  where up is red as on the board — a rising yield is a falling bond. */
+function quoteMove(
+  symbol: string | null,
+  quote:
+    | { regularMarketChange?: number | null; regularMarketChangePercent?: number | null }
+    | undefined
+): { text: string; color: string } {
+  if (isYieldSymbol(symbol)) {
+    const up = (quote?.regularMarketChange ?? 0) > 0;
+    return {
+      text: `${up ? "▲" : "▼"}${fmtYieldChangeBp(quote?.regularMarketChange)}`,
+      color: up ? DOWN : UP,
+    };
+  }
+  const pct = quote?.regularMarketChangePercent ?? 0;
+  return { text: `${pct >= 0 ? "▲" : "▼"}${fmtPct(pct)}`, color: pct >= 0 ? UP : DOWN };
+}
+
 /** Yield row: value is a percentage and moves are basis points, not %chg.
  *  Colour follows MACRO's convention — yield up = red (bond price down). */
 const RateRow = memo(function RateRow({
@@ -894,14 +923,10 @@ const RateRow = memo(function RateRow({
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
       onClick={(e) => onSelect(row, e)}
-      title={
-        chartable
-          ? `${row.id} — as of ${row.asOf}`
-          : `${row.id} — as of ${row.asOf} · no intraday series for this tenor`
-      }
+      title={`${row.label} — ${row.source}, as of ${row.asOf}\nchart: ${row.chartNote ?? "none (source down)"}`}
     >
       <NameCell
-        label={row.tenor}
+        label={row.label}
         color={chartable ? colors.accent : colors.textSecondary}
         isSelected={isSelected}
         cot={cot}
@@ -1608,6 +1633,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const [showMACD, setShowMACD] = useState(false);
   const [heatmapChartType, setHeatmapChartType] = useAtom(chartTypeAtom);
   const [compareSymbols, setCompareSymbols] = useAtom(chartCompareSymbolsAtom);
+  /** The chart area shows a comparison instead of `selectedSymbol`. */
+  const comparing = compareSymbols.length >= 2;
   const [scalingUnit, setScalingUnit] = useAtom(chartScalingUnitAtom);
   const [compareEditorOpen, setCompareEditorOpen] = useState(false);
   // Indicator chips live in a hover legend over the chart's top-right corner,
@@ -1738,6 +1765,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     oiEligible: mktOIEligible,
     oiMaxDte: mktOIMaxDte,
     setOIMaxDte: setMktOIMaxDte,
+    oiStyle: mktOIStyle,
     showVolumeEvents: heatmapShowVolumeEvents,
     toggleVolumeEvents: toggleHeatmapVolumeEvents,
     supportsEvents: heatmapSupportsEvents,
@@ -1756,8 +1784,15 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     setValuationMode: setHeatmapValuationMode,
     showFootprint,
     toggleFootprint,
-    isCryptoSymbol,
+    footprintSource,
     footprintLoading,
+    footprintError,
+    footprintStream,
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading,
+    darkFlowError,
     updateIndicatorConfig: updateHeatmapIndicatorConfig,
   } = useChartIndicators({ symbol: selectedSymbol, barInterval, chartType: heatmapChartType });
 
@@ -1804,7 +1839,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     setSearchQuery("");
   }, [searchInput]);
 
-  const searchResult = useStockSearch(searchQuery);
+  const searchResult = useStockSearch(searchQuery, searchInput);
 
   const quoteQuery = useStockQuote(selectedSymbol);
   // Zoom out past the oldest bar and the chart loads more history by itself:
@@ -1819,6 +1854,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     viewportKey: chartViewportKey,
     extended: chartExtended,
     warmup: chartWarmup,
+    historyComplete: chartHistoryComplete,
   } = useAutoExtendRange({
     symbol: selectedSymbol,
     period: timePeriod,
@@ -1891,6 +1927,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     [chartData]
   );
 
+  const headerMove = quoteMove(selectedSymbol, quote);
   const quoteFields = useMemo(
     () =>
       quote
@@ -2055,14 +2092,16 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const splitTfRef = useRef({ timePeriod, barInterval });
   splitTfRef.current = { timePeriod, barInterval };
   const openBeside = useCallback(
-    (symbol: string, label?: string) =>
-      requestSplit({
-        symbol,
-        label,
-        timePeriod: splitTfRef.current.timePeriod as TimePeriod,
-        barInterval: splitTfRef.current.barInterval as BarInterval,
-        nonce: Date.now(),
-      }),
+    (symbol: string, label?: string) => {
+      // A daily yield series (UST:7Y) has no intraday bars: the pane opens on daily.
+      const tf = splitTfRef.current;
+      const iv = chartIntervalFor(symbol, tf.barInterval as BarInterval);
+      const legal =
+        iv === tf.barInterval
+          ? { timePeriod: tf.timePeriod as TimePeriod, barInterval: iv }
+          : applyInterval(iv, tf.timePeriod as TimePeriod);
+      requestSplit({ symbol, label, ...legal, nonce: Date.now() });
+    },
     [requestSplit]
   );
 
@@ -2086,10 +2125,11 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         if (row.chartSymbol) openBeside(row.chartSymbol, row.id);
         return;
       }
-      // Only 4 UST tenors have a yfinance series (^IRX/^FVX/^TNX/^TYX). For the
-      // rest, highlight the row but leave BOTH the chart and its label alone —
-      // relabelling the header to "US 7Y" while it still draws the previously
-      // selected symbol would caption someone else's prices as a 7Y yield.
+      // Every row charts: a Yahoo yield index (5Y/10Y/30Y, intraday) or the
+      // row's own daily series (UST:7Y, JGB:10Y — backend/rate_series.py). Only
+      // a row with no chart (JGB from the OECD fallback) leaves BOTH the chart
+      // and its label alone — captioning another symbol's prices as this yield
+      // would be worse than not moving.
       setSelectedTickId(row.id);
       if (row.chartSymbol) {
         setSelectedSymbol(row.chartSymbol);
@@ -2099,6 +2139,13 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     },
     [setCompareSymbols, openBeside]
   );
+
+  // A daily yield series (UST:7Y) has no intraday bars: however it got on the
+  // chart (a RATES row, search, the symbol restored on reload), the chart moves
+  // to daily, and an intraday pick while it is shown moves back.
+  useEffect(() => {
+    if (chartIntervalFor(selectedSymbol, barInterval) !== barInterval) handleHeatmapInterval("1d");
+  }, [selectedSymbol, barInterval, handleHeatmapInterval]);
 
   const handleFxSelect = useCallback(
     (pair: FxPair, e?: React.MouseEvent) => {
@@ -2200,6 +2247,15 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       searchRef.current?.blur();
     },
     [addToRecent, openBeside, setCompareSymbols]
+  );
+
+  /** A symbol left the comparison: one alone is a normal chart again. */
+  const handleCompareChange = useCallback(
+    (symbols: string[]) => {
+      if (symbols.length === 1) handleSelectSuggestion(symbols[0]);
+      else setCompareSymbols(symbols);
+    },
+    [handleSelectSuggestion, setCompareSymbols]
   );
 
   const handleGoToEquity = useCallback(() => {
@@ -2405,6 +2461,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             )}
             {leftFeed === "active" && (
               <MostActiveList colors={colors} onSymbolClick={handleWatchlistPick} />
+            )}
+            {leftFeed === "rs" && (
+              <RsRankList colors={colors} onSymbolClick={handleWatchlistPick} />
             )}
           </div>
         </div>
@@ -2789,7 +2848,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                     return (
                       <Fragment key={id}>
                         {header(BUILTIN_LABEL[builtin], rows.length, note, sectionControls)}
-                        {tickEdit && editRows(all.map((r) => ({ id: r.id, name: r.tenor })))}
+                        {tickEdit && editRows(all.map((r) => ({ id: r.id, name: r.label })))}
                         {!tickEdit && !collapsed && (
                           <TickNotice
                             colors={colors}
@@ -2960,7 +3019,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
 
   /** Range stats for the chart footer — null while there is nothing charted. */
   const renderChartFooterStats = () => {
-    if (compareSymbols.length >= 2 || !selectedSymbol || historyQuery.isLoading) return null;
+    if (comparing || !selectedSymbol || historyQuery.isLoading) return null;
     if (scalingUnit !== "NATIVE") {
       if (scalingLoading || scalingError || scaledOhlcv.length === 0) return null;
       // Right-anchored and listed most important first (FitRow reverse): in a
@@ -3101,7 +3160,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               split pane the last ones drop out whole (FitRow) — the row used to
               clip at the edge mid-number ("+1.38 ("). */}
           <FitRow height={21} className="flex-1 gap-x-2">
-            {compareSymbols.length >= 2 ? (
+            {comparing ? (
               <span
                 className="text-[11px] font-bold font-mono truncate"
                 style={{ color: colors.accent }}
@@ -3137,12 +3196,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   <>
                     <span
                       className="text-xs font-bold font-mono whitespace-nowrap shrink-0"
-                      style={{
-                        color: (quote.regularMarketChangePercent ?? 0) >= 0 ? "#00FF00" : "#FF0000",
-                      }}
+                      style={{ color: headerMove.color }}
                     >
-                      {(quote.regularMarketChangePercent ?? 0) >= 0 ? "▲" : "▼"}
-                      {fmtPct(quote.regularMarketChangePercent ?? 0)}
+                      {headerMove.text}
                     </span>
                     {/* Session, then the pre/after-hours price — right beside the
                       close it moves from. It sat after CHECK and was squeezed to
@@ -3269,7 +3325,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         }
                       >
                         <span
-                          className="font-bold font-mono w-16 shrink-0"
+                          className="font-bold font-mono min-w-16 max-w-[50%] truncate shrink-0"
                           style={{ color: colors.accent }}
                           title={r.symbol}
                         >
@@ -3345,7 +3401,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                           }
                         >
                           <span
-                            className="font-bold font-mono w-16 shrink-0"
+                            className="font-bold font-mono min-w-16 max-w-[50%] truncate shrink-0"
                             style={{ color: colors.accent }}
                             title={item.symbol}
                           >
@@ -3375,32 +3431,41 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         className="shrink-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 py-0.5"
         style={{ background: "#050505", borderBottom: `1px solid ${colors.border}` }}
       >
-        {heatmapChartType === "candle" && (
+        {(heatmapChartType === "candle" || comparing) && (
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 whitespace-nowrap">
-            <IndicatorPicker
-              data={heatmapOhlcv}
-              colors={colors}
-              activeIndicators={heatmapIndicators}
-              onAdd={addHeatmapIndicator}
-              onReplace={replaceHeatmapIndicator}
-              onRemove={removeHeatmapIndicator}
-              windowUnit={heatmapWindowUnit}
-              onToggleWindowUnit={toggleHeatmapWindowUnit}
-              hiddenIds={heatmapHiddenIds}
-              onToggleHidden={toggleHeatmapIndicatorHidden}
-              onSetAllHidden={setAllHeatmapIndicatorsHidden}
-              compact
-              chipsTarget={indicatorLegendEl}
-            />
+            {!comparing && (
+              <IndicatorPicker
+                data={heatmapOhlcv}
+                colors={colors}
+                activeIndicators={heatmapIndicators}
+                onAdd={addHeatmapIndicator}
+                onReplace={replaceHeatmapIndicator}
+                onRemove={removeHeatmapIndicator}
+                windowUnit={heatmapWindowUnit}
+                onToggleWindowUnit={toggleHeatmapWindowUnit}
+                hiddenIds={heatmapHiddenIds}
+                onToggleHidden={toggleHeatmapIndicatorHidden}
+                onSetAllHidden={setAllHeatmapIndicatorsHidden}
+                compact
+                chipsTarget={indicatorLegendEl}
+              />
+            )}
             <div className="relative shrink-0">
               <button
                 type="button"
                 className="flex items-center gap-0.5 px-1 text-[8px] font-normal"
-                style={{ color: compareSymbols.length ? colors.accent : colors.textSecondary }}
-                title="Compare 2–10 symbols on this chart"
+                style={{ color: comparing ? colors.accent : colors.textSecondary }}
+                title="Compare 2–10 symbols as candles on one % scale"
                 aria-label="Compare symbols"
                 onClick={(event) => {
-                  setCompareInput(compareSymbols.join(", "));
+                  // Start from the chart on screen: only the others are left to type.
+                  setCompareInput(
+                    comparing
+                      ? compareSymbols.join(", ")
+                      : selectedSymbol
+                        ? `${selectedSymbol}, `
+                        : ""
+                  );
                   setCompareError("");
                   const rect = event.currentTarget.getBoundingClientRect();
                   setComparePos({
@@ -3450,6 +3515,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       COMPARE SYMBOLS · 2–10
                     </div>
                     <input
+                      // biome-ignore lint/a11y/noAutofocus: the box opened to be typed into
+                      autoFocus
                       value={compareInput}
                       onChange={(event) => setCompareInput(event.target.value)}
                       placeholder="AAPL, MSFT, BTC-USD"
@@ -3478,161 +3545,168 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   document.body
                 )}
             </div>
-            {scalingUnit !== "NATIVE" && (
-              <button
-                aria-pressed={scalingUnit === "NATIVE"}
-                type="button"
-                className="shrink-0 text-[8px] font-normal"
-                style={{ color: colors.accent }}
-                title="Return chart to its normal quote currency"
-                onClick={() => setScalingUnit("NATIVE")}
-              >
-                {scalingUnit} ×
-              </button>
-            )}
-            <OptionLevelsButton
-              state={optionLevels}
-              symbol={selectedSymbol}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            {(() => {
-              // Volume Profile needs traded volume, and several things reachable
-              // from this view report none: calculated indices (^VIX, ^OVX — a
-              // formula over option prices, nothing actually trades), yields
-              // (^TNX) and FX (=X). Cash indices like ^GSPC/^DJI DO carry volume
-              // (Yahoo sums the constituents), so this can't key off "is an index".
-              // Show the button greyed out with a reason rather than unmounting
-              // it, which reads as "the indicator vanished".
-              const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
-              return (
-                <button
-                  type="button"
-                  className="text-[8px] px-1 py-0 font-normal border"
-                  style={{
-                    borderColor: heatmapShowVP && hasVolume ? colors.accent : colors.border,
-                    color: !hasVolume
-                      ? colors.border
-                      : heatmapShowVP
-                        ? colors.accent
-                        : colors.textSecondary,
-                    background: heatmapShowVP && hasVolume ? `${colors.accent}15` : "transparent",
-                    cursor: hasVolume ? "pointer" : "not-allowed",
-                  }}
-                  disabled={!hasVolume}
-                  title={
-                    hasVolume
-                      ? "Volume Profile"
-                      : "Volume Profile — this symbol reports no volume (calculated indices like VIX, plus yields and FX, quote a level with nothing trading behind it)"
-                  }
-                  onClick={toggleHeatmapVP}
-                >
-                  VP
-                </button>
-              );
-            })()}
-            {mktOIEligible && (
-              <OIProfileControls
-                shown={mktShowOI}
-                maxDte={mktOIMaxDte}
-                onToggle={toggleMktOI}
-                onMaxDte={setMktOIMaxDte}
-                border={colors.border}
-                muted={colors.textSecondary}
-              />
-            )}
-            {(() => {
-              const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
-              return (
-                <button
-                  type="button"
-                  className="text-[8px] px-1 py-0 font-normal border"
-                  style={{
-                    borderColor: heatmapShowVolumeEvents && hasVolume ? "#26a69a" : colors.border,
-                    color: !hasVolume
-                      ? colors.border
-                      : heatmapShowVolumeEvents
-                        ? "#26a69a"
-                        : colors.textSecondary,
-                    background: heatmapShowVolumeEvents && hasVolume ? "#26a69a15" : "transparent",
-                    cursor: hasVolume ? "pointer" : "not-allowed",
-                  }}
-                  disabled={!hasVolume}
-                  title={
-                    hasVolume
-                      ? "Volume Events — classify each bar's participation against its result (climax / absorption / vacuum / breakout / no-demand / dry-up) as chips on the bars plus a list below"
-                      : "Volume Events — this symbol reports no volume, so there is nothing to classify"
-                  }
-                  onClick={toggleHeatmapVolumeEvents}
-                >
-                  VEVT
-                </button>
-              );
-            })()}
-            <RegressionControls
-              channels={mktRegressionChannels}
-              activeId={mktActiveRegressionId}
-              armed={mktRegressionArmed}
-              pending={mktRegressionPending}
-              options={mktRegressionOpts}
-              onToggle={toggleMktRegression}
-              onSelect={selectMktRegression}
-              onRemove={removeMktRegression}
-              onModeChange={setMktRegressionMode}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            <TrendLineControls
-              count={mktTrendLines.length}
-              armed={mktTrendArmed}
-              pending={mktTrendPending}
-              onToggle={toggleMktTrendLine}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            <PriceRangeControls
-              armed={mktRangeArmed}
-              pending={mktRangePending}
-              shown={mktRangeShown}
-              onToggle={toggleMktPriceRange}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            {heatmapSupportsEvents && (
-              <button
-                type="button"
-                className="text-[8px] px-1 py-0 font-normal border"
-                style={{
-                  borderColor: heatmapShowPE ? "#ba68c8" : colors.border,
-                  color: heatmapShowPE ? "#ba68c8" : colors.textSecondary,
-                  background: heatmapShowPE ? "#ba68c815" : "transparent",
-                }}
-                onClick={toggleHeatmapPE}
-                title="Toggle Trailing P/E history pane"
-              >
-                P/E{heatmapShowPE && heatmapPeLoading ? "…" : ""}
-              </button>
-            )}
-            {isCryptoSymbol && (
-              <button
-                type="button"
-                className="text-[8px] px-1 py-0 font-normal border"
-                style={{
-                  borderColor: showFootprint ? "#ff9800" : colors.border,
-                  color: showFootprint ? "#ff9800" : colors.textSecondary,
-                  background: showFootprint ? "#ff980015" : "transparent",
-                }}
-                onClick={toggleFootprint}
-              >
-                FP{footprintLoading ? "…" : ""}
-              </button>
+            {!comparing && (
+              <>
+                {scalingUnit !== "NATIVE" && (
+                  <button
+                    aria-pressed={scalingUnit === "NATIVE"}
+                    type="button"
+                    className="shrink-0 text-[8px] font-normal"
+                    style={{ color: colors.accent }}
+                    title="Return chart to its normal quote currency"
+                    onClick={() => setScalingUnit("NATIVE")}
+                  >
+                    {scalingUnit} ×
+                  </button>
+                )}
+                <OptionLevelsButton
+                  state={optionLevels}
+                  symbol={selectedSymbol}
+                  border={colors.border}
+                  muted={colors.textSecondary}
+                />
+                {(() => {
+                  // Volume Profile needs traded volume, and several things reachable
+                  // from this view report none: calculated indices (^VIX, ^OVX — a
+                  // formula over option prices, nothing actually trades), yields
+                  // (^TNX) and FX (=X). Cash indices like ^GSPC/^DJI DO carry volume
+                  // (Yahoo sums the constituents), so this can't key off "is an index".
+                  // Show the button greyed out with a reason rather than unmounting
+                  // it, which reads as "the indicator vanished".
+                  const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
+                  return (
+                    <button
+                      type="button"
+                      className="text-[8px] px-1 py-0 font-normal border"
+                      style={{
+                        borderColor: heatmapShowVP && hasVolume ? colors.accent : colors.border,
+                        color: !hasVolume
+                          ? colors.border
+                          : heatmapShowVP
+                            ? colors.accent
+                            : colors.textSecondary,
+                        background:
+                          heatmapShowVP && hasVolume ? `${colors.accent}15` : "transparent",
+                        cursor: hasVolume ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!hasVolume}
+                      title={
+                        hasVolume
+                          ? "Volume Profile"
+                          : "Volume Profile — this symbol reports no volume (calculated indices like VIX, plus yields and FX, quote a level with nothing trading behind it)"
+                      }
+                      onClick={toggleHeatmapVP}
+                    >
+                      VP
+                    </button>
+                  );
+                })()}
+                {mktOIEligible && (
+                  <OIProfileControls
+                    shown={mktShowOI}
+                    maxDte={mktOIMaxDte}
+                    onToggle={toggleMktOI}
+                    onMaxDte={setMktOIMaxDte}
+                    border={colors.border}
+                    muted={colors.textSecondary}
+                  />
+                )}
+                {(() => {
+                  const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
+                  return (
+                    <button
+                      type="button"
+                      className="text-[8px] px-1 py-0 font-normal border"
+                      style={{
+                        borderColor:
+                          heatmapShowVolumeEvents && hasVolume ? "#26a69a" : colors.border,
+                        color: !hasVolume
+                          ? colors.border
+                          : heatmapShowVolumeEvents
+                            ? "#26a69a"
+                            : colors.textSecondary,
+                        background:
+                          heatmapShowVolumeEvents && hasVolume ? "#26a69a15" : "transparent",
+                        cursor: hasVolume ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!hasVolume}
+                      title={
+                        hasVolume
+                          ? "Volume Events — classify each bar's participation against its result (climax / absorption / vacuum / breakout / no-demand / dry-up) as chips on the bars plus a list below"
+                          : "Volume Events — this symbol reports no volume, so there is nothing to classify"
+                      }
+                      onClick={toggleHeatmapVolumeEvents}
+                    >
+                      VEVT
+                    </button>
+                  );
+                })()}
+                <RegressionControls
+                  channels={mktRegressionChannels}
+                  activeId={mktActiveRegressionId}
+                  armed={mktRegressionArmed}
+                  pending={mktRegressionPending}
+                  options={mktRegressionOpts}
+                  onToggle={toggleMktRegression}
+                  onSelect={selectMktRegression}
+                  onRemove={removeMktRegression}
+                  onModeChange={setMktRegressionMode}
+                  border={colors.border}
+                  muted={colors.textSecondary}
+                />
+                <TrendLineControls
+                  count={mktTrendLines.length}
+                  armed={mktTrendArmed}
+                  pending={mktTrendPending}
+                  onToggle={toggleMktTrendLine}
+                  border={colors.border}
+                  muted={colors.textSecondary}
+                />
+                <PriceRangeControls
+                  armed={mktRangeArmed}
+                  pending={mktRangePending}
+                  shown={mktRangeShown}
+                  onToggle={toggleMktPriceRange}
+                  border={colors.border}
+                  muted={colors.textSecondary}
+                />
+                {heatmapSupportsEvents && (
+                  <button
+                    type="button"
+                    className="text-[8px] px-1 py-0 font-normal border"
+                    style={{
+                      borderColor: heatmapShowPE ? "#ba68c8" : colors.border,
+                      color: heatmapShowPE ? "#ba68c8" : colors.textSecondary,
+                      background: heatmapShowPE ? "#ba68c815" : "transparent",
+                    }}
+                    onClick={toggleHeatmapPE}
+                    title="Toggle Trailing P/E history pane"
+                  >
+                    P/E{heatmapShowPE && heatmapPeLoading ? "…" : ""}
+                  </button>
+                )}
+                <OrderFlowToggles
+                  colors={colors}
+                  footprintSource={footprintSource}
+                  showFootprint={showFootprint}
+                  toggleFootprint={toggleFootprint}
+                  footprintLoading={footprintLoading}
+                  footprintError={footprintError}
+                  footprintStream={footprintStream}
+                  darkFlowEligible={darkFlowEligible}
+                  showDarkFlow={showDarkFlow}
+                  toggleDarkFlow={toggleDarkFlow}
+                  darkFlowLoading={darkFlowLoading}
+                  darkFlowError={darkFlowError}
+                />
+              </>
             )}
           </div>
         )}
         <div className="ml-auto shrink-0 flex items-center gap-1.5">
           {/* The period buttons keep showing what the user picked; this says
               how far the chart has actually loaded after zooming out past it. */}
-          {chartExtended && (
+          {chartExtended && !comparing && (
             <span
               className="px-1 py-0 text-[8px] font-mono border"
               title={`Zoomed out past ${timePeriod.toUpperCase()} — history auto-extended to ${effectivePeriod.toUpperCase()}`}
@@ -3669,34 +3743,36 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           >
             <PictureInPicture2 className="h-2 w-2" /> POP
           </button>
-          {/* Chart type toggle */}
-          <div className="flex border overflow-hidden" style={{ borderColor: colors.border }}>
-            <button
-              type="button"
-              aria-pressed={heatmapChartType === "area"}
-              className="flex items-center gap-0.5 px-1 py-0 text-[8px] font-mono transition-colors"
-              style={{
-                backgroundColor: heatmapChartType === "area" ? colors.accent : "transparent",
-                color: heatmapChartType === "area" ? "#000" : colors.textSecondary,
-              }}
-              onClick={() => setHeatmapChartType("area")}
-            >
-              <LineChart className="h-2 w-2" /> AREA
-            </button>
-            <button
-              type="button"
-              aria-pressed={heatmapChartType === "candle"}
-              className="flex items-center gap-0.5 px-1 py-0 text-[8px] font-mono transition-colors border-l"
-              style={{
-                borderColor: colors.border,
-                backgroundColor: heatmapChartType === "candle" ? colors.accent : "transparent",
-                color: heatmapChartType === "candle" ? "#000" : colors.textSecondary,
-              }}
-              onClick={() => setHeatmapChartType("candle")}
-            >
-              <BarChart2 className="h-2 w-2" /> CANDLE
-            </button>
-          </div>
+          {/* Chart type toggle — a comparison has its own CANDLE / LINE. */}
+          {!comparing && (
+            <div className="flex border overflow-hidden" style={{ borderColor: colors.border }}>
+              <button
+                type="button"
+                aria-pressed={heatmapChartType === "area"}
+                className="flex items-center gap-0.5 px-1 py-0 text-[8px] font-mono transition-colors"
+                style={{
+                  backgroundColor: heatmapChartType === "area" ? colors.accent : "transparent",
+                  color: heatmapChartType === "area" ? "#000" : colors.textSecondary,
+                }}
+                onClick={() => setHeatmapChartType("area")}
+              >
+                <LineChart className="h-2 w-2" /> AREA
+              </button>
+              <button
+                type="button"
+                aria-pressed={heatmapChartType === "candle"}
+                className="flex items-center gap-0.5 px-1 py-0 text-[8px] font-mono transition-colors border-l"
+                style={{
+                  borderColor: colors.border,
+                  backgroundColor: heatmapChartType === "candle" ? colors.accent : "transparent",
+                  color: heatmapChartType === "candle" ? "#000" : colors.textSecondary,
+                }}
+                onClick={() => setHeatmapChartType("candle")}
+              >
+                <BarChart2 className="h-2 w-2" /> CANDLE
+              </button>
+            </div>
+          )}
           {heatmapChartType === "area" && (
             <button
               type="button"
@@ -3736,8 +3812,14 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         className="flex-1 min-h-0 overflow-hidden px-0.5 py-0.5"
         style={{ background: "#050505" }}
       >
-        {compareSymbols.length >= 2 ? (
-          <CompareChart symbols={compareSymbols} period={effectivePeriod} interval={barInterval} />
+        {comparing ? (
+          <CompareChart
+            symbols={compareSymbols}
+            period={timePeriod as TimePeriod}
+            interval={barInterval as BarInterval}
+            colors={colors}
+            onSymbolsChange={handleCompareChange}
+          />
         ) : !selectedSymbol ? (
           <div className="flex items-center justify-center h-full">
             <div className="text-center">
@@ -3784,7 +3866,10 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               {scalingUnit === "NATIVE" && heatmapIndicators.length > 0 && (
                 <IndicatorLegend
                   count={heatmapIndicators.length}
-                  right={(heatmapShowVP ? 132 : 72) + (mktShowOI && mktOIEligible ? 70 : 0)}
+                  right={
+                    (heatmapShowVP ? 132 : 72) +
+                    (mktShowOI && mktOIEligible ? oiStripRoom(mktOIStyle) : 0)
+                  }
                   muted={colors.textSecondary}
                   accent={colors.accent}
                   panelRef={setIndicatorLegendEl}
@@ -3818,6 +3903,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 futureRoomBars={mktDrawingFutureRoom}
                 crosshairCursor={mktDrawingArmed}
                 onLogicalRange={onChartLogicalRange}
+                historyComplete={chartHistoryComplete}
                 viewportKey={chartViewportKey}
                 fitFromIndex={scaledFitFrom}
                 // Split: the main chart is one pane of several — fit like them.

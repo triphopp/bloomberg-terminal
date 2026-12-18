@@ -50,7 +50,9 @@ off), sooner (down to MIN_INTERVAL_S) while its pulls keep running into holes.
 Calls are spaced to stay under TAPE_CALLS_PER_MIN (default 100 of Webull's
 300 / 60 s, the DEPTH panel needs the rest). Symbols: those with an OI snapshot
 (option_oi.py — the names GEX is read for) that Webull covers, ∪ TAPE_SYMBOLS,
-at most TAPE_MAX_SYMBOLS (default 8). It never requests a Webull token: without
+at most TAPE_MAX_SYMBOLS (default 8) — TAPE_SYMBOLS first, then the names with the
+most days already stored: every reading of the tape needs a run of days, so a new
+snapshot never pushes out a series under way. It never requests a Webull token: without
 a working one it waits and says so in status().
 """
 from __future__ import annotations
@@ -327,14 +329,35 @@ def interval_seconds() -> int:
     return _int_env("TAPE_INTERVAL", DEFAULT_INTERVAL)
 
 
+#: symbol → (monotonic time read, days stored). The loop asks every tick and a day is
+#: added once a session, so the folders (the Drive's too) are listed again every 10 min.
+_day_counts: dict[str, tuple[float, int]] = {}
+DAY_COUNT_TTL_S = 600
+
+
+def _days_stored(symbol: str) -> int:
+    hit = _day_counts.get(symbol)
+    if hit and time.monotonic() - hit[0] < DAY_COUNT_TTL_S:
+        return hit[1]
+    n = len(days(symbol))
+    _day_counts[symbol] = (time.monotonic(), n)
+    return n
+
+
 def target_symbols() -> list[str]:
-    """OI-snapshot names Webull covers ∪ TAPE_SYMBOLS, at most TAPE_MAX_SYMBOLS
-    (TAPE_SYMBOLS first — the user's list is never the one cut)."""
+    """OI-snapshot names Webull covers ∪ TAPE_SYMBOLS, at most TAPE_MAX_SYMBOLS:
+    TAPE_SYMBOLS first (the user's list is never the one cut), then most days stored.
+    By name until 2026-12-17: at 37 snapshots the first 8 were AAPL … BE, and INTC, MU,
+    NVDA, SNDK and SPY stopped being recorded on 2026-12-16."""
     import option_oi
 
     extra = [s.strip().upper() for s in os.getenv("TAPE_SYMBOLS", "").split(",") if s.strip()]
-    ordered = list(dict.fromkeys(extra + option_oi.target_symbols()))
-    return [s for s in ordered if _SYMBOL.match(s)][:_int_env("TAPE_MAX_SYMBOLS", DEFAULT_MAX_SYMBOLS)]
+    found = [s for s in option_oi.target_symbols() if _SYMBOL.match(s)]
+    cap = _int_env("TAPE_MAX_SYMBOLS", DEFAULT_MAX_SYMBOLS)
+    if len(found) > cap:
+        found.sort(key=lambda s: (-_days_stored(s), s))
+    ordered = list(dict.fromkeys(extra + found))
+    return [s for s in ordered if _SYMBOL.match(s)][:cap]
 
 
 def in_window(now: datetime | None = None) -> bool:

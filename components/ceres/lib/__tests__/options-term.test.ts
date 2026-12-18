@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type SurfacePoint, ivAtMoneyness, termShape, termStructure } from "../options-term.ts";
+import {
+  type SurfacePoint,
+  ivAtMoneyness,
+  rangeForSd,
+  sdLevels,
+  termShape,
+  termStructure,
+} from "../options-term.ts";
 
 const TODAY = "2026-12-01";
 
@@ -127,4 +134,35 @@ test("termShape reads the front against the back", () => {
   assert.equal(termShape(mk(25, 30))?.shape, "CONTANGO");
   assert.equal(termShape(mk(30, 30.5))?.shape, "FLAT");
   assert.equal(termShape([]), null);
+});
+
+test("σ lines: ±1σ is the row's own move, ±n its multiple, around the price given", () => {
+  // GOOGL 2026-12-17, 29D at 36.8%: the header's ±1σ 28.79 (10.4%).
+  const movePct = 36.8 * Math.sqrt(29 / 365);
+  const levels = sdLevels(277.46, movePct, 3);
+  assert.equal(levels.length, 3);
+  assert.ok(Math.abs(levels[0].move - 28.78) < 0.02);
+  assert.ok(Math.abs((levels[0].low ?? 0) - 248.68) < 0.02);
+  assert.ok(Math.abs(levels[0].high - 306.24) < 0.02);
+  assert.ok(Math.abs(levels[2].move - 3 * levels[0].move) < 1e-9);
+});
+
+test("σ lines: none without a move or a count; no price at or below zero", () => {
+  assert.deepEqual(sdLevels(100, null, 2), []);
+  assert.deepEqual(sdLevels(100, 10, 0), []);
+  assert.deepEqual(sdLevels(null, 10, 2), []);
+  const wide = sdLevels(100, 60, 2);
+  assert.equal(wide[0].low, 40);
+  assert.equal(wide[1].low, null);
+  assert.equal(wide[1].high, 220);
+});
+
+test("strike window widens to the last σ line and never narrows", () => {
+  assert.equal(rangeForSd(25, 10.4, 1), 25);
+  assert.equal(rangeForSd(25, 10.4, 2), 25);
+  assert.equal(rangeForSd(25, 10.4, 3), 34);
+  assert.equal(rangeForSd(50, 10.4, 3), 50);
+  assert.equal(rangeForSd(0, 10.4, 3), 0);
+  assert.equal(rangeForSd(25, 40, 3), 0);
+  assert.equal(rangeForSd(25, null, 3), 25);
 });

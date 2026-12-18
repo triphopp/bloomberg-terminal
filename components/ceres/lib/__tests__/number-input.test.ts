@@ -21,7 +21,7 @@ test("groups the integer part only, never rounds the fraction", () => {
 
 test("typed or pasted text becomes a plain number string", () => {
   assert.equal(sanitizeNumber("1,234,567.89"), "1234567.89");
-  assert.equal(sanitizeNumber("฿ 441,146.03"), "441146.03");
+  assert.equal(sanitizeNumber("฿ 437,218.09"), "437218.09");
   assert.equal(sanitizeNumber("1.2.3"), "1.23");
   assert.equal(sanitizeNumber("-5-"), "-5");
   assert.equal(sanitizeNumber("-5", false), "5");
@@ -30,7 +30,7 @@ test("typed or pasted text becomes a plain number string", () => {
 
 test("form values of either type round-trip", () => {
   assert.equal(toRawNumber(1e-7), "0.0000001");
-  assert.equal(toRawNumber(2436.62), "2436.62");
+  assert.equal(toRawNumber(2518.47), "2518.47");
   assert.equal(toRawNumber("1,000"), "1000");
   assert.equal(toRawNumber(null), "");
 });

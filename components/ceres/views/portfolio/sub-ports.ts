@@ -1,4 +1,4 @@
-// Sub-ports (Finansia 0153717 / 6065151 / 6065157) — pure, tested in
+// Sub-ports (Finansia 1000001 / 1000002 / 1000003) — pure, tested in
 // __tests__/sub-ports.test.ts. Same rule as backend/sub_port.py, which pools
 // average cost per sub-port: two sub-accounts holding one stock are two
 // positions, so PORT shows each account's sub-ports as sections of its group.
@@ -7,7 +7,7 @@
 // and its name holds no ; ( ) so free text ending in "(…)" is not taken for one.
 const SUB_PORT_RE = /^[^();|\n]+\s\(([^()]+)\)$/;
 
-/** The leading tag, e.g. "Finansia (6065151)", and the note without it. */
+/** The leading tag, e.g. "Finansia (1000002)", and the note without it. */
 export function splitNote(note: string | undefined | null): { subPort: string; rest: string } {
   if (!note) return { subPort: "", rest: "" };
   const parts = note
@@ -21,7 +21,7 @@ export function splitNote(note: string | undefined | null): { subPort: string; r
   return { subPort: first, rest };
 }
 
-/** "Finansia (6065151) | …" → "6065151"; "" when the note has no tag. */
+/** "Finansia (1000002) | …" → "1000002"; "" when the note has no tag. */
 export function subPortOf(note: string | undefined | null): string {
   const m = splitNote(note).subPort.match(SUB_PORT_RE);
   return m ? m[1] : "";

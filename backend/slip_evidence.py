@@ -1,7 +1,8 @@
 """Order slips as cited evidence: the bridge between slip_ocr (no DB) and the book.
 
     /slip/read  → save(image, result)      image + the engine's reading, by sha256
-    /trades     → booked(...)               refuse an order number already entered
+    /trades     → mismatch(...)             refuse a slip on another broker's account / market
+                → booked(...)               refuse an order number already entered, in any account
                 → record(conn, trade, sha)  one broker_executions row, linked to the trade
 
 What gets recorded is what the engine read off the image, never the form: if
@@ -21,6 +22,11 @@ import uuid
 from config import DB_PATH
 
 _SHA = re.compile(r"^[0-9a-f]{64}$")
+# slip broker → the portfolio_accounts.id that broker's slips go to. ENTRY
+# preselects it; another account is accepted when its name or broker says so.
+BROKER_ACCOUNT = {"DIME": "dime"}
+# The market a slip's currency can only mean (Dime's order screens: US only).
+_SLIP_MARKET = {"USD": "US", "THB": "TH"}
 _EXT = {b"RIFF": ".webp", b"\x89PNG": ".png", b"\xff\xd8\xff": ".jpg", b"GIF8": ".gif"}
 
 
@@ -77,15 +83,56 @@ def provenance(sidecar: dict) -> dict:
     }
 
 
-def booked(conn, account_id: str, order_ref: str | None) -> list[dict]:
-    """Book rows already carrying this broker order number (split lots share it)."""
+def mismatch(conn, sidecar: dict, account_id: str, currency: str | None,
+             market: str | None = None, symbol: str | None = None) -> str | None:
+    """Why this slip cannot back an entry in this account, or None when it can.
+
+    The form preselects the slip's account, but the account, the symbol match
+    and the currency can all be changed after the slip was read.
+    """
+    slip = sidecar.get("slip") or {}
+    broker = str(slip.get("broker") or sidecar.get("broker") or "").strip().upper()
+    if broker and account_id != BROKER_ACCOUNT.get(broker):
+        row = conn.execute("SELECT name, broker FROM portfolio_accounts WHERE id = ?", (account_id,)).fetchone()
+        if not row or not any(broker in str(row[k] or "").upper() for k in ("name", "broker")):
+            name = (row["name"] if row else None) or account_id
+            return (f"This is a {broker.title()} slip, but the entry is for account {name} — "
+                    f"choose the {broker.title()} account")
+    slip_ccy = str(slip.get("currency") or "").strip().upper()
+    ccy = str(currency or "").strip().upper()
+    if slip_ccy and ccy and slip_ccy != ccy:
+        return f"The slip is in {slip_ccy}, but the entry is in {ccy} — check the symbol's market"
+    want = _SLIP_MARKET.get(slip_ccy)
+    have = "TH" if str(symbol or "").upper().endswith(".BK") else str(market or "").strip().upper()
+    if want and have and want != have:
+        return f"The slip is a {want} order, but the symbol is on the {have} market — pick the {want} match"
+    return None
+
+
+def booked(conn, order_ref: str | None) -> list[dict]:
+    """Book rows already carrying this broker order number, in ANY account —
+    one order is one fill, wherever it was entered. Split lots share a number.
+
+    Stocks and options by their own column; a sale booked from its lots keeps
+    the BUY's number on the row, so its own is found on the slip it cites.
+    """
     if not order_ref:
         return []
     rows = conn.execute(
-        "SELECT id, symbol, date_entry, volume, price_entry FROM trades "
-        "WHERE account_id = ? AND broker_order_ref = ?", (account_id, order_ref)
-    ).fetchall()
+        """SELECT id, account_id, symbol, date_entry, volume FROM trades WHERE broker_order_ref = ?
+           UNION
+           SELECT t.trade_id, t.account_id, c.occ_symbol, t.trade_date, t.quantity
+             FROM option_trades t JOIN option_contracts c USING(contract_id) WHERE t.broker_order_ref = ?
+           UNION
+           SELECT t.id, t.account_id, t.symbol, COALESCE(t.date_exit, t.date_entry), t.volume
+             FROM broker_executions e JOIN trades t ON t.id = e.trade_id WHERE e.order_ref = ?""",
+        (order_ref, order_ref, order_ref)).fetchall()
     return [dict(r) for r in rows]
+
+
+def booked_message(order_ref: str, dup: dict) -> str:
+    return (f"Order {order_ref} is already in the book: {dup['symbol']} {dup['date_entry']} "
+            f"× {dup['volume']} in account {dup['account_id']} (trade {dup['id'][:8]})")
 
 
 def record(conn, account_id: str, trade_id: str, sha: str, sidecar: dict) -> str:

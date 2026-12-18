@@ -267,22 +267,9 @@ def cap_weighted_index(closes: pd.DataFrame, caps: dict[str, float]) -> Optional
     Shares are held constant (cap ÷ last close), so each day's weight is that
     member's market value the day before — the way a cap-weighted index moves
     between rebalances. A member that starts trading mid-window joins on its
-    first day instead of jumping the level.
+    first day instead of jumping the level. The arithmetic is rotation_calc
+    (Rust `bt_native.rotation`, numpy twin).
     """
-    cols = [c for c in caps if c in closes.columns]
-    if not cols:
-        return None
-    px = closes[cols].ffill()
-    last = px.iloc[-1]
-    shares = pd.Series({c: caps[c] / last[c] for c in cols if pd.notna(last[c]) and last[c] > 0})
-    if shares.empty:
-        return None
-    px = px[shares.index]
-    prev_mv = px.shift(1) * shares
-    ret = px.pct_change(fill_method=None)
-    num = (prev_mv * ret).sum(axis=1, min_count=1)
-    den = prev_mv.where(ret.notna()).sum(axis=1, min_count=1)
-    daily = (num / den).fillna(0.0)
-    started = px.notna().any(axis=1)
-    level = (1.0 + daily[started]).cumprod()
-    return level if len(level) else None
+    import rotation_calc
+
+    return rotation_calc.cap_weighted_index(closes, caps)

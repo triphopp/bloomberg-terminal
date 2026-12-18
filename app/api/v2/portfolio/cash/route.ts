@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ledgerHeaders(req) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(30_000),
     });
     const d = await r.json();
     return NextResponse.json(d, { status: r.status });

@@ -20,6 +20,7 @@ import { atom, useAtom } from "jotai";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { type PinGroup, type PinnedAsset, pinGroupsAtom, pinnedAssetsAtom } from "../atoms";
+import { localDay } from "../lib/trade-day";
 
 export const DEFAULT_WATCHLIST_GROUP: PinGroup = {
   id: "watchlist",
@@ -69,7 +70,7 @@ interface GroupRow {
   color: string;
 }
 
-const today = () => new Date().toISOString().split("T")[0];
+const today = () => localDay();
 
 function mapPin(a: PinRow): PinnedAsset {
   return {

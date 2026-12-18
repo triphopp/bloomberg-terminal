@@ -3,7 +3,7 @@
 A sell is priced off the AVCO of every open lot, so the shares left behind must
 carry that same average. Before the fix the remaining lot kept its own
 price_entry and the position's ENTRY jumped the moment a cheap lot was sold —
-the SNDK case: 1616.2403 became 1648.8074 after a partial sale.
+the SNDK case: 1210.0081 became 1248.5074 after a partial sale.
 """
 import importlib
 import uuid
@@ -62,20 +62,20 @@ def _open_lots(symbol="SNDK"):
 
 
 def test_partial_sell_keeps_remaining_lots_on_the_pooled_average(dbfile):
-    """The SNDK numbers, exactly: three lots, sell 4 units, remainder stays at AVCO."""
+    """Three lots, sell 4 units, remainder stays at AVCO."""
     with db.get_db() as conn:
-        a = _lot(conn, "SNDK", 1648.8074, 6.0552718)
-        _lot(conn, "SNDK", 1528.65, 1.0450004)
-        _lot(conn, "SNDK", 1538.69, 1.3626053)
+        a = _lot(conn, "SNDK", 1248.5074, 6.2512345)
+        _lot(conn, "SNDK", 1131.25, 1.5012345)
+        _lot(conn, "SNDK", 1142.85, 1.8230617)
 
     expected_avco = (
-        1648.8074 * 6.0552718 + 1528.65 * 1.0450004 + 1538.69 * 1.3626053
-    ) / (6.0552718 + 1.0450004 + 1.3626053)
-    assert expected_avco == pytest.approx(1616.2403, abs=1e-4)
+        1248.5074 * 6.2512345 + 1131.25 * 1.5012345 + 1142.85 * 1.8230617
+    ) / (6.2512345 + 1.5012345 + 1.8230617)
+    assert expected_avco == pytest.approx(1210.0081, abs=1e-4)
 
     out = portfolio_v2.sell_position(
         portfolio_v2.SellIn(
-            trade_id=a, sell_volume=1.5923943, sell_price=1752.61, sell_date="2026-09-21"
+            trade_id=a, sell_volume=0.6757038, sell_price=1321.40, sell_date="2026-09-21"
         )
     )
     assert out["action"] == "partial_sell"
@@ -91,30 +91,30 @@ def test_selling_lot_by_lot_does_not_drift_the_average(dbfile):
     """SellModal fills a multi-lot sale one lot at a time; each call must land on
     the same average the first one used."""
     with db.get_db() as conn:
-        a = _lot(conn, "SNDK", 1648.8074, 6.0552718)
-        b = _lot(conn, "SNDK", 1528.65, 1.0450004)
-        c = _lot(conn, "SNDK", 1538.69, 1.3626053)
+        a = _lot(conn, "SNDK", 1248.5074, 6.2512345)
+        b = _lot(conn, "SNDK", 1131.25, 1.5012345)
+        c = _lot(conn, "SNDK", 1142.85, 1.8230617)
 
     expected_avco = (
-        1648.8074 * 6.0552718 + 1528.65 * 1.0450004 + 1538.69 * 1.3626053
-    ) / (6.0552718 + 1.0450004 + 1.3626053)
+        1248.5074 * 6.2512345 + 1131.25 * 1.5012345 + 1142.85 * 1.8230617
+    ) / (6.2512345 + 1.5012345 + 1.8230617)
 
     portfolio_v2.sell_position(
         portfolio_v2.SellIn(
-            trade_id=a, sell_volume=1.5923943, sell_price=1752.61, sell_date="2026-09-21"
+            trade_id=a, sell_volume=0.6757038, sell_price=1321.40, sell_date="2026-09-21"
         )
     )
     for lot_id in (b, c):
         portfolio_v2.sell_position(
             portfolio_v2.SellIn(
-                trade_id=lot_id, sell_volume=0, sell_price=1752.61, sell_date="2026-09-21"
+                trade_id=lot_id, sell_volume=0, sell_price=1321.40, sell_date="2026-09-21"
             )
         )
 
     remaining = _open_lots()
     assert len(remaining) == 1
     assert remaining[0]["price_entry"] == pytest.approx(expected_avco, abs=1e-4)
-    assert remaining[0]["volume"] == pytest.approx(6.0552718 - 1.5923943, abs=1e-6)
+    assert remaining[0]["volume"] == pytest.approx(6.2512345 - 0.6757038, abs=1e-6)
 
     # Realized rows are booked at the same average, so realized + unrealized
     # split the pool instead of double counting it.
@@ -128,7 +128,7 @@ def test_selling_lot_by_lot_does_not_drift_the_average(dbfile):
 
     sold_cost = sum(r["price_entry"] * r["volume"] for r in closed)
     open_cost = remaining[0]["price_entry"] * remaining[0]["volume"]
-    original_pool = 1648.8074 * 6.0552718 + 1528.65 * 1.0450004 + 1538.69 * 1.3626053
+    original_pool = 1248.5074 * 6.2512345 + 1131.25 * 1.5012345 + 1142.85 * 1.8230617
     assert sold_cost + open_cost == pytest.approx(original_pool, abs=0.01)
 
 

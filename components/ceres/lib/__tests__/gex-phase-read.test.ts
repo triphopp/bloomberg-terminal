@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { convFar, dSide, multiplier, readDistance } from "../gex-phase-read.ts";
+import { convFar, dSide, multiplier, notMeasured, readDistance } from "../gex-phase-read.ts";
 
 const d = (mean: number, lo: number, hi: number, convention = mean) => ({
   mean,
   lo,
   hi,
   convention,
+  measured: true,
+  gap: null,
+  days: 9,
+  daysNeeded: 5,
+});
+
+test("a D that is not a measurement is never read", () => {
+  const few = { ...d(-4.77, -73.4, 1.1), measured: false, gap: "days", days: 2 };
+  assert.match(notMeasured(few) ?? "", /มี 2 วัน ต้อง ≥ 5/);
+  assert.equal(readDistance(few, 2).length, 1);
+  assert.match(readDistance(few, 2)[0], /ยังวัดไม่ได้/);
+  const wide = { ...d(0.74, 0.9, 1.06), measured: false, gap: "band" };
+  assert.match(readDistance(wide, 9)[0], /ช่วงกว้างเกินไป/);
+  assert.equal(notMeasured(d(1, 0.97, 1.03)), null);
 });
 
 test("side of 1 comes from the whole band", () => {

@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "symbol is required" }, { status: 400 });
   }
   const params = new URLSearchParams();
-  for (const key of ["min_days", "max_days", "max_expiries", "range_pct", "include"]) {
+  for (const key of ["min_days", "max_days", "max_expiries", "range_pct", "include", "saved"]) {
     const value = searchParams.get(key);
     if (value) params.set(key, value);
   }

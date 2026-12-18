@@ -10,6 +10,7 @@ import {
   createQuoteStreamClient,
 } from "../lib/quote-stream-client";
 import { pollInterval, symbolKey } from "../lib/stream-cadence";
+import { isYieldSeries } from "../lib/yield-series";
 
 export type { QuoteTick };
 
@@ -65,7 +66,8 @@ export function useQuoteStream(
   }, []);
 
   // Stable key: a new array with the same symbols must not re-register.
-  const key = [...new Set(symbols.filter(Boolean))].sort().join(",");
+  // A daily yield series (UST:7Y) is on no stream — never ask Yahoo for it.
+  const key = [...new Set(symbols.filter((s) => s && !isYieldSeries(s)))].sort().join(",");
 
   useEffect(() => {
     if (!active || !isRealTime || !visible || !key || typeof EventSource === "undefined") return;

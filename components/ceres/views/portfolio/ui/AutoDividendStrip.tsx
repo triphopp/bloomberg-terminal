@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { sendWrite } from "../cash-write";
 import { type Colors, fmtAmt, fmtPx, fmtQty } from "../helpers";
 
 /**
@@ -55,13 +56,9 @@ export function AutoDividendStrip({ colors, onBooked }: { colors: Colors; onBook
     setBusy(true);
     setMsg(null);
     try {
-      const r = await fetch("/api/v2/portfolio/dividends/auto/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dry_run: false }),
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d?.detail || "run failed");
+      const r = await sendWrite("/api/v2/portfolio/dividends/auto/run", "POST", { dry_run: false });
+      if (r.status !== "done") throw new Error(r.message);
+      const d = r.body as { booked?: AutoRow[]; errors?: AutoRow[] };
       const booked: AutoRow[] = d.booked ?? [];
       const errors: AutoRow[] = d.errors ?? [];
       setMsg(

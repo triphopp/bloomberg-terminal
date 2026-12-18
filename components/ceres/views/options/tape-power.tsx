@@ -11,7 +11,9 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
+import { tapeSourceAtom } from "../../atoms";
 import { usRegularSessionOpen } from "../../lib/options-live";
 import type { ceresColors } from "../../lib/theme-config";
 import type { TapeGexBy } from "./tape-panel";
@@ -97,10 +99,11 @@ export function useHedgePower(
   gex: TapeGexBy,
   enabled = true
 ) {
+  const source = useAtomValue(tapeSourceAtom);
   return useQuery<HedgePower | null, Error>({
-    queryKey: ["tape", "hedge-power", symbol, bar, flow, gex],
+    queryKey: ["tape", "hedge-power", symbol, bar, flow, gex, source],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex });
+      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex, source });
       const res = await fetch(`/api/tape/hedge-power?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Power failed (${res.status})`);

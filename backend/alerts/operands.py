@@ -22,12 +22,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .eval import Bars, IndicatorResolver
+import rolling_stats
 
-# Volume z-score constants — same values as lib/volume-stats.ts.
-_MIN_SAMPLES = 8
-_MAD_TO_SIGMA = 1.4826
-_MIN_SIGMA = 1e-6
+from .eval import Bars, IndicatorResolver
 
 
 def _ema_series(values: pd.Series, period: int) -> pd.Series:
@@ -90,26 +87,7 @@ def _vol_z_series(volume: pd.Series, lookback: int) -> np.ndarray:
     equivalent. Alerts scan daily bars, where the frontend takes this same
     trailing-window path, so the two agree bar for bar.
     """
-    v = volume.to_numpy(dtype=float)
-    out = np.full(len(v), np.nan)
-    logs = np.where(v > 0, np.log(np.where(v > 0, v, 1.0)), np.nan)
-
-    for i in range(len(v)):
-        if not (v[i] > 0):
-            continue
-        window = logs[max(0, i - lookback) : i]
-        window = window[~np.isnan(window)]
-        if len(window) < _MIN_SAMPLES:
-            continue
-        center = float(np.median(window))
-        sigma = _MAD_TO_SIGMA * float(np.median(np.abs(window - center)))
-        if not sigma >= _MIN_SIGMA:
-            # MAD collapses when most of the history is one repeated value.
-            sigma = float(np.std(window, ddof=1)) if len(window) > 1 else 0.0
-        if not sigma >= _MIN_SIGMA:
-            continue
-        out[i] = (logs[i] - center) / sigma
-    return out
+    return rolling_stats.volume_z(volume.to_numpy(dtype=float), lookback)
 
 
 def _sma_series(values: pd.Series, period: int) -> pd.Series:

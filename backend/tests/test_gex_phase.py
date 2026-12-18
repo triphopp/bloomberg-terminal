@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from analytics import gex, gex_phase, hedge_sim, tape_flow
+from api_schemas import GexPhaseOut
 from routers import tape as tape_router
 
 
@@ -83,7 +84,7 @@ def fake_tape(monkeypatch):
     xs = [0.6, -0.6, 0.3, -0.3, 0.1, -0.1]
     days = [f"2026-11-{i + 1:02d}" for i in range(len(xs))]
     monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: days if s == "AAPL" else [])
-    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60: _db(days.index(d), xs[days.index(d)]))
+    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60, src="webull": _db(days.index(d), xs[days.index(d)]))
     return days, xs
 
 
@@ -117,6 +118,27 @@ def test_distance_is_one_plus_lambda_gamma_with_a_corner_band():
     assert gex_phase.distance(2.0, 0.0, {"mean": 0.0, "q05": 0.0, "q95": 0.0, "convention": 0.0})["mean"] == 1.0
 
 
+def test_distance_is_a_measurement_only_with_days_and_a_telling_band():
+    def d(mean, lo, hi):
+        return {"mean": mean, "lo": lo, "hi": hi}
+
+    ok = d(1.0, 0.95, 1.06)
+    assert gex_phase.distance_gap(ok, gex_phase.D_MIN_DAYS) is None      # crossing 1 is still a reading
+    assert gex_phase.distance_gap(ok, gex_phase.D_MIN_DAYS - 1) == "days"
+    assert gex_phase.distance_gap(d(0.737, 0.901, 1.061), 9) == "band"   # AMD 2026-12-16: centre outside
+    assert gex_phase.distance_gap(d(0.4, -54.0, 48.0), 9) == "band"      # blow-up and no effect alike
+    assert gex_phase.distance_gap(d(-0.2, -0.5, 0.1), 9) is None         # all of it near the singularity
+
+
+def test_phase_says_when_d_is_not_measured(fake_tape, monkeypatch):
+    days, _ = fake_tape
+    full = gex_phase.phase("AAPL")["days"][0]["distance"]
+    assert full["days"] == 6 and full["gap"] != "days" and full["measured"] == (full["gap"] is None)
+    monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: days[:2])
+    few = gex_phase.phase("AAPL")["days"][0]["distance"]
+    assert few is None or (few["gap"] == "days" and not few["measured"])
+
+
 def test_impact_reports_the_return_sd():
     rng = np.random.default_rng(4)
     f = rng.uniform(-1, 1, 500)
@@ -132,6 +154,7 @@ def test_endpoint(fake_tape):
     r = c.get("/api/tape/aapl/phase")
     assert r.status_code == 200, r.text
     assert r.json()["symbol"] == "AAPL" and len(r.json()["days"]) == 6
+    GexPhaseOut.model_validate(r.json())                        # the shape the frontend's types come from
     assert c.get("/api/tape/MSFT/phase").json()["detail"]["code"] == "empty"
     assert c.get("/api/tape/AAPL/phase?bar=7").status_code == 422
 
@@ -146,6 +169,26 @@ def test_phase_splits_lambda_by_signing_and_by_time_of_day(fake_tape):
     assert o["lambda"] == pytest.approx(0.8, abs=0.6) and r["lambda"] == pytest.approx(0.8, abs=0.4)
 
 
+def test_usual_lambda_scales_the_earlier_days_by_this_days_volatility():
+    past = [(10.0, 5.0), (30.0, 10.0), (8.0, 2.0)]                        # λ/σ = 2, 3, 4
+    u = gex_phase.usual_lambda(past, 6.0)
+    assert u["lambda"] == pytest.approx(18.0) and u["days"] == 3 and u["scaled"]
+    assert u["se"] == pytest.approx(6.0 / math.sqrt(3))                   # sd of (12, 18, 24) is 6
+    plain = gex_phase.usual_lambda(past, None)                            # first half hour: no σ yet
+    assert plain["lambda"] == pytest.approx(16.0) and not plain["scaled"]
+    assert gex_phase.usual_lambda(past[:2], 6.0) is None
+    assert gex_phase.usual_lambda([*past[:2], (9.0, 0.0)], 6.0) is None   # a day without σ is no day
+
+
+def test_usual_lambda_never_sees_its_own_day(fake_tape):
+    rows = gex_phase.phase("AAPL")["days"][::-1]                          # oldest first
+    assert [d["lambdaUsual"] is None for d in rows] == [True] * 3 + [False] * 3
+    d = rows[3]
+    want = np.mean([p["lambdaNorm"] for p in rows[:3]]) * d["sigma"]
+    assert d["lambdaUsual"]["lambda"] == pytest.approx(want) and d["lambdaUsual"]["days"] == 3
+    assert rows[5]["lambdaUsual"]["days"] == 5
+
+
 def test_lambda_quote_leaves_tick_signed_prints_out(monkeypatch):
     rng = np.random.default_rng(5)
     bars = 200
@@ -155,7 +198,7 @@ def test_lambda_quote_leaves_tick_signed_prints_out(monkeypatch):
     db.cols["buyTick"] = (1 + tick) / 2 * v
     db.cols["sellTick"] = (1 - tick) / 2 * v
     monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: [db.day])
-    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60: db)
+    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60, src="webull": db)
     d = gex_phase.phase("AAPL")["days"][0]
     _, _, r_q, f_q = tape_flow.day_rows_at(db, "quote")
     assert d["lambdaQuote"]["lambda"] == pytest.approx(gex_phase.impact(r_q, f_q)["lambda"])

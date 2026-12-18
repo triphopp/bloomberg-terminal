@@ -27,6 +27,7 @@ import requests
 import yfinance as yf
 from fastapi import APIRouter, Query
 
+import rotation_calc
 import sector_membership as sm
 
 router = APIRouter(prefix="/api/rotation", tags=["rotation"])
@@ -89,6 +90,18 @@ def _th_groups() -> list[dict]:
     return out
 
 
+def group_list(market: str) -> list[dict]:
+    """The table's groups by name alone — {id, name, kind} — with no price behind them.
+
+    For callers that only need to know which groups exist: the table itself downloads
+    nine months of closes for ~200 symbols.
+    """
+    if market.upper() == "TH":
+        return [{"id": g["id"], "name": g["name"], "kind": g["kind"]} for g in _th_groups()]
+    return [{"id": s, "name": n, "kind": kind}
+            for kind, rows in (("theme", THEMES), ("sector", SECTORS)) for n, s in rows]
+
+
 def _th_index(closes: pd.DataFrame, group: dict) -> Optional[pd.Series]:
     caps = {sm.th_yahoo(m["symbol"]): m["cap"] for m in group["basket"]}
     return sm.cap_weighted_index(closes, caps)
@@ -110,22 +123,11 @@ def _rrg_frame(close: pd.Series, bench: pd.Series) -> Optional[pd.DataFrame]:
     """Weekly RS-Ratio / RS-Mom, oldest first. None when history is too short.
 
     The table's quadrant and the map's trail both read this, so a sector can
-    never sit in one quadrant on the table and another on the map.
+    never sit in one quadrant on the table and another on the map. The
+    arithmetic is rotation_calc (Rust `bt_native.rotation`, numpy twin).
     """
     try:
-        df = pd.concat([close, bench], axis=1, keys=["c", "b"]).dropna()
-        if len(df) < 70:  # need ~14 weeks of dailies
-            return None
-        weekly = df.resample("W-FRI").last()
-        # Label each week by its last real session, not the bin's Friday — a
-        # Thursday print would otherwise be dated tomorrow.
-        weekly.index = df.index.to_series().resample("W-FRI").last()
-        weekly = weekly.dropna()
-        rs = weekly["c"] / weekly["b"]
-        ratio = 100 * rs / rs.rolling(8).mean()
-        mom = 100 * ratio / ratio.rolling(4).mean()
-        out = pd.DataFrame({"ratio": ratio, "mom": mom}).dropna()
-        return out if not out.empty else None
+        return rotation_calc.rrg_frame(close, bench)
     except Exception:
         return None
 

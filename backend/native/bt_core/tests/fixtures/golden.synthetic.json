@@ -8095,7 +8095,7 @@
       "strategy_name": "swing",
       "symbol": "PTT",
       "acc_label": "syn_th",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "PTT",
       "volume_raw": 1000.0
      },
@@ -8182,7 +8182,7 @@
       "strategy_name": null,
       "symbol": "BTC",
       "acc_label": "Acc syn_us",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "BTC",
       "volume_raw": 0.05
      },
@@ -8298,7 +8298,7 @@
       "strategy_name": "core",
       "symbol": "TSLA",
       "acc_label": "Acc syn_us",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "TSLA",
       "volume_raw": 1.0
      },
@@ -9081,7 +9081,7 @@
       "strategy_name": "swing",
       "symbol": "PTT",
       "acc_label": "syn_th",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "PTT",
       "volume_raw": 1000.0
      },
@@ -9168,7 +9168,7 @@
       "strategy_name": null,
       "symbol": "BTC",
       "acc_label": "Acc syn_us",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "BTC",
       "volume_raw": 0.05
      },
@@ -9284,7 +9284,7 @@
       "strategy_name": "core",
       "symbol": "TSLA",
       "acc_label": "Acc syn_us",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "TSLA",
       "volume_raw": 1.0
      },
@@ -10067,7 +10067,7 @@
       "strategy_name": "swing",
       "symbol": "PTT",
       "acc_label": "syn_th",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "PTT",
       "volume_raw": 1000.0
      },
@@ -10154,7 +10154,7 @@
       "strategy_name": null,
       "symbol": "BTC",
       "acc_label": "Acc syn_us",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "BTC",
       "volume_raw": 0.05
      },
@@ -10270,7 +10270,7 @@
       "strategy_name": "core",
       "symbol": "TSLA",
       "acc_label": "Acc syn_us",
-      "subport": "6065151",
+      "subport": "1000002",
       "symbol_raw": "TSLA",
       "volume_raw": 1.0
      },

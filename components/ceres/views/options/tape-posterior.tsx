@@ -11,7 +11,9 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
+import { tapeSourceAtom } from "../../atoms";
 import { usRegularSessionOpen } from "../../lib/options-live";
 import type { ceresColors } from "../../lib/theme-config";
 
@@ -65,10 +67,11 @@ export function useDealerPosterior(
   flow: "all" | "quote",
   enabled = true
 ) {
+  const source = useAtomValue(tapeSourceAtom);
   return useQuery<DealerPosterior | null, Error>({
-    queryKey: ["tape", "dealer-posterior", symbol, bar, flow],
+    queryKey: ["tape", "dealer-posterior", symbol, bar, flow, source],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow });
+      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, source });
       const res = await fetch(`/api/tape/dealer-posterior?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Dealer sign failed (${res.status})`);

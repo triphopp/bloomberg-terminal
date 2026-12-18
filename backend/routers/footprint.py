@@ -21,6 +21,7 @@ from collections import OrderedDict, defaultdict
 import requests
 from fastapi import APIRouter, HTTPException, Query
 
+from api_schemas import FootprintOut
 from cache import TTLCache
 from config import BINANCE_API_KEY
 
@@ -189,9 +190,24 @@ def _levels(bins: dict, step: float) -> list[dict]:
             "priceHigh": round((k + 1) * step, 8),
             "buyVol": round(buy.get(k, 0.0), 6),
             "sellVol": round(sell.get(k, 0.0), 6),
+            "offVol": None,
         }
         for k in sorted(set(buy) | set(sell))
     ]
+
+
+#: What every crypto answer says about itself — the same fields as the US footprint.
+_META = {
+    "source": "Binance klines + aggTrades",
+    "signing": "taker side of each aggregated trade",
+    "plan": None,
+    "delayedMinutes": 0,
+    "live": False,
+    "through": None,
+    "progress": [],
+    "errors": [],
+    "days": [],
+}
 
 
 def _candle_out(ci: dict, bins: dict | None, step: float) -> dict:
@@ -217,6 +233,10 @@ def _candle_out(ci: dict, bins: dict | None, step: float) -> dict:
         "coverage": None,
         "minDelta": None,
         "maxDelta": None,
+        # The US footprint's fields (FootprintOut, api_schemas.py) — Binance has no venues.
+        "offVol": None,
+        "sweepBuyVol": None,
+        "sweepSellVol": None,
     }
     if bins is None or step <= 0:
         return out
@@ -231,7 +251,7 @@ def _candle_out(ci: dict, bins: dict | None, step: float) -> dict:
     return out
 
 
-@router.get("/api/crypto/footprint/{symbol}")
+@router.get("/api/crypto/footprint/{symbol}", responses={200: {"model": FootprintOut}})
 def crypto_footprint(
     symbol: str,
     interval: str = Query("5m", description="Candle interval: 1m,5m,15m,30m,1h,2h,4h,1d,1wk"),
@@ -267,7 +287,7 @@ def crypto_footprint(
         klines = kl_resp.json()
 
         if not klines:
-            return {"symbol": bn_symbol, "interval": interval, "step": 0.0, "pending": 0, "candles": []}
+            return {"symbol": bn_symbol, "interval": interval, "step": 0.0, "pending": 0, "candles": [], **_META}
 
         candles_info = []
         for kl in klines:
@@ -328,6 +348,7 @@ def crypto_footprint(
             "candles": [
                 _candle_out(ci, bins_by_time.get(ci["openTime"]), step) for ci in candles_info
             ],
+            **_META,
         }
         # A partial answer is not kept: the next request should read more.
         if data["pending"] == 0:

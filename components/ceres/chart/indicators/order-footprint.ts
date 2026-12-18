@@ -16,52 +16,34 @@
  *
  * A strip at the bottom of the pane carries the per-candle totals at every
  * zoom — DELTA and CUM Δ are the trend of the order flow across the screen.
+ * Each cell sits under its candle (same x); the strip itself stays on the
+ * pane's floor. The chart keeps the auto-scaled candles above it
+ * (`reserveBottom`), and a drag in the pane moves the candles up and down
+ * (`freePriceDrag`) to look at a part the strip covers.
  *
- * Data source: Binance klines (totals, every candle) + aggTrades (rows, the
- * most recent candles). Crypto only.
+ * Data sources: crypto — Binance klines (totals, every candle) + aggTrades
+ * (rows, the most recent candles); US stocks and ETFs — SIP prints via Alpaca
+ * (backend sip_prints.py), every candle exact, regular session, stamped on the
+ * exchange wall clock like the chart's bars, 15 min behind on the free plan.
+ *
+ * The chart is given `createLiveFootprintOverlay(feed)`: one overlay object that
+ * reads the feed, so new prints repaint it instead of rebuilding the chart.
  */
 
 import type { Time } from "lightweight-charts";
+import type { components } from "../../../../lib/api-types.gen.ts";
+import type { FootprintFeed } from "../footprint-feed";
 import type { CanvasOverlay, OhlcvBar } from "../types";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export interface FootprintLevel {
-  priceLow: number;
-  priceHigh: number;
-  buyVol: number;
-  sellVol: number;
-}
-
-export interface FootprintCandle {
-  openTime: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-  trades?: number;
-  /** Empty when the candle is outside the detail window or not read yet. */
-  levels: FootprintLevel[];
-  /** Exact, from the kline — not the sum of `levels`. */
-  totalBuyVol: number;
-  totalSellVol: number;
-  /** Share of the candle's volume the levels hold; null when it has no levels. */
-  coverage?: number | null;
-  /** Lowest / highest running delta inside the candle; null when coverage is partial. */
-  minDelta?: number | null;
-  maxDelta?: number | null;
-}
-
-export interface FootprintData {
-  symbol: string;
-  interval: string;
-  /** Price grid of `levels`: every level is [k*step, (k+1)*step). */
-  step?: number;
-  /** Candles whose levels the backend has still to read. */
-  pending?: number;
-  candles: FootprintCandle[];
-}
+// The response shapes are generated from backend/api_schemas.py (FootprintOut) —
+// one model for Binance (/api/crypto/footprint) and the SIP (/api/orderflow/…/footprint).
+// Change them there, then dump_api_schema.py + npm run gen:api-types.
+type Schemas = components["schemas"];
+export type FootprintLevel = Schemas["FootprintLevel"];
+export type FootprintCandle = Schemas["FootprintCandle"];
+export type FootprintData = Schemas["FootprintOut"];
 
 // ── Row maths (pure — chart/__tests__/order-footprint.test.ts) ───────────────
 
@@ -125,6 +107,38 @@ export function scaleTop(magnitudes: number[], q = 0.95): number {
   // perf-ok: once per data set / zoom step, cached by the overlay
   present.sort((a, b) => a - b);
   return present[Math.min(present.length - 1, Math.floor(q * present.length))];
+}
+
+/** Space between two bars' slots, from the chart's bar spacing. */
+function slotGap(barSpacing: number): number {
+  return barSpacing >= 12 ? Math.min(8, Math.max(2, barSpacing * 0.06)) : barSpacing >= 5 ? 1 : 0;
+}
+
+/** Per-candle totals strip, in the order it is drawn. */
+const SUMMARY_LABELS = ["VOL", "BUY", "SELL", "DELTA", "DELTA %", "CUM Δ", "MIN Δ", "MAX Δ"];
+
+/**
+ * Which totals rows the strip at the bottom of the pane carries, and how tall
+ * each is — from the bar's room and the pane's height only, so the chart can
+ * ask for the strip's height (to keep the candles above it) without drawing.
+ */
+export function summaryStripLayout(
+  barSpacing: number,
+  paneHeight: number
+): { labels: string[]; rowH: number; stripText: boolean; height: number } {
+  const slotW = barSpacing - slotGap(barSpacing);
+  const stripText = slotW >= 44;
+  const rowH = stripText ? 14 : 9;
+  const wanted = !stripText
+    ? ["DELTA", "CUM Δ"]
+    : paneHeight >= 440
+      ? SUMMARY_LABELS
+      : paneHeight >= 260
+        ? ["VOL", "DELTA", "DELTA %", "CUM Δ"]
+        : ["DELTA", "CUM Δ"];
+  const labels = SUMMARY_LABELS.filter((l) => wanted.includes(l));
+  // +3: the strip's ground starts a pixel above the first row and ends two below.
+  return { labels, rowH, stripText, height: labels.length * rowH + 3 };
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -212,6 +226,29 @@ interface SummaryRow {
 }
 
 // ── Overlay Factory ─────────────────────────────────────────────────────────
+
+/** The footprint of a feed that keeps moving: same object for the life of the feed. */
+export function createLiveFootprintOverlay(feed: FootprintFeed): CanvasOverlay {
+  let drawnFor: FootprintData | null = null;
+  let inner = createFootprintOverlay(null);
+  return {
+    id: "order-footprint",
+    name: "Order Footprint",
+    mode: "full",
+    width: 0,
+    freePriceDrag: true,
+    subscribe: (repaint) => feed.subscribe(repaint),
+    reserveBottom: (barSpacing, paneHeight) =>
+      feed.data?.candles?.length ? summaryStripLayout(barSpacing, paneHeight).height : 0,
+    draw(...args) {
+      if (feed.data !== drawnFor) {
+        drawnFor = feed.data;
+        inner = createFootprintOverlay(drawnFor);
+      }
+      inner.draw(...args);
+    },
+  };
+}
 
 export function createFootprintOverlay(footprintData?: FootprintData | null): CanvasOverlay {
   const candles = footprintData?.candles ?? [];
@@ -353,6 +390,9 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
     name: "Order Footprint",
     mode: "full",
     width: 0,
+    freePriceDrag: true,
+    reserveBottom: (barSpacing, paneHeight) =>
+      candles.length ? summaryStripLayout(barSpacing, paneHeight).height : 0,
 
     draw(ctx, chart, mainSeries, _data, isDark, rect) {
       if (!candles.length || !_data.length) return;
@@ -363,8 +403,7 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
       const y = (price: number) => mainSeries.priceToCoordinate(price + basis);
 
       // ── Layout: what a bar has room for ──
-      const gap =
-        barSpacing >= 12 ? Math.min(8, Math.max(2, barSpacing * 0.06)) : barSpacing >= 5 ? 1 : 0;
+      const gap = slotGap(barSpacing);
       const slotW = barSpacing - gap;
       const level: "table" | "delta" | "heat" | "wash" =
         slotW >= 64 ? "table" : slotW >= 30 ? "delta" : slotW >= 7 ? "heat" : "wash";
@@ -520,16 +559,8 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
 
       // ── Summary strip: every candle, every zoom ──
       if (!drawn.length) return;
-      const stripText = slotW >= 44;
-      const rowH = stripText ? 14 : 9;
-      const wanted = !stripText
-        ? ["DELTA", "CUM Δ"]
-        : rect.height >= 440
-          ? ["VOL", "BUY", "SELL", "DELTA", "DELTA %", "CUM Δ", "MIN Δ", "MAX Δ"]
-          : rect.height >= 260
-            ? ["VOL", "DELTA", "DELTA %", "CUM Δ"]
-            : ["DELTA", "CUM Δ"];
-      const summary = SUMMARY.filter((r) => wanted.includes(r.label));
+      const { labels, rowH, stripText } = summaryStripLayout(barSpacing, rect.height);
+      const summary = SUMMARY.filter((r) => labels.includes(r.label));
       const stripTop = rect.height - summary.length * rowH - 2;
       const sumFont = slotW >= 84 ? 10 : 9;
       const cellW = Math.max(1, slotW);

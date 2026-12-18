@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { useOptions } from "../hooks/useStockData";
+import { daysToExpiry } from "../lib/bs-greeks";
 import { atmIvSigma } from "../lib/options-units";
 import type { ceresColors } from "../lib/theme-config";
 
@@ -391,12 +392,6 @@ function bsPrice(
   return K * Math.exp(-r * T) * normCDF(-d2) - S * normCDF(-d1);
 }
 
-function daysToExpiry(expiryStr: string): number {
-  const exp = new Date(`${expiryStr}T16:00:00`);
-  const now = new Date();
-  return Math.max(0, (exp.getTime() - now.getTime()) / 86_400_000);
-}
-
 // ── Payoff computation ───────────────────────────────────────────────────────
 
 function legPnl(leg: BuilderLeg, S: number, spot: number, evalExpiry: string): number {
@@ -410,7 +405,7 @@ function legPnl(leg: BuilderLeg, S: number, spot: number, evalExpiry: string): n
   }
 
   // Far-dated leg still has time value → use BS pricing
-  const remainingDays = daysToExpiry(leg.expiry) - daysToExpiry(evalExpiry);
+  const remainingDays = (Date.parse(leg.expiry) - Date.parse(evalExpiry)) / 86_400_000;
   const T = Math.max(0.003, remainingDays / 365);
   const sig = leg.iv > 0 ? leg.iv : 0.3;
   const r = 0.05;
@@ -460,7 +455,13 @@ type StrategyMetrics = {
   sharpeEst: number; // estimated Sharpe-like ratio
 };
 
-function computeStats(legs: BuilderLeg[], spot: number, ivAnnual: number): StrategyMetrics {
+/** `now` = the moment of a saved chain; undefined = now. */
+function computeStats(
+  legs: BuilderLeg[],
+  spot: number,
+  ivAnnual: number,
+  now?: Date
+): StrategyMetrics {
   const nGrid = 500;
   const payoff = buildPayoff(legs, spot, nGrid);
   const pnls = payoff.map((p) => p.pnl);
@@ -491,7 +492,7 @@ function computeStats(legs: BuilderLeg[], spot: number, ivAnnual: number): Strat
     .filter((l) => l.kind !== "SHARE")
     .map((l) => l.expiry)
     .sort();
-  const T = expiries.length > 0 ? Math.max(0.003, daysToExpiry(expiries[0]) / 365) : 30 / 365;
+  const T = expiries.length > 0 ? Math.max(0.003, daysToExpiry(expiries[0], now) / 365) : 30 / 365;
   const sig = Math.max(0.05, ivAnnual > 0 ? ivAnnual : 0.3);
   const r = 0.05;
   const mu = Math.log(spot) + (r - 0.5 * sig * sig) * T;
@@ -634,7 +635,8 @@ function rankAllStrategies(
   nearExpiry: string,
   farExpiry: string,
   farCalls?: OptionRow[],
-  farPuts?: OptionRow[]
+  farPuts?: OptionRow[],
+  now?: Date
 ): QuickMetrics[] {
   const results: QuickMetrics[] = [];
   for (const t of TEMPLATES) {
@@ -650,7 +652,7 @@ function rankAllStrategies(
       farPuts
     );
     if (legs.length === 0) continue;
-    const stats = computeStats(legs, spot, iv);
+    const stats = computeStats(legs, spot, iv, now);
     results.push({
       id: t.id,
       name: t.name,
@@ -931,15 +933,17 @@ function PayoffChart({
   legs,
   spot,
   ivAnnual,
+  now,
   colors,
 }: {
   legs: BuilderLeg[];
   spot: number;
   ivAnnual: number;
+  now?: Date;
   colors: typeof ceresColors.dark;
 }) {
   const payoff = useMemo(() => buildPayoff(legs, spot), [legs, spot]);
-  const stats = useMemo(() => computeStats(legs, spot, ivAnnual), [legs, spot, ivAnnual]);
+  const stats = useMemo(() => computeStats(legs, spot, ivAnnual, now), [legs, spot, ivAnnual, now]);
 
   const maxY = Math.max(...payoff.map((d) => Math.abs(d.pnl)), 1);
   const domainY: [number, number] = [-maxY * 1.15, maxY * 1.15];
@@ -1337,10 +1341,16 @@ function useMultiExpiryChain(symbol: string, expiries: string[]) {
 export function StrategyBuilder({
   symbol,
   chainData,
+  saved,
+  now,
   colors,
 }: {
   symbol: string;
   chainData: ChainData;
+  /** Which chain the far expiry is read from — the near one's. */
+  saved?: string;
+  /** The moment of a saved chain; undefined = now. */
+  now?: Date;
   colors: typeof ceresColors.dark;
 }) {
   const [selectedTemplate, setSelectedTemplate] = useState<string>("long-call");
@@ -1364,7 +1374,7 @@ export function StrategyBuilder({
 
   // Fetch far-expiry chain for multi-expiry strategies or ranking
   const needFar = template?.multiExpiry || rankFetchFar;
-  const farQuery = useOptions(needFar ? symbol : null, farExpiry || undefined);
+  const farQuery = useOptions(needFar ? symbol : null, farExpiry || undefined, false, saved);
   const farChain = farQuery.data as ChainData | undefined;
 
   // IV for probability model (decimal, e.g. 0.30) — `ivCurrent` already is one.
@@ -1381,9 +1391,10 @@ export function StrategyBuilder({
       chainData.expiry,
       farExpiry,
       farChain?.calls,
-      farChain?.puts
+      farChain?.puts,
+      now
     );
-  }, [showRanking, chainData, spot, ivAnnual, farExpiry, farChain]);
+  }, [showRanking, chainData, spot, ivAnnual, farExpiry, farChain, now]);
 
   // Available strikes from current chain (± 20% of spot)
   const availableStrikes = useMemo(() => {

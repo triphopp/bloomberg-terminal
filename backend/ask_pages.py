@@ -90,6 +90,25 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                   "TRADE GUARD caps) and the open questions (no thesis, no kill line, no holding rules), tier A/B/C "
                   "and the size it allows, the symbol's events this month. A list of conflicts, never a buy / sell "
                   "call — say which facts conflict, not what to do"),
+        "rs": ("/api/rs/list", {"sort": "rs", "liquid": "false", "limit": 100},
+               "MKT left panel → RS: S&P 500 members (SPY holdings) ranked by IBD-style relative strength vs SPY, "
+               "computed once per session after the close — RS percentile 0–99 among the members only, not the "
+               "whole market (99 = stronger than 99% of them), the same 1/3/6 months ago, 12-1 momentum and its "
+               "percentile, % from the 52-week high, the price's own 3-month return (ret3m, not against SPY) and "
+               "% vs its 200-day average (vs200), sector, industry and the industry's RS, market cap, average "
+               "$ volume. Momentum as context — never a buy / sell call or a score"),
+        "rs_fall": ("/api/rs/list", {"sort": "fall", "liquid": "false", "limit": 100},
+                    "MKT → RS → FALL: the same members, RS dropping fastest (RS now − 3 months ago) first, kept "
+                    "only when the price itself is falling too — 3-month return < 0 and below the 200-day average "
+                    "(falling: null = under 200 sessions, kept unchecked); not_falling = how many were left out "
+                    "because RS fell while the price did not. Weakness as context — never a put / sell call"),
+        "rs_symbol": ("/api/rs/symbol/{symbol}", {"history": 20},
+                      "RS Rating of one S&P 500 member: its row (as in rs), its industry (median member "
+                      "percentile, rank among industries, top names) and the last 20 sessions of its RS "
+                      "percentile; ranked: false = not a member (or under 120 sessions)"),
+        "rs_industries": ("/api/rs/industries", {},
+                          "RS by industry inside the S&P 500: Yahoo industries with ≥ 3 members — median RS "
+                          "percentile, the same 3 months ago, rank among industries, strongest names"),
         "breadth": ("/api/webull/breadth", {},
                     "STRUCTURE → BRDTH: every US sector — names up, down and unchanged, the sector's move and value — "
                     "and the same counted over the whole market (Webull, today's session)"),
@@ -138,7 +157,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                          "STRUCTURE → FLOW: traded value in and out of the ticker per day for the last 5 sessions, split by "
                          "order size (large / medium / small) — Webull's own split, its size lines are not published; "
                          "US stocks and ETFs only"),
-        "options": ("/api/options/{symbol}", {},
+        "options": ("/api/options/{symbol}", {"saved": "auto"},
                     "OPTIONS tab: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
                      "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
@@ -154,10 +173,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                 "DCF tab: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
     },
     "options": {
-        "chain": ("/api/options/{symbol}", {},
+        "chain": ("/api/options/{symbol}", {"saved": "auto"},
                   "OPT workbench: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call "
                   "ratio, ATM IV, every expiry — the expiry picked on screen is in the screen text"),
-        "term": ("/api/options/{symbol}/surface", {},
+        "term": ("/api/options/{symbol}/surface", {"saved": "auto"},
                  "OPT term structure: per expiry (first 10) the ATM IV, 90% put and 110% call IV, skew (put − call, "
                  "vol points) and the ±1 sigma expected move — Yahoo's IV per contract, not the smile panel's CRR/B-76 IV"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
@@ -172,7 +191,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                      "capture), the convention where nothing was signed; flow.signedShare = how much of the gross "
                      "gamma rests on signed flow, flow.conventionNet = the convention's net beside it. Coarse, "
                      "an estimate of dealer books, never a direction"),
-        "iv-min": ("/api/options/{symbol}/iv-minimum", {},
+        "iv-min": ("/api/options/{symbol}/iv-minimum", {"saved": "auto"},
                    "OPT VOL SURFACE → SVI SURFACE · LOWEST IV: one raw SVI fit per expiry (within 180 days) on OTM "
                    "quotes, log(K/F), CRR (B-76 for index) IV of the mid; per expiry the strike where the fitted IV "
                    "is lowest (closed form), that IV, ATM IV, fit RMSE, EXTRAP when the bottom lies outside the "
@@ -201,7 +220,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                       "gross (x convention, xFlow flow-signed, posterior mean), chi = lambda (bp of a bar's return "
                       "per unit of its flow imbalance, Kyle's lambda) and vr (5-bar variance ratio: > 1 moves run "
                       "on, < 1 reverse), noise = flow noise (T), toZero = spot's distance from the zero-gamma "
-                      "level (where the hedging feedback changes sign — NOT a critical point); lambdaNorm = "
+                      "level (where the hedging feedback changes sign — NOT a critical point); lambdaUsual = the "
+                      "lambda to quote: mean lambda/sigma of the earlier days × this day's sigma (one day's own "
+                      "lambda is mostly noise: it explained < 1% of the next hour's price response, the usual one "
+                      "~7%; neither was found to predict volatility); lambdaNorm = "
                       "lambda ÷ sigma (sd of the same bars' returns, takes out the day's volatility); lambdaQuote = "
                       "lambda on Webull-sided prints only (the tick rule lifts lambda — trust lambda less the "
                       "further the two are apart); lambdaOpen / lambdaRest = lambda over the first openMinutes / "
@@ -212,7 +234,11 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                       "(lambda_eff = lambda / D; gamma = hedging that reaches this tape from the dealer-sign "
                       "posterior; lo/hi band; convention = D if all the convention's gamma were hedged on this "
                       "tape): > 1 damps, < 1 amplifies, 0 = the model blows up — not a forecast of a squeeze; "
-                      "relation / relationNorm = slope of lambda / lambdaNorm on M across days. H (customer "
+                      "distance.measured false = NOT a measurement (gap: too few days / band too wide): quote no "
+                      "number from it; "
+                      "relation / relationNorm = slope of lambda / lambdaNorm on M across days (M is the feedback's "
+                      "sign and share, so the model has the response rise as M turns negative and peak where D "
+                      "nears 0, not at M = 0; a negative slope agrees, weakly). H (customer "
                       "gamma demand) not built. Never a direction"),
         "gex-map": ("/api/options/{symbol}/gex", {"cells": "true", "sign": "flow"},
                     "OPT GEX → PHASE dealer map: cells = dealers' net and gross GEX per (expiry, strike) inside "
@@ -246,6 +272,13 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                         "ROTATION tab of the right column: headlines of each US GICS sector beside its ROT quadrant, headline tone counted (POS/NEG/NEU word list, not meaning) and whether tone CONFIRMS or DIVERGES from the quadrant"),
         "rotation_th": ("/api/news/rotation", {"market": "TH", "kind": "industry"},
                         "ROTATION tab, Thai market: headlines naming the largest members of each SET industry group, tone and its read against the group's ROT quadrant"),
+        "research": ("/api/news/research", {},
+                     "RESEARCH tab: survey medians against the survey before — sme = NY Fed Survey of Market "
+                     "Expectations (fed funds path by meeting, PCE, GDP, unemployment, recession odds; %, p25/p75 = "
+                     "middle half; published weeks after it was taken), spf = Philadelphia Fed Survey of Professional "
+                     "Forecasters (quarterly) — and headlines about the BofA Fund Manager Survey, Bloomberg Markets "
+                     "Pulse, JPMorgan's Treasury client survey (stories that mention it) and Goldman Sachs Insights. "
+                     "The headlines are secondary: the reports themselves are not read here. Opinions, not a signal"),
         "data": ("/api/v2/series", {},
                  "DATA tab: published series recorded here day by day (e.g. DRAM spot prices): last value, date, source"),
     },
@@ -435,6 +468,11 @@ def _iv_at(rows: list[dict], m: float, reach: float = 0.0) -> float | None:
     return None
 
 
+def _origin(data: dict) -> dict:
+    """Said first when the figures are not live: the saved session they were read from."""
+    return {k: data[k] for k in ("asOf", "saved") if data.get(k)}
+
+
 def _surface(data: Any, points: int) -> Any:
     """~1,000 contracts of the surface → one row per expiry, as the OPT term panel reads it."""
     if not isinstance(data, dict):
@@ -442,13 +480,14 @@ def _surface(data: Any, points: int) -> Any:
     from datetime import date
 
     spot = data.get("spot") or 0
+    today = date.fromisoformat(data["saved"]["session"]) if data.get("saved") else date.today()
     # Two-sided quotes only: outside US hours Yahoo zeroes bid/ask and leaves placeholder IVs.
     every = [r for r in (data.get("surface") or []) if isinstance(r, dict)]
     rows = [r for r in every if "bid" not in r or ((r.get("bid") or 0) > 0 and (r.get("ask") or 0) > 0)]
     term = []
     for exp in data.get("expirations") or []:
         try:
-            days = (date.fromisoformat(exp) - date.today()).days
+            days = (date.fromisoformat(exp) - today).days
         except (TypeError, ValueError):
             continue
         mine = [r for r in rows if r.get("expiry") == exp]
@@ -468,7 +507,7 @@ def _surface(data: Any, points: int) -> Any:
             "move_1sd_pct": None if move is None or not spot else round(move / spot * 100, 2),
         })
     return {
-        "symbol": data.get("symbol"), "spot": spot, "term": term,
+        "symbol": data.get("symbol"), "spot": spot, "term": term, **_origin(data),
         "unquoted_contracts_dropped": len(every) - len(rows),
         "_note": "ATM = IV at moneyness 0 between the bracketing strikes, mean of call and put; "
                  "90/110 = put IV at -10%, call IV at +10%; move = spot * ATM * sqrt(days/365)",
@@ -640,12 +679,43 @@ def _iv_minimum(data: Any, points: int) -> Any:
         else:
             row["unavailable"] = s.get("reason")
         rows.append(row)
-    return {**{k: data[k] for k in ("symbol", "spot", "ivModel", "sample", "coordinate", "rangePct",
+    return {**_origin(data), **{k: data[k] for k in ("symbol", "spot", "ivModel", "sample", "coordinate", "rangePct",
                                     "lowest", "highest", "fitted", "calendarFlags") if k in data},
             "slices": rows}
 
 
+def _research(data: Any, points: int) -> Any:
+    """Survey tables as label → figures (no list for `shrink` to cut: a median without its
+    neighbours misleads), and the newest few headlines of each source."""
+    if not isinstance(data, dict) or "news" not in data:
+        return data
+    spf, sme = data["spf"].get("survey"), data["sme"].get("survey")
+    out: dict[str, Any] = {"pending": data.get("pending") or None}
+    if sme:
+        out["ny_fed_sme"] = {
+            **{k: sme.get(k) for k in ("period", "prev_period", "released", "url")},
+            "unit": "%; [median, previous survey's median, p25, p75]",
+            **{g["title"]: {r["label"]: str([r["median"], r["prev"], r["p25"], r["p75"]]) for r in g["rows"]}
+               for g in sme["groups"]},
+        }
+    if spf:
+        out["philly_fed_spf"] = {
+            **{k: spf.get(k) for k in ("period", "released", "url")},
+            "changes": " | ".join(spf["headlines"]), "unit": "new (previous survey)",
+            **{t["title"]: {f"{r['group']} {r['label']}": ", ".join(
+                f"{c} {v['new']} ({v['prev']})" for c, v in zip(t["columns"], r["values"])) for r in t["rows"]}
+               for t in spf["tables"]},
+        }
+    for n in data["news"]:
+        out[n["id"]] = {"source": n["label"], "note": n["note"], "error": n["error"],
+                        "total": len(n["items"]),
+                        "newest": {f"{a['published_at'][:10]} {a['outlet']} #{i + 1}": f"{a['title']} <{a['url']}>"
+                                   for i, a in enumerate(n["items"][:6])}}
+    return out
+
+
 _SHAPES: dict[tuple[str, str], Shape] = {
+    ("news", "research"): _research,
     ("options", "iv-min"): _iv_minimum,
     ("market", "rotation_us"): _rotation,
     ("market", "rotation_th"): _rotation,

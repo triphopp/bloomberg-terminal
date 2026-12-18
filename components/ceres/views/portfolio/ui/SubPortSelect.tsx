@@ -1,11 +1,15 @@
 "use client";
+import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import { ACCOUNT_NAMES, subPortsAtom } from "../constants";
 import type { Colors } from "../helpers";
+import { portfolioQueries } from "../queries";
+import type { Account } from "../types";
 
-// Dropdown of known sub-ports for a given account, persisted in localStorage.
+// Dropdown of known sub-ports for a given account: those its trades already
+// carry (from the backend) and those added here, persisted in localStorage.
 // "+ Add new sub-port…" lets the user register a brand-new account number
 // on the spot — no code edit needed, and it works for any account, not just
 // Finansia (Dime, InnovestX, or any future account get the same feature).
@@ -32,7 +36,14 @@ export function SubPortSelect({
   }, [adding]);
 
   const accName = ACCOUNT_NAMES[accountId] ?? accountId;
-  const subs = allSubs[accountId] ?? [];
+  const { data: accounts } = useQuery(portfolioQueries.accounts());
+  const inBook = Array.isArray(accounts)
+    ? ((accounts as Account[]).find((a) => a.id === accountId)?.sub_ports ?? [])
+    : [];
+  // The current value too, or a tag the list does not know would show as "none".
+  const subs = [
+    ...new Set([...inBook, ...(allSubs[accountId] ?? []), ...(value ? [value] : [])]),
+  ].sort();
 
   const addPort = () => {
     const num = newPort.trim();
@@ -54,7 +65,7 @@ export function SubPortSelect({
           ref={newPortRef}
           className="flex-1"
           style={inputStyle}
-          placeholder="เลขบัญชี e.g. 0153717"
+          placeholder="account no. e.g. 1000001"
           value={newPort}
           onChange={(e) => setNewPort(e.target.value)}
           onKeyDown={(e) => {

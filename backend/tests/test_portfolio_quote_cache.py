@@ -147,6 +147,57 @@ def test_session_quote_returns_empty_when_never_seen(monkeypatch):
     assert pv2._fetch_session_quote("NEVERSEEN") == {}
 
 
+def _book(monkeypatch, symbols):
+    from contextlib import contextmanager
+
+    class _Conn:
+        def execute(self, *_a):
+            return self
+
+        def fetchall(self):
+            return [{"symbol": s, "resolved_symbol": s, "market": "US", "account_id": "a"}
+                    for s in symbols]
+
+    @contextmanager
+    def fake_db(*_a, **_k):
+        yield _Conn()
+
+    monkeypatch.setattr(pv2, "get_db", fake_db)
+    monkeypatch.setattr(pv2, "_trade_yf_symbol", lambda pos: pos["symbol"])
+    monkeypatch.setattr(pv2.overnight_quotes, "quotes", lambda _syms: {})
+
+
+def test_premarket_reads_the_whole_book_in_one_request(monkeypatch):
+    """One batched quote for every position; `.info` only for what it did not answer."""
+    import time
+
+    import market_snapshots as ms
+    _clear_caches()
+    now = int(time.time())
+    batches, singles = [], []
+
+    def fetch(chunk):
+        batches.append(sorted(chunk))
+        return [{"symbol": s, "regularMarketPrice": 100.0, "marketState": "PRE",
+                 "exchangeTimezoneName": "America/New_York",
+                 "preMarketPrice": 102.0, "preMarketChange": 2.0, "preMarketTime": now}
+                for s in chunk if s != "ODD"]
+
+    class _Info:
+        raw = {"marketState": "CLOSED", "regularMarketPrice": 5.0}
+
+    monkeypatch.setattr(ms, "_v7_fetch", fetch)
+    monkeypatch.setattr(pv2.market_data, "get_info", lambda s: singles.append(s) or _Info())
+    _book(monkeypatch, ["AAA", "BBB", "ODD"])
+    quotes = pv2.get_premarket(account_id=None)["quotes"]
+    assert batches == [["AAA", "BBB", "ODD"]] and singles == ["ODD"]
+    assert quotes["AAA"]["pre_price"] == 102.0 and quotes["AAA"]["pre_change_pct"] == 2.0
+    assert quotes["AAA"]["market_state"] == "PRE"
+    assert quotes["ODD"]["regular_price"] == 5.0
+    pv2.get_premarket(account_id=None)
+    assert len(batches) == 1 and singles == ["ODD"]
+
+
 def test_session_last_good_expires_next_day(monkeypatch):
     _clear_caches()
     pv2._session_last_good["AAPL"] = {"market_state": "PRE", "day": "2020-01-01"}

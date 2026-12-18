@@ -1,6 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { localDay } from "../../../lib/trade-day";
 import { type Colors, fmtAmt } from "../helpers";
 import { NumInput } from "./NumInput";
 
@@ -38,11 +39,7 @@ export type LedgerAccount = {
   agreed?: Record<string, { as_of: string | null; difference: string | null }>;
 };
 
-/** Today on the user's clock (toISOString is UTC: 02:00 in Bangkok is still yesterday). */
-export function localDay(d = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
+export { localDay };
 
 export async function ledgerCall(path: string, method = "GET", body?: unknown) {
   const r = await fetch(`/api/v2/ledger${path}`, {
@@ -78,6 +75,15 @@ export function useInvalidateLedger() {
   return () => {
     for (const k of LEDGER_QUERY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
   };
+}
+
+/** After a CASH write: the CASH figure (PORT's summary) and the wallets beside it. */
+export function useCashChanged() {
+  const qc = useQueryClient();
+  return useCallback(() => {
+    for (const k of LEDGER_QUERY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+    return qc.invalidateQueries({ queryKey: ["portfolio", "summary"] });
+  }, [qc]);
 }
 
 const selStyle = (colors: Colors) => ({

@@ -51,7 +51,7 @@ The engine knows no fee rates:
 
 ```python
 def fee_schedule(broker: str, currency: str, side: str, qty: float, price: float) -> dict | None:
-    return {"commission": 2.85, "vat": 0.20, "total": 3.05, "label": "Dime schedule"}  # or None
+    return {"commission": 2.85, "vat": 0.17, "total": 3.05, "label": "Dime schedule"}  # or None
 ```
 
 ## OCR backends
@@ -103,5 +103,5 @@ pip install -e ".[test]"   # from this directory
 pytest                     # engine only, no OCR model needed
 ```
 
-The fixtures hold real order numbers and amounts (the account number is
-replaced). Review them before making the repo public.
+The fixtures are OCR output with made-up account numbers, order numbers and
+amounts. Never add one from a real slip without replacing them.

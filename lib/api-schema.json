@@ -1,6 +1,1919 @@
 {
   "components": {
     "schemas": {
+      "ChainOrigin": {
+        "additionalProperties": false,
+        "description": "The part every options answer shares: from which moment its quotes are.",
+        "properties": {
+          "asOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC moment of a saved chain's quotes; null = read now",
+            "title": "Asof"
+          },
+          "quotes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChainQuotes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "saved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedChainStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "asOf",
+          "saved",
+          "quotes"
+        ],
+        "title": "ChainOrigin",
+        "type": "object"
+      },
+      "ChainQuotes": {
+        "additionalProperties": false,
+        "properties": {
+          "nearShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "near-the-money contracts with a bid and an ask, 0–1",
+            "title": "Nearshare"
+          },
+          "thin": {
+            "description": "under half of them: the minutes after the open, or a shut market",
+            "title": "Thin",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nearShare",
+          "thin"
+        ],
+        "title": "ChainQuotes",
+        "type": "object"
+      },
+      "DarkDay": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "off": {
+            "title": "Off",
+            "type": "number"
+          },
+          "offShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offshare"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "volume",
+          "off",
+          "offShare",
+          "complete"
+        ],
+        "title": "DarkDay",
+        "type": "object"
+      },
+      "DarkFlowOut": {
+        "additionalProperties": false,
+        "description": "GET /api/orderflow/{symbol}/dark — context for where size traded, never a signal.",
+        "properties": {
+          "blockMin": {
+            "title": "Blockmin",
+            "type": "number"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/DarkPrint"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DarkDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "delayedMinutes": {
+            "title": "Delayedminutes",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowDayError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/DarkLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "live": {
+            "description": "US: the websocket is extending today's session (sip_stream.py); false for crypto",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
+          "progress": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowProgress"
+            },
+            "title": "Progress",
+            "type": "array"
+          },
+          "signing": {
+            "title": "Signing",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "number"
+          },
+          "sweepMin": {
+            "title": "Sweepmin",
+            "type": "number"
+          },
+          "sweeps": {
+            "items": {
+              "$ref": "#/components/schemas/DarkSweep"
+            },
+            "title": "Sweeps",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto",
+            "title": "Through"
+          }
+        },
+        "required": [
+          "symbol",
+          "step",
+          "levels",
+          "blocks",
+          "sweeps",
+          "days",
+          "blockMin",
+          "sweepMin",
+          "source",
+          "signing",
+          "plan",
+          "delayedMinutes",
+          "live",
+          "through",
+          "pending",
+          "progress",
+          "errors"
+        ],
+        "title": "DarkFlowOut",
+        "type": "object"
+      },
+      "DarkLevel": {
+        "additionalProperties": false,
+        "properties": {
+          "buyVol": {
+            "title": "Buyvol",
+            "type": "number"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "offVol": {
+            "title": "Offvol",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "priceHigh": {
+            "title": "Pricehigh",
+            "type": "number"
+          },
+          "priceLow": {
+            "title": "Pricelow",
+            "type": "number"
+          },
+          "sellVol": {
+            "title": "Sellvol",
+            "type": "number"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of all off-exchange volume in the window",
+            "title": "Share"
+          }
+        },
+        "required": [
+          "price",
+          "priceLow",
+          "priceHigh",
+          "offVol",
+          "share",
+          "buyVol",
+          "sellVol",
+          "days"
+        ],
+        "title": "DarkLevel",
+        "type": "object"
+      },
+      "DarkPrint": {
+        "additionalProperties": false,
+        "properties": {
+          "notional": {
+            "title": "Notional",
+            "type": "number"
+          },
+          "off": {
+            "title": "Off",
+            "type": "boolean"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "side": {
+            "description": "+1 buy, −1 sell, 0 unsigned",
+            "title": "Side",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "number"
+          },
+          "time": {
+            "description": "ms, exchange wall clock read as UTC",
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "price",
+          "size",
+          "notional",
+          "side",
+          "off"
+        ],
+        "title": "DarkPrint",
+        "type": "object"
+      },
+      "DarkSweep": {
+        "additionalProperties": false,
+        "properties": {
+          "notional": {
+            "title": "Notional",
+            "type": "number"
+          },
+          "priceHigh": {
+            "title": "Pricehigh",
+            "type": "number"
+          },
+          "priceLow": {
+            "title": "Pricelow",
+            "type": "number"
+          },
+          "prints": {
+            "title": "Prints",
+            "type": "integer"
+          },
+          "side": {
+            "title": "Side",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "number"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "side",
+          "size",
+          "notional",
+          "priceLow",
+          "priceHigh",
+          "prints"
+        ],
+        "title": "DarkSweep",
+        "type": "object"
+      },
+      "FootprintCandle": {
+        "additionalProperties": false,
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "share of the volume the rows hold (US: the signed share); null without rows",
+            "title": "Coverage"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "levels": {
+            "description": "empty when the candle's rows are not read",
+            "items": {
+              "$ref": "#/components/schemas/FootprintLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "maxDelta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxdelta"
+          },
+          "minDelta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mindelta"
+          },
+          "offVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: off-exchange volume of the candle; null for crypto",
+            "title": "Offvol"
+          },
+          "open": {
+            "title": "Open",
+            "type": "number"
+          },
+          "openTime": {
+            "description": "ms; crypto = UTC, US = exchange wall clock read as UTC (the chart's own stamp)",
+            "title": "Opentime",
+            "type": "integer"
+          },
+          "sweepBuyVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: intermarket-sweep volume, buyer side; null for crypto",
+            "title": "Sweepbuyvol"
+          },
+          "sweepSellVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: intermarket-sweep volume, seller side; null for crypto",
+            "title": "Sweepsellvol"
+          },
+          "totalBuyVol": {
+            "title": "Totalbuyvol",
+            "type": "number"
+          },
+          "totalSellVol": {
+            "title": "Totalsellvol",
+            "type": "number"
+          },
+          "trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trades"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "openTime",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "trades",
+          "levels",
+          "totalBuyVol",
+          "totalSellVol",
+          "coverage",
+          "minDelta",
+          "maxDelta",
+          "offVol",
+          "sweepBuyVol",
+          "sweepSellVol"
+        ],
+        "title": "FootprintCandle",
+        "type": "object"
+      },
+      "FootprintLevel": {
+        "additionalProperties": false,
+        "description": "One row of a candle: [priceLow, priceHigh) on the response's grid.",
+        "properties": {
+          "buyVol": {
+            "title": "Buyvol",
+            "type": "number"
+          },
+          "offVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto",
+            "title": "Offvol"
+          },
+          "priceHigh": {
+            "title": "Pricehigh",
+            "type": "number"
+          },
+          "priceLow": {
+            "title": "Pricelow",
+            "type": "number"
+          },
+          "sellVol": {
+            "title": "Sellvol",
+            "type": "number"
+          }
+        },
+        "required": [
+          "priceLow",
+          "priceHigh",
+          "buyVol",
+          "sellVol",
+          "offVol"
+        ],
+        "title": "FootprintLevel",
+        "type": "object"
+      },
+      "FootprintOut": {
+        "additionalProperties": false,
+        "description": "GET /api/crypto/footprint/{symbol} (Binance) and GET /api/orderflow/{symbol}/footprint (US, SIP).",
+        "properties": {
+          "candles": {
+            "items": {
+              "$ref": "#/components/schemas/FootprintCandle"
+            },
+            "title": "Candles",
+            "type": "array"
+          },
+          "days": {
+            "description": "US: sessions held, oldest first; empty for crypto",
+            "items": {
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "delayedMinutes": {
+            "title": "Delayedminutes",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowDayError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "live": {
+            "description": "US: the websocket is extending today's session (sip_stream.py); false for crypto",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "pending": {
+            "description": "candles (crypto) / sessions (US) still being read",
+            "title": "Pending",
+            "type": "integer"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: basic (15 min behind) | plus (real-time); null for crypto",
+            "title": "Plan"
+          },
+          "progress": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowProgress"
+            },
+            "title": "Progress",
+            "type": "array"
+          },
+          "signing": {
+            "description": "how each print's side was decided",
+            "title": "Signing",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto",
+            "title": "Through"
+          }
+        },
+        "required": [
+          "symbol",
+          "interval",
+          "step",
+          "pending",
+          "candles",
+          "source",
+          "signing",
+          "plan",
+          "delayedMinutes",
+          "live",
+          "through",
+          "progress",
+          "errors",
+          "days"
+        ],
+        "title": "FootprintOut",
+        "type": "object"
+      },
+      "GexPhaseDay": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "distance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseDistance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lambda": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "this day's own λ — mostly noise",
+            "title": "Lambda"
+          },
+          "lambdaNorm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "λ ÷ σ",
+            "title": "Lambdanorm"
+          },
+          "lambdaOpen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseLambda"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "first openMinutes of the session"
+          },
+          "lambdaQuote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseLambda"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Webull-sided prints only"
+          },
+          "lambdaRest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseLambda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lambdaSe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lambdase"
+          },
+          "lambdaUsual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseUsual"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the λ to read first"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noise"
+          },
+          "posterior": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhasePosterior"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/GexPhaseReading"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sd of the same bars' returns, bp",
+            "title": "Sigma"
+          },
+          "toZero": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tozero"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          },
+          "vr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vr"
+          },
+          "vrBlocks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vrblocks"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "xFlow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xflow"
+          }
+        },
+        "required": [
+          "date",
+          "rows",
+          "volume",
+          "readings",
+          "x",
+          "xFlow",
+          "toZero",
+          "lambda",
+          "lambdaSe",
+          "sigma",
+          "lambdaUsual",
+          "lambdaQuote",
+          "lambdaOpen",
+          "lambdaRest",
+          "lambdaNorm",
+          "distance",
+          "vr",
+          "vrBlocks",
+          "noise",
+          "posterior"
+        ],
+        "title": "GexPhaseDay",
+        "type": "object"
+      },
+      "GexPhaseDistance": {
+        "additionalProperties": false,
+        "description": "D = 1 + λ·γ with its band.",
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "number"
+          },
+          "days": {
+            "description": "days with a posterior γ",
+            "title": "Days",
+            "type": "integer"
+          },
+          "daysNeeded": {
+            "title": "Daysneeded",
+            "type": "integer"
+          },
+          "gamma": {
+            "$ref": "#/components/schemas/GexPhaseGamma"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why not: days (too few) · band (too wide to tell) · null",
+            "title": "Gap"
+          },
+          "hi": {
+            "title": "Hi",
+            "type": "number"
+          },
+          "lo": {
+            "title": "Lo",
+            "type": "number"
+          },
+          "loopGain": {
+            "title": "Loopgain",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "measured": {
+            "description": "false = read no number off this D, see gap",
+            "title": "Measured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mean",
+          "lo",
+          "hi",
+          "convention",
+          "loopGain",
+          "gamma",
+          "measured",
+          "gap",
+          "days",
+          "daysNeeded"
+        ],
+        "title": "GexPhaseDistance",
+        "type": "object"
+      },
+      "GexPhaseGamma": {
+        "additionalProperties": false,
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "q05": {
+            "title": "Q05",
+            "type": "number"
+          },
+          "q95": {
+            "title": "Q95",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean",
+          "q05",
+          "q95",
+          "convention"
+        ],
+        "title": "GexPhaseGamma",
+        "type": "object"
+      },
+      "GexPhaseLambda": {
+        "additionalProperties": false,
+        "description": "λ over one slice of a day's bars.",
+        "properties": {
+          "lambda": {
+            "description": "bp of return per unit of flow imbalance",
+            "title": "Lambda",
+            "type": "number"
+          },
+          "n": {
+            "description": "bars used",
+            "title": "N",
+            "type": "integer"
+          },
+          "se": {
+            "title": "Se",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lambda",
+          "se",
+          "n"
+        ],
+        "title": "GexPhaseLambda",
+        "type": "object"
+      },
+      "GexPhaseOut": {
+        "additionalProperties": false,
+        "description": "GET /api/tape/{symbol}/phase — newest day first.",
+        "properties": {
+          "asOf": {
+            "title": "Asof",
+            "type": "string"
+          },
+          "barSeconds": {
+            "title": "Barseconds",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/GexPhaseDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "daysUsed": {
+            "title": "Daysused",
+            "type": "integer"
+          },
+          "flow": {
+            "description": "all · quote",
+            "title": "Flow",
+            "type": "string"
+          },
+          "legend": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Legend",
+            "type": "object"
+          },
+          "live": {
+            "description": "today's session is open and its tape still growing",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "openMinutes": {
+            "title": "Openminutes",
+            "type": "integer"
+          },
+          "reading": {
+            "title": "Reading",
+            "type": "string"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseRelation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relationNorm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseRelation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "description": "sip (every print, Alpaca, NBBO quote rule) · webull (the recorder)",
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "barSeconds",
+          "flow",
+          "source",
+          "daysUsed",
+          "live",
+          "openMinutes",
+          "days",
+          "relation",
+          "relationNorm",
+          "notes",
+          "legend",
+          "reading",
+          "asOf"
+        ],
+        "title": "GexPhaseOut",
+        "type": "object"
+      },
+      "GexPhasePosterior": {
+        "additionalProperties": false,
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "pLong": {
+            "title": "Plong",
+            "type": "number"
+          },
+          "sd": {
+            "title": "Sd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean",
+          "sd",
+          "pLong"
+        ],
+        "title": "GexPhasePosterior",
+        "type": "object"
+      },
+      "GexPhaseReading": {
+        "additionalProperties": false,
+        "description": "One GEX reading the tape recorder kept.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "signedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signedshare"
+          },
+          "spot": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot"
+          },
+          "toZero": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tozero"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "net ÷ gross, convention sign",
+            "title": "X"
+          },
+          "xFlow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xflow"
+          },
+          "zeroGamma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zerogamma"
+          }
+        },
+        "required": [
+          "at",
+          "spot",
+          "net",
+          "gross",
+          "x",
+          "xFlow",
+          "signedShare",
+          "zeroGamma",
+          "toZero"
+        ],
+        "title": "GexPhaseReading",
+        "type": "object"
+      },
+      "GexPhaseRelation": {
+        "additionalProperties": false,
+        "properties": {
+          "corr": {
+            "title": "Corr",
+            "type": "number"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "intercept": {
+            "title": "Intercept",
+            "type": "number"
+          },
+          "slope": {
+            "title": "Slope",
+            "type": "number"
+          }
+        },
+        "required": [
+          "days",
+          "slope",
+          "intercept",
+          "corr"
+        ],
+        "title": "GexPhaseRelation",
+        "type": "object"
+      },
+      "GexPhaseUsual": {
+        "additionalProperties": false,
+        "description": "The stock's usual λ for a day, from the days before it.",
+        "properties": {
+          "days": {
+            "description": "earlier days averaged (≥ 3)",
+            "title": "Days",
+            "type": "integer"
+          },
+          "lambda": {
+            "description": "mean λ/σ of the earlier days × this day's σ",
+            "title": "Lambda",
+            "type": "number"
+          },
+          "scaled": {
+            "description": "false = the day has no σ yet, plain mean of the earlier λ",
+            "title": "Scaled",
+            "type": "boolean"
+          },
+          "se": {
+            "description": "standard error of that mean",
+            "title": "Se",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lambda",
+          "se",
+          "days",
+          "scaled"
+        ],
+        "title": "GexPhaseUsual",
+        "type": "object"
+      },
+      "HedgeDay": {
+        "additionalProperties": false,
+        "properties": {
+          "b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "coveredShare": {
+            "title": "Coveredshare",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "gexGross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gexgross"
+          },
+          "gexNet": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gexnet"
+          },
+          "group": {
+            "description": "sign of the day's first GEX reading",
+            "enum": [
+              "long",
+              "short",
+              "unknown"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "hedgeShareOfVolume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hedgeshareofvolume"
+          },
+          "hedgeSharesPer1Pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hedgesharesper1Pct"
+          },
+          "holes": {
+            "title": "Holes",
+            "type": "integer"
+          },
+          "prints": {
+            "title": "Prints",
+            "type": "integer"
+          },
+          "quoteSidedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "share of volume the quote decided (Webull side / NBBO)",
+            "title": "Quotesidedshare"
+          },
+          "retAutocorr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retautocorr"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "seB": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seb"
+          },
+          "spot": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "group",
+          "gexNet",
+          "gexGross",
+          "spot",
+          "rows",
+          "b",
+          "seB",
+          "coveredShare",
+          "holes",
+          "prints",
+          "volume",
+          "quoteSidedShare",
+          "retAutocorr",
+          "hedgeSharesPer1Pct",
+          "hedgeShareOfVolume"
+        ],
+        "title": "HedgeDay",
+        "type": "object"
+      },
+      "HedgeDifference": {
+        "additionalProperties": false,
+        "properties": {
+          "se": {
+            "title": "Se",
+            "type": "number"
+          },
+          "shortMinusLong": {
+            "title": "Shortminuslong",
+            "type": "number"
+          },
+          "t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T"
+          }
+        },
+        "required": [
+          "shortMinusLong",
+          "se",
+          "t"
+        ],
+        "title": "HedgeDifference",
+        "type": "object"
+      },
+      "HedgeGroupFit": {
+        "additionalProperties": false,
+        "description": "f[k+1] = a_day + b·r[k] + c·f[k] + e over one group of days; HC1 errors.",
+        "properties": {
+          "b": {
+            "title": "B",
+            "type": "number"
+          },
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "c": {
+            "title": "C",
+            "type": "number"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "seB": {
+            "title": "Seb",
+            "type": "number"
+          },
+          "seC": {
+            "title": "Sec",
+            "type": "number"
+          },
+          "tB": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tb"
+          }
+        },
+        "required": [
+          "b",
+          "seB",
+          "tB",
+          "c",
+          "seC",
+          "bars",
+          "days"
+        ],
+        "title": "HedgeGroupFit",
+        "type": "object"
+      },
+      "HedgeGroups": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "long": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "short": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unknown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "long",
+          "short",
+          "unknown",
+          "all"
+        ],
+        "title": "HedgeGroups",
+        "type": "object"
+      },
+      "HedgeTestOut": {
+        "additionalProperties": false,
+        "description": "GET /api/tape/{symbol}/hedge-test — context for how moves may behave, never a direction.",
+        "properties": {
+          "asOf": {
+            "title": "Asof",
+            "type": "string"
+          },
+          "barSeconds": {
+            "title": "Barseconds",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/HedgeDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "daysStored": {
+            "description": "days the recorder kept (GEX readings)",
+            "title": "Daysstored",
+            "type": "integer"
+          },
+          "daysUsed": {
+            "title": "Daysused",
+            "type": "integer"
+          },
+          "difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeDifference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "enough": {
+            "title": "Enough",
+            "type": "boolean"
+          },
+          "flow": {
+            "enum": [
+              "all",
+              "quote"
+            ],
+            "title": "Flow",
+            "type": "string"
+          },
+          "gexBy": {
+            "enum": [
+              "all",
+              "0-1",
+              "30-45"
+            ],
+            "title": "Gexby",
+            "type": "string"
+          },
+          "groups": {
+            "$ref": "#/components/schemas/HedgeGroups"
+          },
+          "minDays": {
+            "title": "Mindays",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reading": {
+            "title": "Reading",
+            "type": "string"
+          },
+          "sipErrors": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowDayError"
+            },
+            "title": "Siperrors",
+            "type": "array"
+          },
+          "sipPending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SIP sessions still to pull for the recorded days; null for webull",
+            "title": "Sippending"
+          },
+          "sipProgress": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowProgress"
+            },
+            "title": "Sipprogress",
+            "type": "array"
+          },
+          "source": {
+            "description": "sip (every print, Alpaca) | webull (the recorder)",
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "barSeconds",
+          "flow",
+          "gexBy",
+          "engine",
+          "source",
+          "daysStored",
+          "daysUsed",
+          "groups",
+          "difference",
+          "enough",
+          "minDays",
+          "days",
+          "model",
+          "reading",
+          "asOf",
+          "sipPending",
+          "sipProgress",
+          "sipErrors"
+        ],
+        "title": "HedgeTestOut",
+        "type": "object"
+      },
+      "OptionsLastVerified": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "sameCode": {
+            "title": "Samecode",
+            "type": "boolean"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "at",
+          "sameCode"
+        ],
+        "title": "OptionsLastVerified",
+        "type": "object"
+      },
+      "OptionsLiveCheck": {
+        "additionalProperties": false,
+        "description": "backend/chain_canary.py: has the code that is running been seen to work on Yahoo?",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "codeHash": {
+            "title": "Codehash",
+            "type": "string"
+          },
+          "failed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "lastVerified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionsLastVerified"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session"
+          },
+          "state": {
+            "description": "verified | failed | pending_live",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "codeHash",
+          "lastVerified"
+        ],
+        "title": "OptionsLiveCheck",
+        "type": "object"
+      },
+      "OrderflowDayError": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "day",
+          "error"
+        ],
+        "title": "OrderflowDayError",
+        "type": "object"
+      },
+      "OrderflowProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "prints": {
+            "title": "Prints",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "pages",
+          "prints"
+        ],
+        "title": "OrderflowProgress",
+        "type": "object"
+      },
       "ProviderStatus": {
         "additionalProperties": false,
         "description": "One quote vendor as `sources.registry.status()` reports it.",
@@ -63,6 +1976,1968 @@
           "providers"
         ],
         "title": "ProvidersOut",
+        "type": "object"
+      },
+      "RateRow": {
+        "additionalProperties": false,
+        "description": "One tenor of a government bond curve on the MARKET MONITOR board.",
+        "properties": {
+          "asOf": {
+            "description": "date of the value",
+            "title": "Asof",
+            "type": "string"
+          },
+          "changeBp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bp vs the previous observation",
+            "title": "Changebp"
+          },
+          "chartNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what that chart draws, in words",
+            "title": "Chartnote"
+          },
+          "chartSymbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what the chart opens: a Yahoo yield index (^TNX, intraday) or a daily series of this row's own source (UST:7Y, JGB:10Y — rate_series.py); null when none",
+            "title": "Chartsymbol"
+          },
+          "country": {
+            "description": "US · JP",
+            "title": "Country",
+            "type": "string"
+          },
+          "id": {
+            "description": "\"US 10Y\" — the row key (hide / select), never shown",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "description": "what the row shows: \"10Y Note\", \"3M Bill\", \"30Y Bond\", \"10Y JGB\"",
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "description": "where the value is read: \"FRED DGS10\", \"MOF\"",
+            "title": "Source",
+            "type": "string"
+          },
+          "sparkline1": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Sparkline1",
+            "type": "array"
+          },
+          "tenor": {
+            "description": "\"10Y\"",
+            "title": "Tenor",
+            "type": "string"
+          },
+          "value": {
+            "description": "yield, %",
+            "title": "Value",
+            "type": "number"
+          },
+          "ytdBp": {
+            "description": "bp vs the first observation of the year",
+            "title": "Ytdbp",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "country",
+          "tenor",
+          "label",
+          "source",
+          "value",
+          "changeBp",
+          "ytdBp",
+          "sparkline1",
+          "chartSymbol",
+          "chartNote",
+          "asOf"
+        ],
+        "title": "RateRow",
+        "type": "object"
+      },
+      "RatesCurveOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rates/curve — US Treasury (FRED) + JGB (MOF) curves as board rows.",
+        "properties": {
+          "asOf": {
+            "title": "Asof",
+            "type": "string"
+          },
+          "jp": {
+            "items": {
+              "$ref": "#/components/schemas/RateRow"
+            },
+            "title": "Jp",
+            "type": "array"
+          },
+          "jpSource": {
+            "description": "mof · fred (OECD monthly 10Y, when MOF is down)",
+            "title": "Jpsource",
+            "type": "string"
+          },
+          "jpStale": {
+            "title": "Jpstale",
+            "type": "boolean"
+          },
+          "us": {
+            "items": {
+              "$ref": "#/components/schemas/RateRow"
+            },
+            "title": "Us",
+            "type": "array"
+          },
+          "usError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "set when FRED_API_KEY is missing",
+            "title": "Userror"
+          }
+        },
+        "required": [
+          "us",
+          "jp",
+          "usError",
+          "jpSource",
+          "jpStale",
+          "asOf"
+        ],
+        "title": "RatesCurveOut",
+        "type": "object"
+      },
+      "ResearchHeadline": {
+        "additionalProperties": false,
+        "properties": {
+          "outlet": {
+            "title": "Outlet",
+            "type": "string"
+          },
+          "published_at": {
+            "title": "Published At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "outlet",
+          "url",
+          "published_at"
+        ],
+        "title": "ResearchHeadline",
+        "type": "object"
+      },
+      "ResearchNews": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "description": "bofa · pulse · jpm · gs",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchHeadline"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "note",
+          "error",
+          "pulled",
+          "items"
+        ],
+        "title": "ResearchNews",
+        "type": "object"
+      },
+      "ResearchOut": {
+        "additionalProperties": false,
+        "description": "GET /api/news/research — two Fed surveys with numbers, four sources as headlines.",
+        "properties": {
+          "news": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchNews"
+            },
+            "title": "News",
+            "type": "array"
+          },
+          "pending": {
+            "description": "sources being read now — ask again shortly",
+            "items": {
+              "type": "string"
+            },
+            "title": "Pending",
+            "type": "array"
+          },
+          "sme": {
+            "$ref": "#/components/schemas/SmePart"
+          },
+          "spf": {
+            "$ref": "#/components/schemas/SpfPart"
+          }
+        },
+        "required": [
+          "spf",
+          "sme",
+          "news",
+          "pending"
+        ],
+        "title": "ResearchOut",
+        "type": "object"
+      },
+      "RsCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "downloaded": {
+            "title": "Downloaded",
+            "type": "integer"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "integer"
+          },
+          "members": {
+            "description": "index members in the holdings file",
+            "title": "Members",
+            "type": "integer"
+          },
+          "ranked": {
+            "title": "Ranked",
+            "type": "integer"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "members",
+          "universe",
+          "downloaded",
+          "ranked",
+          "liquid"
+        ],
+        "title": "RsCounts",
+        "type": "object"
+      },
+      "RsHistoryPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs"
+          },
+          "rs_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs Raw"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "rs",
+          "rs_raw"
+        ],
+        "title": "RsHistoryPoint",
+        "type": "object"
+      },
+      "RsIndustry": {
+        "additionalProperties": false,
+        "properties": {
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "median": {
+            "description": "median member RS percentile",
+            "title": "Median",
+            "type": "number"
+          },
+          "median_3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median 3M"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percentile among industries",
+            "title": "Rs"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "top": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Top",
+            "type": "array"
+          }
+        },
+        "required": [
+          "industry",
+          "sector",
+          "n",
+          "median",
+          "median_3m",
+          "top",
+          "rs"
+        ],
+        "title": "RsIndustry",
+        "type": "object"
+      },
+      "RsListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "adv50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "average $ volume, 50 sessions",
+            "title": "Adv50"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last adjusted close of the session",
+            "title": "Close"
+          },
+          "exch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exch"
+          },
+          "falling": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "the price itself is falling: ret3m < 0 and below the 200-session average; null when one of them is unknown",
+            "title": "Falling"
+          },
+          "from_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "% from the 52-week high (≤ 0)",
+            "title": "From High"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "industry_rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the industry's percentile among industries",
+            "title": "Industry Rs"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "boolean"
+          },
+          "mcap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcap"
+          },
+          "mom12_1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "12-month return skipping the last 21 sessions, %",
+            "title": "Mom12 1"
+          },
+          "mom_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mom Pct"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ret3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)",
+            "title": "Ret3M"
+          },
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile today",
+            "title": "Rs"
+          },
+          "rs_1m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile with data cut 20 sessions back",
+            "title": "Rs 1M"
+          },
+          "rs_3m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 3M"
+          },
+          "rs_6m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 6M"
+          },
+          "rs_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(1+S_stock)/(1+S_SPY)*100 over the same dates",
+            "title": "Rs Raw"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "symbol": {
+            "description": "Yahoo spelling (BRK-B)",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "vs200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "% the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history",
+            "title": "Vs200"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "sector",
+          "industry",
+          "exch",
+          "mcap",
+          "close",
+          "rs_raw",
+          "rs",
+          "rs_1m",
+          "rs_3m",
+          "rs_6m",
+          "mom12_1",
+          "mom_pct",
+          "from_high",
+          "adv50",
+          "liquid",
+          "industry_rs"
+        ],
+        "title": "RsListItem",
+        "type": "object"
+      },
+      "RsListOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rs/list — one session's rows, filtered and sorted.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RsListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "boolean"
+          },
+          "not_falling": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sort=fall only: names left out because their price is not falling",
+            "title": "Not Falling"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "price_fields": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "the session's rows carry ret3m / vs200 (false = computed before 2026-12-15)",
+            "title": "Price Fields"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "sort": {
+            "title": "Sort",
+            "type": "string"
+          },
+          "total_matching": {
+            "title": "Total Matching",
+            "type": "integer"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "session",
+          "computed_at",
+          "sort",
+          "liquid",
+          "total_matching",
+          "returned",
+          "offset",
+          "complete",
+          "counts",
+          "items"
+        ],
+        "title": "RsListOut",
+        "type": "object"
+      },
+      "RsRow": {
+        "additionalProperties": false,
+        "description": "One ranked US stock of a session. Percentiles are 0–99 over every ranked name.",
+        "properties": {
+          "adv50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "average $ volume, 50 sessions",
+            "title": "Adv50"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last adjusted close of the session",
+            "title": "Close"
+          },
+          "exch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exch"
+          },
+          "from_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "% from the 52-week high (≤ 0)",
+            "title": "From High"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "liquid": {
+            "title": "Liquid",
+            "type": "boolean"
+          },
+          "mcap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcap"
+          },
+          "mom12_1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "12-month return skipping the last 21 sessions, %",
+            "title": "Mom12 1"
+          },
+          "mom_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mom Pct"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ret3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)",
+            "title": "Ret3M"
+          },
+          "rs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile today",
+            "title": "Rs"
+          },
+          "rs_1m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RS percentile with data cut 20 sessions back",
+            "title": "Rs 1M"
+          },
+          "rs_3m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 3M"
+          },
+          "rs_6m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rs 6M"
+          },
+          "rs_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(1+S_stock)/(1+S_SPY)*100 over the same dates",
+            "title": "Rs Raw"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "symbol": {
+            "description": "Yahoo spelling (BRK-B)",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "vs200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "% the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history",
+            "title": "Vs200"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "sector",
+          "industry",
+          "exch",
+          "mcap",
+          "close",
+          "rs_raw",
+          "rs",
+          "rs_1m",
+          "rs_3m",
+          "rs_6m",
+          "mom12_1",
+          "mom_pct",
+          "from_high",
+          "adv50",
+          "liquid"
+        ],
+        "title": "RsRow",
+        "type": "object"
+      },
+      "RsStatusOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rs/status — the nightly job on this machine and the latest file.",
+        "properties": {
+          "claim": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "who is computing expected_session (device, heartbeat)",
+            "title": "Claim"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "computed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed By"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "expected_session": {
+            "description": "the latest US session whose data should be out",
+            "title": "Expected Session",
+            "type": "string"
+          },
+          "last_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run"
+          },
+          "latest_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Session"
+          },
+          "mode": {
+            "description": "auto · never · off (RS_RATING)",
+            "title": "Mode",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "universe · metadata · prices · compute",
+            "title": "Phase"
+          },
+          "root": {
+            "description": "drive (shared folder) or local",
+            "title": "Root",
+            "type": "string"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why the run is paused (Yahoo cooldown)",
+            "title": "Waiting"
+          }
+        },
+        "required": [
+          "mode",
+          "root",
+          "device",
+          "expected_session",
+          "latest_session",
+          "sessions",
+          "counts",
+          "computed_at",
+          "computed_by",
+          "claim",
+          "running",
+          "phase",
+          "done",
+          "total",
+          "waiting",
+          "last_error",
+          "last_run",
+          "last_check"
+        ],
+        "title": "RsStatusOut",
+        "type": "object"
+      },
+      "RsSymbolOut": {
+        "additionalProperties": false,
+        "description": "GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not).",
+        "properties": {
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RsHistoryPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "History"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsIndustry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ranked": {
+            "title": "Ranked",
+            "type": "boolean"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsRow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "symbol",
+          "session",
+          "computed_at",
+          "ranked",
+          "counts"
+        ],
+        "title": "RsSymbolOut",
+        "type": "object"
+      },
+      "RsUniverse": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "date of the member list used",
+            "title": "As Of"
+          },
+          "id": {
+            "description": "sp500",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "as_of"
+        ],
+        "title": "RsUniverse",
+        "type": "object"
+      },
+      "SavedChainStamp": {
+        "additionalProperties": false,
+        "description": "Which saved chain an options answer was made from.",
+        "properties": {
+          "at": {
+            "description": "when the quotes are from, UTC (the close, when read after it)",
+            "title": "At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "quotedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "near-the-money contracts with a bid and an ask, 0–1",
+            "title": "Quotedshare"
+          },
+          "readAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readat"
+          },
+          "reason": {
+            "description": "blank | failed (Yahoo, market shut) | picked | scenario",
+            "title": "Reason",
+            "type": "string"
+          },
+          "scenario": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scenario"
+          },
+          "session": {
+            "description": "US session, YYYY-MM-DD",
+            "title": "Session",
+            "type": "string"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last | open | mid",
+            "title": "Slot"
+          }
+        },
+        "required": [
+          "session",
+          "slot",
+          "at",
+          "readAt",
+          "quotedShare",
+          "reason",
+          "note"
+        ],
+        "title": "SavedChainStamp",
+        "type": "object"
+      },
+      "SavedScenario": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "at",
+          "why"
+        ],
+        "title": "SavedScenario",
+        "type": "object"
+      },
+      "SavedSession": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "expiries": {
+            "title": "Expiries",
+            "type": "integer"
+          },
+          "quotedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotedshare"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session",
+          "slots",
+          "at",
+          "quotedShare",
+          "expiries"
+        ],
+        "title": "SavedSession",
+        "type": "object"
+      },
+      "SavedSessionsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/options/{symbol}/saved-sessions",
+        "properties": {
+          "keepSessions": {
+            "title": "Keepsessions",
+            "type": "integer"
+          },
+          "liveCheck": {
+            "$ref": "#/components/schemas/OptionsLiveCheck"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/SavedScenario"
+            },
+            "title": "Scenarios",
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SavedSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "keepSessions",
+          "sessions",
+          "scenarios",
+          "liveCheck"
+        ],
+        "title": "SavedSessionsOut",
+        "type": "object"
+      },
+      "SmeGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SmeRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "rows"
+        ],
+        "title": "SmeGroup",
+        "type": "object"
+      },
+      "SmePart": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          },
+          "survey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmeSurvey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "pulled",
+          "survey"
+        ],
+        "title": "SmePart",
+        "type": "object"
+      },
+      "SmeRow": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "median": {
+            "description": "%",
+            "title": "Median",
+            "type": "number"
+          },
+          "n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "respondents who answered",
+            "title": "N"
+          },
+          "p25": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P25"
+          },
+          "p75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P75"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "median of the survey before; null = not asked then",
+            "title": "Prev"
+          }
+        },
+        "required": [
+          "label",
+          "median",
+          "p25",
+          "p75",
+          "prev",
+          "n"
+        ],
+        "title": "SmeRow",
+        "type": "object"
+      },
+      "SmeSurvey": {
+        "additionalProperties": false,
+        "properties": {
+          "data_url": {
+            "title": "Data Url",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SmeGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "period": {
+            "description": "\"October 2026\"",
+            "title": "Period",
+            "type": "string"
+          },
+          "prev_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Period"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day the questions went out",
+            "title": "Released"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "prev_period",
+          "released",
+          "url",
+          "data_url",
+          "groups"
+        ],
+        "title": "SmeSurvey",
+        "type": "object"
+      },
+      "SpfPair": {
+        "additionalProperties": false,
+        "properties": {
+          "new": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the previous survey's figure; null = not asked then",
+            "title": "Prev"
+          }
+        },
+        "required": [
+          "prev",
+          "new"
+        ],
+        "title": "SpfPair",
+        "type": "object"
+      },
+      "SpfPart": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          },
+          "survey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpfSurvey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "pulled",
+          "survey"
+        ],
+        "title": "SpfPart",
+        "type": "object"
+      },
+      "SpfRow": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "\"Quarterly data\", \"Annual data (…)\"",
+            "title": "Group",
+            "type": "string"
+          },
+          "label": {
+            "description": "\"2026:Q4\"",
+            "title": "Label",
+            "type": "string"
+          },
+          "values": {
+            "description": "one per entry of the table's columns",
+            "items": {
+              "$ref": "#/components/schemas/SpfPair"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group",
+          "label",
+          "values"
+        ],
+        "title": "SpfRow",
+        "type": "object"
+      },
+      "SpfSurvey": {
+        "additionalProperties": false,
+        "properties": {
+          "headlines": {
+            "description": "the release's own section headings",
+            "items": {
+              "type": "string"
+            },
+            "title": "Headlines",
+            "type": "array"
+          },
+          "period": {
+            "description": "\"2026 Q4\"",
+            "title": "Period",
+            "type": "string"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/SpfTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "released",
+          "url",
+          "headlines",
+          "tables"
+        ],
+        "title": "SpfSurvey",
+        "type": "object"
+      },
+      "SpfTable": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SpfRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "columns",
+          "rows"
+        ],
+        "title": "SpfTable",
         "type": "object"
       }
     }

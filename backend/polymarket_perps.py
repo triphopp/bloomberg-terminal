@@ -254,7 +254,8 @@ def find_perp(symbol: str, items: list[dict]) -> dict | None:
 def search_rows(query: str, items: list[dict], limit: int = 5) -> list[dict]:
     """Search-box rows for the perps a query names: the base asset, the perp's own
     symbol, or a Yahoo symbol the perp tracks (^GSPC → SP500). One letter matches
-    a base exactly; two or more match its start."""
+    a base exactly; two or more match its start. `_exact` and `_tracks` (the Yahoo
+    symbols it follows) are for placing the row; the search route drops them."""
     q = query.strip().upper().removesuffix(PERP_SUFFIX)
     if not q:
         return []
@@ -273,6 +274,8 @@ def search_rows(query: str, items: list[dict], limit: int = 5) -> list[dict]:
     for ins in (exact + prefix)[:limit]:
         sym = perp_symbol_of(ins)
         rows.append({
+            "_exact": any(ins is e for e in exact),
+            "_tracks": yahoo_symbols_for(ins),
             "symbol": sym,
             "shortname": f"{ins.get('base_asset')} perpetual · Polymarket ({ins.get('category')})",
             "longname": f"{ins.get('base_asset')} perpetual · Polymarket",
@@ -489,7 +492,12 @@ def symbol_list() -> dict:
     }
 
 
-def search(query: str) -> list[dict]:
+def search(query: str, cached_only: bool = False) -> list[dict]:
+    """`cached_only`: from the instrument list already held, never a request — for
+    the search box's keystroke answer; [] until the list was read once."""
+    if cached_only:
+        items = _last_good.get("/v1/info/instruments?")
+        return search_rows(query, items) if items else []
     try:
         return search_rows(query, instruments())
     except PerpsUnavailable:

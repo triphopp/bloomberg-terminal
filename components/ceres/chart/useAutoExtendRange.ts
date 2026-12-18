@@ -19,8 +19,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type LogicalRange, buildLadder, nextWider, planExtend, planPrefetch } from "../chartkit";
 import {
   SETTLE_PREFETCH_MAX_SPAN_DAYS,
-  autoExtendSteps,
   ladderSteps,
+  limitAutoJump,
   periodSpanDays,
   periodStartIndex,
   warmupPeriod,
@@ -44,6 +44,11 @@ export interface AutoExtendOptions {
   /** Set false to pin the chart to the user's window (paused/minimized panels). */
   enabled?: boolean;
   /**
+   * Load a wider window than picked so indicators have warmed up by its first
+   * bar (`warmupPeriod`). Set false on a chart that draws none.
+   */
+  indicatorWarmup?: boolean;
+  /**
    * Warm a window into the caller's cache without displaying it.
    *
    * Called with the rung above whatever is loaded, once the chart settles and
@@ -62,6 +67,12 @@ export interface AutoExtendState {
   onLogicalRange: (range: LogicalRange) => void;
   /** True once the widest window this interval supports is loaded. */
   atMaxHistory: boolean;
+  /**
+   * `atMaxHistory`, and its bars are on the chart: nothing is in flight and no
+   * extend is waiting for bars. `<ModularChart historyComplete>` — the chart
+   * stops at the oldest bar only once no more history is coming.
+   */
+  historyComplete: boolean;
   /** True while the chart is showing more than the user asked for. */
   extended: boolean;
   /**
@@ -84,6 +95,7 @@ export function useAutoExtendRange({
   barCount,
   isLoading,
   enabled = true,
+  indicatorWarmup = true,
   onPrefetch,
 }: AutoExtendOptions): AutoExtendState {
   // Tagged with the view it was reached on. The reset effect below runs AFTER
@@ -130,10 +142,9 @@ export function useAutoExtendRange({
     }
   }, [barCount]);
 
-  const warmPeriod = enabled ? warmupPeriod(period, interval) : null;
+  const warmPeriod = enabled && indicatorWarmup ? warmupPeriod(period, interval) : null;
   const effectivePeriod = extendedPeriod ?? warmPeriod ?? period;
-  const atMaxHistory =
-    nextWider(buildLadder(autoExtendSteps(interval, period)), effectivePeriod) === null;
+  const atMaxHistory = nextWider(buildLadder(ladderSteps(interval)), effectivePeriod) === null;
 
   /**
    * Keep one window ahead, always.
@@ -145,7 +156,7 @@ export function useAutoExtendRange({
    */
   useEffect(() => {
     if (!enabled || !symbol || barCount <= 0) return;
-    const steps = autoExtendSteps(interval, period);
+    const steps = ladderSteps(interval);
     const ahead = planPrefetch({ current: effectivePeriod, steps });
     if (!ahead) return;
     const aheadSpan = steps.find((s) => s.period === ahead)?.spanDays ?? Number.POSITIVE_INFINITY;
@@ -161,7 +172,7 @@ export function useAutoExtendRange({
       if (idle) cancelIdleCallback(handle as number);
       else clearTimeout(handle as ReturnType<typeof setTimeout>);
     };
-  }, [enabled, symbol, interval, period, effectivePeriod, barCount]);
+  }, [enabled, symbol, interval, effectivePeriod, barCount]);
 
   // Read inside the callback so a stale closure cannot fire a request against
   // last render's window (the callback is handed to a chart subscription that
@@ -191,17 +202,19 @@ export function useAutoExtendRange({
     const s = stateRef.current;
     if (!s.enabled || s.isLoading || pendingRef.current) return;
 
-    // Never past 1Y by itself — see AUTO_EXTEND_MAX_SPAN_DAYS.
-    const steps = autoExtendSteps(s.interval, s.period);
+    // Every rung up to MAX, but past 5Y one rung per gesture — limitAutoJump.
+    const steps = ladderSteps(s.interval);
     const sample = { range, barCount: s.barCount };
 
-    const next = planExtend({ sample, current: s.effectivePeriod, steps });
+    const planned = planExtend({ sample, current: s.effectivePeriod, steps });
+    const next = planned && limitAutoJump(planned, s.effectivePeriod, steps);
     if (!next || next === s.effectivePeriod) {
       // Not extending yet — but if the edge is coming up, start loading what
       // would be needed. This is the case the settle-time prefetch cannot
       // cover: a viewport that has grown far wider than the window it sits in
       // wants a rung further out than "one ahead".
-      const warm = planPrefetch({ sample, current: s.effectivePeriod, steps });
+      const far = planPrefetch({ sample, current: s.effectivePeriod, steps });
+      const warm = far && limitAutoJump(far, s.effectivePeriod, steps);
       if (warm) {
         const key = `${s.symbol ?? "-"}|${s.interval}|${warm}`;
         if (warmedRef.current !== key) {
@@ -228,10 +241,15 @@ export function useAutoExtendRange({
     }, PENDING_TIMEOUT_MS);
   }, []);
 
+  // Read during render on purpose: the bar count of this render says whether
+  // the extend's bars have landed (the effect above clears the ref a beat later).
+  const waitingForBars = pendingRef.current !== null && pendingRef.current.barCountAt === barCount;
+
   return {
     effectivePeriod,
     onLogicalRange,
     atMaxHistory,
+    historyComplete: enabled && atMaxHistory && !isLoading && !waitingForBars,
     extended: extendedPeriod !== null && extendedPeriod !== period,
     warmup: extendedPeriod === null && warmPeriod !== null,
     viewportKey,

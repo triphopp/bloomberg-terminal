@@ -37,7 +37,7 @@ import {
 } from "lightweight-charts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { chartPaneHeightsAtom, chartRsiScaleAtom } from "../atoms";
-import type { LogicalRange, TimeRange } from "../chartkit";
+import { type LogicalRange, type TimeRange, clampToHistoryStart } from "../chartkit";
 import {
   applyVisibleRange,
   captureVisibleRange,
@@ -60,6 +60,7 @@ import {
   rsiAxisFormatter,
   rsiLevelPreview,
 } from "./indicators/rsiScale";
+import { M4Primitive } from "./m4-primitive";
 import { OverlayPrimitive } from "./overlay-primitive";
 import {
   TIME_AXIS_FALLBACK,
@@ -71,6 +72,7 @@ import {
 } from "./pane-layout";
 import { PointLabelsPrimitive } from "./point-labels-primitive";
 import { createPriceGridOverlay } from "./price-grid-overlay";
+import { bottomScaleMargin, marginChanged } from "./price-margins";
 import { type BuildInputs, changedBuildInputs } from "./rebuild-guard";
 import {
   fillSeries,
@@ -198,6 +200,14 @@ export interface ModularChartProps {
    */
   onLogicalRange?: (range: LogicalRange) => void;
   /**
+   * No wider history window will be loaded by itself (`atMaxHistory` of
+   * `useAutoExtendRange`). From then on the viewport stops at the oldest bar —
+   * a zoom out ends with every bar on screen instead of opening blank space on
+   * the left (`chartkit/history-edge.ts`). Leave false while zooming out past
+   * the oldest bar is still how more history is asked for. Read through a ref.
+   */
+  historyComplete?: boolean;
+  /**
    * Identity of what is being charted, from the viewer's point of view —
    * typically symbol + the timeframe they picked.
    *
@@ -279,6 +289,31 @@ export const NO_EVENT_MARKERS: ChartEventMarker[] = [];
  */
 const RAIL_SCALE_MARGIN = 0.1;
 
+/**
+ * Conflation (2026-12-16). It is on for the chart (`enableConflation`) so that,
+ * zoomed out past one bar per device pixel, bars are merged before they are
+ * drawn — ^GSPC MAX, 24,851 bars: candles 10.8 → 4.4 ms a frame, 45k → 14k
+ * `fillRect`. A merged candle keeps the group's open, highest high, lowest low
+ * and last close, so the pixel column shows exactly what the 30-odd overdrawn
+ * candles did. Only the drawing is merged; series data, autoscale, the
+ * crosshair and every indicator still see each bar.
+ *
+ * A merged line or histogram point is ONE value — whichever of the group's
+ * high and low is further from its last — so a spike can vanish. Hence:
+ *  - an indicator series filled from columns (nearly all) is conflated AND drawn
+ *    by an `M4Primitive` (m4-primitive.ts) from those columns, which keeps each
+ *    pixel column's first, lowest, highest and last point: lines spread
+ *    `M4_LINE` (the library's own line hidden); a histogram becomes a hidden
+ *    line (`M4_BARS`) and the primitive paints its bars;
+ *  - every other series spreads `NO_CONFLATION` (factor 0 = a threshold of 0 px,
+ *    which no bar spacing is below) and is drawn point for point.
+ * `__tests__/conflation-rule.test.ts` holds every `addSeries` to one of the two.
+ */
+const NO_CONFLATION = { conflationThresholdFactor: 0 } as const;
+const M4_LINE = { lineVisible: false } as const;
+/** A histogram drawn by the M4 primitive rides on a hidden line (see m4-primitive.ts). */
+const M4_BARS = { lineVisible: false, crosshairMarkerVisible: false } as const;
+
 function fixedLineOptions(l: ChartPriceLine) {
   return {
     price: l.price,
@@ -308,6 +343,7 @@ export function ModularChart({
   onPointerMove,
   futureRoomBars = 0,
   onLogicalRange,
+  historyComplete = false,
   viewportKey,
   fitFromIndex = 0,
   fitPanes = false,
@@ -348,6 +384,10 @@ export function ModularChart({
   pointerMoveRef.current = onPointerMove;
   const logicalRangeRef = useRef(onLogicalRange);
   logicalRangeRef.current = onLogicalRange;
+  const historyCompleteRef = useRef(historyComplete);
+  historyCompleteRef.current = historyComplete;
+  /** Re-reads the viewport against the oldest bar — set by the build effect. */
+  const clampEdgeRef = useRef<(() => void) | null>(null);
   const viewportKeyRef = useRef(viewportKey);
   viewportKeyRef.current = viewportKey;
   const futureRoomRef = useRef(futureRoomBars);
@@ -613,6 +653,15 @@ export function ModularChart({
         // and the wheel simply stops responding. Lower so the user can keep
         // zooming out — which is also what asks for the next history window.
         minBarSpacing: 0.05,
+        // Candles and M4-drawn indicators — see NO_CONFLATION / M4_LINE.
+        enableConflation: true,
+        // The wheel zooms around the newest bar, not around the cursor. The
+        // library's default keeps the bar under the cursor in place, so every
+        // zoom out pushed the newest bar left and opened blank future on the
+        // right — MU on 1Y·AUTO ended with a third of the plot empty to
+        // Sep 2027 (2026-12-11). Only the wheel / pinch zoom reads this; a drag
+        // still pans into the future (drawings need that room).
+        rightBarStaysOnScroll: true,
         tickMarkFormatter,
       },
     });
@@ -690,7 +739,9 @@ export function ModularChart({
       const labelers: (PointLabelsPrimitive | null)[] = [];
       for (const output of outputs) {
         if (output.type === "line") {
+          const m4 = isColumns(output);
           const series = chart.addSeries(LineSeries, {
+            ...(m4 ? M4_LINE : NO_CONFLATION),
             color: output.color ?? "#ffc107",
             lineWidth: (output.lineWidth ?? 1) as 1 | 2 | 3 | 4,
             lineStyle:
@@ -704,6 +755,7 @@ export function ModularChart({
             crosshairMarkerVisible: false,
           });
           fillSeries(series, output, data, seriesGroup);
+          if (m4) series.attachPrimitive(new M4Primitive("line"));
           built.push(series);
           const labels = isColumns(output) ? undefined : output.labels;
           const labeler = labels
@@ -773,6 +825,7 @@ export function ModularChart({
           // range is pinned so lightweight-charts cannot autoscale to a single
           // value and collapse the pane.
           const anchor = subPane.addSeries(LineSeries, {
+            ...NO_CONFLATION,
             color: "transparent",
             lineWidth: 1,
             priceLineVisible: false,
@@ -805,17 +858,34 @@ export function ModularChart({
         }
 
         if (output.type === "histogram") {
-          const series = subPane.addSeries(HistogramSeries, {
-            priceFormat: isVolume
-              ? { type: "volume" }
-              : { type: "price", precision: 4, minMove: 0.0001 },
-            priceLineVisible: false,
-            lastValueVisible: false,
-          });
-          fillSeries(series, output, data, seriesGroup);
-          builtSeries.push(series);
+          const priceFormat = isVolume
+            ? ({ type: "volume" } as const)
+            : ({ type: "price", precision: 4, minMove: 0.0001 } as const);
+          if (isColumns(output)) {
+            // Drawn by the primitive; the hidden line carries the data.
+            const series = subPane.addSeries(LineSeries, {
+              ...M4_BARS,
+              priceFormat,
+              priceLineVisible: false,
+              lastValueVisible: false,
+            });
+            fillSeries(series, output, data, seriesGroup);
+            series.attachPrimitive(new M4Primitive("bars"));
+            builtSeries.push(series);
+          } else {
+            const series = subPane.addSeries(HistogramSeries, {
+              ...NO_CONFLATION,
+              priceFormat,
+              priceLineVisible: false,
+              lastValueVisible: false,
+            });
+            fillSeries(series, output, data, seriesGroup);
+            builtSeries.push(series);
+          }
         } else if (output.type === "line") {
+          const m4 = isColumns(output);
           const series = subPane.addSeries(LineSeries, {
+            ...(m4 ? M4_LINE : NO_CONFLATION),
             color: output.color ?? "#888",
             lineWidth: (output.lineWidth ?? 1) as 1 | 2 | 3 | 4,
             lineStyle:
@@ -835,6 +905,7 @@ export function ModularChart({
             ...(rsiPriceFormat ? { priceFormat: rsiPriceFormat } : {}),
           });
           fillSeries(series, output, data, seriesGroup);
+          if (m4) series.attachPrimitive(new M4Primitive("line"));
           builtSeries.push(series);
         }
       }
@@ -986,6 +1057,33 @@ export function ModularChart({
     // with pointermove/wheel/dblclick listeners.
     let overlayUnsubscribe: (() => void) | null = null;
 
+    // ── Bottom margin: event rail + whatever an overlay keeps on the floor ──
+    // The footprint's totals strip stays on the pane's floor; the auto scale is
+    // given that much more bottom margin so the candles end above it. The strip
+    // reports its height after each paint (it follows the zoom and the pane's
+    // height); the margin is applied a frame later, never inside the paint.
+    let stripPx = 0;
+    let stripPaneH = 0;
+    let appliedBottom = hasRail ? RAIL_SCALE_MARGIN : 0.05;
+    let marginFrame = 0;
+    const applyScaleMargins = () => {
+      marginFrame = 0;
+      const next = bottomScaleMargin(hasRail ? RAIL_SCALE_MARGIN : 0.05, stripPx, stripPaneH);
+      if (!marginChanged(appliedBottom, next)) return;
+      appliedBottom = next;
+      try {
+        chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.05, bottom: next } });
+      } catch {
+        /* chart torn down between the paint and this frame */
+      }
+    };
+    const onReserve = (px: number, paneH: number) => {
+      if (px === stripPx && paneH === stripPaneH) return;
+      stripPx = px;
+      stripPaneH = paneH;
+      if (!marginFrame) marginFrame = requestAnimationFrame(applyScaleMargins);
+    };
+
     // The event rail is an overlay like any other, so it inherits pane clipping
     // and the redraw-on-every-invalidation behaviour for free — including the
     // pan/zoom repositioning that a DOM-based rail would have to chase by hand.
@@ -1003,7 +1101,9 @@ export function ModularChart({
       // not the theme flag (chart panels are hardcoded near-black in both themes).
       const surfaceDark = isDarkSurface(container, isDark);
 
-      const primitives = allOverlays.map((o) => new OverlayPrimitive(o, data, surfaceDark));
+      const primitives = allOverlays.map(
+        (o) => new OverlayPrimitive(o, data, surfaceDark, o.reserveBottom ? onReserve : null)
+      );
       for (const p of primitives) {
         candleSeries.attachPrimitive(p);
       }
@@ -1015,9 +1115,7 @@ export function ModularChart({
         const placed = placeEvents(eventMarkersRef.current, bars);
         if (placed.length > 0 !== hasRail) {
           hasRail = placed.length > 0;
-          chart.priceScale("right").applyOptions({
-            scaleMargins: { top: 0.05, bottom: hasRail ? RAIL_SCALE_MARGIN : 0.05 },
-          });
+          applyScaleMargins();
         }
         // Same order as `allOverlays`, grid first: `OverlayPrimitive` fixes its
         // z-order at construction, so swapping a "top" overlay into the slot
@@ -1034,9 +1132,7 @@ export function ModularChart({
         const placed = placeEvents(markers, bars);
         if (placed.length > 0 !== hasRail) {
           hasRail = placed.length > 0;
-          chart.priceScale("right").applyOptions({
-            scaleMargins: { top: 0.05, bottom: hasRail ? RAIL_SCALE_MARGIN : 0.05 },
-          });
+          applyScaleMargins();
         }
         eventRail = createEventRailOverlay(placed);
         primitives[primitives.length - 1].update(eventRail, bars);
@@ -1048,6 +1144,8 @@ export function ModularChart({
         primitives[drawingIdx].update(overlay, dataRef.current);
 
       overlayUnsubscribe = () => {
+        if (marginFrame) cancelAnimationFrame(marginFrame);
+        marginFrame = 0;
         for (const p of primitives) {
           candleSeries.detachPrimitive(p);
         }
@@ -1161,6 +1259,28 @@ export function ModularChart({
     // only the caller knows what "more history" means for its data source).
     // Filtered to user input: the fitContent() above lands on the oldest bar
     // and would otherwise read as a zoom-out and pull the next window unasked.
+    // Once no more history will load, the oldest bar is the left edge: a zoom
+    // out stops with every bar on screen, a pan stops at the first bar.
+    let clamping = false;
+    const edgeHandler = (range: LogicalRange | null) => {
+      if (clamping || !range || !historyCompleteRef.current) return;
+      const ts = chart.timeScale();
+      const next = clampToHistoryStart(
+        range,
+        appliedDataRef.current?.length ?? 0,
+        Math.max(ts.options().rightOffset, futureRoomRef.current)
+      );
+      if (!next) return;
+      clamping = true;
+      try {
+        ts.setVisibleLogicalRange(next);
+      } finally {
+        clamping = false;
+      }
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(edgeHandler);
+    clampEdgeRef.current = () => edgeHandler(chart.timeScale().getVisibleLogicalRange());
+
     const unwatchRange = watchLogicalRange(
       chart,
       (range) => logicalRangeRef.current?.(range),
@@ -1198,14 +1318,62 @@ export function ModularChart({
       dragStart = null;
       if (Object.keys(dragged).length > 0) setPaneHeights((prev) => ({ ...prev, ...dragged }));
     };
+    // ── Free vertical drag (footprint) ──
+    // The library pans the candles up and down only while the price scale is
+    // not on auto, and decides that on the drag's first move — so the scale
+    // leaves auto on the press, before that move. A press that turns out to be a
+    // click puts auto back. Double-click on the price axis returns to auto too
+    // (the library's own reset).
+    const freeDrag = overlays.some((o) => o.freePriceDrag);
+    let freedAt: { x: number; y: number } | null = null;
+    const inPricePane = (e: PointerEvent) => {
+      const box = container.getBoundingClientRect();
+      const x = e.clientX - box.left;
+      const y = e.clientY - box.top;
+      try {
+        const paneH = chart.panes()[0]?.getHeight() ?? 0;
+        return x >= 0 && y >= 0 && y < paneH && x < box.width - chart.priceScale("right").width();
+      } catch {
+        return false;
+      }
+    };
     const onPointerDown = (e: PointerEvent) => {
       pressAt = { x: e.clientX, y: e.clientY };
       const target = e.target as HTMLElement | null;
       if (builtPanes.length > 0 && target?.style?.cursor === "row-resize") {
         dragStart = readPaneHeights();
       }
+      freedAt = null;
+      if (
+        freeDrag &&
+        e.button === 0 &&
+        !dragStart &&
+        target?.style?.cursor !== "row-resize" &&
+        inPricePane(e)
+      ) {
+        try {
+          const ps = chart.priceScale("right");
+          if (ps.options().autoScale) {
+            ps.applyOptions({ autoScale: false });
+            freedAt = { x: e.clientX, y: e.clientY };
+          }
+        } catch {
+          /* chart torn down */
+        }
+      }
     };
-    const onPointerUp = () => {
+    const onPointerUp = (e: PointerEvent) => {
+      if (freedAt) {
+        const moved = Math.abs(e.clientX - freedAt.x) + Math.abs(e.clientY - freedAt.y);
+        freedAt = null;
+        if (moved < 3) {
+          try {
+            chart.priceScale("right").applyOptions({ autoScale: true });
+          } catch {
+            /* chart torn down */
+          }
+        }
+      }
       if (!dragStart || dragFrame) return;
       // The last move is drawn on lightweight-charts' next frame — read after it.
       dragFrame = requestAnimationFrame(() => {
@@ -1283,6 +1451,8 @@ export function ModularChart({
       updateEventRailRef.current = null;
       updateDrawingRef.current = null;
       unwatchRange();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(edgeHandler);
+      clampEdgeRef.current = null;
       overlayUnsubscribe?.();
       chart.unsubscribeClick(clickHandler);
       chart.unsubscribeCrosshairMove(moveHandler);
@@ -1415,6 +1585,14 @@ export function ModularChart({
       drawnViewportKeyRef.current = viewportKey;
     }
   }, [data, viewportKey, fitView]);
+
+  // The last history window landed while the view was zoomed out past it (or
+  // the chart just learnt no more is coming): close the blank space now, not at
+  // the next wheel tick. Runs after the refill above has put the bars in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `data` is the trigger; the bars are read through a ref
+  useEffect(() => {
+    clampEdgeRef.current?.();
+  }, [historyComplete, data]);
 
   /**
    * Which sub-pane sits under a viewport y. Pane 0 is the price pane; the rest

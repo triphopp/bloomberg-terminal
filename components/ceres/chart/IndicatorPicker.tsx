@@ -9,6 +9,7 @@ import { type ColorKeyItem, bbVolumeColorKey, readBbVolumeSettings } from "./bb-
 import { resolveBollingerParameters } from "./bollinger-fit";
 import { INDICATOR_REGISTRY } from "./indicators";
 import { ATR_REGIME_COLORS, latestAtrRegime, validAtrInputs } from "./indicators/atr";
+import { VOLUME_HEAT_ID, VOLUME_HEAT_KEY } from "./indicators/volume-heat";
 import { type ChipItem, groupChipItems, isMaEntry, maInstancesOf } from "./ma-lines";
 import type { ChartColors, ChartIndicator, IndicatorRegistryEntry, OhlcvBar } from "./types";
 
@@ -88,6 +89,7 @@ const ATR_KEY: ColorKeyItem[] = [
 function colorKeyFor(ind: ChartIndicator): ColorKeyItem[] {
   if (ind.id === "atr-regime") return ATR_KEY;
   if (/^bb-\d/.test(ind.id)) return bbVolumeColorKey(readBbVolumeSettings(ind.config));
+  if (ind.id === VOLUME_HEAT_ID) return VOLUME_HEAT_KEY;
   return [];
 }
 

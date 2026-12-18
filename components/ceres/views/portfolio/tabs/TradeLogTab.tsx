@@ -176,7 +176,7 @@ export function TradeLogTab({
         style={{ borderColor: colors.border }}
       >
         <span className="text-[10px] font-bold tracking-widest" style={{ color: colors.accent }}>
-          TRADE LOG
+          HISTORY
         </span>
         <div className="flex gap-0.5">
           {(["STOCKS", "OPTIONS"] as const).map((k) => (

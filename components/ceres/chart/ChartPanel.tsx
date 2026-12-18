@@ -29,12 +29,14 @@ import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
 import { OIProfileControls } from "./OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "./OptionLevels";
+import { OrderFlowToggles } from "./OrderFlowToggles";
 import { PriceRangeControls } from "./PriceRangeControls";
 import { RegressionControls } from "./RegressionControls";
 import { TimeframeControls } from "./TimeframeRow";
 import { TrendLineControls } from "./TrendLineControls";
 import { ValuationStrip } from "./ValuationStrip";
 import { VolumeEventPanel } from "./VolumeEventPanel";
+import { oiStripRoom } from "./oi-profile-overlay";
 import type { BarInterval, OhlcvBar, TimePeriod } from "./types";
 import { periodStartIndex, useAutoExtendRange } from "./useAutoExtendRange";
 import { useChartIndicators } from "./useChartIndicators";
@@ -129,15 +131,16 @@ export function ChartPanel({
   // before the hook that decides which window it fetches.
   const [dataState, setDataState] = useState({ barCount: 0, isLoading: false });
   const prefetchHistory = usePrefetchStockHistory();
-  const { effectivePeriod, onLogicalRange, viewportKey, extended, warmup } = useAutoExtendRange({
-    symbol: activeSymbol,
-    period: timePeriod,
-    interval: barInterval,
-    barCount: dataState.barCount,
-    isLoading: dataState.isLoading,
-    enabled: !paused,
-    onPrefetch: (p) => prefetchHistory(activeSymbol, p, barInterval),
-  });
+  const { effectivePeriod, onLogicalRange, viewportKey, extended, warmup, historyComplete } =
+    useAutoExtendRange({
+      symbol: activeSymbol,
+      period: timePeriod,
+      interval: barInterval,
+      barCount: dataState.barCount,
+      isLoading: dataState.isLoading,
+      enabled: !paused,
+      onPrefetch: (p) => prefetchHistory(activeSymbol, p, barInterval),
+    });
   const historyQuery = useStockHistory(activeSymbol, effectivePeriod, barInterval);
 
   const {
@@ -157,6 +160,7 @@ export function ChartPanel({
     oiEligible,
     oiMaxDte,
     setOIMaxDte,
+    oiStyle,
     showVolumeEvents,
     toggleVolumeEvents,
     regressionChannels,
@@ -196,8 +200,15 @@ export function ChartPanel({
     setAllIndicatorsHidden,
     showFootprint,
     toggleFootprint,
-    isCryptoSymbol,
+    footprintSource,
     footprintLoading,
+    footprintError,
+    footprintStream,
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading,
+    darkFlowError,
     updateIndicatorConfig,
   } = useChartIndicators({ symbol: activeSymbol, barInterval, chartType: "candle" });
 
@@ -506,20 +517,20 @@ export function ChartPanel({
                 P/E{showPE && peLoading ? "…" : ""}
               </button>
             )}
-            {isCryptoSymbol && (
-              <button
-                type="button"
-                className="text-[8px] px-1 py-0 font-bold border"
-                style={{
-                  borderColor: showFootprint ? "#ff9800" : colors.border,
-                  color: showFootprint ? "#ff9800" : colors.textSecondary,
-                  background: showFootprint ? "#ff980015" : "transparent",
-                }}
-                onClick={toggleFootprint}
-              >
-                FP{footprintLoading ? "…" : ""}
-              </button>
-            )}
+            <OrderFlowToggles
+              colors={colors}
+              footprintSource={footprintSource}
+              showFootprint={showFootprint}
+              toggleFootprint={toggleFootprint}
+              footprintLoading={footprintLoading}
+              footprintError={footprintError}
+              footprintStream={footprintStream}
+              darkFlowEligible={darkFlowEligible}
+              showDarkFlow={showDarkFlow}
+              toggleDarkFlow={toggleDarkFlow}
+              darkFlowLoading={darkFlowLoading}
+              darkFlowError={darkFlowError}
+            />
           </div>
 
           {/* ── Chart ── */}
@@ -534,7 +545,7 @@ export function ChartPanel({
                     right={
                       72 +
                       (showVolumeProfile && hasVolume ? 60 : 0) +
-                      (showOIProfile && oiEligible ? 70 : 0)
+                      (showOIProfile && oiEligible ? oiStripRoom(oiStyle) : 0)
                     }
                     muted={colors.textSecondary}
                     accent={colors.accent}
@@ -569,6 +580,7 @@ export function ChartPanel({
                       futureRoomBars={drawingFutureRoom}
                       crosshairCursor={drawingArmed}
                       onLogicalRange={onLogicalRange}
+                      historyComplete={historyComplete}
                       viewportKey={viewportKey}
                       fitFromIndex={displayFrom}
                       fitPanes

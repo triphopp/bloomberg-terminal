@@ -7,8 +7,8 @@ export async function DELETE() {
       method: "DELETE",
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`Backend ${res.status}`);
-    return NextResponse.json(await res.json());
+    // The refusal travels as it is: the screen shows the reason.
+    return NextResponse.json(await res.json(), { status: res.status });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 502 });
   }

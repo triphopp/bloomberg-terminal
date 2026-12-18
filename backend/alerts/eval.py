@@ -20,6 +20,8 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+import rolling_stats
+
 from .ast import (
     AndNode,
     ConstOperand,
@@ -115,8 +117,7 @@ def resolve_operand(
         # Percentile rank of the CURRENT bar within its trailing window,
         # inclusive — a strictly rising series is always at the 100th
         # percentile of its own window, which is the intended reading.
-        series = pd.Series(inner.values)
-        pct = series.rolling(op.window).apply(lambda w: (w[-1] >= w).mean(), raw=True).to_numpy()
+        pct = rolling_stats.rank_fraction(inner.values, op.window)
         valid = inner.valid.copy()
         valid[: op.window - 1] = False  # can't form a full window yet
         valid &= ~np.isnan(pct)

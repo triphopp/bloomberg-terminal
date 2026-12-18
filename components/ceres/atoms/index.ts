@@ -309,8 +309,34 @@ export const chartShowOIProfileAtom = atomWithStorage<boolean>(
   undefined,
   { getOnInit: true }
 );
-/** Expiries the OI strip sums: within 7 / 30 / 60 days of the snapshot's session. */
-export const chartOIMaxDteAtom = atomWithStorage<7 | 30 | 60>("chart:oi-max-dte", 60, undefined, {
+/**
+ * Expiries the OI strip sums: within 7 / 30 / 60 / 180 days of the snapshot's session,
+ * or 3650 = every listed expiry (ALL).
+ */
+export const chartOIMaxDteAtom = atomWithStorage<7 | 30 | 60 | 180 | 3650>(
+  "chart:oi-max-dte",
+  60,
+  undefined,
+  { getOnInit: true }
+);
+/**
+ * OI strip's look: "wide" = the butterfly with counts and strike tags (2026-12-15),
+ * "slim" = the first 64 px stacked strip (2026-12-11). Same data either way.
+ */
+export const chartOIStyleAtom = atomWithStorage<"wide" | "slim">(
+  "chart:oi-style",
+  "wide",
+  undefined,
+  {
+    getOnInit: true,
+  }
+);
+/** OI strip's MAX / C / P lines run across the price pane (and through VP). */
+export const chartOILinesAtom = atomWithStorage<boolean>("chart:oi-lines", true, undefined, {
+  getOnInit: true,
+});
+/** ±n standard deviations the OI tool draws around the live price (chart/oi-sd-overlay.ts); 0 = off. */
+export const chartOISdAtom = atomWithStorage<0 | 1 | 2 | 3>("chart:oi-sd", 1, undefined, {
   getOnInit: true,
 });
 export const chartShowFootprintAtom = atomWithStorage<boolean>(
@@ -321,6 +347,22 @@ export const chartShowFootprintAtom = atomWithStorage<boolean>(
     getOnInit: true,
   }
 );
+/** DARK on the chart: off-exchange levels, block prints, sweeps of a US stock (chart/indicators/dark-flow.ts). */
+/** OPT → TAPE / PHASE: where the prints come from — auto (SIP when Alpaca keys are set),
+ *  sip (every print, Alpaca) or webull (the recorder). 2026-12-18. */
+export type TapeSource = "auto" | "sip" | "webull";
+export const tapeSourceAtom = atomWithStorage<TapeSource>(
+  "bloomberg_tape_source",
+  "auto",
+  undefined,
+  {
+    getOnInit: true,
+  }
+);
+
+export const chartShowDarkFlowAtom = atomWithStorage<boolean>("chart:dark-flow", false, undefined, {
+  getOnInit: true,
+});
 export const chartShowPEAtom = atomWithStorage<boolean>("chart:show-pe", false, undefined, {
   getOnInit: true,
 });

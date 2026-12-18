@@ -1,7 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle, Loader2, Upload } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet } from "../../../lib/api";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
 import {
@@ -14,6 +14,14 @@ import {
 import { type Colors, composeNote, fmtQty, splitNote } from "../helpers";
 import { SellModal } from "../modals/SellModal";
 import { portfolioQueries } from "../queries";
+import {
+  LOOKUP_PENDING,
+  LatestOnly,
+  type ResolveMatch,
+  type ResolveState,
+  lookupRefusal,
+  readMatches,
+} from "../symbol-lookup";
 import type { Account, Trade } from "../types";
 import { EntryValueCheck } from "../ui/EntryValueCheck";
 import { GuardSizePicker } from "../ui/GuardSizePicker";
@@ -53,26 +61,13 @@ const FALLBACK_ACCOUNTS: Account[] = [
 
 const COUNTRY_FLAG: Record<string, string> = { TH: "🇹🇭", US: "🇺🇸", CRYPTO: "₿" };
 
-interface ResolveMatch {
-  resolved_symbol: string;
-  market: string;
-  currency: string | null;
-  name: string;
-  exchange: string;
-}
-
-type ResolveState =
-  | { status: "idle" | "loading" }
-  | { status: "resolved"; picked: ResolveMatch; matches: ResolveMatch[] }
-  | { status: "multi"; matches: ResolveMatch[] }
-  | { status: "none"; override: boolean };
-
 export function ImportTab({
   colors,
   variant = "full",
   optionPrefill = null,
   book,
   onTransferSlip,
+  onOptionPrefillDone,
 }: {
   colors: Colors;
   variant?: "full" | "manual" | "excel";
@@ -84,6 +79,9 @@ export function ImportTab({
   optionPrefill?: (OptionEntryPrefill & { seq: number }) | null;
   /** A bank transfer slip dropped on ENTRY → CASH, pre-filled. */
   onTransferSlip?: (hint: TransferHint) => void;
+  /** The option fill `optionPrefill` carried was saved: the parent drops it,
+   *  so a remount of the option form does not fill it in a second time. */
+  onOptionPrefillDone?: () => void;
 }) {
   const [mode, setMode] = useState<"excel" | "manual">(variant === "manual" ? "manual" : "excel");
   const [side, setSide] = useState<"buy" | "sell">("buy");
@@ -126,7 +124,20 @@ export function ImportTab({
   const [saving, setSaving] = useState(false);
   const [saveOk, setSaveOk] = useState(false);
   const [saveErr, setSaveErr] = useState("");
+  // Something was just saved and the form + slip are empty again. Shown at the
+  // top, where the next slip goes: on a phone SAVE is a long scroll below it.
+  const [nextReady, setNextReady] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [resolve, setResolve] = useState<ResolveState>({ status: "idle" });
+  // One lookup at a time: an answer for a symbol or account that has since been
+  // changed is dropped — the trade is priced off what the lookup resolved to.
+  const lookups = useRef(new LatestOnly());
+  const sectorLookups = useRef(new LatestOnly());
+  const clearResolve = useCallback(() => {
+    lookups.current.cancel();
+    sectorLookups.current.cancel();
+    setResolve({ status: "idle" });
+  }, []);
   // Line items of the slip that filled the form; sent only while the fee the
   // slip filled is still the one in the field.
   const [slipFees, setSlipFees] = useState<{
@@ -150,8 +161,9 @@ export function ImportTab({
   useEffect(() => {
     if (accounts.length && !accounts.some((a) => a.id === form.account_id)) {
       setForm((f) => ({ ...f, account_id: accounts[0].id }));
+      clearResolve();
     }
-  }, [accounts, form.account_id]);
+  }, [accounts, form.account_id, clearResolve]);
 
   const activeAccount = accounts.find((a) => a.id === form.account_id);
   // TRADE GUARD: every new long carries a stop. It is filled for the user from
@@ -176,6 +188,11 @@ export function ImportTab({
   // The slip screenshots, shown large beside the form while they are being checked.
   const [slipPages, setSlipPages] = useState<File[]>([]);
   const [slipResetSeq, setSlipResetSeq] = useState(0);
+  // Bumped when the slip on screen is done (saved or skipped): SlipReader reads
+  // the next one of its queue (several pictures picked at once).
+  const [slipNextSeq, setSlipNextSeq] = useState(0);
+  // A skipped option slip: the option form empties itself only on its own save.
+  const [optionFormKey, setOptionFormKey] = useState(0);
   const [slipZoom, setSlipZoom] = useState(false);
   const slipUrls = useMemo(() => slipPages.map((f) => URL.createObjectURL(f)), [slipPages]);
   useEffect(
@@ -275,11 +292,13 @@ export function ImportTab({
   const handleNumBlur = () => setForm((f) => calcPnl(f));
 
   const autoFillSector = async (sym: string, accountId: string) => {
+    const isCurrent = sectorLookups.current.start();
     const list = sectorListFor(accountId);
     try {
       const r = await fetch(`/api/stock/sector/${encodeURIComponent(sym)}`);
       if (!r.ok) return;
       const d = await r.json();
+      if (!isCurrent()) return;
       // The backend answers in both vocabularies (SET codes and GICS labels)
       // plus the asset class, because a symbol alone cannot say which list the
       // account uses. Whichever candidate this account offers is the answer —
@@ -297,43 +316,33 @@ export function ImportTab({
   };
 
   const handleSymbolBlur = () => {
-    resolveSymbol(form.symbol, form.account_id);
+    // Leaving the field without an edit keeps the answer (or the pick) it has.
+    if (resolve.status === "idle" || (resolve.status === "none" && !resolve.override))
+      resolveSymbol(form.symbol, form.account_id);
   };
 
-  /** `fromSlip`: the broker printed the exact ticker, so among several
-   *  listings (MU · MUY · MUU) the one that IS that ticker is taken — the
-   *  sector can then fill without a click. Typed symbols still ask. */
   const resolveSymbol = async (raw: string, accountId: string, fromSlip = false) => {
+    clearResolve();
     const sym = raw.trim().toUpperCase();
     if (!sym) return;
+    const isCurrent = lookups.current.start();
     setResolve({ status: "loading" });
     try {
       const r = await fetch(
         `/api/v2/portfolio/resolve-symbol?q=${encodeURIComponent(sym)}&account_id=${encodeURIComponent(accountId)}`
       );
       const d = await r.json();
-      const matches: ResolveMatch[] = Array.isArray(d.matches) ? d.matches : [];
-      if (matches.length === 1) {
-        setResolve({ status: "resolved", picked: matches[0], matches });
-        autoFillSector(matches[0].resolved_symbol, accountId);
-      } else if (matches.length > 1) {
-        const exact = fromSlip
-          ? matches.filter((m) => m.resolved_symbol.toUpperCase() === sym)
-          : [];
-        if (exact.length === 1) {
-          setResolve({ status: "resolved", picked: exact[0], matches });
-          autoFillSector(exact[0].resolved_symbol, accountId);
-        } else {
-          setResolve({ status: "multi", matches });
-        }
-      } else {
-        setResolve({ status: "none", override: false });
-      }
+      if (!isCurrent()) return;
+      const next = readMatches(Array.isArray(d.matches) ? d.matches : [], sym, fromSlip);
+      setResolve(next);
+      if (next.status === "resolved") autoFillSector(next.picked.resolved_symbol, accountId);
     } catch {
+      if (!isCurrent()) return;
       // resolver down → don't block the form, behave like before
       setResolve({ status: "none", override: true });
       autoFillSector(sym, accountId);
     }
+    setSaveErr((e) => (e === LOOKUP_PENDING ? "" : e));
   };
 
   const fillFromSlip = (res: SlipResult) => {
@@ -378,6 +387,7 @@ export function ImportTab({
     if (fee) showExtra("vat");
     if (s.note) showExtra("note");
     if (s.symbol) resolveSymbol(s.symbol, accountId, true);
+    else clearResolve();
   };
 
   // A stock SELL of something the account holds is a sale from its lots —
@@ -428,6 +438,26 @@ export function ImportTab({
     }
   };
 
+  /** Empty the stock form and the slip, for the next order. `saved`: it was
+   *  kept — say so at the top and go back up to the slip box (on a phone SAVE /
+   *  ยืนยัน sits a long scroll below it, and the page looked unchanged). */
+  const startNextEntry = (saved: boolean, advance = saved) => {
+    if (advance) setSlipNextSeq((n) => n + 1);
+    setForm({ ...BLANK_FORM, account_id: form.account_id });
+    clearResolve();
+    setSlipFees(null);
+    setSlipSrc(null);
+    setWallet("");
+    setSlipWallet(null);
+    setOptionSlip(null);
+    setSlipResetSeq((n) => n + 1);
+    autoVolume.current = null;
+    setSaveOk(saved);
+    setSaveErr("");
+    setNextReady(saved);
+    if (saved) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const doSave = async () => {
     if (!form.symbol || !form.date_entry || !form.price_entry || !form.volume) {
       setSaveErr("Symbol, Date Entry, Price Entry and Volume are required");
@@ -436,18 +466,18 @@ export function ImportTab({
     if (stopRequired && !form.strategy_name) {
       // TRADE GUARD report: untagged buys held 18 of 21 rule breaks, and the
       // time stop needs the tag to know a Value/Core hold from a swing trade.
-      setSaveErr("ไม้ซื้อต้องเลือก STRATEGY — ถือยาวให้เลือก Value หรือ Core");
+      setSaveErr("A buy needs a STRATEGY — Value or Core for a long hold");
       return;
     }
     if (stopRequired) {
       const sl = Number.parseFloat(form.price_stoploss);
       const px = Number.parseFloat(form.price_entry);
       if (!(sl > 0)) {
-        setSaveErr("ไม้ซื้อต้องมี STOP LOSS — เลือกหุ้นให้ระบบกรอกให้ หรือพิมพ์เอง");
+        setSaveErr("A buy needs a STOP LOSS — pick the symbol to fill it, or type one");
         return;
       }
       if (px > 0 && sl >= px) {
-        setSaveErr("STOP LOSS ต้องต่ำกว่า PRICE ENTRY");
+        setSaveErr("STOP LOSS must be below the buy price");
         return;
       }
     }
@@ -455,12 +485,10 @@ export function ImportTab({
       setSaveErr("SELL trade requires Date Exit and Price Exit");
       return;
     }
-    if (resolve.status === "multi") {
-      setSaveErr("Symbol พบหลายตลาด — เลือกตัวที่ถูกต้องก่อนบันทึก");
-      return;
-    }
-    if (resolve.status === "none" && !resolve.override) {
-      setSaveErr("Symbol ไม่พบในตลาดของบัญชี — กด 'ใช้ตามที่พิมพ์' เพื่อยืนยัน");
+    const notReady = lookupRefusal(resolve);
+    if (notReady) {
+      setSaveErr(notReady);
+      if (resolve.status === "idle") resolveSymbol(form.symbol, form.account_id);
       return;
     }
     setSaving(true);
@@ -520,15 +548,7 @@ export function ImportTab({
         setSaveErr(String(why || d.error || "Save failed"));
         return;
       }
-      setSaveOk(true);
-      setForm({ ...BLANK_FORM, account_id: form.account_id });
-      setResolve({ status: "idle" });
-      setSlipFees(null);
-      setSlipSrc(null);
-      setWallet("");
-      setSlipWallet(null);
-      setSlipResetSeq((n) => n + 1);
-      autoVolume.current = null;
+      startNextEntry(true);
       invalidateLedger();
     } catch (e: unknown) {
       setSaveErr(e instanceof Error ? e.message : "Network error");
@@ -545,6 +565,7 @@ export function ImportTab({
     // taller than 200px and 100vh counts the browser's own toolbar; the bottom
     // pad keeps SAVE clear of the home indicator.
     <div
+      ref={scrollRef}
       className="h-full overflow-y-auto overscroll-contain"
       style={{ paddingBottom: "max(env(safe-area-inset-bottom), 64px)" }}
     >
@@ -675,12 +696,25 @@ export function ImportTab({
           }`}
         >
           <div className="space-y-3 min-w-0">
+            {nextReady && (
+              <div className="text-[10px] font-bold flex items-center gap-1 text-bb-up-soft">
+                <CheckCircle className="h-3 w-3" /> Saved — form cleared, ready for the next
+              </div>
+            )}
             <SlipReader
               colors={colors}
-              onFill={fillFromSlip}
+              onFill={(r) => {
+                setNextReady(false);
+                fillFromSlip(r);
+              }}
               onPages={setSlipPages}
               onTransfer={onTransferSlip}
               resetSeq={slipResetSeq}
+              nextSeq={slipNextSeq}
+              onSkip={() => {
+                setOptionFormKey((n) => n + 1);
+                startNextEntry(false, true);
+              }}
             />
 
             {/* What is being entered: instrument, then side */}
@@ -700,7 +734,7 @@ export function ImportTab({
                       textUnderlineOffset: 3,
                     }}
                   >
-                    {k === "stock" ? "หุ้น / ETF / CRYPTO" : "ออปชัน"}
+                    {k === "stock" ? "STOCK" : "OPTION"}
                   </button>
                 ))}
               </div>
@@ -721,16 +755,16 @@ export function ImportTab({
                           background: active ? `${c}18` : "transparent",
                         }}
                       >
-                        {s === "buy" ? "▲ ซื้อ (BUY)" : "▼ ขาย (SELL)"}
+                        {s === "buy" ? "▲ BUY" : "▼ SELL"}
                       </button>
                     );
                   })}
                   <span className="text-[8px] ml-2" style={{ color: colors.textSecondary }}>
                     {side === "buy"
-                      ? "เปิดสถานะใหม่"
+                      ? ""
                       : heldQty > 0
-                        ? "ขายจากล็อตที่ถืออยู่ — หรือบันทึกรอบเทรดย้อนหลังด้านล่าง"
-                        : "บันทึกรอบเทรดที่ปิดแล้ว — ต้องมีวันและราคาขาย"}
+                        ? "or record a past round trip below"
+                        : "a closed round trip — needs the sell date and price"}
                   </span>
                 </div>
               )}
@@ -738,11 +772,19 @@ export function ImportTab({
 
             {instrument === "option" && (
               <OptionEntryForm
+                key={optionFormKey}
                 colors={colors}
                 accounts={accounts}
                 defaultAccountId={accounts.find((a) => a.currency === "USD")?.id ?? form.account_id}
                 slip={optionSlip}
                 prefill={optionPrefill}
+                onSaved={() => {
+                  // The form empties itself; the slip pictures, the reading and a
+                  // prefill held up here go too — or the next screenshot is read
+                  // as the other half of the order just saved.
+                  startNextEntry(true);
+                  onOptionPrefillDone?.();
+                }}
               />
             )}
 
@@ -751,8 +793,8 @@ export function ImportTab({
                 {side === "sell" && heldQty > 0 && (
                   <div className="flex items-center gap-3 text-[9px] font-mono">
                     <span style={{ color: colors.text }}>
-                      ถือ {form.symbol.toUpperCase()} อยู่ {fmtQty(heldQty)} หน่วย · {heldLots.length}{" "}
-                      ล็อต
+                      Holding {fmtQty(heldQty)} {form.symbol.toUpperCase()} · {heldLots.length} lot
+                      {heldLots.length > 1 ? "s" : ""}
                     </span>
                     <button
                       type="button"
@@ -760,7 +802,7 @@ export function ImportTab({
                       style={{ color: "#f87171" }}
                       onClick={() => setSellFromLots(true)}
                     >
-                      ▼ ขายจากล็อตที่ถืออยู่
+                      ▼ SELL FROM LOTS
                     </button>
                   </div>
                 )}
@@ -770,12 +812,27 @@ export function ImportTab({
                     avgEntry={heldAvg}
                     allLots={heldLots}
                     settlementLabel={slipWallet}
+                    fromEntry={{
+                      price: form.price_exit,
+                      date: form.date_exit,
+                      volume: form.volume,
+                      fee: form.fee_exit,
+                      sha256:
+                        slipSrc && slipSrc.symbol === form.symbol.toUpperCase()
+                          ? slipSrc.sha
+                          : null,
+                      feeItems:
+                        slipFees?.side === "sell" && slipFees.fee === form.fee_exit
+                          ? slipFees.items
+                          : null,
+                    }}
                     colors={colors}
                     onClose={() => setSellFromLots(false)}
                     onSold={() => {
                       setSellFromLots(false);
                       heldQ.refetch();
-                      setSaveOk(true);
+                      // The sale is kept: the slip and the SELL form were for it.
+                      startNextEntry(true);
                     }}
                   />
                 )}
@@ -783,8 +840,8 @@ export function ImportTab({
                 {/* 1 · WHAT */}
                 <Section
                   n={1}
-                  title="หุ้นและบัญชี"
-                  hint="เลือกบัญชี พิมพ์ symbol แล้วกด Tab — sector เติมให้เอง"
+                  title="WHAT"
+                  hint="sector fills itself from the symbol"
                   colors={colors}
                   right={
                     <AddToggles
@@ -796,7 +853,7 @@ export function ImportTab({
                   }
                 >
                   <div className="grid gap-2 grid-cols-1 sm:grid-cols-3">
-                    <Field label="บัญชี" required colors={colors}>
+                    <Field label="ACCOUNT" required colors={colors}>
                       <select
                         className={inputCls}
                         style={iStyle}
@@ -811,7 +868,7 @@ export function ImportTab({
                             account_id: acc,
                             sector: sectorListFor(acc).includes(f.sector) ? f.sector : "",
                           }));
-                          setResolve({ status: "idle" });
+                          clearResolve();
                           if (form.symbol.trim()) resolveSymbol(form.symbol, acc);
                         }}
                       >
@@ -826,10 +883,10 @@ export function ImportTab({
                       <input
                         className={inputCls}
                         style={iStyle}
-                        placeholder="เช่น SCB, AAPL, BTCTHB"
+                        placeholder="SCB, AAPL, BTCTHB"
                         value={form.symbol}
                         onChange={(e) => {
-                          setResolve({ status: "idle" });
+                          clearResolve();
                           set("symbol")(e);
                         }}
                         onBlur={handleSymbolBlur}
@@ -842,7 +899,7 @@ export function ImportTab({
                         value={form.sector}
                         onChange={set("sector")}
                       >
-                        <option value="">— เลือก —</option>
+                        <option value="">—</option>
                         {sectorList.map((s) => (
                           <option key={s} value={s}>
                             {s}
@@ -860,7 +917,7 @@ export function ImportTab({
                           className="inline-flex items-center gap-1 text-[9px]"
                           style={{ color: colors.textSecondary }}
                         >
-                          <Loader2 className="h-3 w-3 animate-spin" /> กำลังค้นหา symbol…
+                          <Loader2 className="h-3 w-3 animate-spin" /> looking up symbol…
                         </span>
                       )}
                       {resolve.status === "resolved" && (
@@ -887,7 +944,7 @@ export function ImportTab({
                             className="text-[8px] px-2 py-1 font-bold"
                             style={{ color: "#facc15", borderBottom: `1px solid ${colors.border}` }}
                           >
-                            พบ {resolve.matches.length} ตลาด — เลือกตัวที่ถูกต้อง
+                            on {resolve.matches.length} markets — pick one
                           </div>
                           {resolve.matches.map((m) => (
                             <button
@@ -926,8 +983,8 @@ export function ImportTab({
                           >
                             <AlertTriangle className="h-3 w-3" />
                             {resolve.override
-                              ? `จะบันทึกเป็น "${form.symbol.toUpperCase()}" ตามที่พิมพ์`
-                              : "ไม่พบ symbol ในตลาดของบัญชีนี้"}
+                              ? `saved as "${form.symbol.toUpperCase()}", as typed`
+                              : "not found on this account's market"}
                           </span>
                           {!resolve.override && (
                             <button
@@ -936,7 +993,7 @@ export function ImportTab({
                               style={{ borderColor: colors.border, color: colors.textSecondary }}
                               onClick={() => setResolve({ status: "none", override: true })}
                             >
-                              ใช้ตามที่พิมพ์
+                              USE AS TYPED
                             </button>
                           )}
                         </span>
@@ -958,7 +1015,7 @@ export function ImportTab({
                           value={wallet}
                           onChange={setWallet}
                           colors={colors}
-                          caption={side === "sell" ? "WALLET (เงินขายเข้า)" : "WALLET (ตัดเงินจาก)"}
+                          caption={side === "sell" ? "WALLET (proceeds to)" : "WALLET (paid from)"}
                         />
                       </div>
                     )}
@@ -989,7 +1046,7 @@ export function ImportTab({
                     <label
                       className="flex items-center gap-1.5 cursor-pointer text-[9px] font-bold select-none pb-1"
                       style={{ color: form.is_reinvest ? "#c084fc" : colors.textSecondary }}
-                      title="ซื้อจากปันผล (DRIP) — แสดงใน CASH → REINVEST และไม่ต้องมี stop"
+                      title="Bought with a dividend (DRIP) — shown in CASH → REINVEST, needs no stop"
                     >
                       <input
                         type="checkbox"
@@ -997,7 +1054,7 @@ export function ImportTab({
                         checked={form.is_reinvest}
                         onChange={(e) => setForm((f) => ({ ...f, is_reinvest: e.target.checked }))}
                       />
-                      ซื้อจากปันผล (REINVEST)
+                      REINVEST
                     </label>
                   </div>
                 </Section>
@@ -1005,8 +1062,8 @@ export function ImportTab({
                 {/* 2 · PRICE & SIZE */}
                 <Section
                   n={2}
-                  title={side === "sell" ? "ราคา จำนวน และผล" : "ราคาและจำนวน"}
-                  hint="ค่าธรรมเนียมเว้นว่าง = ใช้ประมาณการของโบรก"
+                  title={side === "sell" ? "PRICE, SIZE, RESULT" : "PRICE & SIZE"}
+                  hint="empty fee = broker estimate"
                   colors={colors}
                   right={
                     <AddToggles
@@ -1018,7 +1075,7 @@ export function ImportTab({
                   }
                 >
                   <div className="grid gap-2 grid-cols-1 sm:grid-cols-3">
-                    <Field label="วันที่ซื้อ" required colors={colors}>
+                    <Field label="BUY DATE" required colors={colors}>
                       <input
                         type="date"
                         className={inputCls}
@@ -1027,7 +1084,7 @@ export function ImportTab({
                         onChange={set("date_entry")}
                       />
                     </Field>
-                    <Field label="ราคาซื้อ" required colors={colors}>
+                    <Field label="BUY PRICE" required colors={colors}>
                       <NumInput
                         className={inputCls}
                         style={iStyle}
@@ -1039,11 +1096,11 @@ export function ImportTab({
                       />
                     </Field>
                     <Field
-                      label="จำนวน (VOLUME)"
+                      label="VOLUME"
                       required
                       note={
                         autoVolume.current != null && form.volume === autoVolume.current
-                          ? "จาก SIZE / RISK"
+                          ? "from SIZE / RISK"
                           : undefined
                       }
                       colors={colors}
@@ -1061,7 +1118,7 @@ export function ImportTab({
                   </div>
                   {side === "sell" && (
                     <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
-                      <Field label="วันที่ขาย" required colors={colors}>
+                      <Field label="SELL DATE" required colors={colors}>
                         <input
                           type="date"
                           className={inputCls}
@@ -1070,7 +1127,7 @@ export function ImportTab({
                           onChange={set("date_exit")}
                         />
                       </Field>
-                      <Field label="ราคาขาย" required colors={colors}>
+                      <Field label="SELL PRICE" required colors={colors}>
                         <NumInput
                           className={inputCls}
                           style={iStyle}
@@ -1081,7 +1138,7 @@ export function ImportTab({
                           onBlur={handleNumBlur}
                         />
                       </Field>
-                      <Field label="กำไร/ขาดทุน" note="auto" colors={colors}>
+                      <Field label="P&L" note="auto" colors={colors}>
                         <NumInput
                           allowNegative
                           className={inputCls}
@@ -1099,16 +1156,16 @@ export function ImportTab({
                           onChange={set("pnl_amount")}
                         />
                       </Field>
-                      <Field label="ผล" required colors={colors}>
+                      <Field label="RESULT" required colors={colors}>
                         <select
                           className={inputCls}
                           style={iStyle}
                           value={form.win_loss}
                           onChange={set("win_loss")}
                         >
-                          <option value="P">P — ยังถือ</option>
-                          <option value="W">W — กำไร</option>
-                          <option value="L">L — ขาดทุน</option>
+                          <option value="P">P — open</option>
+                          <option value="W">W — win</option>
+                          <option value="L">L — loss</option>
                         </select>
                       </Field>
                     </div>
@@ -1116,7 +1173,7 @@ export function ImportTab({
                   {extras.vat && (
                     <div className="grid gap-2 grid-cols-2 sm:grid-cols-3">
                       <Field
-                        label="ค่าธรรมเนียมซื้อ"
+                        label="BUY FEE"
                         title={feeBreakdown(feeEst.buy)}
                         color="#facc15"
                         colors={colors}
@@ -1132,7 +1189,7 @@ export function ImportTab({
                       </Field>
                       {side === "sell" && (
                         <Field
-                          label="ค่าธรรมเนียมขาย"
+                          label="SELL FEE"
                           title={feeBreakdown(feeEst.sell)}
                           color="#facc15"
                           colors={colors}
@@ -1153,11 +1210,11 @@ export function ImportTab({
                     <div className="text-[8px] font-mono" style={{ color: colors.textSecondary }}>
                       FEES · {feeEst.buy?.basis ?? feeEst.sell?.basis}
                       {feeEst.buy?.total != null &&
-                        ` · ซื้อ ${(form.fee_entry !== "" ? Number.parseFloat(form.fee_entry) || 0 : feeEst.buy.total).toFixed(2)} (${form.fee_entry !== "" ? "พิมพ์เอง" : feeBreakdown(feeEst.buy)})`}
+                        ` · buy ${(form.fee_entry !== "" ? Number.parseFloat(form.fee_entry) || 0 : feeEst.buy.total).toFixed(2)} (${form.fee_entry !== "" ? "typed" : feeBreakdown(feeEst.buy)})`}
                       {side === "sell" &&
                         feeEst.sell?.total != null &&
-                        ` · ขาย ${(form.fee_exit !== "" ? Number.parseFloat(form.fee_exit) || 0 : feeEst.sell.total).toFixed(2)} (${form.fee_exit !== "" ? "พิมพ์เอง" : feeBreakdown(feeEst.sell)})`}
-                      {" · "}ไม่รวมในต้นทุน; P&amp;L หักค่าธรรมเนียมขายแล้ว
+                        ` · sell ${(form.fee_exit !== "" ? Number.parseFloat(form.fee_exit) || 0 : feeEst.sell.total).toFixed(2)} (${form.fee_exit !== "" ? "typed" : feeBreakdown(feeEst.sell)})`}
+                      {" · "}not in cost; P&amp;L is after the sell fee
                     </div>
                   )}
                   {form.pnl_amount && (
@@ -1179,10 +1236,10 @@ export function ImportTab({
                 {(side === "buy" || showStop || extras.target) && (
                   <Section
                     n={3}
-                    title="ความเสี่ยงและขนาด"
+                    title="RISK & SIZE"
                     hint={
                       stopRequired
-                        ? "ไม้ซื้อต้องมี stop — ระบบเติมให้ (2×ATR) แก้เองได้ · ใส่ 'เสียได้ ฿' เพื่อให้คำนวณจำนวนหุ้น"
+                        ? "a buy needs a stop — 2×ATR is filled in · max loss sizes the volume"
                         : undefined
                     }
                     colors={colors}
@@ -1222,7 +1279,7 @@ export function ImportTab({
                           </Field>
                         )}
                         {extras.target && (
-                          <Field label="เป้าหมาย (TARGET)" color="#4ade80" colors={colors}>
+                          <Field label="TARGET" color="#4ade80" colors={colors}>
                             <NumInput
                               className={inputCls}
                               style={{ ...iStyle, color: "#4ade80" }}
@@ -1237,7 +1294,7 @@ export function ImportTab({
                     )}
                     {side === "buy" && resolve.status !== "resolved" && (
                       <div className="text-[9px]" style={{ color: colors.textSecondary }}>
-                        เลือก symbol ให้ระบบหาเจอก่อน (กรอบเขียว ✓) แล้ว SIZE / RISK จะขึ้นตรงนี้
+                        SIZE / RISK shows here once the symbol is found (✓)
                       </div>
                     )}
                     {side === "buy" && resolve.status === "resolved" && (
@@ -1295,7 +1352,7 @@ export function ImportTab({
                 {/* 4 · WHY */}
                 <Section
                   n={side === "buy" || showStop || extras.target ? 4 : 3}
-                  title="เหตุผล"
+                  title="WHY"
                   colors={colors}
                   right={
                     <AddToggles
@@ -1310,7 +1367,7 @@ export function ImportTab({
                     <Field
                       label="STRATEGY"
                       required={stopRequired}
-                      note={stopRequired ? "ถือยาว = Value / Core" : undefined}
+                      note={stopRequired ? "long hold = Value / Core" : undefined}
                       colors={colors}
                     >
                       <select
@@ -1319,7 +1376,7 @@ export function ImportTab({
                         value={form.strategy_name}
                         onChange={set("strategy_name")}
                       >
-                        <option value="">— เลือก —</option>
+                        <option value="">—</option>
                         {STRATEGIES.map((s) => (
                           <option key={s} value={s}>
                             {s}
@@ -1328,22 +1385,22 @@ export function ImportTab({
                       </select>
                     </Field>
                     {extras.entry_trigger && (
-                      <Field label="เหตุผลที่ซื้อ (ENTRY TRIGGER)" colors={colors}>
+                      <Field label="ENTRY TRIGGER" colors={colors}>
                         <input
                           className={inputCls}
                           style={iStyle}
-                          placeholder="เช่น ทะลุ high 52 สัปดาห์"
+                          placeholder="broke the 52-week high"
                           value={form.entry_trigger}
                           onChange={set("entry_trigger")}
                         />
                       </Field>
                     )}
                     {side === "sell" && (
-                      <Field label="เหตุผลที่ขาย (EXIT TRIGGER)" colors={colors}>
+                      <Field label="EXIT TRIGGER" colors={colors}>
                         <input
                           className={inputCls}
                           style={iStyle}
-                          placeholder="เช่น ถึงเป้า, โดน stop"
+                          placeholder="hit target, stopped out"
                           value={form.exit_trigger}
                           onChange={set("exit_trigger")}
                         />
@@ -1355,7 +1412,7 @@ export function ImportTab({
                       <textarea
                         className="text-[10px] font-mono px-2 py-1 border outline-none w-full resize-none"
                         style={{ ...iStyle, height: 48 }}
-                        placeholder="บันทึกเพิ่มเติม…"
+                        placeholder="note…"
                         value={splitNote(form.note).rest}
                         onChange={(e) =>
                           setForm((f) => ({
@@ -1403,34 +1460,23 @@ export function ImportTab({
                     ) : (
                       <CheckCircle className="h-3 w-3" />
                     )}
-                    {saving ? "กำลังบันทึก…" : "บันทึก (SAVE TRADE)"}
+                    {saving ? "SAVING…" : "SAVE TRADE"}
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setForm({ ...BLANK_FORM, account_id: form.account_id });
-                      setResolve({ status: "idle" });
-                      setSlipFees(null);
-                      setSlipSrc(null);
-                      setSlipWallet(null);
-                      setWallet("");
-                      setSlipResetSeq((n) => n + 1);
-                      autoVolume.current = null;
-                      setSaveOk(false);
-                      setSaveErr("");
-                    }}
+                    onClick={() => startNextEntry(false)}
                     className="text-[9px] px-3 py-1.5 border hover:opacity-80"
                     style={{ borderColor: colors.border, color: colors.textSecondary }}
-                    title="ล้างฟอร์มและสลิป — ภาพถัดไปเริ่มรายการใหม่"
+                    title="Clear the form and the slip"
                   >
-                    ล้าง (CLEAR)
+                    CLEAR
                   </button>
                   {saveOk && (
                     <span
                       className="text-[10px] font-bold flex items-center gap-1"
                       style={{ color: "#4ade80" }}
                     >
-                      <CheckCircle className="h-3 w-3" /> บันทึกแล้ว — วางสลิปถัดไปได้เลย
+                      <CheckCircle className="h-3 w-3" /> Saved
                     </span>
                   )}
                   {saveErr && (
@@ -1457,9 +1503,9 @@ export function ImportTab({
                 style={{ borderColor: colors.border }}
               >
                 <span className="font-bold tracking-widest" style={{ color: colors.accent }}>
-                  สลิป{slipUrls.length > 1 ? ` · ${slipUrls.length} ภาพ` : ""}
+                  SLIP{slipUrls.length > 1 ? ` · ${slipUrls.length}` : ""}
                 </span>
-                <span style={{ color: colors.textSecondary }}>เทียบตัวเลขกับฟอร์มด้านซ้าย</span>
+                <span style={{ color: colors.textSecondary }}>check against the form</span>
                 <button
                   aria-pressed={slipZoom}
                   type="button"
@@ -1467,7 +1513,7 @@ export function ImportTab({
                   className="hover:opacity-80"
                   style={{ color: colors.accent }}
                 >
-                  {slipZoom ? "พอดีจอ" : "ขยาย 100%"}
+                  {slipZoom ? "FIT" : "100%"}
                 </button>
               </div>
               <div
@@ -1478,7 +1524,7 @@ export function ImportTab({
                   <img
                     key={u}
                     src={u}
-                    alt={`สลิปภาพที่ ${i + 1}`}
+                    alt={`Slip ${i + 1}`}
                     className={slipZoom ? "max-w-none" : "w-full h-auto object-contain"}
                   />
                 ))}
@@ -1573,7 +1619,7 @@ const EXTRA_LABEL: Partial<Record<ExtraField, string>> = {
   stop_loss: "STOP LOSS",
   target: "TARGET",
   entry_trigger: "ENTRY TRIGGER",
-  vat: "ค่าธรรมเนียม",
+  vat: "FEES",
   sub_port: "SUB-PORT",
   note: "NOTE",
 };

@@ -14,7 +14,7 @@
 #                 the Python on PATH (the one ceres.exe starts)
 #   3. node       npm install
 #   4. rust       the backend's Rust kernels, backend/native/bt_native (rebuilt when its source changed)
-#                 + the live-quote sidecar ceres-stream, backend/native/ceres_stream (same)
+#                 + the live-quote + news-feed sidecar ceres-stream, backend/native/ceres_stream (same)
 #   5. env files  .env.local + backend/.env from their templates (npm run doctor:fix)
 #   6. API keys   asked one by one, typed hidden, written to backend/.env only
 #   7. frontend   npm run build (asked; the Windows launcher serves the build)
@@ -307,7 +307,7 @@ stream_exe() {
 stream_status() {
   local exe; exe=$(stream_exe)
   [ -f "$exe" ] || { echo "not built"; return; }
-  if [ -n "$(find backend/native/ceres_stream/src backend/native/ceres_stream/Cargo.toml               backend/native/ceres_stream/Cargo.lock -newer "$exe" 2>/dev/null | head -1)" ]; then
+  if [ -n "$(find backend/native/ceres_stream/src backend/native/ceres_stream/Cargo.toml               backend/native/ceres_stream/Cargo.lock backend/feed_hosts.json -newer "$exe" 2>/dev/null | head -1)" ]; then
     echo "older than its source"
   else
     echo current
@@ -365,6 +365,8 @@ KEYS=(
   "BOT_STATS_TOKEN|optional|Bank of Thailand statistics|https://apportal.bot.or.th/"
   "BOT_API_TOKEN|optional|Bank of Thailand bond auctions|https://apportal.bot.or.th/"
   "BINANCE_API_KEY|optional|crypto order footprint (read-only key)|https://www.binance.com/en/my/settings/api-management"
+  "ALPACA_API_KEY_ID|optional|US stock trades / quotes from the SIP (order flow, dark-pool prints)|https://app.alpaca.markets → Paper → API Keys"
+  "ALPACA_API_SECRET_KEY|optional|pairs with ALPACA_API_KEY_ID|https://app.alpaca.markets → Paper → API Keys"
 )
 
 warn_required() {

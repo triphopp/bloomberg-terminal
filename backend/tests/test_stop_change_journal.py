@@ -21,7 +21,7 @@ def _env(tmp_path, monkeypatch, with_journal: bool):
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('acc','ACC','USD')")
         conn.execute(
             "INSERT INTO trades (id, account_id, symbol, date_entry, price_entry, volume, win_loss,"
-            " price_stoploss) VALUES ('t1','acc','V','2026-09-28',369.38,19,'P',340.0)"
+            " price_stoploss) VALUES ('t1','acc','V','2026-09-28',341.20,19,'P',340.0)"
         )
         conn.execute(
             "INSERT INTO trades (id, account_id, symbol, date_entry, date_exit, price_entry, price_exit,"
@@ -57,7 +57,7 @@ def test_cleared_stop_is_journalled_and_a_blank_reason_is_said(env):
     mod, db = env
     mod.patch_trade("t1", mod.TradePatch(price_stoploss=None))
     r = _journal(db)[0]
-    assert r["snapshot"] == {"stop_from": 340.0, "price_entry": 369.38, "trade_id": "t1"}
+    assert r["snapshot"] == {"stop_from": 340.0, "price_entry": 341.20, "trade_id": "t1"}
     assert r["reason"] == "ไม่ระบุเหตุผล"
 
 

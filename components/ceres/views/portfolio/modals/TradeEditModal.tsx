@@ -1,9 +1,11 @@
 "use client";
 import { apiErrorText } from "@/lib/ledger-correction";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { apiSend, errorText } from "../../../lib/api";
 import { SECTORS_BY_CURRENCY, STRATEGIES, TH_SECTORS } from "../constants";
 import { type Colors, composeNote, fmt, splitNote } from "../helpers";
+import { LatestOnly } from "../symbol-lookup";
 import type { Trade, TradeEditState } from "../types";
 import { SubPortSelect } from "../ui/SubPortSelect";
 
@@ -198,14 +200,16 @@ export function TradeEditModal({
 
   const handleClearAvg = async () => {
     setSavingAvg(true);
+    setErr("");
     try {
-      await fetch(`/api/v2/portfolio/cost-overrides/${trade.account_id}/${trade.symbol}`, {
-        method: "DELETE",
-      });
+      await apiSend(
+        `/api/v2/portfolio/cost-overrides/${trade.account_id}/${encodeURIComponent(trade.symbol)}`,
+        "DELETE"
+      );
       onSaved();
       onClose();
-    } catch {
-      /* ignore */
+    } catch (e) {
+      setErr(errorText(e) ?? "Clear failed");
     } finally {
       setSavingAvg(false);
     }
@@ -224,13 +228,17 @@ export function TradeEditModal({
     return `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
   };
 
+  // A sector that arrives for a symbol typed over since is not this trade's.
+  const sectorLookup = useRef(new LatestOnly());
   const handleSymbolBlur = async () => {
+    const isCurrent = sectorLookup.current.start();
     const sym = form.symbol.trim().toUpperCase();
     if (!sym) return;
     try {
       const r = await fetch(`/api/stock/sector/${encodeURIComponent(sym)}`);
       if (!r.ok) return;
       const d = await r.json();
+      if (!isCurrent()) return;
       // Same rule as ENTRY: the backend answers in both lists (SET codes, GICS
       // labels incl. ETF - Leveraged / Inverse); take whichever this list offers.
       const candidates: string[] = [d.set_sector, d.us_sector].filter(

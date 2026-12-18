@@ -1,0 +1,4 @@
+# Figures and executed copies are drawn from SIP data (Alpaca) — never commit them: the repo is public.
+output/
+.ipynb_checkpoints/
+__pycache__/

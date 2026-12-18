@@ -72,9 +72,9 @@ interface RiskPlan {
 
 const NOISE_COLOR: Record<string, string> = { NOISE: "#FF4444", TIGHT: "#FFB300", OK: "#4ade80" };
 const NOISE_TEXT: Record<string, string> = {
-  NOISE: "อยู่ในระยะแกว่งปกติ 1 วัน — โดนง่าย",
-  TIGHT: "แคบ — ต่ำกว่า 2 เท่าของการแกว่งปกติรายวัน",
-  OK: "อยู่นอกระยะแกว่งปกติ",
+  NOISE: "inside one ordinary day's swing — easily hit",
+  TIGHT: "tight — under 2× the ordinary daily swing",
+  OK: "outside the ordinary swing",
 };
 
 interface SizeData {
@@ -248,7 +248,7 @@ export function GuardSizePicker({
               key={k}
               disabled={disabled}
               onClick={() => onVolume(b.volume)}
-              title={`${b.pct_nav}% ของ NAV${data.multiplier !== 1 ? ` × ${data.multiplier}` : ""} = ${sym}${fmtAmt(b.notional_base)} · ถ้าโดน stop เสีย ${sym}${fmtAmt(b.risk_base)}`}
+              title={`${b.pct_nav}% of NAV${data.multiplier !== 1 ? ` × ${data.multiplier}` : ""} = ${sym}${fmtAmt(b.notional_base)} · loss at the stop ${sym}${fmtAmt(b.risk_base)}`}
               style={{ color: disabled ? colors.textDimmed : colors.accent }}
             >
               <span style={{ fontWeight: 700 }}>{k}</span>{" "}
@@ -269,32 +269,32 @@ export function GuardSizePicker({
           onClick={() => onStop(data.stop)}
           title={
             data.stop_source === "ATR"
-              ? `2×ATR ${data.atr_pct?.toFixed(2)}% → ห่าง ${data.stop_distance_pct.toFixed(1)}% (ช่วง 5–12%)`
+              ? `2×ATR ${data.atr_pct?.toFixed(2)}% → ${data.stop_distance_pct.toFixed(1)}% away (kept within 5–12%)`
               : data.stop_source === "MANUAL"
-                ? "stop ที่ใส่เอง"
-                : "ไม่มีประวัติราคา — ใช้ 8%"
+                ? "stop as typed"
+                : "no price history — 8%"
           }
           style={{ color: "#f87171" }}
         >
           stop {fmtPx(data.stop)} (−{data.stop_distance_pct.toFixed(1)}%)
-          {data.stop_source !== "MANUAL" && " → ใช้"}
+          {data.stop_source !== "MANUAL" && " → USE"}
         </button>
       </div>
       <div style={{ color: colors.textSecondary, fontSize: 8 }}>
-        S/M/L = {data.buckets.S.pct_nav}/{data.buckets.M.pct_nav}/{data.buckets.L.pct_nav}% ของ NAV{" "}
+        S/M/L = {data.buckets.S.pct_nav}/{data.buckets.M.pct_nav}/{data.buckets.L.pct_nav}% of NAV{" "}
         {sym}
         {fmtAmt(data.nav_value)}
-        {!data.nav_includes_cash && " (ไม่รวมเงินสด)"}
-        {data.lot ? ` · ปัดลงเป็นล็อต ${data.lot} หุ้น` : ""}
+        {!data.nav_includes_cash && " (cash not included)"}
+        {data.lot ? ` · rounded down to lots of ${data.lot}` : ""}
         {data.multiplier !== 1 && (
           <span style={{ color: blocked ? "#FF4444" : "#FFB300" }}>
             {" "}
-            · {blocked ? "หยุดเปิดไม้ใหม่" : `ไซซ์ ×${data.multiplier}`} (
+            · {blocked ? "no new positions" : `size ×${data.multiplier}`} (
             {data.multiplier_why.join(", ")})
           </span>
         )}
         {data.light === "RED" && !blocked && (
-          <span style={{ color: "#FF4444" }}> · TRADE GUARD แดง — ดู PORT → RISK ก่อน</span>
+          <span style={{ color: "#FF4444" }}> · TRADE GUARD red — see PORT → RISK first</span>
         )}
       </div>
       <RiskRows
@@ -352,7 +352,7 @@ function RiskRows({
     <div className="flex flex-col gap-0.5 mt-1">
       <div className="flex items-center gap-2 flex-wrap">
         <span style={{ color: colors.textSecondary, letterSpacing: "0.1em" }}>RISK</span>
-        <span style={{ color: colors.textSecondary }}>เสียได้ {sym}</span>
+        <span style={{ color: colors.textSecondary }}>max loss {sym}</span>
         <NumInput
           className={field}
           style={fieldStyle}
@@ -366,13 +366,13 @@ function RiskRows({
             type="button"
             className="text-left"
             onClick={() => onPick(answer.volume, answer.stop)}
-            title={`ใส่ VOLUME ${fmtQty(answer.volume)} และ STOP ${fmtPx(answer.stop)}${answer.noise ? ` · ${NOISE_TEXT[answer.noise]}` : ""}`}
+            title={`Fill VOLUME ${fmtQty(answer.volume)} and STOP ${fmtPx(answer.stop)}${answer.noise ? ` · ${NOISE_TEXT[answer.noise]}` : ""}`}
           >
-            <span style={{ color: colors.textSecondary }}>→ ซื้อ </span>
+            <span style={{ color: colors.textSecondary }}>→ buy </span>
             <span style={{ color: colors.text, fontWeight: 700 }}>{fmtQty(answer.volume)}</span>
             <span style={{ color: colors.textSecondary }}>
               {" "}
-              หุ้น · {sym}
+              · {sym}
               {fmtAmt(answer.notional_base)}
               {answer.pct_nav != null && ` · ${answer.pct_nav.toFixed(1)}% NAV`} · stop{" "}
             </span>
@@ -388,7 +388,7 @@ function RiskRows({
           </button>
         )}
         {answer && !(answer.volume > 0) && (
-          <span style={{ color: "#FF4444" }}>งบนี้ซื้อไม่ได้แม้ 1 หน่วย/ล็อต</span>
+          <span style={{ color: "#FF4444" }}>this budget buys less than one unit / lot</span>
         )}
         {plan && (
           <button
@@ -397,29 +397,29 @@ function RiskRows({
             onClick={() => setShowLadder(!showLadder)}
             style={{ color: colors.accent, fontSize: 8 }}
           >
-            {showLadder ? "▴ ซ่อน" : "▾ ระยะ stop อื่น / ลงเงินเท่านี้"}
+            {showLadder ? "▴ HIDE" : "▾ OTHER STOPS / AMOUNT"}
           </button>
         )}
       </div>
       {plan && (
         <div style={{ color: colors.textSecondary, fontSize: 8 }}>
-          {answer?.label === "STOP" ? "ใช้ STOP LOSS ในฟอร์ม" : "ใช้ stop 2×ATR"}
+          {answer?.label === "STOP" ? "with the form's STOP LOSS" : "with a 2×ATR stop"}
           {plan.fees_included
-            ? " · รวมค่าธรรมเนียมซื้อ+ขายแล้ว"
-            : " · ไม่รวมค่าธรรมเนียม (บัญชีนี้ไม่มีตารางค่าธรรมเนียม)"}
-          {plan.atr_pct != null && ` · ATR ${plan.atr_pct.toFixed(2)}%/วัน`}
+            ? " · buy + sell fees included"
+            : " · fees not included (no fee table for this account)"}
+          {plan.atr_pct != null && ` · ATR ${plan.atr_pct.toFixed(2)}%/day`}
           {answer?.over_weight_cap && (
-            <span style={{ color: "#FFB300" }}> · เกินเพดาน TRADE GUARD 10% ต่อตัว</span>
+            <span style={{ color: "#FFB300" }}> · over the TRADE GUARD 10% cap</span>
           )}
         </div>
       )}
       {showLadder && (
         <div className="flex items-center gap-2" style={{ fontSize: 9 }}>
-          <span style={{ color: colors.textSecondary }}>ลงเงิน {sym}</span>
+          <span style={{ color: colors.textSecondary }}>amount {sym}</span>
           <NumInput
             className={field}
             style={fieldStyle}
-            placeholder="ไม่ใส่ก็ได้"
+            placeholder="optional"
             value={notionalText}
             onChange={(e) => setNotionalText(e.target.value)}
             aria-label="Money you want to put in"
@@ -429,17 +429,17 @@ function RiskRows({
       {showLadder && np && (
         <div style={{ fontSize: 9 }}>
           {np.stop == null ? (
-            <span style={{ color: "#FF4444" }}>ลงเงินนี้ไม่ได้ — {np.error}</span>
+            <span style={{ color: "#FF4444" }}>not possible — {np.error}</span>
           ) : (
             <button
               type="button"
               onClick={() => onPick(np.volume, np.stop as number)}
-              title="คลิกเพื่อใส่ VOLUME และ STOP LOSS"
+              title="Fill VOLUME and STOP LOSS"
               className="text-left"
             >
               <span style={{ color: colors.textSecondary }}>
-                ลง {sym}
-                {fmtAmt(np.notional_base ?? 0)} = {fmtQty(np.volume)} หุ้น → stop ต้องอยู่ที่{" "}
+                {sym}
+                {fmtAmt(np.notional_base ?? 0)} = {fmtQty(np.volume)} → stop at{" "}
               </span>
               <span style={{ color: "#f87171" }}>
                 {fmtPx(np.stop)} (−{np.stop_distance_pct?.toFixed(1)}%)
@@ -459,12 +459,12 @@ function RiskRows({
           <thead>
             <tr style={{ color: colors.textSecondary, fontSize: 8 }}>
               <th className="text-left pr-2 font-normal">STOP</th>
-              <th className="text-right pr-2 font-normal">ราคา stop</th>
-              <th className="text-right pr-2 font-normal">ห่าง</th>
-              <th className="text-right pr-2 font-normal">จำนวนหุ้น</th>
-              <th className="text-right pr-2 font-normal">ลงเงิน</th>
+              <th className="text-right pr-2 font-normal">PRICE</th>
+              <th className="text-right pr-2 font-normal">AWAY</th>
+              <th className="text-right pr-2 font-normal">VOLUME</th>
+              <th className="text-right pr-2 font-normal">AMOUNT</th>
               <th className="text-right pr-2 font-normal">% NAV</th>
-              <th className="text-right pr-2 font-normal">เสียถ้าโดน</th>
+              <th className="text-right pr-2 font-normal">LOSS AT STOP</th>
               <th className="text-left font-normal" />
             </tr>
           </thead>
@@ -481,7 +481,7 @@ function RiskRows({
                     type="button"
                     disabled={!(r.volume > 0)}
                     onClick={() => onPick(r.volume, r.stop)}
-                    title={`ใส่ VOLUME ${fmtQty(r.volume)} และ STOP ${fmtPx(r.stop)}`}
+                    title={`Fill VOLUME ${fmtQty(r.volume)} and STOP ${fmtPx(r.stop)}`}
                     style={{ color: r.volume > 0 ? colors.accent : colors.textDimmed }}
                   >
                     {r.label} →
@@ -499,7 +499,7 @@ function RiskRows({
                 <td
                   className="text-right pr-2"
                   style={{ color: r.over_weight_cap ? "#FFB300" : undefined }}
-                  title={r.over_weight_cap ? "เกินเพดาน TRADE GUARD 10% ต่อตัว" : undefined}
+                  title={r.over_weight_cap ? "Over the TRADE GUARD 10% cap" : undefined}
                 >
                   {r.pct_nav == null ? "—" : `${r.pct_nav.toFixed(1)}%`}
                 </td>
@@ -523,7 +523,8 @@ function RiskRows({
       )}
       {plan && multiplier !== 1 && (
         <div style={{ color: "#FFB300", fontSize: 8 }}>
-          RISK ใช้งบที่คุณใส่ตรงๆ — TRADE GUARD ตอนนี้ให้ไซซ์ ×{multiplier} (ถ้าทำตาม ใส่งบครึ่งหนึ่ง)
+          RISK uses your budget as typed — TRADE GUARD sizes ×{multiplier} now (to follow it, scale
+          the budget by ×{multiplier})
         </div>
       )}
     </div>

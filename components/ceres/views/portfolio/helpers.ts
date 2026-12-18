@@ -61,7 +61,7 @@ export { splitNote } from "./sub-ports";
 export const composeNote = (subPort: string, rest: string) =>
   [subPort, rest].filter(Boolean).join(" | ");
 
-// Sub-port label extracted from note, e.g. "Finansia (0153717)" → "0153717"
+// Sub-port label extracted from note, e.g. "Finansia (1000001)" → "1000001"
 export function subPortLabel(p: Trade): string | null {
   return subPortOf(p.note) || null;
 }

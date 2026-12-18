@@ -1,7 +1,10 @@
 "use client";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { apiErrorText } from "@/lib/ledger-correction";
 import { Clock, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
+import { errorText } from "../../../lib/api";
 import type { Colors } from "../helpers";
 import { fmt, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
@@ -392,6 +395,9 @@ export function OptionsTab({
 }) {
   const [rawLots, setLots] = useState<OptionLot[]>([]);
   const [loading, setLoading] = useState(false);
+  // Phone: the open lots first and the payoff calculator under them — empty, the
+  // calculator alone was a screen tall and hid what is held.
+  const isMobile = useIsMobile();
   const [seeding, setSeeding] = useState(false);
   // A lot IS its OPEN trade, so editing the lot edits that trade. The modal
   // wants the full trade row (greeks, action/side), which the lot view does not
@@ -502,27 +508,28 @@ export function OptionsTab({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    await fetch(`/api/options/positions/${id}`, { method: "DELETE" });
+  const [writeErr, setWriteErr] = useState("");
+  /** A write from this page: what was refused is said, and the lots are read again. */
+  const write = async (url: string, method: "POST" | "DELETE") => {
+    setWriteErr("");
+    try {
+      const r = await fetch(url, { method });
+      if (!r.ok) throw new Error(await apiErrorText(r));
+    } catch (e) {
+      setWriteErr(errorText(e) ?? "ทำรายการไม่สำเร็จ");
+    }
     load();
   };
+
+  const handleDelete = (id: string) => write(`/api/options/positions/${id}`, "DELETE");
 
   const handleSeedDemo = async () => {
     setSeeding(true);
-    try {
-      await fetch("/api/options/positions/seed-demo", { method: "POST" });
-      load();
-    } catch {
-      /* ignore */
-    } finally {
-      setSeeding(false);
-    }
+    await write("/api/options/positions/seed-demo", "POST");
+    setSeeding(false);
   };
 
-  const handleClearDemo = async () => {
-    await fetch("/api/options/positions/demo/clear", { method: "DELETE" });
-    load();
-  };
+  const handleClearDemo = () => write("/api/options/positions/demo/clear", "DELETE");
 
   const calls = lots.filter((p) => p.option_type === "call");
   const puts = lots.filter((p) => p.option_type === "put");
@@ -539,6 +546,17 @@ export function OptionsTab({
   // Lots with no IV contribute nothing to the greek totals. Say how many, or
   // the exposure silently reads lower than the book actually carries.
   const noGreeks = lots.filter((l) => l.delta_exp_usd === null).length;
+
+  const payoffCalculator = (
+    <PayoffCalculator
+      colors={colors}
+      fill={calcFill}
+      onClear={() => {
+        setSelectedLotId(null);
+        setCalcFill(null);
+      }}
+    />
+  );
 
   return (
     <div className="p-2">
@@ -561,7 +579,7 @@ export function OptionsTab({
               key={v}
               type="button"
               onClick={() => setView(v)}
-              className="px-2 py-0.5 text-[8px] font-bold border rounded"
+              className="px-2 py-0.5 text-[8px] font-bold border rounded max-md:h-10 max-md:px-3 max-md:text-[11px]"
               style={{
                 borderColor: view === v ? colors.accent : colors.border,
                 color: view === v ? colors.accent : colors.textSecondary,
@@ -570,7 +588,12 @@ export function OptionsTab({
               {v === "lots" ? "LOTS" : "TRADES"}
             </button>
           ))}
-          <button type="button" onClick={load} className="p-0.5 opacity-60 hover:opacity-100">
+          <button
+            type="button"
+            onClick={load}
+            aria-label="Refresh options"
+            className="p-0.5 opacity-60 hover:opacity-100 max-md:flex max-md:h-10 max-md:w-10 max-md:items-center max-md:justify-center"
+          >
             {loading ? (
               <Loader2 className="w-3 h-3 animate-spin" style={{ color: colors.textSecondary }} />
             ) : (
@@ -581,7 +604,7 @@ export function OptionsTab({
             type="button"
             onClick={handleSeedDemo}
             disabled={seeding}
-            className="flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold border rounded opacity-60 hover:opacity-100"
+            className="flex items-center gap-1 px-2 py-0.5 text-[8px] font-bold border rounded opacity-60 hover:opacity-100 max-md:hidden"
             style={{ borderColor: "#555", color: "#888" }}
             title="Insert 6 demo positions for testing"
           >
@@ -591,7 +614,7 @@ export function OptionsTab({
           <button
             type="button"
             onClick={handleClearDemo}
-            className="px-2 py-0.5 text-[8px] font-bold border rounded opacity-50 hover:opacity-100"
+            className="px-2 py-0.5 text-[8px] font-bold border rounded opacity-50 hover:opacity-100 max-md:hidden"
             style={{ borderColor: "#FF4444", color: "#FF4444" }}
             title="Remove all demo positions (notes starting with 'demo')"
           >
@@ -606,7 +629,7 @@ export function OptionsTab({
                 side: "BUY",
               })
             }
-            className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold border rounded"
+            className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold border rounded max-md:h-10 max-md:px-3 max-md:text-[11px]"
             style={{ borderColor: colors.accent, color: colors.accent }}
           >
             <Plus className="w-2.5 h-2.5" />
@@ -614,6 +637,12 @@ export function OptionsTab({
           </button>
         </div>
       </div>
+
+      {writeErr && (
+        <div role="alert" className="text-[9px] px-2 py-1 text-bb-down-soft">
+          ไม่สำเร็จ — {writeErr}
+        </div>
+      )}
 
       {view === "trades" && <OptionTradeLog accountId={accountId} colors={colors} />}
 
@@ -642,16 +671,7 @@ export function OptionsTab({
         />
       )}
 
-      {view === "lots" && (
-        <PayoffCalculator
-          colors={colors}
-          fill={calcFill}
-          onClear={() => {
-            setSelectedLotId(null);
-            setCalcFill(null);
-          }}
-        />
-      )}
+      {view === "lots" && !isMobile && payoffCalculator}
 
       {/* Book totals — the same figures the account rollup in PORT now counts */}
       {view === "lots" && lots.length > 0 && (
@@ -830,6 +850,7 @@ export function OptionsTab({
           </table>
         </div>
       )}
+      {view === "lots" && isMobile && <div className="mt-3">{payoffCalculator}</div>}
     </div>
   );
 }

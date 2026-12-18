@@ -33,6 +33,17 @@ unchanged = the last such sign). `flow="quote"` uses only Webull-sided prints;
 `flow="all"` adds the tick-rule ones (INTC 2026-12-02: 93% unsided — quote-only
 there is a thin sample).
 
+Source (2026-12-18)
+-------------------
+`source="webull"` = the recorder's prints (tape_store.py: Webull's side, the
+last ~1000 prints a pull, holes between pulls). `source="sip"` = every print of
+the session from Alpaca's SIP (sip_prints.py: all venues, no holes, signed by the
+NBBO quote rule — `quote` = the NBBO decided it, `tick` = the tick rule at the
+midpoint or with no usable quote), on the same days the recorder kept GEX
+readings for. A SIP day not pulled yet is queued and left out until it is held.
+SIP bars are whole minutes (bar_s a multiple of 60). `resolve_source("auto")` =
+SIP when Alpaca keys are set.
+
 Engine
 ------
 Signing and bars run in the Rust kernel `bt_native.tape` (src/tape.rs) when it
@@ -48,6 +59,8 @@ from datetime import date, datetime, timezone
 
 import numpy as np
 
+import alpaca_client
+import sip_prints
 import tape_store
 import us_session
 from native_ext import load_logged
@@ -67,6 +80,39 @@ MIN_BARS_DAY = 60
 
 def engine() -> str:
     return "rust" if _native is not None else "numpy"
+
+
+SOURCES = ("sip", "webull")
+
+
+def resolve_source(source: str = "auto") -> str:
+    """auto → SIP when Alpaca keys are set, else the Webull recorder."""
+    if source == "auto":
+        return "sip" if alpaca_client.configured() else "webull"
+    if source not in SOURCES:
+        raise ValueError(f"source must be auto or one of {SOURCES}")
+    return source
+
+
+def days(symbol: str, source: str = "webull") -> list[str]:
+    """The days a test can read: the recorder's days (they carry the GEX readings);
+    for SIP only those whose session is held — the rest are queued for a pull."""
+    stored = tape_store.days(symbol)
+    if source == "webull" or not stored:
+        return stored
+    held, _ = sip_prints.sessions(symbol, [date.fromisoformat(d) for d in stored])
+    have = {s.day.isoformat() for s in held}
+    return [d for d in stored if d in have]
+
+
+def sip_state(symbol: str) -> dict:
+    """What the SIP source still has to pull for this symbol's recorded days."""
+    stored = tape_store.days(symbol)
+    if not stored:
+        return {"pending": 0, "progress": [], "errors": []}
+    _, state = sip_prints.sessions(symbol, [date.fromisoformat(d) for d in stored])
+    return {"pending": state.get("pending", 0), "progress": state.get("progress", []),
+            "errors": state.get("errors", [])}
 
 
 # ── bars ──────────────────────────────────────────────────────────────────────
@@ -147,8 +193,53 @@ class DayBars:
     meta: dict
 
 
-def day_bars(symbol: str, day: str, bar_s: int = 60) -> DayBars:
+def _sip_tape_bars_numpy(minute, cols: list[np.ndarray], m: int, n: int) -> tuple:
+    """Twin of bt_native.sip.tape_bars (same order of summation)."""
+    o, h, lo, c, vol, prints, buy, sell, bq, sq = cols
+    out = [np.full(n, np.nan) for _ in range(4)] + [np.zeros(n) for _ in range(7)]
+    k = np.asarray(minute, np.int64) // m
+    ok = (k >= 0) & (k < n)
+    for j in np.nonzero(ok)[0]:   # ≤ 390 minutes
+        b = int(k[j])
+        if out[10][b] == 0.0:
+            out[0][b], out[1][b], out[2][b] = o[j], h[j], lo[j]
+        else:
+            out[1][b] = max(out[1][b], h[j])
+            out[2][b] = min(out[2][b], lo[j])
+        out[3][b] = c[j]
+        out[4][b] += vol[j]
+        out[5][b] += bq[j]
+        out[6][b] += sq[j]
+        out[7][b] += buy[j] - bq[j]
+        out[8][b] += sell[j] - sq[j]
+        out[9][b] += vol[j] - buy[j] - sell[j]
+        out[10][b] += prints[j]
+    return tuple(out)
+
+
+_SIP_COLS = ("open", "high", "low", "close", "volume", "prints", "buy", "sell", "buy_quote", "sell_quote")
+
+
+def _sip_native():
+    return getattr(sip_prints, "_native", None)
+
+
+def sip_bars(sess, bar_s: int) -> dict[str, np.ndarray]:
+    """A held SIP session in tape bars of bar_s (a multiple of 60)."""
+    if bar_s % 60:
+        raise ValueError("SIP bars are whole minutes: bar must be a multiple of 60")
+    m, n = bar_s // 60, SESSION_MINUTES * 60 // bar_s
+    cols = [np.ascontiguousarray(sess.bars[c], np.float64) for c in _SIP_COLS]
+    minute = np.ascontiguousarray(sess.bar_minute, np.int16)
+    k = _sip_native()
+    out = k.tape_bars(minute, *cols, m, n) if k is not None else _sip_tape_bars_numpy(minute, cols, m, n)
+    return dict(zip(COLUMNS, out))
+
+
+def day_bars(symbol: str, day: str, bar_s: int = 60, source: str = "webull") -> DayBars:
     """The regular session (09:30–16:00 ET) of one stored day, in bars of bar_s."""
+    if source == "sip":
+        return _sip_day_bars(symbol, day, bar_s)
     d = date.fromisoformat(day)
     origin = session_origin_ms(d)
     bar_ms = bar_s * 1000
@@ -160,6 +251,25 @@ def day_bars(symbol: str, day: str, bar_s: int = 60) -> DayBars:
     covered = np.zeros(n, dtype=bool)
     for lo, hi in meta.get("covered") or []:
         covered |= (starts >= lo) & (starts + bar_ms <= hi)
+    return DayBars(day, bar_s, origin, cols, covered, meta)
+
+
+def _sip_day_bars(symbol: str, day: str, bar_s: int) -> DayBars:
+    d = date.fromisoformat(day)
+    origin = session_origin_ms(d)
+    held, _ = sip_prints.sessions(symbol, [d])
+    if not held:
+        raise LookupError(f"{symbol}: SIP session {day} not held yet")
+    sess = held[-1]
+    cols = sip_bars(sess, bar_s)
+    n = len(cols["count"])
+    bar_ms = bar_s * 1000
+    until_ms = origin + SESSION_MINUTES * 60_000 if sess.complete else sess.until_ns // 1_000_000
+    starts = origin + np.arange(n, dtype=np.int64) * bar_ms
+    covered = starts + bar_ms <= until_ms
+    meta = dict(tape_store.read_meta(symbol, day) or {})
+    meta.update({"holes": [], "covered": [[origin, int(until_ms)]], "source": "sip",
+                 "prints": sess.prints})
     return DayBars(day, bar_s, origin, cols, covered, meta)
 
 
@@ -253,13 +363,13 @@ def _gex_of(meta: dict, by: str = "all") -> dict | None:
 
 
 def hedge_test(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
-               gex_by: str = "all") -> dict:
+               gex_by: str = "all", source: str = "webull") -> dict:
     if gex_by not in GEX_BY:
         raise ValueError(f"gex_by must be one of {GEX_BY}")
-    stored = tape_store.days(symbol)[-max_days:]
+    stored = days(symbol, source)[-max_days:]
     per_day, by_group = [], {"long": [], "short": [], "unknown": []}
     for day in stored:
-        db = day_bars(symbol, day, bar_s)
+        db = day_bars(symbol, day, bar_s, source)
         rows = day_rows(db, kind)
         gex = _gex_of(db.meta, gex_by)
         group = "unknown" if gex is None else ("long" if gex["net"] > 0 else "short")
@@ -295,7 +405,7 @@ def hedge_test(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "al
     enough = bool(long_fit and short_fit and long_fit["days"] >= MIN_DAYS and short_fit["days"] >= MIN_DAYS)
     return {
         "symbol": symbol, "barSeconds": bar_s, "flow": kind, "gexBy": gex_by, "engine": engine(),
-        "daysStored": len(tape_store.days(symbol)), "daysUsed": len(stored),
+        "source": source, "daysStored": len(tape_store.days(symbol)), "daysUsed": len(stored),
         "groups": {"long": long_fit, "short": short_fit, "unknown": ols_fe(by_group["unknown"]),
                    "all": ols_fe(by_group["long"] + by_group["short"] + by_group["unknown"])},
         "difference": diff, "enough": enough, "minDays": MIN_DAYS,

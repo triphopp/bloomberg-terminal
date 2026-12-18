@@ -113,6 +113,20 @@ def report(rows: list[dict], hours: float) -> str:
             out.append(f"  {src:<14} {c['calls'] / minutes:9.1f} {c['fails']:6d} {c['retries']:8d}")
         out.append("")
 
+        # Recorded since 2026-12-17; older summaries have no top_callers.
+        callers: dict[str, Counter] = defaultdict(Counter)
+        covered: Counter = Counter()
+        for e in summaries:
+            for src, v in (e.get("sources") or {}).items():
+                if v.get("top_callers"):
+                    callers[src].update(v["top_callers"])
+                    covered[src] += v.get("calls", 0)
+        for src, n in covered.most_common(2):
+            out.append(f"WHO CALLED {src} — {n} calls (who asked < where it started; a route function = a screen)")
+            for who, k in callers[src].most_common(15):
+                out.append(f"  {k:6d}  {100 * k / max(1, n):4.0f}%  {who}")
+            out.append("")
+
     return "\n".join(out).rstrip()
 
 

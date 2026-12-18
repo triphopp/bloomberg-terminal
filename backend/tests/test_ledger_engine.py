@@ -33,17 +33,17 @@ def test_cost_and_cash_conserved_over_complete_cycle(method):
 
 
 @pytest.mark.parametrize("method", ["AVCO", "FIFO"])
-def test_sndk_real_cycle(method):
-    events = [event("a", "2026-09-11", "BUY", 6.0552718, 1648.8074, time="10:00"),
-              event("b", "2026-09-11", "BUY", 1.0450004, 1528.65, time="11:00"),
-              event("c", "2026-09-16", "BUY", 1.3626053, 1538.69),
-              event("d", "2026-09-21", "SELL", 4, 1752.61),
-              event("e", "2026-09-24", "SELL", 4.4628775, 1756.96)]
+def test_buys_then_two_sales_cycle(method):
+    events = [event("a", "2026-09-11", "BUY", 6.2512345, 1248.5074, time="10:00"),
+              event("b", "2026-09-11", "BUY", 1.5012345, 1131.25, time="11:00"),
+              event("c", "2026-09-16", "BUY", 1.8230617, 1142.85),
+              event("d", "2026-09-21", "SELL", 4, 1321.40),
+              event("e", "2026-09-24", "SELL", 5.5755307, 1332.60)]
     rows = replay(events, method)
-    expected = [545.479, 628.011] if method == "AVCO" else [415.2104, 758.28]
+    expected = [445.567, 683.515] if method == "AVCO" else [291.5704, 837.51]
     assert [rows[3]["realized"], rows[4]["realized"]] == pytest.approx(expected, abs=0.02)
     assert rows[-1]["bal_cost"] == 0
-    assert rows[3]["avg"] == pytest.approx(1616.2403 if method == "AVCO" else 1587.05, abs=0.01)
+    assert rows[3]["avg"] == pytest.approx(1210.0081 if method == "AVCO" else 1182.38, abs=0.01)
 
 
 def test_fifo_partial_same_day_then_new_cycle():

@@ -24,8 +24,8 @@ describe("New York trade date", () => {
 
 describe("usClosedReason", () => {
   it("flags weekends and NYSE holidays", () => {
-    assert.match(usClosedReason("2026-12-05") ?? "", /เสาร์/);
-    assert.match(usClosedReason("2026-12-06") ?? "", /อาทิตย์/);
+    assert.match(usClosedReason("2026-12-05") ?? "", /Saturday/);
+    assert.match(usClosedReason("2026-12-06") ?? "", /Sunday/);
     assert.match(usClosedReason("2026-04-03") ?? "", /NYSE/);
   });
 

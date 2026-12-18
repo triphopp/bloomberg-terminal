@@ -17,7 +17,7 @@ export function StockCardModal({
 }: {
   accountId: string;
   symbol: string;
-  /** One sub-port's pool (Finansia 6065151); omitted = the whole account */
+  /** One sub-port's pool (Finansia 1000002); omitted = the whole account */
   subPort?: string;
   colors: Colors;
   onClose: () => void;

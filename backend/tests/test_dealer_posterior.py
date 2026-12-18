@@ -164,7 +164,7 @@ def client(monkeypatch):
     monkeypatch.setattr(tape_router.tape_store, "days", lambda s: stored.get(s, []))
     calls = []
 
-    def fake_collect(symbol, bar_s, max_days, kind):
+    def fake_collect(symbol, bar_s, max_days, kind, source="webull"):
         calls.append((symbol, bar_s, max_days, kind))
         return [_day(i, 0.5, bars=80) for i in range(4)]  # 4 × 78 rows ≥ MIN_ROWS
 

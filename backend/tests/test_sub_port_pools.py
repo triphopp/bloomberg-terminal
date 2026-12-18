@@ -1,6 +1,6 @@
 """Sub-ports pool average cost apart (no network).
 
-Finansia 6065151 and 6065157 are two sub-accounts at the broker: OR held in
+Finansia 1000002 and 1000003 are two sub-accounts at the broker: OR held in
 both is two positions, each with its own average. Before this, /sell and the
 AVCO replay pooled every open lot of (account, symbol), so a sale in one
 sub-port was priced — and the other sub-port's lots rebased — on a mixed average.
@@ -13,7 +13,7 @@ from sub_port import sub_port_of, sub_port_segment
 
 mod = None
 db = None
-A, B = "Finansia (6065151)", "Finansia (6065157)"
+A, B = "Finansia (1000002)", "Finansia (1000003)"
 
 
 @pytest.fixture()
@@ -60,8 +60,8 @@ def _rows(account="fin", symbol="OR"):
 
 
 def test_parser_takes_only_the_leading_tag():
-    assert sub_port_of("Finansia (6065151) | TAKEOVER 2026-02-08") == "6065151"
-    assert sub_port_of("Finansia (6065151)\n[SOLD 2026-06-26] @ 188.0 | P&L: 1") == "6065151"
+    assert sub_port_of("Finansia (1000002) | TAKEOVER 2026-02-08") == "1000002"
+    assert sub_port_of("Finansia (1000002)\n[SOLD 2026-06-26] @ 188.0 | P&L: 1") == "1000002"
     assert sub_port_segment("Dime (TH DIME) | VAT: 61.49") == "Dime (TH DIME)"
     # free text that merely ends in a parenthesis is not a sub-port
     assert sub_port_of("\n[SOLD 2026-06-06] @ 39.1 | est. exit (price-match; was 2026-06-06)") == ""
@@ -77,8 +77,8 @@ def test_open_lots_keep_their_own_sub_port_average(book):
     by_sub = {}
     for r in _rows():
         by_sub.setdefault(sub_port_of(r["note"]), set()).add(round(r["price_entry"], 6))
-    # 6065151 = (4500×13.8 + 3000×13) / 7500; 6065157 untouched
-    assert by_sub == {"6065157": {13.8}, "6065151": {13.48}}
+    # 1000002 = (4500×13.8 + 3000×13) / 7500; 1000003 untouched
+    assert by_sub == {"1000003": {13.8}, "1000002": {13.48}}
 
 
 def test_sale_is_priced_off_its_own_sub_port_only(book):
@@ -91,7 +91,7 @@ def test_sale_is_priced_off_its_own_sub_port_only(book):
     assert sold["pnl_amount"] == 100
     # the partial sale keeps its sub-port; the free text does not travel
     assert sold["note"] == A
-    other = next(r for r in rows if r["win_loss"] == "P" and sub_port_of(r["note"]) == "6065157")
+    other = next(r for r in rows if r["win_loss"] == "P" and sub_port_of(r["note"]) == "1000003")
     assert other["price_entry"] == pytest.approx(20)       # never rebased to the sale's average
 
 
@@ -102,8 +102,8 @@ def test_ledger_check_reports_each_sub_port_apart(book):
     _sell(a, 100, 12, "2026-01-20")
     with db.get_db() as conn:
         rep = lb.report(conn)
-    assert ("fin", "OR", "6065151") in rep["cards"]
-    assert ("fin", "OR", "6065157") in rep["cards"]
+    assert ("fin", "OR", "1000002") in rep["cards"]
+    assert ("fin", "OR", "1000003") in rep["cards"]
     assert not [i for i in rep["issues"] if i.code in ("I1", "I2", "I3", "I6")]
 
 
@@ -118,7 +118,7 @@ def test_same_day_same_price_sales_in_two_sub_ports_are_two_sales(book):
     sells = [e for e in events if e.type == "SELL"]
     assert len(sells) == 2 and len({e.id for e in sells}) == 2
     by_sub = {e.sub_port: e.stored_pnl for e in sells}
-    assert by_sub == {"6065151": 500, "6065157": -500}
+    assert by_sub == {"1000002": 500, "1000003": -500}
 
 
 def test_moving_a_lot_to_another_sub_port_replays_both(book):
@@ -144,4 +144,13 @@ def test_sell_all_lots_prices_each_sub_port_at_its_own_average(book):
     mod.sell_all_lots(mod.SellAllLotsIn(account_id="fin", symbol="OR", sell_price=15,
                                         sell_date="2026-01-20", commission=0))
     pnl = {sub_port_of(r["note"]): r["pnl_amount"] for r in _rows()}
-    assert pnl == {"6065151": 500, "6065157": -500}
+    assert pnl == {"1000002": 500, "1000003": -500}
+
+
+def test_accounts_list_the_sub_ports_their_trades_carry(book):
+    """The UI offers these in its sub-port menu: account numbers are not in the code."""
+    _buy(10, 100, "2026-01-05", A)
+    _buy(11, 100, "2026-01-06", f"{B} | free text")
+    _buy(12, 100, "2026-01-07", "just a note (really)", account="solo")
+    subs = {a["id"]: a["sub_ports"] for a in mod.list_accounts()}
+    assert subs["fin"] == [A, B]

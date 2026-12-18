@@ -85,7 +85,7 @@ def test_refusals(env):
     db, of, ac = env
     with db.get_db() as conn:
         of.book(conn, fill(broker_order_ref="OPTBLO1"))
-        with pytest.raises(of.FillError, match="already booked"):
+        with pytest.raises(of.FillError, match="already in the book"):
             of.plan(conn, fill(broker_order_ref="OPTBLO1"))
         with pytest.raises(of.FillError, match="only 10"):
             of.plan(conn, fill(action="CLOSE", side="SELL", quantity=11, price=0.6))

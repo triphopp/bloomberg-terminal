@@ -25,6 +25,7 @@ import { createATR } from "./legacy/atr.ts";
 import { createBollingerB } from "./legacy/bollinger-b.ts";
 import { createBollingerWidth } from "./legacy/bollinger-width.ts";
 import { createBollingerBands } from "./legacy/bollinger.ts";
+import { createDrawdown } from "./legacy/drawdown.ts";
 import { createEMA } from "./legacy/ema.ts";
 import { createFearGreed } from "./legacy/fear-greed.ts";
 import { createFlowToxicity } from "./legacy/flow-toxicity.ts";
@@ -53,6 +54,7 @@ const LEGACY: Record<string, IndicatorFactory> = {
   bollinger: createBollingerBands,
   "bollinger-b": createBollingerB,
   "bb-width": createBollingerWidth,
+  drawdown: createDrawdown,
   "realized-vol": createRealizedVol,
   "rv-rank": createRVRank,
   "rv-ratio": createRVRatio,

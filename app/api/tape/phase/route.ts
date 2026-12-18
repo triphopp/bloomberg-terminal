@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
   if (!symbol) return NextResponse.json({ error: "symbol is required" }, { status: 400 });
   return tapeGet(
     `/api/tape/${encodeURIComponent(symbol.toUpperCase())}/phase`,
-    pick(searchParams, ["bar", "days", "flow"]),
+    pick(searchParams, ["bar", "days", "flow", "source"]),
     true
   );
 }

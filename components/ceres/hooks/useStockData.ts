@@ -2,13 +2,14 @@
 
 import { QUERY_RETRY_ONCE } from "@/lib/constants";
 import { type StockQuote, marketJson, quoteQueryOptions } from "@/lib/market-data-client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
 import type { IvMinimumResponse } from "../lib/iv-minimum";
 import { patchQuote } from "../lib/live-quotes";
+import { SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
 import { isOpenMarketState } from "../lib/stream-cadence";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
 
@@ -17,13 +18,28 @@ async function stockFetch(params: Record<string, string>, signal?: AbortSignal) 
   return marketJson<any>(`/api/stock?${new URLSearchParams(params)}`, signal);
 }
 
-export function useStockSearch(query: string) {
-  return useQuery({
+/**
+ * Symbol search in two steps. `typed` is the text as it stands: the backend's
+ * in-memory listing answers it in milliseconds, on every keystroke. `query` is
+ * the same text once typing pauses: the full answer, with Yahoo's extra rows
+ * behind the same first ones.
+ */
+export function useStockSearch(query: string, typed: string = query) {
+  const fast = useQuery({
+    queryKey: ["stock", "search-fast", typed],
+    queryFn: ({ signal }) => stockFetch({ symbol: typed, type: "search", fast: "1" }, signal),
+    enabled: typed.length >= 1,
+    staleTime: 30_000,
+  });
+  const full = useQuery({
     queryKey: ["stock", "search", query],
-    queryFn: () => stockFetch({ symbol: query, type: "search" }),
+    queryFn: ({ signal }) => stockFetch({ symbol: query, type: "search" }, signal),
     enabled: query.length >= 1,
     staleTime: 30_000,
   });
+  const settled = query === typed;
+  const data = (settled ? full.data : undefined) ?? fast.data;
+  return { data, isLoading: !data?.length && (!settled || full.isLoading) };
 }
 
 /**
@@ -196,6 +212,40 @@ export function useStockHistory(
 }
 
 /**
+ * `useStockHistory` for a list (the COMPARE chart): same keys, same cache, same
+ * live last candle, one query per symbol in the order given. A new window is
+ * pending until it lands (`useQueries` has no previous query to hold on to) —
+ * the chart keeps the bars it drew.
+ */
+export function useStockHistories(symbols: readonly string[], period: string, interval = "") {
+  const qc = useQueryClient();
+  const queries = useQueries({
+    queries: symbols.map((symbol) => ({
+      queryKey: ["stock", "history", symbol, period, interval],
+      queryFn: ({ signal }: { signal: AbortSignal }): Promise<StockHistory> =>
+        stockFetch({ symbol, type: "history", period, ...(interval ? { interval } : {}) }, signal),
+      staleTime: interval && !["1d", "1wk", ""].includes(interval) ? 120_000 : 300_000,
+      // The age of the backend's own history cache: the stream moves the last
+      // candle, this only brings Yahoo's bar (and covers a stream that is down).
+      refetchInterval: 300_000,
+    })),
+  });
+
+  const streamed = symbols.map((s, i) => queries[i]?.data?.yf_symbol ?? s.toUpperCase());
+  useQuoteStream(streamed, (ticks) => {
+    symbols.forEach((symbol, i) => {
+      const t = ticks[streamed[i]];
+      if (!t) return;
+      qc.setQueryData<StockHistory>(["stock", "history", symbol, period, interval], (prev) =>
+        prev ? applyTickToBars(prev, t) : prev
+      );
+    });
+  });
+
+  return queries;
+}
+
+/**
  * Warm a history window into the cache without rendering it.
  *
  * Same key and fetcher as `useStockHistory`, so when a component later asks for
@@ -245,16 +295,19 @@ async function optionsFetch(path: string, params: Record<string, string> = {}) {
   return res.json();
 }
 
-/** `refetchMs`: re-read on that interval (OPT, US session only); default none. */
+/** `refetchMs`: re-read on that interval (OPT, US session only); default none.
+ *  `saved`: which chain (lib/saved-chain.ts) — the options hooks only feed viewing pages, so
+ *  they fall back to the last saved session by default. */
 export function useOptions(
   symbol: string | null,
   expiry?: string,
-  refetchMs: number | false = false
+  refetchMs: number | false = false,
+  saved = SAVED_AUTO
 ) {
   return useQuery({
-    queryKey: ["options", "chain", symbol, expiry ?? "default"],
+    queryKey: ["options", "chain", symbol, expiry ?? "default", saved],
     queryFn: () => {
-      const params: Record<string, string> = { symbol: symbol as string };
+      const params: Record<string, string> = { symbol: symbol as string, saved };
       if (expiry) params.expiry = expiry;
       return optionsFetch("options", params);
     },
@@ -271,18 +324,23 @@ export function useIvMinimum(
   enabled = false,
   refetchMs: number | false = false,
   /** An expiry that must be a row (the one the page shows), on top of the spread pick. */
-  include?: string | null
+  include?: string | null,
+  saved = SAVED_AUTO
 ) {
   return useQuery<IvMinimumResponse>({
-    queryKey: ["options", "iv-minimum", symbol, include ?? null],
+    queryKey: ["options", "iv-minimum", symbol, include ?? null, saved],
     queryFn: () =>
       optionsFetch("options/iv-minimum", {
         symbol: symbol as string,
+        saved,
         ...(include ? { include } : {}),
       }),
     // Another expiry picked on the page: keep this symbol's surface on screen while it re-fits.
-    placeholderData: (previous) =>
-      previous?.symbol === symbol?.toUpperCase() ? previous : undefined,
+    // Another day picked is another surface: nothing of the old one stays.
+    placeholderData: (previous, query) =>
+      previous?.symbol === symbol?.toUpperCase() && query?.queryKey[4] === saved
+        ? previous
+        : undefined,
     enabled: !!symbol && enabled,
     staleTime: 5 * 60_000,
     refetchInterval: refetchMs,
@@ -293,14 +351,27 @@ export function useIvMinimum(
 export function useOptionsSurface(
   symbol: string | null,
   enabled = false,
-  refetchMs: number | false = false
+  refetchMs: number | false = false,
+  saved = SAVED_AUTO
 ) {
   return useQuery({
-    queryKey: ["options", "surface", symbol],
-    queryFn: () => optionsFetch("options/surface", { symbol: symbol as string }),
+    queryKey: ["options", "surface", symbol, saved],
+    queryFn: () => optionsFetch("options/surface", { symbol: symbol as string, saved }),
     enabled: !!symbol && enabled,
     staleTime: 10 * 60_000,
     refetchInterval: refetchMs,
+    retry: QUERY_RETRY_ONCE,
+  });
+}
+
+/** The saved US sessions of a symbol and the state of the live check (OPT's DATA menu). */
+export function useSavedSessions(symbol: string | null) {
+  return useQuery<SavedSessions>({
+    queryKey: ["options", "saved-sessions", symbol],
+    queryFn: () => optionsFetch("options/saved-sessions", { symbol: symbol as string }),
+    enabled: !!symbol,
+    staleTime: 5 * 60_000,
+    refetchInterval: 10 * 60_000,
     retry: QUERY_RETRY_ONCE,
   });
 }

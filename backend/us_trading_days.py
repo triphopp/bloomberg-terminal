@@ -64,6 +64,22 @@ def is_us_trading_day(d: date | str) -> bool:
     return d.weekday() < 5 and d not in nyse_holidays(d.year)
 
 
+def is_half_day(d: date) -> bool:
+    """A 13:00 ET close: the day after Thanksgiving, Christmas Eve and 3 July, when the
+    exchange is open that day. Twin of `NYSE_HALF_DAYS` in us-market-session.ts."""
+    if not is_us_trading_day(d):
+        return False
+    return ((d.month, d.day) in ((12, 24), (7, 3))
+            or d == _nth_weekday(d.year, 11, 3, 4) + timedelta(days=1))
+
+
+def last_trading_day(d: date) -> date:
+    """`d` itself when the exchange opened that day, else the trading day before it."""
+    while not is_us_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
 def why_not_trading(d: date | str) -> str | None:
     """None on a trading day, else a short reason for the person entering it."""
     if isinstance(d, str):

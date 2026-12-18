@@ -59,8 +59,11 @@ def env(scratch_dir, monkeypatch):
 
     import iv_scheduler
 
-    monkeypatch.setattr(iv_scheduler, "_no_options", set(), raising=False)
-    monkeypatch.setattr(iv_scheduler, "_no_quote_today", {}, raising=False)
+    monkeypatch.setattr(iv_scheduler, "ATTEMPTS_PATH", scratch_dir / "iv_attempts.json")
+    monkeypatch.setattr(iv_scheduler, "_attempts", None)
+    # Pinned: a pass during the first 45 minutes of a session does nothing, so the
+    # run_once tests would depend on when CI runs.
+    monkeypatch.setattr(iv_scheduler, "_opening", lambda *a, **k: False)
     monkeypatch.delenv("IV_SNAPSHOT_SYMBOLS", raising=False)
     monkeypatch.delenv("IV_SNAPSHOT_INTERVAL", raising=False)
 
@@ -110,22 +113,10 @@ def test_universe_deduplicates_and_uppercases(env):
     assert env["iv"].target_symbols() == ["AMD"]
 
 
-def test_universe_skips_symbols_known_to_have_no_chain(env):
-    env["pin"]("AMD", "^VIX")
-    env["iv"]._no_options.add("^VIX")
-    assert env["iv"].target_symbols() == ["AMD"]
-
-
 def test_env_override_replaces_the_db_universe(env, monkeypatch):
     env["pin"]("AMD")
     monkeypatch.setenv("IV_SNAPSHOT_SYMBOLS", "SPY, qqq ,NVDA")
     assert env["iv"].target_symbols() == ["SPY", "QQQ", "NVDA"]
-
-
-def test_env_override_still_honours_the_no_chain_set(env, monkeypatch):
-    monkeypatch.setenv("IV_SNAPSHOT_SYMBOLS", "SPY,^VIX")
-    env["iv"]._no_options.add("^VIX")
-    assert env["iv"].target_symbols() == ["SPY"]
 
 
 def test_empty_universe_is_not_an_error(env):
@@ -261,24 +252,124 @@ def test_run_once_records_missing_symbols(env, monkeypatch):
     assert out["failed"] == 0
 
 
-def test_a_404_is_permanent_and_a_422_only_lasts_the_day(env, monkeypatch):
-    """No chain at all is permanent for this process. No usable ATM quote is a
-    property of today's chain, so it must not blacklist the symbol outright."""
-    from fastapi import HTTPException
+class _Clock:
+    """Yahoo answering `status` for every symbol, at a time and phase set by the test."""
 
-    env["pin"]("^VIX", "THINLY")
+    def __init__(self, env, monkeypatch):
+        self.iv, self.asked, self.status = env["iv"], [], 422
+        self.now, self.closed, self.day = 1_000_000.0, False, "2026-12-16"
+        monkeypatch.setattr("routers.options.record_snapshot_now", self._answer)
+        monkeypatch.setattr(self.iv.time, "time", lambda: self.now)
+        monkeypatch.setattr(self.iv, "_after_us_close", lambda *a, **k: self.closed)
+        monkeypatch.setattr(self.iv, "session_today", lambda: self.day)
+        self._patch = monkeypatch
 
-    def fake(symbol, expiry=None, target_dte=30):
-        raise HTTPException(status_code=404 if symbol == "^VIX" else 422, detail="x")
+    def _answer(self, symbol, expiry=None, target_dte=30):
+        from fastapi import HTTPException
+        self.asked.append(symbol)
+        raise HTTPException(status_code=self.status, detail="x")
 
-    monkeypatch.setattr("routers.options.record_snapshot_now", fake)
+    def restart(self):
+        self._patch.setattr(self.iv, "_attempts", None)
 
-    out = env["iv"].run_once()
-    assert out["noChain"] == 1
-    assert out["failed"] == 1
-    assert "^VIX" in env["iv"]._no_options
-    assert "THINLY" not in env["iv"]._no_options
-    assert env["iv"]._no_quote_today["THINLY"] == _today().isoformat()
+    def run(self, after: float = 0) -> list[str]:
+        """The symbols a pass `after` seconds later asks for."""
+        self.now += after
+        self.asked.clear()
+        self.iv.run_once()
+        return list(self.asked)
+
+
+def test_after_the_close_a_symbol_is_tried_once_even_across_restarts(env, monkeypatch):
+    """2026-12-17: the try was kept in memory, so nine restarts asked nine times."""
+    env["pin"]("AMD", "MSFT")
+    yahoo = _Clock(env, monkeypatch)
+    yahoo.closed = True
+    assert yahoo.run() == ["AMD", "MSFT"]
+    for _ in range(3):
+        yahoo.restart()
+        assert yahoo.run(after=6 * 3600) == []
+    yahoo.day = "2026-12-17"                       # a new session starts clean
+    assert yahoo.run() == ["AMD", "MSFT"]
+
+
+def test_a_failure_in_the_session_is_retried_later_then_once_after_the_close(env, monkeypatch):
+    """The session is the only time its IV exists: one early miss must not cost the day."""
+    env["pin"]("THINLY")
+    yahoo = _Clock(env, monkeypatch)
+    assert yahoo.run() == ["THINLY"]
+    yahoo.restart()
+    assert yahoo.run(after=60) == []
+    for _ in range(yahoo.iv.MAX_SESSION_TRIES - 1):
+        assert yahoo.run(after=yahoo.iv.RETRY_S) == ["THINLY"]
+    assert yahoo.run(after=yahoo.iv.RETRY_S) == []  # enough for one session
+    yahoo.closed = True
+    assert yahoo.run() == ["THINLY"]
+    assert yahoo.run(after=yahoo.iv.RETRY_S) == []
+
+
+def test_no_chain_rests_for_the_session_and_a_failed_request_only_briefly(env, monkeypatch):
+    env["pin"]("^VIX")
+    yahoo = _Clock(env, monkeypatch)
+    yahoo.status = 404
+    assert yahoo.run() == ["^VIX"]
+    yahoo.closed = True
+    assert yahoo.run(after=9 * 3600) == []
+    yahoo.day, yahoo.status = "2026-12-17", 500
+    assert yahoo.run() == ["^VIX"]                 # after the close, but not the chain's fault
+    assert yahoo.run(after=60) == []
+    assert yahoo.run(after=yahoo.iv.RETRY_S) == ["^VIX"]
+
+
+def test_a_rate_limit_stops_the_pass(env, monkeypatch):
+    env["pin"]("AMD", "MSFT", "NVDA")
+    yahoo = _Clock(env, monkeypatch)
+    yahoo.status = 429
+    assert yahoo.run() == ["AMD"]
+
+
+def test_an_unreadable_attempts_file_is_not_an_error(env, monkeypatch):
+    env["pin"]("AMD")
+    yahoo = _Clock(env, monkeypatch)
+    for text in ("{broken", "[]", '{"session": "2026-12-16", "symbols": null}'):
+        env["iv"].ATTEMPTS_PATH.write_text(text, encoding="utf-8")
+        yahoo.restart()
+        yahoo.now += 10 * env["iv"].RETRY_S
+        assert yahoo.run() == ["AMD"]
+
+
+# ── When to run ───────────────────────────────────────────────────────────────
+
+def _et(day, hour, minute=0):
+    return datetime(2026, 12, day, hour, minute, tzinfo=ET)
+
+
+def test_opening_is_the_first_45_minutes_of_a_weekday(env):
+    import importlib
+
+    import iv_scheduler
+    opening = importlib.util.module_from_spec(iv_scheduler.__spec__)
+    iv_scheduler.__spec__.loader.exec_module(opening)      # the fixture pins _opening
+    for at, expected in ((_et(16, 9, 29), False), (_et(16, 9, 30), True), (_et(16, 10, 14), True),
+                         (_et(16, 10, 15), False), (_et(19, 9, 45), False)):   # 19 = a Saturday
+        assert opening._opening(at) is expected
+
+
+def test_a_pass_in_the_opening_asks_nothing(env, monkeypatch):
+    env["pin"]("AMD")
+    yahoo = _Clock(env, monkeypatch)
+    monkeypatch.setattr(env["iv"], "_opening", lambda *a, **k: True)
+    assert yahoo.run() == []
+
+
+def test_the_next_pass_never_sleeps_through_the_first_quotes(env):
+    wait, hours3 = env["iv"].next_wait, 3 * 3600
+    assert wait(hours3, 0, _et(16, 9, 0)) == 75 * 60 + 5        # wakes at 10:15
+    assert wait(hours3, 0, _et(16, 9, 40)) == 35 * 60 + 5
+    assert wait(hours3, 0, _et(16, 11, 0)) == hours3            # all covered
+    assert wait(hours3, 5, _et(16, 11, 0)) == env["iv"].RETRY_S + 5
+    assert wait(hours3, 5, _et(16, 18, 0)) == hours3            # shut: nothing to hurry for
+    assert wait(7 * 86400, 0, _et(18, 11, 0)) == 3 * 86400 - 45 * 60 + 5   # Fri → Mon 10:15
 
 
 def test_a_422_symbol_is_not_retried_again_today(env, monkeypatch):
@@ -303,7 +394,8 @@ def test_a_422_symbol_is_not_retried_again_today(env, monkeypatch):
 
 def test_a_422_symbol_is_retried_the_next_day(env, monkeypatch):
     env["pin"]("THINLY")
-    env["iv"]._no_quote_today["THINLY"] = (_today() - timedelta(days=1)).isoformat()
+    yesterday = (_today() - timedelta(days=1)).isoformat()
+    env["iv"]._note_failure(yesterday, "THINLY", 422, True)
 
     calls: list[str] = []
 
@@ -436,3 +528,47 @@ def test_the_whole_path_records_with_the_provider_stubbed(env, monkeypatch):
     assert row is not None
     assert row["dte"] == 31          # nearest to the 30-day target, front week skipped
     assert row["iv_mid"] == pytest.approx(0.32)   # (0.30 + 0.34) / 2
+
+
+def test_placeholders_of_a_shut_market_never_replace_the_days_reading(env, monkeypatch):
+    """After the close Yahoo answers bid 0 / ask 0 and IV 1/32: on 2026-12-15 that
+    overwrote UNH's 37.9 % with 3.13 %."""
+    import pandas as pd
+    from fastapi import HTTPException
+
+    import market_snapshots as ms
+    import routers.options as opt
+
+    side = pd.DataFrame({"strike": [99.0, 100.0], "impliedVolatility": [0.0156, 0.0313],
+                         "bid": [0.0, 0.0], "ask": [0.0, 0.0]})
+
+    class _Chain:
+        calls = puts = side
+
+    class _Ticker:
+        options = [(_today() + timedelta(days=31)).isoformat()]
+
+        @property
+        def info(self):
+            raise AssertionError("the batched quote has the spot")
+
+        def option_chain(self, expiry):
+            return _Chain()
+
+    monkeypatch.setattr(ms, "_v7_fetch", lambda chunk: [
+        {"symbol": s, "regularMarketPrice": 100.0} for s in chunk])
+    monkeypatch.setattr(opt.market_data, "get_ticker", lambda s: _Ticker())
+    env["snap"]("UNH", _today(), dte=31)
+    with pytest.raises(HTTPException) as err:
+        opt.record_snapshot_now("UNH")
+    assert err.value.status_code == 422
+    with env["db"].get_db() as conn:
+        assert conn.execute("SELECT iv_mid FROM iv_snapshots").fetchone()[0] == 0.2
+
+
+def test_a_stored_placeholder_does_not_cover_the_day(env):
+    today = _today()
+    env["snap"]("UNH", today)
+    with env["db"].get_db() as conn:
+        conn.execute("UPDATE iv_snapshots SET iv_mid = 0.0313")
+    assert env["iv"].symbols_needing_snapshot(["UNH"], today.isoformat(), False) == ["UNH"]

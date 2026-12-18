@@ -1,6 +1,7 @@
 "use client";
 import { X } from "lucide-react";
 import { useState } from "react";
+import { errorText } from "../../../lib/api";
 import type { Colors } from "../helpers";
 
 interface Props {
@@ -8,16 +9,21 @@ interface Props {
   message: string;
   colors: Colors;
   onCancel: () => void;
+  /** Throw to say it was not deleted: the dialog stays open with the message. */
   onConfirm: () => Promise<void> | void;
 }
 
 export function ConfirmDeleteModal({ title, message, colors, onCancel, onConfirm }: Props) {
   const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleConfirm = async () => {
     setDeleting(true);
+    setError(null);
     try {
       await onConfirm();
+    } catch (e) {
+      setError(errorText(e));
     } finally {
       setDeleting(false);
     }
@@ -52,6 +58,11 @@ export function ConfirmDeleteModal({ title, message, colors, onCancel, onConfirm
         <p className="text-[10px] font-mono mb-4" style={{ color: colors.textSecondary }}>
           {message}
         </p>
+        {error && (
+          <p role="alert" className="text-[10px] font-mono mb-4 text-bb-down-soft">
+            {error}
+          </p>
+        )}
 
         <div className="flex gap-2 justify-end">
           <button

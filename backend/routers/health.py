@@ -20,12 +20,30 @@ def get_upstream():
     return snap
 
 
+@router.get("/feeds")
+def get_feeds():
+    """Which engine fetches news feeds (Rust sidecar or Python), and per host: calls,
+    how many at once, and when one that refuses us may be asked again."""
+    import rss
+    return rss.engine_status()
+
+
 @router.get("/latency")
 async def get_latency():
     """Where slow requests spent their time (thread queue / DB / handler).
     async on purpose: it must answer while every worker thread is busy."""
     import request_latency
     return request_latency.snapshot()
+
+
+@router.get("/options")
+def get_options_health():
+    """Is the options code that is running proven? `liveCheck.state`: verified (passed
+    both looks at Yahoo in US hours) · failed · pending_live (changed since, or not
+    looked at yet). `store`: the saved sessions. No outbound call."""
+    import chain_canary
+    import chain_store
+    return {"liveCheck": chain_canary.state(), "store": chain_store.status()}
 
 
 @router.get("/native")

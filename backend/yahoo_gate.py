@@ -14,8 +14,9 @@ Requests beyond the cap wait their turn instead of opening another socket.
 
     YAHOO_MAX_CONCURRENT   default 6
 
-Also here, the other app-wide yfinance patch: a memory front for its timezone
-cache (`install_tz_memo`).
+Also here, the other app-wide yfinance patches: a memory front for its timezone
+cache (`install_tz_memo`), and `yf.download`'s threads keep the origin of the code
+that called it, for the upstream log (`install_download_origin`).
 
 Imported for its side effect in main.py, before any router.
 """
@@ -80,6 +81,58 @@ def install() -> bool:
 
 
 INSTALLED = install()
+
+
+def install_download_origin() -> bool:
+    """`yf.download(threads=…)` fetches each ticker in a new thread, where the stack no
+    longer says who asked. Idempotent; False if yfinance's internals moved (the calls
+    are then logged without an origin).
+
+    yfinance changed how it starts those threads, and machines differ in version: a
+    `multitasking` task up to 1.3 (at least), a ThreadPoolExecutor in 1.9."""
+    try:
+        from yfinance import multi
+        threaded = multi._download_one_threaded
+    except Exception as exc:  # pragma: no cover - yfinance internals renamed
+        print(f"[yahoo_gate] download origin not installed: {exc}")
+        return False
+
+    import call_origin
+
+    pool = getattr(multi, "ThreadPoolExecutor", None)
+    if pool is not None:
+        if getattr(pool, "_keeps_origin", False):
+            return True
+
+        class OriginPool(pool):
+            """submit() runs in the thread that called yf.download — the origin is read there."""
+            _keeps_origin = True
+
+            def submit(self, fn, /, *args, **kwargs):
+                return super().submit(call_origin.carry(fn), *args, **kwargs)
+
+        multi.ThreadPoolExecutor = OriginPool  # this module's name only, not the stdlib's
+        return True
+
+    if getattr(threaded, "_keeps_origin", False):
+        return True
+    try:
+        import multitasking
+        one = threaded.__wrapped__
+    except Exception as exc:  # pragma: no cover - yfinance internals renamed
+        print(f"[yahoo_gate] download origin not installed: {exc}")
+        return False
+
+    def with_origin(*args, **kwargs):
+        return multitasking.task(call_origin.carry(one))(*args, **kwargs)
+
+    with_origin._keeps_origin = True  # type: ignore[attr-defined]
+    with_origin.__wrapped__ = one  # type: ignore[attr-defined]
+    multi._download_one_threaded = with_origin
+    return True
+
+
+DOWNLOAD_ORIGIN_INSTALLED = install_download_origin()
 
 
 # ── Timezone memo ─────────────────────────────────────────────────────────────

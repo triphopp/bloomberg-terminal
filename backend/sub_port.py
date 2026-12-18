@@ -1,8 +1,8 @@
 """Sub-portfolio of a trade row, read from its note.
 
-A broker account can hold several sub-accounts (Finansia 0153717 / 6065151 /
-6065157). The sub-port lives in the note's leading segment —
-"Finansia (6065151) | free text | VAT: 7" — written by the ENTRY form
+A broker account can hold several sub-accounts (Finansia 1000001 / 1000002 /
+1000003). The sub-port lives in the note's leading segment —
+"Finansia (1000002) | free text | VAT: 7" — written by the ENTRY form
 (views/portfolio/helpers.ts `composeNote`). Closed rows get "\\n[SOLD …]"
 appended straight after it, so lines split segments too.
 
@@ -24,14 +24,14 @@ _SEG_RE = re.compile(r"[^();|\n]+\s\(([^()]+)\)")
 
 
 def sub_port_segment(note: Optional[str]) -> str:
-    """The whole tag, e.g. "Finansia (6065151)", or "". Only the FIRST segment
+    """The whole tag, e.g. "Finansia (1000002)", or "". Only the FIRST segment
     counts — composeNote always writes the tag first."""
     first = next((p.strip() for p in re.split(r" \| |\n", note or "") if p.strip()), "")
     return first if _SEG_RE.fullmatch(first) and not first.startswith("VAT:") else ""
 
 
 def sub_port_of(note: Optional[str]) -> str:
-    """The sub-port id, e.g. "6065151", or "" when the row has none."""
+    """The sub-port id, e.g. "1000002", or "" when the row has none."""
     m = _SEG_RE.fullmatch(sub_port_segment(note))
     return m.group(1) if m else ""
 

@@ -26,6 +26,9 @@ def test_display_symbol(symbol, shown):
     ("^VIX", "CBOE Volatility Index", "CBOE Volatility Index"),
     ("AAPL", "Apple Inc.", "Apple Inc."),
     ("AAPL", None, ""),
+    ("NVDA261218P00120000", "NVDA Dec 2026 120.000 put", "NVDA 18 Dec 2026 120 put"),
+    ("F270115C00012500", None, "F 15 Jan 2027 12.5 call"),
+    ("NVDA261318P00120000", "month 13", "month 13"),
 ])
 def test_display_name(symbol, name, shown):
     assert sn.display_name(symbol, name) == shown

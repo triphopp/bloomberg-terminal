@@ -1,16 +1,22 @@
 """OPT → GEX → PHASE (2026-12-04): the stock's dealer-gamma state day by day,
 read with the Ising analogy the user proposed — measured, never simulated.
 
-    M  order parameter    dealers' net gamma ÷ gross (≤ 60 DTE), −1 … 1: the
+    M  coupling           dealers' net gamma ÷ gross (≤ 60 DTE), −1 … 1: the
                           convention's, the flow-signed one (A) and the posterior
-                          mean after the tape (C, analytics/dealer_posterior.py)
+                          mean after the tape (C, analytics/dealer_posterior.py).
+                          It is the sign and share of the feedback (the model's J),
+                          NOT the magnetisation: what would order is the direction
+                          of the flow itself. M = 0 is no feedback, nothing critical.
     χ  susceptibility     how far the price answers order flow that day:
                           λ  = within-day slope of the bar's return (bp) on its own
                                flow imbalance (Kyle's lambda), HC1 error
                           VR = variance ratio Var(5-bar return) ÷ 5·Var(1-bar):
                                > 1 moves run on, < 1 they reverse
-                          Theory: higher on short-gamma days (hedging goes with
-                          the move), highest near the flip.
+                          Theory: the response to outside flow is λ/D, so it rises
+                          as M goes from + to − and is highest where D → 0, deep on
+                          the short side — not at M = 0. The λ measured here counts
+                          the hedges on this tape as flow, so it shows only the part
+                          hedged elsewhere: its slope on M is a weak check.
                           λ/σ = λ ÷ the sd of the same bars' returns: a high-volatility
                           day has a high λ whatever the gamma, so the relation is also
                           read on λ/σ (`relationNorm`).
@@ -24,6 +30,12 @@ read with the Ising analogy the user proposed — measured, never simulated.
                             lambdaRest   over the rest: impact runs 2–4× higher after the open,
                                          so a day's λ moves with how much of the open the tape
                                          holds — compare days on lambdaRest.
+                          lambdaUsual = mean λ/σ of the EARLIER days × this day's σ, the number
+                          to read first (2026-12-17 check, 7 stocks, 58 hours ahead on 7 dates):
+                          as a guess of how far price answers flow in the next hour it explained
+                          +7.5 % of the variance, the day's own λ so far +0.7 %. One day's λ is
+                          mostly noise. Neither was found to say anything about coming volatility
+                          beyond volatility itself (35 stock-days — a small effect is not ruled out).
                           λ is per unit of f (−1…1), not per share: it grows with the bar
                           (INTC ~5 at 15 s, ~20 at 60 s, ~100 at 300 s) — compare at one bar.
     T  noise              the day's flow noise: residual sd of f[k+1] on (r[k], f[k])
@@ -38,6 +50,10 @@ read with the Ising analogy the user proposed — measured, never simulated.
                           ALL the convention's gamma were hedged on this tape (reach 1).
                           λ is the slope on ALL signed flow, hedging included, so it is
                           the base λ of the model, not λ_eff.
+                          `measured` False = read no number off it (2026-12-17): under
+                          D_MIN_DAYS days γ's posterior has a tail that puts the mean
+                          outside its own 5–95 % band (AMD 0.74 in 0.90–1.06, BE −4.8);
+                          or the band holds both 0 and 1 — blow-up and no effect alike.
     H  external field     net customer gamma demand — not built yet (needs the option
                           flow logs summed with gamma per day)
 
@@ -62,6 +78,10 @@ MIN_LAMBDA_ROWS = 30
 MIN_VR_BLOCKS = 10
 #: Minutes after the open that `lambdaOpen` covers; `lambdaRest` is the rest of the session.
 OPEN_MINUTES = 60
+#: Earlier days with a λ that `lambdaUsual` needs.
+USUAL_MIN_DAYS = 3
+#: Days with a posterior γ before D is shown as a measurement.
+D_MIN_DAYS = 5
 
 
 def impact(r: np.ndarray, f: np.ndarray) -> dict | None:
@@ -112,9 +132,31 @@ def distance(lam: float, lam_se: float, gamma: dict) -> dict:
             "convention": 1.0 + lam * gamma["convention"], "loopGain": -lam * gamma["mean"]}
 
 
+def distance_gap(d: dict, gamma_days: int) -> str | None:
+    """Why D cannot be read as a measurement: "days" · "band" — None when it can."""
+    if gamma_days < D_MIN_DAYS:
+        return "days"
+    if not d["lo"] <= d["mean"] <= d["hi"] or (d["lo"] <= 0 and d["hi"] >= 1):
+        return "band"
+    return None
+
+
 def _part(r: np.ndarray, f: np.ndarray) -> dict | None:
     imp = impact(r, f)
     return None if imp is None else {"lambda": imp["lambda"], "se": imp["se"], "n": imp["n"]}
+
+
+def usual_lambda(past: list[tuple[float, float]], sigma: float | None) -> dict | None:
+    """The stock's usual λ for a day: mean λ/σ of the earlier days × the day's σ, se of that
+    mean. `past` = (λ, σ) per earlier day. With no σ yet (the session's first half hour) the
+    plain mean of their λ, `scaled` False."""
+    past = [(lam, sd) for lam, sd in past if sd > 0]
+    if len(past) < USUAL_MIN_DAYS:
+        return None
+    scaled = sigma is not None and sigma > 0
+    v = np.array([lam / sd * sigma if scaled else lam for lam, sd in past])
+    return {"lambda": float(v.mean()), "se": float(v.std(ddof=1) / math.sqrt(len(v))),
+            "days": len(v), "scaled": scaled}
 
 
 def is_live(day: str | None, now: datetime | None = None) -> bool:
@@ -157,11 +199,13 @@ def _reading(g: dict) -> dict:
             "zeroGamma": zg, "toZero": ((spot - zg) / spot) if (spot and zg) else None}
 
 
-def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -> dict:
-    stored = tape_store.days(symbol)[-max_days:]
+def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
+          source: str = "webull") -> dict:
+    stored = tape_flow.days(symbol, source)[-max_days:]
     days_in, rows_out = [], []
+    past: list[tuple[float, float]] = []          # (λ, σ) of the days before this one
     for day in stored:
-        db = tape_flow.day_bars(symbol, day, bar_s)
+        db = tape_flow.day_bars(symbol, day, bar_s, source)
         k_at, y_k, r_k, f_k = tape_flow.day_rows_at(db, kind)
         rows = (y_k, r_k, f_k)
         readings = [_reading(g) for g in db.meta.get("gex") or [] if g.get("net") is not None]
@@ -192,6 +236,7 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             "toZero": readings[0]["toZero"] if readings else None,
             "lambda": imp["lambda"] if imp else None, "lambdaSe": imp["se"] if imp else None,
             "sigma": imp["sdR"] if imp else None,
+            "lambdaUsual": usual_lambda(past, imp["sdR"] if imp else None),
             "lambdaQuote": quote,
             "lambdaOpen": _part(r_k[at_open], f_k[at_open]),
             "lambdaRest": _part(r_k[~at_open], f_k[~at_open]),
@@ -200,6 +245,8 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             "vr": vr["vr"] if vr else None, "vrBlocks": vr["blocks"] if vr else None,
             "noise": noise, "posterior": None,
         })
+        if imp:
+            past.append((imp["lambda"], imp["sdR"]))
     notes = []
     hp = [hedge_power.Day(d.date, "unknown", d.rows,
                           (abs(d.net / d.spot) / d.volume) if d.net is not None and d.spot and d.volume > 0 else None)
@@ -207,11 +254,15 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
     cal = hedge_power.calibrate(hp, bar_s)
     if cal is not None:
         post = dealer_posterior.posterior(days_in, cal, bar_s)
+        gamma_days = sum(1 for pd in post["days"] if pd.get("gamma"))
         for row, pd in zip(rows_out, post["days"]):
             if pd.get("posterior"):
                 row["posterior"] = pd["posterior"]
             if pd.get("gamma") and row["lambda"] is not None:
-                row["distance"] = {**distance(row["lambda"], row["lambdaSe"], pd["gamma"]), "gamma": pd["gamma"]}
+                d = distance(row["lambda"], row["lambdaSe"], pd["gamma"])
+                gap = distance_gap(d, gamma_days)
+                row["distance"] = {**d, "gamma": pd["gamma"], "measured": gap is None, "gap": gap,
+                                   "days": gamma_days, "daysNeeded": D_MIN_DAYS}
     else:
         notes.append("Too few bars stored to calibrate — no posterior M yet.")
     # χ against M across days: the slope of λ (and of λ/σ) on M (needs a spread of M)
@@ -226,7 +277,7 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
     notes.append("D is the linear model's distance to its singularity, not a forecast: it says how strongly "
                  "hedging feeds back today, never whether or when a squeeze comes.")
     return {
-        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "daysUsed": len(stored),
+        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "source": source, "daysUsed": len(stored),
         "live": is_live(stored[-1] if stored else None), "openMinutes": OPEN_MINUTES,
         "days": list(reversed(rows_out)), "relation": relation, "relationNorm": relation_norm, "notes": notes,
         "legend": {
@@ -234,21 +285,26 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             "chi": "λ = bp of the bar's return per unit of its flow imbalance (Kyle's lambda); "
                    "VR = Var(5-bar) ÷ 5·Var(1-bar): > 1 moves run on, < 1 reverse; "
                    "λ/σ = λ ÷ the sd of the same bars' returns (takes out the day's volatility); "
-                   "λ QUOTE = Webull-sided prints only (the tick rule signs by the move r is made of, "
-                   "which lifts λ); λ OPEN / REST = the first openMinutes of the session / the rest "
+                   "λ QUOTE = quote-sided prints only (Webull's side, or the NBBO quote rule on SIP prints — "
+                   "the tick rule signs by the move r is made of, which lifts λ); λ OPEN / REST = the first openMinutes of the session / the rest "
                    "(impact is highest after the open — compare days on REST); λ is per unit of "
                    "flow share, so it grows with the bar length",
+            "usual": "λ USUAL = mean λ/σ of the earlier days × this day's σ (se = of that mean, ≥ 3 days). "
+                     "Read this one: one day's λ is mostly noise — on 7 dates it explained under 1 % of the "
+                     "next hour's price response, the usual one about 7 %",
             "T": "flow noise: residual sd of next-bar flow after the last move and the last flow",
             "critical": "distance of spot from the zero-gamma level, per GEX reading — where the hedging "
                         "feedback changes sign, not a critical point",
             "D": "1 + λ·γ, the denominator of λ_eff = λ/(1 + λ·γ): γ = hedging that reaches this tape "
                  "(reach × dealers' net share × gross ÷ spot ÷ volume, per bp, posterior); > 1 damps, < 1 "
-                 "amplifies, → 0 the linear model's singularity. CONV = all the convention's gamma on this tape",
+                 "amplifies, → 0 the linear model's singularity. CONV = all the convention's gamma on this tape. "
+                 f"measured: false = not a measurement (under {D_MIN_DAYS} days, or a band too wide to tell)",
             "H": "net customer gamma demand — not built yet",
         },
-        "reading": ("An analogy, measured: the Ising model predicts susceptibility χ highest where M crosses 0 "
-                    "and higher on the short-gamma side; `relation` is the slope of λ on M across days "
-                    "(negative = the prediction). Context for how moves may behave, never a direction or a "
-                    "trade."),
+        "reading": ("An analogy, measured: M plays the coupling (the feedback's sign and share), not the "
+                    "magnetisation. The model has price answering outside flow by λ/D: more as M turns negative, "
+                    "most where D nears 0 — at M = 0 there is no feedback, nothing critical. `relation` is the "
+                    "slope of λ on M across days: negative agrees with the model, but weakly, since λ counts the "
+                    "hedges on this tape as flow. Context for how moves may behave, never a direction or a trade."),
         "asOf": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

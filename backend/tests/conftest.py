@@ -30,6 +30,13 @@ os.environ["TAPE_INTERVAL"] = "0"
 # Same for the news archive (news_archive.py): every NEWS test would write headlines
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
+os.environ["RS_RATING"] = "off"
+# No test files an option chain on this machine or the Drive (chain_store.py).
+os.environ["OPTIONS_CHAIN_STORE"] = "off"
+# No test asks the running ceres-stream for a feed: it would fetch the real site (rss.py).
+os.environ["FEED_ENGINE"] = "python"
+# No test searches this machine's saved listing, or reads Yahoo's screener (symbol_listing.py).
+os.environ["SYMBOL_LISTING"] = "off"
 
 
 import pytest
@@ -64,3 +71,13 @@ def _no_real_persisted_cache(tmp_path, monkeypatch):
     real copy read back would answer a test instead of its stub."""
     import cache
     monkeypatch.setattr(cache, "PERSIST_DIR", tmp_path / "persisted-cache")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_alpaca(monkeypatch):
+    """No test pulls SIP prints from Alpaca with this machine's keys: `source=auto`
+    (tape tests) and the order-flow routes then mean the Webull recorder / 424.
+    A test that needs the keys monkeypatches `alpaca_client.configured` itself."""
+    import config
+    monkeypatch.setattr(config, "ALPACA_API_KEY_ID", "")
+    monkeypatch.setattr(config, "ALPACA_API_SECRET_KEY", "")

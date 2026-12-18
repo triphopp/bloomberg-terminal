@@ -27,6 +27,9 @@ test("display name", () => {
     ["^VIX", "CBOE Volatility Index", "CBOE Volatility Index"],
     ["AAPL", "Apple Inc.", "Apple Inc."],
     ["AAPL", undefined, ""],
+    ["NVDA261218P00120000", "NVDA Dec 2026 120.000 put", "NVDA 18 Dec 2026 120 put"],
+    ["F270115C00012500", undefined, "F 15 Jan 2027 12.5 call"],
+    ["NVDA261318P00120000", "month 13", "month 13"],
   ];
   for (const [symbol, shortname, shown] of cases) {
     assert.equal(displayName({ symbol, shortname }), shown, symbol);

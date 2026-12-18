@@ -22,23 +22,25 @@ from __future__ import annotations
 
 import datetime
 import html
+import json
 import re
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait as wait_futures
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlencode
 
 import yfinance as yf  # yf.Ticker(...).news fallback
 from fastapi import APIRouter, Query
 
+import call_origin
 import news_archive
 import yahoo_search
 import tone_models
 from cache import TTLCache
 from db import get_db
 from persist_cache import PersistentStore
-from rss import FEED_TIMEOUT, fetch_items
-from rss import _SESSION as rss_session
+from feed_gate import HostResting
+from rss import fetch_bytes, fetch_items
 from sources import market_data
 
 router = APIRouter()
@@ -62,60 +64,21 @@ _NEWS_MIN_REPULL_S = 10      # REFRESH does not repeat a pull younger than this
 _NEWS_STALE_S = 72 * 3600    # older than this is not shown at all
 _store = PersistentStore("news_watchlist", max_age=_NEWS_STALE_S, maxsize=4000)
 
-# One executor per source: its size is the number of requests that host sees at
-# once, and a slow source cannot take the threads the fast ones need.
+# One executor per source, so a slow source cannot take the threads the fast ones
+# need. How many requests a host sees at once, and when one that refuses us is left
+# alone, is decided for the whole app in feed_gate.py / feed_hosts.json.
 # Nasdaq holds the first request on every new connection for 1.5–3.5 s and
 # answers in ~50 ms on a kept-alive one (measured 2026-10-05) — two connections
 # reused beat six new ones. yfinance search shares the app-wide Yahoo gate
 # (6 at a time, yahoo_gate.py) with every quote and chart: three leaves the
 # other half for them while a watchlist refresh is running.
 _SOURCE_WORKERS = {
-    "yahoo": 8, "yfinance": 3, "google": 6, "bing": 4,
+    "yahoo": 6, "yfinance": 3, "google": 4, "bing": 4,
     "seekingalpha": 6, "nasdaq": 2, "sec": 4, "trendforce": 2,
 }
 _source_pools: dict[str, ThreadPoolExecutor] = {}
 _inflight: dict[str, Future] = {}
 _inflight_lock = threading.Lock()
-
-# A source that refuses us (an HTTP 4xx other than 404: blocked, unauthorised,
-# rate-limited) refuses every symbol alike, so the per-(symbol, source) negative
-# cache above only spreads the refusals out: 2026-12-10 Nasdaq answered 4xx to
-# every symbol, ~50 calls / 10 min, all day. After _SOURCE_TRIP refusals in a row,
-# across any symbols, the whole source rests; its symbols keep their last good
-# pull. A refusal after the rest trips it again at once (the count is not reset);
-# any answer resets it. Timeouts and 5xx are outages, not refusals: not counted.
-_SOURCE_TRIP = 5
-_SOURCE_REST_S = 1800        # blocked / unauthorised
-_SOURCE_REST_429_S = 600     # rate-limited: back sooner
-_source_refusals: dict[str, int] = {}
-_source_rest_until: dict[str, float] = {}
-_source_lock = threading.Lock()
-
-
-def _source_resting(source: str, now: float) -> float | None:
-    """When the resting `source` may be tried again, or None when it is not resting."""
-    with _source_lock:
-        until = _source_rest_until.get(source)
-    return until if until is not None and now < until else None
-
-
-def _source_answered(source: str) -> None:
-    with _source_lock:
-        _source_refusals.pop(source, None)
-        _source_rest_until.pop(source, None)
-
-
-def _source_refused(source: str, status: int, now: float) -> float | None:
-    """Count one refusal; returns when the source may be tried again if it now rests."""
-    with _source_lock:
-        n = _source_refusals[source] = _source_refusals.get(source, 0) + 1
-        if n < _SOURCE_TRIP:
-            return None
-        until = now + (_SOURCE_REST_429_S if status == 429 else _SOURCE_REST_S)
-        _source_rest_until[source] = until
-    print(f"[news/watchlist] {source}: {n} refusals in a row (HTTP {status}) — "
-          f"resting {int(until - now)} s")
-    return until
 
 #: How long a request holds when the caller sets no `wait`: until every source
 #: has answered (their own timeouts end well inside this).
@@ -139,7 +102,9 @@ _SEC_UA = {
 }
 
 # Non-US suffixes: SEC EDGAR / StockTitan / Seeking Alpha only cover US listings
-_US_LIKE = re.compile(r"^[A-Z][A-Z.\-]{0,6}$")
+# Letters, then at most a share class (BRK.B, BRK-B) or a preferred series (BAC-PL):
+# a wider pattern let BH.BK and BTC-USD through, and EDGAR's 422 counts as a refusal.
+_US_LIKE = re.compile(r"^[A-Z]{1,6}(?:[.\-][A-C]|-P[A-Z]?)?$")
 
 # ── Source registry ───────────────────────────────────────────────────────────
 # kind: wire (news agency), aggregator (search index), analysis, filing, company
@@ -464,9 +429,12 @@ def _src_sec(symbol: str, company: str, limit: int) -> list[dict]:
     """Recent 8-K / 10-Q / 10-K filings straight from EDGAR (US listings only)."""
     if not _US_LIKE.match(symbol):
         return []
+    # EDGAR takes 10, 20 … 100 and answers 400 to any other count (seen 2026-12-16:
+    # the default 6 had every symbol refused, all day).
+    count = min(100, max(1, -(-limit // 10)) * 10)
     url = (
         "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany"
-        f"&CIK={quote_plus(symbol)}&type=8-K&dateb=&owner=include&count={limit}&output=atom"
+        f"&CIK={quote_plus(symbol)}&type=8-K&dateb=&owner=include&count={count}&output=atom"
     )
     try:
         items = _rss_items(url, "SEC EDGAR", limit, headers=_SEC_UA)
@@ -538,12 +506,9 @@ def _tf_recent() -> list[dict]:
         if now < _tf_latest["failed_until"]:
             raise _tf_latest["error"]
         try:
-            res = rss_session.get(_TF_API, params={
-                "per_page": _TF_PAGE, "orderby": "date",
-                "_fields": "date_gmt,title,link,excerpt,categories",
-            }, timeout=FEED_TIMEOUT)
-            res.raise_for_status()
-            items = _tf_parse(res.json())
+            query = urlencode({"per_page": _TF_PAGE, "orderby": "date",
+                               "_fields": "date_gmt,title,link,excerpt,categories"})
+            items = _tf_parse(json.loads(fetch_bytes(f"{_TF_API}?{query}")))
         except Exception as exc:
             _tf_latest.update(failed_until=now + _TF_RETRY_S, error=exc)
             raise
@@ -615,11 +580,10 @@ def _pull_source(key: str, symbol: str, company: str, source: str, per_source: i
         _store.put(key, entry)
         return entry["items"]
 
-    resting = _source_resting(source, now)
-    if resting is not None:
-        return keep_previous(resting)  # no request: the source refuses everyone
     try:
         items = _SOURCES[source](symbol, company, per_source)
+    except HostResting as exc:
+        return keep_previous(exc.until)  # no request was made: the host refuses everyone
     except Exception as exc:  # noqa: BLE001 - one source down must not fail the symbol
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if status == 404:
@@ -628,11 +592,7 @@ def _pull_source(key: str, symbol: str, company: str, source: str, per_source: i
             print(f"[news/watchlist] {symbol}/{source}: {exc}")
             news_archive.record_pull(origin="watchlist", symbol=symbol, via=source, ok=False,
                                      error=news_archive.error_label(exc))
-            rest_until = None
-            if isinstance(status, int) and 400 <= status < 500:
-                rest_until = _source_refused(source, status, now)
-            return keep_previous(rest_until or now + _NEWS_RETRY_S)
-    _source_answered(source)
+            return keep_previous(now + _NEWS_RETRY_S)
     if source in _KEYWORD_SOURCES:
         items = [it for it in items if _mentions(it, symbol, company)]
     _store.put(key, {"items": items, "ts": now, "retry_at": now + _NEWS_FRESH_S})
@@ -656,7 +616,7 @@ def _source_job(key: str, symbol: str, company: str, source: str, per_source: in
             pool = _source_pools[source] = ThreadPoolExecutor(
                 max_workers=_SOURCE_WORKERS.get(source, 4), thread_name_prefix=f"wl-{source}",
             )
-        fut = _inflight[key] = pool.submit(_pull_source, key, symbol, company, source, per_source)
+        fut = _inflight[key] = pool.submit(call_origin.carry(_pull_source), key, symbol, company, source, per_source)
 
     def forget(done: Future, key: str = key) -> None:
         with _inflight_lock:

@@ -86,9 +86,9 @@ def validate(slip: dict, fee_schedule: FeeSchedule | None = None) -> list[dict]:
         if diff <= tol:
             # The fill price is the one with the fewest decimals whose qty ×
             # it lands on the value to the cent, nearest the true average
-            # (value / qty): SNDK keeps the shown 1,735.97; COST (914.11 ×
-            # 2.0751791 = 1,896.94 ≠ 1,896.96) becomes 914.12, which does
-            # reproduce it — not 914.1187.
+            # (value / qty): a fill at 1,285.97 keeps the shown price; COST (612.34 ×
+            # 2.6086934 = 1,597.41 ≠ 1,597.43) becomes 612.35, which does
+            # reproduce it — not 612.3487.
             derived["exact_price"] = str(_fill_price(qty, px, gross))
             note = ("" if derived["exact_price"] == str(px)
                     else f" (shown price is rounded; fill {derived['exact_price']})")

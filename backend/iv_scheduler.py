@@ -22,9 +22,19 @@ Design, following alerts/scheduler.py because it is the same shape of problem:
     after it, the row is re-recorded so the stored value is the closest thing to
     a closing mark that this machine's uptime allows. Upsert on the natural key
     makes that a replace, not a duplicate.
+  * **Waits out the opening.** Until about 45 minutes into the session Yahoo has
+    almost no bid / ask, and its IVs are placeholders. A pass due then runs at
+    `QUOTES_READY` instead, whatever the interval.
+  * **One try after the close.** With the market shut Yahoo usually zeroes the
+    quotes, so the closing-side refresh mostly finds nothing. It is tried once per
+    symbol and session, and the try is written to a file: kept in memory it was
+    forgotten at every backend restart, and each restart asked for all ~94 symbols
+    again — 437 calls for nothing, nine times on 2026-12-17.
+  * **Comes back for what failed in the session.** A symbol without a usable quote
+    is asked again after `RETRY_S`, `MAX_SESSION_TRIES` times at most: the session
+    is the only time its IV exists, and a day nobody recorded stays a hole.
   * **Remembers what has no options at all.** `^VIX`, most ETFs and many foreign
-    listings have no chain; without a negative cache they would be retried every
-    pass forever.
+    listings have no chain; they are asked once per session.
   * Daemon thread, started once from main.py. `IV_SNAPSHOT_INTERVAL=0` disables.
 
 Symbol universe: the watchlist (`pinned_assets`) plus every symbol that already
@@ -34,11 +44,13 @@ watchlist, because the gap cannot be repaired afterwards.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, time as clock, timedelta, timezone
+from pathlib import Path
 
 import request_latency
 
@@ -55,17 +67,23 @@ DEFAULT_INTERVAL = 3 * 60 * 60
 #: calibration and the sync pull) before touching the network.
 STARTUP_DELAY = 90
 
-#: Symbols with no option chain, learned at runtime. Not persisted: a listing can
-#: gain options, and one wasted probe per restart is cheaper than a stale "never"
-#: baked into the DB.
-_no_options: set[str] = set()
+#: From this time (ET) a session's chains carry quotes. At 09:44 SPY had 3 of 3,098
+#: contracts quoted; passes run 09:30–10:00 filed 3.13 % as the IV of UNH and NFLX.
+QUOTES_READY = clock(10, 15)
 
-#: symbol → ET date on which it returned "chain exists but no usable ATM quote".
-#: Distinct from `_no_options`, and deliberately only good for that day: a thin
-#: chain (a recent IPO, an index with no quotes at the money) may well have a
-#: usable pair tomorrow, but retrying it every pass today is pure waste —
-#: measured on this box that was 3 symbols × 8 passes of futile requests a day.
-_no_quote_today: dict[str, str] = {}
+#: Rest of a symbol whose try failed while the session is still open, or failed for
+#: a reason that is not the chain's (timeout, 5xx, rate limit) at any hour.
+RETRY_S = 45 * 60
+
+#: Tries per symbol while one session is open. A thin chain, or an exchange holiday
+#: (not modelled, see us_session.py), must not be asked all day.
+MAX_SESSION_TRIES = 4
+
+#: What was tried for the running session and brought nothing:
+#: {"session": date, "symbols": {SYM: {status, closed, tries, at}}}. A file of this
+#: machine, not a table: it saves requests, it is not data. Lost = asked once more.
+ATTEMPTS_PATH = Path(__file__).resolve().parent / "cache" / "iv_attempts.json"
+_attempts: dict | None = None
 
 _started = False
 
@@ -89,11 +107,57 @@ def _configured_symbols() -> list[str] | None:
     return [s.strip().upper() for s in raw.split(",") if s.strip()]
 
 
+def _tried(session: str) -> dict[str, dict]:
+    """The failed tries of `session`, by symbol; empty once a new session began."""
+    global _attempts
+    if _attempts is None:
+        try:
+            _attempts = json.loads(ATTEMPTS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _attempts = {}
+    if (not isinstance(_attempts, dict) or _attempts.get("session") != session
+            or not isinstance(_attempts.get("symbols"), dict)):
+        _attempts = {"session": session, "symbols": {}}
+    return _attempts["symbols"]
+
+
+def _note_failure(session: str, symbol: str, status: int, after_close: bool) -> None:
+    tried = _tried(session)
+    before = tried.get(symbol.upper()) or {}
+    tried[symbol.upper()] = {
+        "status": status, "closed": after_close, "at": round(time.time()),
+        "tries": 1 if after_close else int(before.get("tries") or 0) + 1,
+    }
+    try:
+        ATTEMPTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ATTEMPTS_PATH.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(_attempts), encoding="utf-8")
+        os.replace(tmp, ATTEMPTS_PATH)
+    except OSError as e:
+        logger.warning("iv snapshot: attempts not saved (%s)", type(e).__name__)
+
+
+def _resting(try_: dict | None, after_close: bool, now: float) -> bool:
+    """Should a symbol whose last try of this session failed be left alone now?"""
+    if not try_:
+        return False
+    status, age = try_.get("status"), now - float(try_.get("at") or 0)
+    if status == 404:                      # no chain at all
+        return True
+    if status != 422:                      # the request failed, not the chain
+        return age < RETRY_S
+    if try_.get("closed"):                 # the one try after the close
+        return True
+    if after_close:                        # only tried while the session was open
+        return False
+    return age < RETRY_S or int(try_.get("tries") or 0) >= MAX_SESSION_TRIES
+
+
 def target_symbols() -> list[str]:
-    """Watchlist ∪ symbols that already have IV history, minus known non-options."""
+    """Watchlist ∪ symbols that already have IV history."""
     override = _configured_symbols()
     if override is not None:
-        return [s for s in override if s not in _no_options]
+        return override
 
     from db import get_db
 
@@ -109,7 +173,7 @@ def target_symbols() -> list[str]:
             if r[0]
         }
 
-    return sorted((pinned | recorded) - _no_options)
+    return sorted(pinned | recorded)
 
 
 def _after_us_close(now: datetime | None = None) -> bool:
@@ -123,6 +187,31 @@ def _after_us_close(now: datetime | None = None) -> bool:
     market_session.py.
     """
     return us_session.is_after_close(now)
+
+
+def _opening(now: datetime | None = None) -> bool:
+    """Is the session open but too young for its chains to carry quotes?"""
+    et = (now or datetime.now(timezone.utc)).astimezone(us_session.ET)
+    return et.weekday() < 5 and us_session.OPEN <= et.time() < QUOTES_READY
+
+
+def _until_quotes_ready(now: datetime | None = None) -> float:
+    """Seconds to the next weekday's `QUOTES_READY`."""
+    et = (now or datetime.now(timezone.utc)).astimezone(us_session.ET)
+    day = et.date()
+    while day.weekday() >= 5 or datetime.combine(day, QUOTES_READY, us_session.ET) <= et:
+        day += timedelta(days=1)
+    ready = datetime.combine(day, QUOTES_READY, us_session.ET)
+    return (ready.astimezone(timezone.utc) - et.astimezone(timezone.utc)).total_seconds()
+
+
+def next_wait(interval: int, missing: int, now: datetime | None = None) -> float:
+    """Seconds to sleep before the next pass. Never sleeps through the moment a
+    session's quotes appear: the app is often closed again before the next interval."""
+    wait = min(float(interval), _until_quotes_ready(now) + 5)
+    if missing and not _after_us_close(now):
+        wait = min(wait, RETRY_S + 5)
+    return wait
 
 
 def symbols_needing_snapshot(symbols: list[str], today: str, after_close: bool) -> list[str]:
@@ -156,11 +245,10 @@ def symbols_needing_snapshot(symbols: list[str], today: str, after_close: bool) 
 
     covered: dict[str, str] = {str(r["symbol"]).upper(): str(r["last_write"] or "") for r in rows}
 
+    tried, now = _tried(today), time.time()
     needing: list[str] = []
     for sym in symbols:
-        # Already tried today and the chain had no usable ATM pair — give it a
-        # rest until tomorrow rather than re-asking every pass.
-        if _no_quote_today.get(sym.upper()) == today:
+        if _resting(tried.get(sym.upper()), after_close, now):
             continue
         last_write = covered.get(sym.upper())
         if last_write is None:
@@ -189,6 +277,8 @@ def session_today() -> str:
 
 def run_once() -> dict:
     """One pass. Returns a summary; never raises for a single bad symbol."""
+    if _opening():
+        return {"skipped": "opening"}
     symbols = target_symbols()
     today = session_today()
     after_close = _after_us_close()
@@ -198,8 +288,10 @@ def run_once() -> dict:
         return {"skipped": "all covered", "symbols": len(symbols), "afterClose": after_close}
 
     from fastapi import HTTPException
+    from market_snapshots import v7_quotes
     from routers.options import record_snapshot_now
 
+    v7_quotes(needing)  # the spots, 50 a request; each symbol below reads its own
     recorded, failed, no_chain = 0, 0, 0
     for sym in needing:
         try:
@@ -210,16 +302,18 @@ def run_once() -> dict:
             record_snapshot_now(sym)
             recorded += 1
         except HTTPException as e:
-            # 404 = no chain on this listing at all → skip it for the life of the
-            # process. 422 = a chain exists but had no usable ATM quote today →
-            # skip only for today, since a thin chain can fill in tomorrow.
+            # 404 = no chain on this listing · 422 = a chain without a usable ATM
+            # quote · the rest = the request failed. `_resting` treats them apart.
+            _note_failure(today, sym, e.status_code, after_close)
             if e.status_code == 404:
-                _no_options.add(sym.upper())
                 no_chain += 1
             else:
-                _no_quote_today[sym.upper()] = today
                 failed += 1
+            if e.status_code == 429:
+                logger.warning("iv snapshot: Yahoo is rate limiting — pass stopped at %s", sym)
+                break
         except Exception as e:  # noqa: BLE001 — one bad symbol must not stop the pass
+            _note_failure(today, sym, 500, after_close)
             failed += 1
             logger.debug("iv snapshot: %s failed: %s", sym, e)
 
@@ -241,11 +335,12 @@ def _loop(interval: int) -> None:
     time.sleep(STARTUP_DELAY)
     while True:
         request_latency.wait_for_quiet()  # let a page load finish first
+        missing = 0
         try:
-            run_once()
+            missing = run_once().get("failed", 0)
         except Exception as e:  # noqa: BLE001 — a bad pass must not kill the loop
             logger.warning("iv snapshot pass failed (will retry next interval): %s", e)
-        time.sleep(interval)
+        time.sleep(next_wait(interval, missing))
 
 
 def start_background_recorder() -> None:

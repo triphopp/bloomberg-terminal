@@ -102,7 +102,7 @@ export const portfolioQueries = {
     staleTime: 60_000,
   }),
 
-  /** Heavy `.info` sweep; the backend only holds it for 30s. */
+  /** Pre-/post-market quotes; the backend holds them for 30s. */
   premarket: (accountId: string) => ({
     queryKey: ["portfolio", "premarket", accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>

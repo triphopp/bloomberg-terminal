@@ -49,7 +49,8 @@ export function ThesisTimeline({
   colors,
 }: {
   events: ThesisEvent[];
-  onAddNote: (note: string, occurredAt: string) => Promise<void>;
+  /** False = not saved: the text stays in the box. */
+  onAddNote: (note: string, occurredAt: string) => Promise<boolean>;
   onDeleteNote: (id: string) => Promise<void>;
   colors: Colors;
 }) {
@@ -61,7 +62,7 @@ export function ThesisTimeline({
     if (!note.trim()) return;
     setBusy(true);
     try {
-      await onAddNote(note.trim(), when);
+      if (!(await onAddNote(note.trim(), when))) return;
       setNote("");
       setWhen("");
     } finally {

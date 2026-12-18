@@ -174,7 +174,7 @@ export function ThesisEditor({
           text("tags", "blackrock, 13f")
         )}
         {field(fieldId("category"), "CATEGORY — กลุ่มในพอร์ต", select("category", CATEGORIES))}
-        {field(fieldId("sub_portfolio"), "SUB-PORTFOLIO", text("sub_portfolio", "0153717"))}
+        {field(fieldId("sub_portfolio"), "SUB-PORTFOLIO", text("sub_portfolio", "1000001"))}
         {field(fieldId("title"), "TITLE", text("title", "one-line claim"))}
         {field(fieldId("strategy"), "STRATEGY", select("strategy", STRATEGIES))}
         {field(fieldId("time_horizon"), "HORIZON", select("time_horizon", HORIZONS))}

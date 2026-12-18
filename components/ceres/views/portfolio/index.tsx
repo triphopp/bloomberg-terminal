@@ -1,8 +1,9 @@
 "use client";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { installLedgerCorrectionRetry } from "@/lib/ledger-correction";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isDarkModeAtom, portfolioTabRequestAtom, toolsRequestAtom } from "../../atoms";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
@@ -24,9 +25,10 @@ import { ResearchTab } from "./tabs/research";
 import { TrackBadges, TrackingTab, useTrackCounts } from "./tabs/tracking";
 import type { Account, Summary } from "./types";
 import { GuardInboxBadge, useGuardInbox } from "./ui/GuardInboxPanel";
+import { MobileAccountBar, MobileSummary, MobileTabs } from "./ui/MobilePort";
 import type { OptionEntryPrefill } from "./ui/OptionEntryForm";
 import type { TransferHint } from "./ui/SlipReader";
-import { SummaryBar } from "./ui/SummaryBar";
+import { CurrencyToggle, SummaryBar } from "./ui/SummaryBar";
 
 type TopTab = "portfolio" | "analytics" | "risk" | "tools";
 type PortfolioSub = "positions" | "options" | "trades" | "cash" | "entry";
@@ -43,10 +45,10 @@ const TOP_TABS: Tab<TopTab>[] = [
 
 const PORTFOLIO_SUBS: Tab<PortfolioSub>[] = [
   { id: "positions", label: "POSITIONS" },
-  { id: "options", label: "OPTIONS" },
-  { id: "trades", label: "TRADES" },
+  // OPTIONS is not a tab: POSITIONS → DERIVATIVES opens it (portfolioSub "options").
+  { id: "entry", label: "RECORD" },
   { id: "cash", label: "CASH" },
-  { id: "entry", label: "ENTRY" },
+  { id: "trades", label: "HISTORY" },
 ];
 
 const TOOLS_SUBS: Tab<ToolsSub>[] = [
@@ -106,6 +108,9 @@ export function PortfolioView() {
   useEffect(() => installLedgerCorrectionRetry(), []);
 
   const [activeAccount, setActiveAccount] = useState<string>("all");
+  // Phone layout below 768px (hooks/use-mobile) — ui/MobilePort.tsx.
+  const isMobile = useIsMobile();
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [currency, setCurrency] = useState<"THB" | "USD">("THB");
   // Gates the tab content: a tab mounted before the backend answers would fetch
   // once, get nothing, and sit blank.
@@ -139,6 +144,13 @@ export function PortfolioView() {
     setOptionPrefill({ ...p, seq: Date.now() });
     setPortfolioSub("entry");
   };
+  // A prefill is for one visit. CASH and ENTRY apply it when they mount, so one
+  // still held when the person comes back would open the form again with a
+  // slip already saved — a second, duplicate row one SAVE away.
+  const onCashTab = topTab === "portfolio" && portfolioSub === "cash";
+  const onEntryTab = topTab === "portfolio" && portfolioSub === "entry";
+  if (!onCashTab && cashPrefill) setCashPrefill(null);
+  if (!onEntryTab && optionPrefill) setOptionPrefill(null);
   const [toolsSub, setToolsSub] = useState<ToolsSub>(() => toolsRequest?.sub ?? "theses");
   // Open questions across every thesis — the badge on TOOLS and on QUESTIONS.
   const { data: qCounts } = useQuestionCounts();
@@ -358,12 +370,36 @@ export function PortfolioView() {
     void refetchSummary();
   }, [refetchSummary]);
 
+  const topBadges: Partial<Record<TopTab, ReactNode>> = {
+    risk: <GuardInboxBadge {...guardInbox.badge} />,
+    tools: (
+      <>
+        <QuestionBadges pending={qCounts?.pending ?? 0} watch={0} />
+        <TrackBadges alert={tCounts?.alert ?? 0} setup={0} />
+      </>
+    ),
+  };
+  const toolsBadges: Partial<Record<ToolsSub, ReactNode>> = {
+    questions: <QuestionBadges pending={qCounts?.pending ?? 0} watch={qCounts?.watch ?? 0} />,
+    track: <TrackBadges alert={tCounts?.alert ?? 0} setup={tCounts?.setup ?? 0} />,
+  };
+  // Element in the tab row where POSITIONS puts the book figures.
+  const [bookRowSlot, setBookRowSlot] = useState<HTMLElement | null>(null);
+  const toggleCurrency = () => setCurrency((c) => (c === "THB" ? "USD" : "THB"));
+  const refreshAll = () => {
+    loadSummary();
+    if (bootState !== "ready") loadAccounts();
+  };
+
+  // OPTIONS hangs under POSITIONS (opened from its DERIVATIVES rows), so the
+  // strip lights POSITIONS while it is open.
+  const portfolioTabLit: PortfolioSub = portfolioSub === "options" ? "positions" : portfolioSub;
   const acctBtnCls = "text-[9px] px-1.5 py-1 font-bold whitespace-nowrap hover:opacity-80";
   const subTabs =
     topTab === "portfolio" ? (
       <TabStrip
         tabs={PORTFOLIO_SUBS}
-        active={portfolioSub}
+        active={portfolioTabLit}
         setActive={setPortfolioSub}
         colors={colors}
         sub
@@ -375,192 +411,237 @@ export function PortfolioView() {
         setActive={setToolsSub}
         colors={colors}
         sub
-        badges={{
-          questions: <QuestionBadges pending={qCounts?.pending ?? 0} watch={qCounts?.watch ?? 0} />,
-          track: <TrackBadges alert={tCounts?.alert ?? 0} setup={tCounts?.setup ?? 0} />,
-        }}
+        badges={toolsBadges}
       />
     ) : null;
 
   return (
     <div className="flex flex-col h-full" style={{ background: "#000", color: colors.text }}>
-      {/* Row 1 — accounts on the left, book totals on the right */}
-      <div
-        className="flex flex-wrap items-center gap-x-3 px-2 border-b"
-        style={{ borderColor: colors.border, background: "#080808" }}
-      >
-        <div className="flex items-center overflow-x-auto">
-          <button
-            aria-pressed={activeAccount === "all"}
-            type="button"
-            className={acctBtnCls}
-            style={{ color: activeAccount === "all" ? colors.accent : colors.textSecondary }}
-            onClick={() => setActiveAccount("all")}
+      {isMobile ? (
+        // Phone: one account select, a two-line summary, 40px tab rows
+        // (ui/MobilePort.tsx). Creating / deleting an account stays on desktop.
+        <>
+          <MobileAccountBar
+            accounts={accounts}
+            activeAccount={activeAccount}
+            setActiveAccount={setActiveAccount}
+            currency={currency}
+            onToggleCurrency={toggleCurrency}
+            onRefresh={refreshAll}
+            refreshing={loadingSummary}
+          />
+          <MobileSummary
+            summary={summary}
+            accountId={activeAccount}
+            currency={currency}
+            open={summaryOpen}
+            setOpen={setSummaryOpen}
           >
-            ALL
-          </button>
-          {accounts.map((acc) => (
-            <div key={acc.id} className="group relative flex items-center">
+            <SummaryBar
+              summary={summary}
+              currency={currency}
+              colors={colors}
+              accountId={activeAccount}
+            />
+          </MobileSummary>
+          <MobileTabs
+            label="PORT sections"
+            tabs={TOP_TABS}
+            active={topTab}
+            setActive={setTopTab}
+            badges={topBadges}
+            fill
+          />
+          {topTab === "portfolio" && (
+            <MobileTabs
+              label="PORTFOLIO pages"
+              tabs={PORTFOLIO_SUBS}
+              active={portfolioTabLit}
+              setActive={setPortfolioSub}
+              fill
+            />
+          )}
+          {topTab === "tools" && (
+            <MobileTabs
+              label="TOOLS pages"
+              tabs={TOOLS_SUBS}
+              active={toolsSub}
+              setActive={setToolsSub}
+              badges={toolsBadges}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {/* Row 1 — accounts on the left, book totals on the right */}
+          <div
+            className="flex flex-wrap items-center gap-x-3 px-2 border-b"
+            style={{ borderColor: colors.border, background: "#080808" }}
+          >
+            <div className="flex items-center overflow-x-auto">
               <button
-                aria-pressed={activeAccount === acc.id}
+                aria-pressed={activeAccount === "all"}
                 type="button"
                 className={acctBtnCls}
-                style={{ color: activeAccount === acc.id ? colors.accent : colors.textSecondary }}
-                title={`${acc.name} · ${acc.country} · ${acc.currency}`}
-                onClick={() => setActiveAccount(acc.id)}
+                style={{ color: activeAccount === "all" ? colors.accent : colors.textSecondary }}
+                onClick={() => setActiveAccount("all")}
               >
-                {acc.name.toUpperCase()}
-                <span className="ml-1 text-[7px] font-normal opacity-50">{acc.currency}</span>
+                ALL
+              </button>
+              {accounts.map((acc) => (
+                <div key={acc.id} className="group relative flex items-center">
+                  <button
+                    aria-pressed={activeAccount === acc.id}
+                    type="button"
+                    className={acctBtnCls}
+                    style={{
+                      color: activeAccount === acc.id ? colors.accent : colors.textSecondary,
+                    }}
+                    title={`${acc.name} · ${acc.country} · ${acc.currency}`}
+                    onClick={() => setActiveAccount(acc.id)}
+                  >
+                    {acc.name.toUpperCase()}
+                    <span className="ml-1 text-[7px] font-normal opacity-50">{acc.currency}</span>
+                  </button>
+                  <button
+                    type="button"
+                    // Hover reveals it with a mouse; a touch screen has no hover, so it stays.
+                    className="hidden group-hover:flex [@media(hover:none)]:flex items-center justify-center absolute -top-0.5 -right-0.5 h-3 w-3 text-[8px] font-bold leading-none"
+                    style={{ color: colors.textSecondary }}
+                    title={`Delete ${acc.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openDeleteModal(acc);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className={acctBtnCls}
+                style={{ color: colors.textSecondary }}
+                title="New account"
+                onClick={() => {
+                  setShowNewForm((s) => !s);
+                  setNewError("");
+                }}
+              >
+                +
+              </button>
+            </div>
+
+            <SummaryBar
+              summary={summary}
+              currency={currency}
+              colors={colors}
+              accountId={activeAccount}
+            />
+
+            <div className="ml-auto flex items-center gap-2">
+              <CurrencyToggle
+                currency={currency}
+                thbPerUsd={summary?.thb_per_usd}
+                onToggle={toggleCurrency}
+              />
+            </div>
+          </div>
+
+          {/* New-account form */}
+          {showNewForm && (
+            <div
+              className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b text-[9px]"
+              style={{ borderColor: colors.border, background: "#0a0a0a" }}
+            >
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") createAccount();
+                  if (e.key === "Escape") setShowNewForm(false);
+                }}
+                placeholder="Account name"
+                className="px-2 py-0.5 bg-transparent border outline-none"
+                style={{ borderColor: colors.border, color: colors.text, width: 140 }}
+              />
+              <select
+                value={newCountry}
+                onChange={(e) => setNewCountry(e.target.value)}
+                className="px-1 py-0.5 bg-black border outline-none"
+                style={{ borderColor: colors.border, color: colors.text }}
+              >
+                {Object.entries(FLAG).map(([code, flag]) => (
+                  <option key={code} value={code}>
+                    {flag} {code}
+                  </option>
+                ))}
+              </select>
+              <input
+                value={newCurrency}
+                onChange={(e) => setNewCurrency(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") createAccount();
+                  if (e.key === "Escape") setShowNewForm(false);
+                }}
+                placeholder="CCY"
+                maxLength={6}
+                className="px-2 py-0.5 bg-transparent border outline-none uppercase"
+                style={{ borderColor: colors.border, color: colors.text, width: 56 }}
+              />
+              <button
+                type="button"
+                onClick={createAccount}
+                className="px-2 py-0.5 font-bold border"
+                style={{
+                  borderColor: colors.accent,
+                  color: colors.accent,
+                  background: `${colors.accent}22`,
+                }}
+              >
+                CREATE
               </button>
               <button
                 type="button"
-                // Hover reveals it with a mouse; a touch screen has no hover, so it stays.
-                className="hidden group-hover:flex [@media(hover:none)]:flex items-center justify-center absolute -top-0.5 -right-0.5 h-3 w-3 text-[8px] font-bold leading-none"
+                onClick={() => setShowNewForm(false)}
+                className="px-2 py-0.5"
                 style={{ color: colors.textSecondary }}
-                title={`Delete ${acc.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openDeleteModal(acc);
-                }}
               >
-                ×
+                CANCEL
               </button>
+              {newError && <span style={{ color: "#FF4444" }}>{newError}</span>}
             </div>
-          ))}
-          <button
-            type="button"
-            className={acctBtnCls}
-            style={{ color: colors.textSecondary }}
-            title="New account"
-            onClick={() => {
-              setShowNewForm((s) => !s);
-              setNewError("");
-            }}
-          >
-            +
-          </button>
-        </div>
-
-        <SummaryBar
-          summary={summary}
-          currency={currency}
-          colors={colors}
-          accountId={activeAccount}
-          onToggleCurrency={() => setCurrency((c) => (c === "THB" ? "USD" : "THB"))}
-        />
-
-        <button
-          type="button"
-          onClick={() => {
-            loadSummary();
-            if (bootState !== "ready") loadAccounts();
-          }}
-          disabled={loadingSummary}
-          className="ml-auto p-0.5 hover:opacity-70"
-          title="Refresh"
-        >
-          {loadingSummary ? (
-            <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.textSecondary }} />
-          ) : (
-            <RefreshCw className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
           )}
-        </button>
-      </div>
 
-      {/* New-account form */}
-      {showNewForm && (
-        <div
-          className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b text-[9px]"
-          style={{ borderColor: colors.border, background: "#0a0a0a" }}
-        >
-          <input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") createAccount();
-              if (e.key === "Escape") setShowNewForm(false);
-            }}
-            placeholder="Account name"
-            className="px-2 py-0.5 bg-transparent border outline-none"
-            style={{ borderColor: colors.border, color: colors.text, width: 140 }}
-          />
-          <select
-            value={newCountry}
-            onChange={(e) => setNewCountry(e.target.value)}
-            className="px-1 py-0.5 bg-black border outline-none"
-            style={{ borderColor: colors.border, color: colors.text }}
+          {/* Row 2 — top tabs, the active tab's sub-tabs, and on POSITIONS the book
+              figures, which that tab draws into the slot (a portal, so the tabs
+              themselves never remount). The figures drop to a line of their own
+              when the window is too narrow for both. */}
+          <div
+            className="flex flex-wrap items-center px-1 border-b"
+            style={{ borderColor: colors.border }}
           >
-            {Object.entries(FLAG).map(([code, flag]) => (
-              <option key={code} value={code}>
-                {flag} {code}
-              </option>
-            ))}
-          </select>
-          <input
-            value={newCurrency}
-            onChange={(e) => setNewCurrency(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") createAccount();
-              if (e.key === "Escape") setShowNewForm(false);
-            }}
-            placeholder="CCY"
-            maxLength={6}
-            className="px-2 py-0.5 bg-transparent border outline-none uppercase"
-            style={{ borderColor: colors.border, color: colors.text, width: 56 }}
-          />
-          <button
-            type="button"
-            onClick={createAccount}
-            className="px-2 py-0.5 font-bold border"
-            style={{
-              borderColor: colors.accent,
-              color: colors.accent,
-              background: `${colors.accent}22`,
-            }}
-          >
-            CREATE
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowNewForm(false)}
-            className="px-2 py-0.5"
-            style={{ color: colors.textSecondary }}
-          >
-            CANCEL
-          </button>
-          {newError && <span style={{ color: "#FF4444" }}>{newError}</span>}
-        </div>
+            <div className="flex max-w-full items-center overflow-x-auto">
+              <TabStrip
+                tabs={TOP_TABS}
+                active={topTab}
+                setActive={setTopTab}
+                colors={colors}
+                badges={topBadges}
+              />
+              {subTabs && (
+                <>
+                  <span className="mx-1.5 text-[9px]" style={{ color: colors.border }}>
+                    │
+                  </span>
+                  {subTabs}
+                </>
+              )}
+            </div>
+            <div ref={setBookRowSlot} className="min-w-[min(100%,560px)] flex-1 empty:hidden" />
+          </div>
+        </>
       )}
-
-      {/* Row 2 — top tabs, then the active tab's sub-tabs on the same line */}
-      <div
-        className="flex items-center px-1 border-b overflow-x-auto"
-        style={{ borderColor: colors.border }}
-      >
-        <TabStrip
-          tabs={TOP_TABS}
-          active={topTab}
-          setActive={setTopTab}
-          colors={colors}
-          badges={{
-            risk: <GuardInboxBadge {...guardInbox.badge} />,
-            tools: (
-              <>
-                <QuestionBadges pending={qCounts?.pending ?? 0} watch={0} />
-                <TrackBadges alert={tCounts?.alert ?? 0} setup={0} />
-              </>
-            ),
-          }}
-        />
-        {subTabs && (
-          <>
-            <span className="mx-1.5 text-[9px]" style={{ color: colors.border }}>
-              │
-            </span>
-            {subTabs}
-          </>
-        )}
-      </div>
 
       {/* Content */}
       <div className="flex-1 overflow-hidden">
@@ -608,6 +689,7 @@ export function PortfolioView() {
                 colors={colors}
                 onOpenThesis={openThesis}
                 onOpenOptions={() => setPortfolioSub("options")}
+                bookRowSlot={isMobile ? undefined : bookRowSlot}
               />
             )}
             {topTab === "portfolio" && portfolioSub === "options" && (
@@ -615,6 +697,13 @@ export function PortfolioView() {
               // in OPT and the stock view), so here it gets its own scroll —
               // the payoff calculator alone can be taller than the screen.
               <div className="h-full overflow-y-auto">
+                <button
+                  type="button"
+                  onClick={() => setPortfolioSub("positions")}
+                  className="px-3 py-1 text-[9px] font-bold tracking-widest text-bb-accent hover:opacity-80 max-md:h-10"
+                >
+                  ← POSITIONS
+                </button>
                 <OptionsTab
                   accountId={activeAccount}
                   currency={currency}
@@ -640,6 +729,7 @@ export function PortfolioView() {
                 variant="manual"
                 optionPrefill={optionPrefill}
                 onTransferSlip={openCashFromSlip}
+                onOptionPrefillDone={() => setOptionPrefill(null)}
               />
             )}
 

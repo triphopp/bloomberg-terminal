@@ -19,7 +19,10 @@ import {
 import { useOptions } from "../hooks/useStockData";
 import { bsDelta, bsGamma, bsTheta, bsVega, daysToExpiry } from "../lib/bs-greeks";
 import { atmIvPct, atmIvSigma } from "../lib/options-units";
+import { type ChainOrigin, asOfDate } from "../lib/saved-chain";
+import { listedStrikes } from "../lib/surface-columns";
 import type { ceresColors } from "../lib/theme-config";
+import { SavedChainTag } from "./options/saved-chain-tag";
 import { SviSurfaceHeatmap } from "./options/svi-surface-heatmap";
 import { StrategyBuilder } from "./strategy-builder";
 
@@ -460,7 +463,7 @@ function StatCard({
 export interface ChainFocus {
   expiry: string;
   strike: number;
-  /** The OTM side at that strike — its bid / ask are marked. */
+  /** The side picked at that strike — its bid / ask are marked. */
   side: "call" | "put";
   nonce: number;
 }
@@ -648,8 +651,9 @@ function ChainView({
         </tbody>
       </table>
       <p className="text-[9px] mt-2 text-center" style={{ color: colors.textSecondary }}>
-        ▶ = ATM (near spot ${spot.toFixed(2)}) · ◆ = the strike picked on the vol surface (its OTM
-        side's bid / ask marked) · shaded = in the money · — = no two-sided quote · ±18% of spot
+        ▶ = ATM (near spot ${spot.toFixed(2)}) · ◆ = the strike picked on the vol surface (the
+        picked side's bid / ask marked) · shaded = in the money · — = no two-sided quote · ±18% of
+        spot
       </p>
     </div>
   );
@@ -662,11 +666,14 @@ function StrategiesView({
   spot,
   expiry,
   ivCurrent,
+  now,
   colors,
 }: {
   strategies: Strategy[];
   spot: number;
   expiry: string;
+  /** The moment of a saved chain; undefined = now. */
+  now?: Date;
   /** The chain's ATM IV, a fraction (0.28 = 28%); 0 = none. */
   ivCurrent: number;
   colors: typeof ceresColors.dark;
@@ -675,7 +682,7 @@ function StrategiesView({
   const [selected, setSelected] = useState<string>(strategies[0]?.id ?? "");
   const [greekMode, setGreekMode] = useState<"delta" | "gamma" | "theta" | "vega">("delta");
 
-  const T = daysToExpiry(expiry) / 365;
+  const T = daysToExpiry(expiry, now) / 365;
   const visible = filter === "ALL" ? strategies : strategies.filter((s) => s.outlook === filter);
   const strat = strategies.find((s) => s.id === selected) ?? visible[0];
 
@@ -1037,11 +1044,14 @@ function GreeksView({
   spot,
   expiry,
   ivCurrent,
+  now,
   colors,
 }: {
   strategies: Strategy[];
   spot: number;
   expiry: string;
+  /** The moment of a saved chain; undefined = now. */
+  now?: Date;
   /** The chain's ATM IV, a fraction (0.28 = 28%); 0 = none. */
   ivCurrent: number;
   colors: typeof ceresColors.dark;
@@ -1049,7 +1059,7 @@ function GreeksView({
   const [gs, setGs] = useState(strategies[0]?.id ?? "");
   const [gm, setGm] = useState<"delta" | "gamma" | "theta" | "vega">("delta");
 
-  const T = daysToExpiry(expiry) / 365;
+  const T = daysToExpiry(expiry, now) / 365;
   const strat = strategies.find((s) => s.id === gs) ?? strategies[0];
   const gData = strat ? buildGreeks(strat, spot, T, atmIvSigma(ivCurrent, FALLBACK_SIGMA)) : [];
 
@@ -1170,7 +1180,7 @@ function GreeksView({
             ))}
           </div>
           <p className="text-[9px] mt-1" style={sec}>
-            T = {daysToExpiry(expiry).toFixed(0)} days · IV ={" "}
+            T = {daysToExpiry(expiry, now).toFixed(0)} days · IV ={" "}
             {atmIvPct(ivCurrent)?.toFixed(1) ?? `— (${FALLBACK_SIGMA * 100} assumed)`}% · r = 5%
           </p>
         </div>
@@ -1190,6 +1200,7 @@ export function OptionsTab({
   refetchMs = false,
   hideSurface = false,
   focus = null,
+  saved,
 }: {
   symbol: string;
   colors: typeof ceresColors.dark;
@@ -1204,6 +1215,8 @@ export function OptionsTab({
   hideSurface?: boolean;
   /** Open the CHAIN at this strike (OPT: a vol-surface cell clicked). */
   focus?: ChainFocus | null;
+  /** Which chain (lib/saved-chain.ts); default: the last saved session when there are no quotes. */
+  saved?: string;
 }) {
   const [ownExpiry, setOwnExpiry] = useState<string | undefined>(undefined);
   const selectedExpiry = expiryProp ?? ownExpiry;
@@ -1218,9 +1231,9 @@ export function OptionsTab({
     if (focus) setSubView("chain");
   }, [focus?.nonce]);
 
-  const query = useOptions(symbol, selectedExpiry, refetchMs);
+  const query = useOptions(symbol, selectedExpiry, refetchMs, saved);
   const data = query.data as
-    | {
+    | (Partial<ChainOrigin> & {
         spot: number;
         expiry: string;
         expirations: string[];
@@ -1233,8 +1246,10 @@ export function OptionsTab({
         callVolume: number;
         putVolume: number;
         error?: string;
-      }
+      })
     | undefined;
+  const asOf = data?.asOf;
+  const now = useMemo(() => asOfDate(asOf), [asOf]);
 
   // Set expiry once data arrives
   useEffect(() => {
@@ -1284,6 +1299,7 @@ export function OptionsTab({
 
   return (
     <div className="space-y-3">
+      <SavedChainTag origin={data} className="block text-[10px]" />
       {/* Summary stats */}
       <div className="flex flex-wrap gap-2">
         <StatCard label="SPOT" value={`$${data.spot.toFixed(2)}`} colors={colors} />
@@ -1394,6 +1410,7 @@ export function OptionsTab({
           spot={data.spot}
           expiry={data.expiry}
           ivCurrent={data.ivCurrent}
+          now={now}
           colors={colors}
         />
       )}
@@ -1409,6 +1426,8 @@ export function OptionsTab({
             puts: data.puts,
             ivCurrent: data.ivCurrent,
           }}
+          saved={saved}
+          now={now}
           colors={colors}
         />
       )}
@@ -1419,12 +1438,21 @@ export function OptionsTab({
           spot={data.spot}
           expiry={data.expiry}
           ivCurrent={data.ivCurrent}
+          now={now}
           colors={colors}
         />
       )}
 
       {subView === "surface" && !hideSurface && (
-        <SviSurfaceHeatmap symbol={symbol} spot={data.spot} colors={colors} />
+        <SviSurfaceHeatmap
+          symbol={symbol}
+          spot={data.spot}
+          saved={saved}
+          colors={colors}
+          strikes={listedStrikes(
+            [...data.calls, ...data.puts].map((o) => ({ expiry: data.expiry, strike: o.strike }))
+          )}
+        />
       )}
     </div>
   );

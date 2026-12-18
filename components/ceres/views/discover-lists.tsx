@@ -10,10 +10,13 @@
  *          (`lib/search-stats.ts` → `/api/search-stats/*`, SQLite `search_hits`)
  * - ACTIVE today's most-traded US stocks by share volume
  *          (`/api/most-active`, Yahoo `most_actives` screener)
+ * - RS     every US stock ranked by relative strength against SPY, computed once per
+ *          session after the close (`/api/rs/*`, backend/rs_rating.py) — momentum as
+ *          context, sortable by one rule at a time, never a score or a buy call
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   type SessionQuote,
   extendedSessionMove,
@@ -21,8 +24,20 @@ import {
   staleMoveStyle,
 } from "../core/market-session";
 import { useWatchlistQuotes } from "../hooks/useWatchlistData";
-import { apiGet, errorText } from "../lib/api";
+import { apiGet, apiSend, errorText } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
+import {
+  RS_SORTS,
+  type RsListOut,
+  type RsSort,
+  type RsStatusOut,
+  fallMark,
+  fallNote,
+  rsCell,
+  rsTooltip,
+  rsTrend,
+  sessionLabel,
+} from "../lib/rs-rating";
 import { SEARCH_HIT_EVENT } from "../lib/search-stats";
 import type { ceresColors } from "../lib/theme-config";
 import { TICK_HEAD, TICK_NOTE, TICK_TABLE } from "../lib/tick-grammar";
@@ -335,6 +350,156 @@ export const MostActiveList = memo(function MostActiveList({
               ext={it}
             />
           ))}
+        </tbody>
+      </table>
+    </>
+  );
+});
+
+// ── RS ────────────────────────────────────────────────────────────────────────
+
+const LS_RS = "bloomberg_mkt_rs_view";
+const RS_LIMIT = 100;
+
+function readRsView(): { sort: RsSort } {
+  const fallback = { sort: "rs" as RsSort };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_RS) ?? "null");
+    if (v && RS_SORTS.some((s) => s.key === v.sort)) return { sort: v.sort };
+  } catch {
+    /* ignore */
+  }
+  return fallback;
+}
+
+export const RsRankList = memo(function RsRankList({
+  colors,
+  onSymbolClick,
+}: {
+  colors: Colors;
+  onSymbolClick: (symbol: string) => void;
+}) {
+  const [view, setView] = useState(readRsView);
+  useEffect(() => {
+    localStorage.setItem(LS_RS, JSON.stringify(view));
+  }, [view]);
+
+  const { data, isLoading, error, refetch } = useQuery<RsListOut>({
+    // Every S&P 500 member is liquid; the filter stays on the API, not here.
+    queryKey: ["rs-list", view.sort, RS_LIMIT],
+    queryFn: ({ signal }) =>
+      apiGet(`/api/rs/list?sort=${view.sort}&liquid=false&limit=${RS_LIMIT}`, signal),
+    staleTime: 5 * 60_000,
+    refetchInterval: 15 * 60_000,
+  });
+  const empty = !!data && data.session == null;
+  const status = useQuery<RsStatusOut>({
+    queryKey: ["rs-status"],
+    queryFn: ({ signal }) => apiGet("/api/rs/status", signal),
+    enabled: empty,
+    refetchInterval: (q) => (q.state.data?.running ? 5_000 : 60_000),
+  });
+  // A run that finishes brings the list in without a click.
+  const running = status.data?.running;
+  useEffect(() => {
+    if (running === false && empty) refetch();
+  }, [running, empty, refetch]);
+
+  const items = data?.items ?? [];
+  const note = data ? fallNote(data) : null;
+  const symbols = useMemo(() => items.map((i) => i.symbol), [items]);
+  const { quotes } = useWatchlistQuotes(symbols);
+
+  const runNow = useCallback(() => {
+    apiSend("/api/rs/run", "POST")
+      .then(() => status.refetch())
+      .catch(() => {});
+  }, [status]);
+
+  const controls = (
+    <div className={`px-1 flex items-center gap-2 ${TICK_NOTE}`}>
+      {RS_SORTS.map((s) => (
+        <button
+          key={s.key}
+          type="button"
+          title={s.title}
+          aria-pressed={view.sort === s.key}
+          className={
+            view.sort === s.key ? "text-bb-accent font-bold" : "text-bb-text-sec hover:text-bb-text"
+          }
+          onClick={() => setView({ sort: s.key })}
+        >
+          {s.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (!data && error) return <Notice text={errorText(error) ?? "error"} colors={colors} warn />;
+  if (isLoading) return <Notice text="loading…" colors={colors} />;
+  if (empty) {
+    const st = status.data;
+    const text = st?.running
+      ? `computing ${st.expected_session} · ${st.phase ?? ""}${
+          st.total
+            ? ` ${st.done.toLocaleString("en-US")} / ${st.total.toLocaleString("en-US")}`
+            : ""
+        }${st.waiting ? ` · ${st.waiting}` : ""}`
+      : st?.claim
+        ? `${String(st.claim.device)} is computing ${st.expected_session}`
+        : (st?.last_error ?? data?.error ?? "no RS session yet");
+    return (
+      <>
+        <Notice text={text} colors={colors} warn={!st?.running && !!st?.last_error} />
+        {!st?.running && st?.mode === "auto" && (
+          <div className={`px-1 ${TICK_NOTE}`}>
+            <button type="button" className="text-bb-accent hover:opacity-70" onClick={runNow}>
+              RUN NOW
+            </button>
+            <span className="text-bb-text-sec"> · ~505 Yahoo requests, about a minute</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Notice
+        text={`${data?.universe?.name ?? "US"} · RS vs SPY · close ${sessionLabel(data?.session)} · ${(
+          data?.total_matching ?? 0
+        ).toLocaleString(
+          "en-US"
+        )} ${view.sort === "fall" ? "kept" : "ranked"} · momentum, context only`}
+        colors={colors}
+      />
+      {controls}
+      {note && <Notice text={note} colors={colors} warn={!data?.price_fields} />}
+      <table className={`${TICK_TABLE} border-collapse`}>
+        <Head extra="RS" colors={colors} />
+        <tbody>
+          {items.map((it) => {
+            const q = quotes[it.symbol];
+            const stale = q ? staleMoveStyle(q) : null;
+            const trend = rsTrend(it.rs, it.rs_3m);
+            const fm = view.sort === "fall" ? fallMark(it, data?.price_fields) : null;
+            return (
+              <FeedRow
+                key={it.symbol}
+                symbol={it.symbol}
+                price={q?.regularMarketPrice ?? it.close}
+                pct={q?.regularMarketChangePercent}
+                dim={stale?.opacity}
+                extra={`${rsCell(it)}${fm?.mark ?? ""}`}
+                extraColor={trend === "up" ? UP : trend === "down" ? DOWN : undefined}
+                title={[rsTooltip(it), fm?.title, stale?.title].filter(Boolean).join("\n")}
+                colors={colors}
+                onOpen={onSymbolClick}
+                ext={q}
+              />
+            );
+          })}
         </tbody>
       </table>
     </>

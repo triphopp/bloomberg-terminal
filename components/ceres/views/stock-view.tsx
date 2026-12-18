@@ -45,6 +45,7 @@ import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { OIProfileControls } from "../chart/OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
+import { OrderFlowToggles } from "../chart/OrderFlowToggles";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
@@ -4400,8 +4401,15 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     needsIntradayData,
     showFootprint,
     toggleFootprint,
-    isCryptoSymbol,
+    footprintSource,
     footprintLoading,
+    footprintError,
+    footprintStream,
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading,
+    darkFlowError,
     updateIndicatorConfig,
   } = useChartIndicators({ symbol: activeSymbol, barInterval, chartType });
 
@@ -4502,7 +4510,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     setShowDropdown(false);
   }, [inputValue]);
 
-  const searchResult = useStockSearch(searchQuery);
+  const searchResult = useStockSearch(searchQuery, inputValue);
   const quoteQuery = useStockQuote(activeSymbol);
   // Area chart: no explicit interval → backend uses per-period default (e.g. 5m for 1d)
   const areaHistQuery = useStockHistory(activeSymbol, timePeriod);
@@ -4687,7 +4695,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                 onMouseDown={() => handleSelectSuggestion(item.symbol)}
               >
                 <span
-                  className="font-bold w-16 shrink-0"
+                  className="font-bold min-w-16 max-w-[50%] truncate shrink-0"
                   style={{ color: colors.accent }}
                   title={item.symbol}
                 >
@@ -5163,22 +5171,22 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                         P/E{showPE && peLoading ? "…" : ""}
                       </button>
                     )}
-                    {/* Order Footprint toggle (crypto only) */}
-                    {isCryptoSymbol && (
-                      <button
-                        type="button"
-                        onClick={toggleFootprint}
-                        title="Order Footprint (Binance)"
-                        className="px-1.5 py-0.5 border font-mono text-[9px] transition-colors"
-                        style={{
-                          borderColor: showFootprint ? "#ff9800" : colors.border,
-                          backgroundColor: showFootprint ? "#ff980022" : "transparent",
-                          color: showFootprint ? "#ff9800" : colors.textSecondary,
-                        }}
-                      >
-                        FP{footprintLoading ? "…" : ""}
-                      </button>
-                    )}
+                    {/* Order flow: FP (crypto + US) and DARK (US) */}
+                    <OrderFlowToggles
+                      colors={colors}
+                      size="md"
+                      footprintSource={footprintSource}
+                      showFootprint={showFootprint}
+                      toggleFootprint={toggleFootprint}
+                      footprintLoading={footprintLoading}
+                      footprintError={footprintError}
+                      footprintStream={footprintStream}
+                      darkFlowEligible={darkFlowEligible}
+                      showDarkFlow={showDarkFlow}
+                      toggleDarkFlow={toggleDarkFlow}
+                      darkFlowLoading={darkFlowLoading}
+                      darkFlowError={darkFlowError}
+                    />
                   </div>
                 )}
               </div>

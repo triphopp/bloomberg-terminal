@@ -1,7 +1,7 @@
 """Split average cost per sub-port for accounts with sub-accounts, once.
 
 2026-09-30 — plans/port-subport-split.md. /sell and the AVCO replay used to pool
-every open lot of (account, symbol), so OR held in Finansia 6065151 and 6065157
+every open lot of (account, symbol), so OR held in Finansia 1000002 and 1000003
 carried one mixed average. They now pool per sub-port (sub_port.py); this
 script brings the stored book in line:
 
@@ -17,8 +17,8 @@ repriced sale moves derived cash, which a DATA_FIX offset cancels (same rule as
 apply_avco_replay.py) so cash stays on the broker figure.
 
     python scripts/apply_subport_split.py                                # dry run
-    python scripts/apply_subport_split.py --tag-untagged 0153717         # dry run, with 2.
-    python scripts/apply_subport_split.py --tag-untagged 0153717 --apply # backup + write
+    python scripts/apply_subport_split.py --tag-untagged 1000001         # dry run, with 2.
+    python scripts/apply_subport_split.py --tag-untagged 1000001 --apply # backup + write
 """
 from __future__ import annotations
 

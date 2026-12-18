@@ -3,6 +3,7 @@ import { Loader2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { apiGet } from "../../../lib/api";
 import type { Colors } from "../helpers";
+import { MAX_QUEUE, NO_QUEUE, type SlipQueue, advanceQueue, startQueue } from "../slip-queue";
 
 // Broker order-slip screenshot → ENTRY fields (backend/slip_ocr/). It only
 // fills the form; the person still reads it over and presses SAVE.
@@ -97,6 +98,9 @@ export interface SlipResult {
   image_sha256s?: string[];
 }
 
+/** How several pictures picked at once are read: "orders" (a queue) or "pages". */
+const MULTI_KEY = "bloomberg_slip_multi";
+
 export const isOptionSlip = (f: SlipResult["form"]): f is OptionSlipForm =>
   !!f && (f as OptionSlipForm).instrument === "option";
 
@@ -112,6 +116,8 @@ export function SlipReader({
   onPages,
   onTransfer,
   resetSeq = 0,
+  nextSeq = 0,
+  onSkip,
 }: {
   colors: Colors;
   onFill: (r: SlipResult) => void;
@@ -121,6 +127,10 @@ export function SlipReader({
   onPages?: (files: File[]) => void;
   /** Bumped by ENTRY after SAVE / CLEAR: the next image starts a new order. */
   resetSeq?: number;
+  /** Bumped by ENTRY after a SAVE (or a skip): the next slip of the queue is read. */
+  nextSeq?: number;
+  /** ข้ามใบนี้ in the queue: ENTRY empties the form and bumps `nextSeq`. */
+  onSkip?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -214,6 +224,56 @@ export function SlipReader({
   const readRef = useRef(read);
   readRef.current = read;
 
+  // Several pictures picked at once: by default each is its own order, read one
+  // at a time (slip-queue.ts); "คำสั่งเดียว" reads them together as the pages of
+  // one long slip (an option order that needs two screens), as before.
+  const [multi, setMulti] = useState<"orders" | "pages">(() => {
+    if (typeof window === "undefined") return "orders";
+    try {
+      return localStorage.getItem(MULTI_KEY) === "pages" ? "pages" : "orders";
+    } catch {
+      return "orders";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_KEY, multi);
+    } catch {
+      /* private mode */
+    }
+  }, [multi]);
+  const multiRef = useRef(multi);
+  multiRef.current = multi;
+  const [queue, setQueue] = useState<SlipQueue<File>>(NO_QUEUE);
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const [queueNote, setQueueNote] = useState("");
+
+  /** Pictures from the picker / a drop: a queue of orders, or one order's pages. */
+  const take = (incoming: File[]) => {
+    const files = incoming.filter((f) => f.type.startsWith("image/"));
+    if (files.length > 1 && multiRef.current === "orders") {
+      const { first, queue: q, dropped } = startQueue(files);
+      setQueue(q);
+      setQueueNote(dropped ? `Over ${MAX_QUEUE} — the last ${dropped} were not queued` : "");
+      if (first) void readRef.current([first], "new");
+      return;
+    }
+    void readRef.current(incoming, incoming.length > 1 ? "new" : "auto");
+  };
+  const takeRef = useRef(take);
+  takeRef.current = take;
+
+  // The slip on screen was saved (or skipped): read the next one of the queue.
+  // Declared after the reset above, so it runs after it in the same commit.
+  useEffect(() => {
+    if (!nextSeq) return;
+    const { next, queue: q } = advanceQueue(queueRef.current);
+    setQueue(q);
+    if (!q.total) setQueueNote("");
+    if (next) void readRef.current([next], "new");
+  }, [nextSeq]);
+
   // ENTRY is the drop target while this reader is mounted. The full-screen
   // hint appears only during a file drag; the resting control stays compact.
   useEffect(() => {
@@ -233,7 +293,7 @@ export function SlipReader({
       setOver(false);
       if (busyRef.current) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length) void readRef.current(files, files.length > 1 ? "new" : "auto");
+      if (files.length) takeRef.current(files);
     };
     document.addEventListener("dragover", onDragOver);
     document.addEventListener("dragleave", onDragLeave);
@@ -270,24 +330,70 @@ export function SlipReader({
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="text-[9px]" style={{ color: colors.textSecondary }}>
-          วางสลิป (Ctrl+V / ลากมาวาง) เพื่อเติมฟอร์มอัตโนมัติ — หรือกรอกเองด้านล่าง
-        </span>
         <button
           type="button"
           disabled={busy}
           className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[9px] font-bold hover:opacity-75 disabled:cursor-not-allowed disabled:opacity-60"
           style={{ color: colors.accent }}
-          title="ลากภาพสลิปมาวางที่หน้า ENTRY หรือคลิกเลือกไฟล์; Ctrl+V เพื่อวางภาพ รองรับหลายภาพของคำสั่งเดียวกัน"
+          title="Read a broker slip and fill the form"
           onClick={() => fileRef.current?.click()}
         >
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-          <span>{busy ? `อ่านสลิป… ${elapsed}s` : "SLIP · ลากวาง / คลิกเลือก"}</span>
+          <span>{busy ? `Reading slip… ${elapsed}s` : "READ SLIP"}</span>
         </button>
       </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px]">
+        <span className="text-bb-text-sec">Several images =</span>
+        {(
+          [
+            ["orders", "several orders"],
+            ["pages", "one long order"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={multi === k}
+            onClick={() => setMulti(k)}
+            className={`hover:opacity-75 ${multi === k ? "font-bold text-bb-accent underline underline-offset-2" : "text-bb-text-sec"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {queue.total > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] font-bold">
+          <span className="text-bb-accent">
+            Slip {queue.at} / {queue.total}
+            {queue.waiting.length ? ` · ${queue.waiting.length} left` : " · last"} — the next opens
+            after SAVE
+          </span>
+          {onSkip && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onSkip}
+              className="text-bb-accent hover:opacity-75 disabled:opacity-40"
+            >
+              {queue.waiting.length ? "SKIP →" : "SKIP (end)"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setQueue(NO_QUEUE);
+              setQueueNote("");
+            }}
+            className="font-normal text-bb-text-sec hover:opacity-75"
+          >
+            STOP QUEUE
+          </button>
+        </div>
+      )}
+      {queueNote && <div className="text-[9px] text-bb-down-soft">{queueNote}</div>}
       {busy && warm === false && (
         <div className="text-[9px]" style={{ color: colors.textSecondary }}>
-          กำลังโหลดโมเดล OCR ครั้งแรก
+          Loading the OCR model (first time)
         </div>
       )}
       {over && (
@@ -296,17 +402,17 @@ export function SlipReader({
             className="m-4 flex h-[calc(100%-2rem)] w-full items-center justify-center border-2 border-dashed text-sm font-bold"
             style={{ borderColor: colors.accent, color: colors.accent }}
           >
-            {busy ? "กำลังอ่านสลิป" : "ปล่อยภาพสลิปเพื่อเติมข้อมูล"}
+            {busy ? "Reading slip" : "Drop to read the slip"}
           </div>
         </div>
       )}
       {pages.length > 0 && !busy && (
         <div className="flex items-center gap-3 text-[9px]" style={{ color: colors.textSecondary }}>
           <span>
-            {pages.length} ภาพของคำสั่งนี้
+            {pages.length} image{pages.length > 1 ? "s" : ""} of this order
             {(result?.status === "fail" ||
               (result?.status === "review" && isOptionSlip(result.form))) &&
-              " — ภาพถัดไปจะรวมเป็นคำสั่งเดียวกัน"}
+              " — the next image joins this order"}
           </span>
           <button
             type="button"
@@ -318,7 +424,7 @@ export function SlipReader({
               setError("");
             }}
           >
-            เริ่มสลิปใหม่
+            NEW SLIP
           </button>
         </div>
       )}
@@ -330,7 +436,7 @@ export function SlipReader({
         className="hidden"
         onChange={(e) => {
           const fs = Array.from(e.target.files ?? []);
-          if (fs.length) read(fs, fs.length > 1 ? "new" : "auto");
+          if (fs.length) take(fs);
           e.target.value = "";
         }}
       />
@@ -344,8 +450,8 @@ export function SlipReader({
       {result?.slip_kind === "transfer" && result.transfer && (
         <div className="text-[9px] font-mono space-y-0.5">
           <div className="font-bold" style={{ color: "#fbbf24" }}>
-            สลิปโอนเงิน{result.transfer.bank ? ` ${result.transfer.bank}` : ""} — เงินเข้า / ออก
-            ไม่ใช่คำสั่งซื้อขาย
+            Bank transfer{result.transfer.bank ? ` ${result.transfer.bank}` : ""} — cash in / out,
+            not a trade
           </div>
           <div style={{ color: colors.textSecondary }}>
             {result.transfer.transferred_at?.replace("T", " ") ?? "—"} ·{" "}
@@ -365,13 +471,15 @@ export function SlipReader({
                 ? "+ DEPOSIT"
                 : result.transfer_hint.flow_type === "WITHDRAW"
                   ? "− WITHDRAW"
-                  : "เลือก DEPOSIT / WITHDRAW"}
+                  : "DEPOSIT / WITHDRAW"}
               {result.transfer_hint.account_id ? ` · ${result.transfer_hint.account_id}` : ""}{" "}
-              (ตรวจก่อนบันทึก)
+              (check before saving)
+              {queue.waiting.length > 0 &&
+                ` · going to CASH drops the ${queue.waiting.length} queued — or SKIP this one`}
             </button>
           ) : (
             <div style={{ color: colors.textSecondary }}>
-              เงินเข้ากองทุนบันทึกที่ FUND → DEPOSITS (แนบสลิปนี้ที่นั่น)
+              Fund deposits go in FUND → DEPOSITS (attach this slip there)
             </div>
           )}
         </div>
@@ -382,10 +490,10 @@ export function SlipReader({
           <div>
             <span style={{ color: statusColor }} className="font-bold">
               {result.status === "ok"
-                ? "READ OK — ตรวจแล้ว ตัวเลขสอดคล้องกันทุกข้อ"
+                ? "READ OK — every figure agrees"
                 : result.status === "review"
-                  ? "REVIEW — เติมแล้ว แต่ต้องตรวจช่องที่เตือน"
-                  : "FAIL — อ่านไม่ได้พอจะเติมฟอร์ม"}
+                  ? "REVIEW — filled, check the flagged fields"
+                  : "FAIL — not enough read to fill the form"}
             </span>
             {result.broker && (
               <span style={{ color: colors.textSecondary }}> · {result.broker}</span>
@@ -403,11 +511,11 @@ export function SlipReader({
           ))}
           {!!result.duplicates?.length && (
             <div style={{ color: "#f87171" }} className="font-bold">
-              ✗ เลขที่คำสั่งนี้บันทึกไปแล้ว:{" "}
+              ✗ This order number is already saved:{" "}
               {result.duplicates
                 .map((d) => `${d.symbol} ${d.date_entry} × ${d.volume}`)
                 .join(" · ")}{" "}
-              — อย่าบันทึกซ้ำ
+              — do not save it again
             </div>
           )}
         </div>

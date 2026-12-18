@@ -4,64 +4,21 @@
  *
  * The backend (`backend/analytics/tape_flow.py`, `/api/tape/*`) fits
  *   f[k+1] = a_day + b·r[k] + c·f[k]
- * on recorded Webull prints, grouping days by the sign of that day's GEX. Under
+ * on recorded prints (SIP via Alpaca, or the Webull recorder), grouping days by the sign of that day's GEX. Under
  * the GEX convention (dealers long calls / short puts) hedging pulls b down on
  * long-gamma days and up on short-gamma days, so short − long > 0 is what the
  * convention predicts. This file turns that payload into what the panel and the
  * GEX header chip say. It never turns it into a direction or a trade.
  */
 
-export interface GroupFit {
-  b: number;
-  seB: number;
-  tB: number | null;
-  c: number;
-  seC: number;
-  bars: number;
-  days: number;
-}
+import type { components } from "../../../lib/api-types.gen.ts";
 
-export interface HedgeDay {
-  date: string;
-  group: "long" | "short" | "unknown";
-  gexNet: number | null;
-  gexGross: number | null;
-  spot: number | null;
-  rows: number;
-  b: number | null;
-  seB: number | null;
-  coveredShare: number;
-  holes: number;
-  prints: number;
-  volume: number;
-  quoteSidedShare: number | null;
-  retAutocorr: number | null;
-  hedgeSharesPer1Pct: number | null;
-  hedgeShareOfVolume: number | null;
-}
-
-export interface HedgeTest {
-  symbol: string;
-  barSeconds: number;
-  flow: "all" | "quote";
-  /** Which GEX sorted the days: every expiry ≤ 60 days, or one expiry group. */
-  gexBy?: "all" | "0-1" | "30-45";
-  engine: string;
-  daysStored: number;
-  daysUsed: number;
-  groups: {
-    long: GroupFit | null;
-    short: GroupFit | null;
-    unknown: GroupFit | null;
-    all: GroupFit | null;
-  };
-  difference: { shortMinusLong: number; se: number; t: number | null } | null;
-  enough: boolean;
-  minDays: number;
-  days: HedgeDay[];
-  model: string;
-  reading: string;
-}
+// The hedge-check answer is generated from backend/api_schemas.py (HedgeTestOut) —
+// change it there, then dump_api_schema.py + npm run gen:api-types.
+type Schemas = components["schemas"];
+export type GroupFit = Schemas["HedgeGroupFit"];
+export type HedgeDay = Schemas["HedgeDay"];
+export type HedgeTest = Schemas["HedgeTestOut"];
 
 export interface TapeStatus {
   state: string;

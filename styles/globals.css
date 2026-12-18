@@ -14,6 +14,17 @@
   100% { transform: translateX(-50%); }
 }
 
+/* No GPU (lib/render-mode.ts sets data-render): every animated frame is a
+ * whole-window composite on the CPU — the crawl and the alerts pulse alone held
+ * an idle page at 15 ms a frame. The crawl steps 30 times a second, the
+ * pulse stops (the badge's colour still says unread). */
+html[data-render="software"] .ticker-crawl {
+  animation-timing-function: steps(var(--ticker-steps, 240)) !important;
+}
+html[data-render="software"] .animate-pulse {
+  animation: none !important;
+}
+
 /* Scrollbars — black, thin, everywhere (house rule 2026-10-23). Windows draws a
  * native scrollbar light unless told otherwise, so every new scroll box used to
  * come out as a white strip and got patched one by one (SCROLLBAR_THIN_LIGHTER).

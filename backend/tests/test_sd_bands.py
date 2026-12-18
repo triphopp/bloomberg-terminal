@@ -18,6 +18,7 @@ from analytics.sd_bands import (
     SD_LEVELS,
     Z_EDGES,
     atm_iv_pair,
+    is_placeholder_iv,
     bucket_of,
     bucket_probs_under,
     realized_vol_series,
@@ -224,6 +225,20 @@ def test_atm_iv_pair_drops_zero_ivs():
     calls = _chain([(100, 0.0), (100.5, 0.24)])
     iv_c, _, _, _ = atm_iv_pair(calls, [], 100.0)
     assert iv_c == pytest.approx(0.24)
+
+
+def test_atm_iv_pair_drops_yahoos_placeholders():
+    """No bid, no ask and a power of two = where the solver stopped, not a vol."""
+    def row(iv, bid=0.0, ask=0.0, strike=100):
+        return {"strike": strike, "impliedVolatility": iv, "bid": bid, "ask": ask}
+    shut = [row(v) for v in (0.5, 0.25, 0.125, 0.0625, 0.0313, 0.0156)]
+    assert all(is_placeholder_iv(r) for r in shut)
+    assert atm_iv_pair(shut, shut, 100.0)[:3] == (None, None, None)
+    # a quoted contract may well trade at 25 %; an unquoted one may keep a real IV
+    assert not is_placeholder_iv(row(0.25, 1.0, 1.1))
+    assert not is_placeholder_iv(row(0.3625))
+    assert not is_placeholder_iv({"strike": 100, "impliedVolatility": 0.25})
+    assert atm_iv_pair([row(0.36), *shut], shut, 100.0)[:3] == (0.36, None, 0.36)
 
 
 def test_atm_iv_pair_one_sided_chain_still_returns_mid():

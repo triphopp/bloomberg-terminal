@@ -6,7 +6,7 @@ import asyncio
 import math
 import re
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 import requests
@@ -17,6 +17,8 @@ from cache import TTLCache
 from config import STOCK_CACHE_TTL, MAX_HISTORY_CACHE_TTL, PERIOD_TO_YF, HISTORY_PERIOD_MAP, VALID_INTERVALS
 from earnings_deadlines import set_filing_deadline
 import history_fallback
+import rate_series
+import symbol_search
 import upstream_health
 from market_session import is_today_at, local_date_of
 from market_snapshots import get_quote, get_history, history_future
@@ -371,36 +373,102 @@ def _search_upstream(q: str) -> list[dict]:
     return _search_last_good.get(q) or []
 
 
+_LOCAL_ROWS = 8        # rows the in-memory listing may fill
+_YAHOO_ROWS = 6        # Yahoo rows it did not have, after them
+
+
 @router.get("/api/stock/search")
-def stock_search(q: str = Query(..., min_length=1)):
+def stock_search(q: str = Query(..., min_length=1), fast: bool = False, market: str = ""):
     """
     Ticker search — MUST be declared before /api/stock/{symbol} so FastAPI
     matches the static path 'search' before the dynamic {symbol} catch-all.
-    Case/whitespace-insensitive; identical concurrent queries share one call.
+
+    The in-memory listing answers first (symbol_search.py, ~1 ms) and Yahoo's
+    rows it does not have follow, so the first rows of the `fast` answer (no
+    Yahoo call) and of the full one are the same and the list only grows.
+    Yahoo leads only when the listing had nothing but typo guesses.
+    `market` = US | TH | JP keeps one market.
     """
+    market = market.strip().upper()
+    if market and market not in symbol_search.MARKETS:
+        raise HTTPException(status_code=422, detail="market must be US, TH or JP")
     key = " ".join(q.split()).lower()  # Yahoo search ignores case
     if not key:
         return []
+    local, guessed = symbol_search.search(key, _LOCAL_ROWS, market)
+    yahoo = (_search_cache.get(key) or []) if fast else _yahoo_rows(key)
+    if market:
+        yahoo = [r for r in yahoo if symbol_search.market_of(r["symbol"]) == market]
+    if not local:
+        rows = yahoo
+    elif guessed:
+        rows = _join(yahoo[:_YAHOO_ROWS], local)
+    else:
+        rows = _join(local, yahoo, _YAHOO_ROWS)
+    return rows if market else _with_perps(key, rows, cached_only=fast)
+
+
+def _join(first: list, then: list, most: Optional[int] = None) -> list:
+    """`first`, then up to `most` rows of `then` that it does not have."""
+    have = {r["symbol"].upper() for r in first}
+    return [*first, *[r for r in then if r["symbol"].upper() not in have][:most]]
+
+
+@router.get("/api/stock/search-listing")
+def stock_search_listing():
+    """The listing behind the search box: engine, rows per market, age, last error."""
+    import symbol_listing
+    return symbol_listing.status()
+
+
+@router.post("/api/stock/search-listing/refresh")
+def stock_search_listing_refresh():
+    """Read the whole listing now, in the background (~2 min); progress and the
+    result in one line (`running`, `message`) at GET /api/stock/search-listing."""
+    import symbol_listing
+    return symbol_listing.start_refresh()
+
+
+def _yahoo_rows(key: str) -> list:
+    """Yahoo's answer, cached; identical concurrent queries share one call."""
     hit = _search_cache.get(key)
     if hit is not None:
-        return _with_perps(key, hit)
+        return hit
     if _search_down.get(key) is not None:
-        return _with_perps(key, _search_last_good.get(key) or [])
+        return _search_last_good.get(key) or []
     result = _search_cache.get_or_set(key, lambda: _search_upstream(key))
     if _search_down.get(key) is not None:
         _search_cache.delete(key)  # outage answer must not sit in the 6h cache
-    return _with_perps(key, result)
+    return result or []
 
 
-def _with_perps(key: str, result: list) -> list:
-    """Polymarket perps the query names, after Yahoo's rows (`NVDA.PERP`).
-    Added on every answer, never cached with Yahoo's: the perp list moves on its own clock."""
+def _with_perps(key: str, result: list, cached_only: bool = False) -> list:
+    """Polymarket perps the query names (`NVDA.PERP`). One the query names exactly
+    goes right after the row it tracks (NVDA → NVDA, NVDA.PERP), else after the
+    exact ticker, else first; the rest follow every other row. Added on every answer
+    — the `fast` one too, from the list already held — never cached with Yahoo's:
+    the perp list moves on its own clock."""
     import polymarket_perps as perps
-    rows = perps.search(key)
+    rows = perps.search(key, cached_only=cached_only)
     if not rows:
         return result
-    have = {str(r.get("symbol", "")).upper() for r in result}
-    return [*result, *(r for r in rows if r["symbol"] not in have)]
+    out = list(result)
+    have = {str(r.get("symbol", "")).upper() for r in out}
+    tail = []
+    for r in rows:
+        tracks = {s.upper() for s in r.pop("_tracks", ())}
+        exact = r.pop("_exact", False)
+        if r["symbol"] in have:
+            continue
+        if not exact:
+            tail.append(r)
+            continue
+        at = next((i + 1 for i, x in enumerate(out) if str(x.get("symbol", "")).upper() in tracks), None)
+        if at is None:
+            lead = str(out[0].get("symbol", "")).upper().split(".")[0] if out else ""
+            at = 1 if lead == key.upper() else 0
+        out.insert(at, r)
+    return out + tail
 
 
 _BARE_TICKER = re.compile(r"[A-Za-z0-9]{1,8}")
@@ -410,12 +478,15 @@ def resolve_symbol(q: str) -> str:
     """Typed ticker → the symbol Yahoo actually knows. Only a bare ticker is
     touched (anything with . = ^ - is taken as meant): {TICKER}.BK wins when
     it exists — also over a US listing of the same name (SCC → SCC.BK, house
-    rule 2026-09-30); else the input unchanged. Rides the search cache, so a
-    repeat costs nothing."""
+    rule 2026-09-30); else the input unchanged. The listing answers for the Thai
+    shares it has; the rest rides Yahoo's search cache, so a repeat costs nothing."""
     sym = q.strip().upper()
     if not _BARE_TICKER.fullmatch(sym):
         return sym
-    found = {r["symbol"].upper() for r in stock_search(sym)}
+    listed = symbol_search.thai_listing(sym)
+    if listed:
+        return listed
+    found = {r["symbol"].upper() for r in _yahoo_rows(sym.lower())}
     if f"{sym}.BK" in found:
         return f"{sym}.BK"
     return sym
@@ -829,7 +900,7 @@ def _history_args(symbol: str, period: str, interval: str):
     ttl = (
         60 if yf_interval in ("5m", "15m")
         else 300 if is_intraday
-        else MAX_HISTORY_CACHE_TTL if period in ("max", "5y")
+        else MAX_HISTORY_CACHE_TTL if period in ("max", "10y", "5y")
         else STOCK_CACHE_TTL
     )
 
@@ -903,6 +974,12 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
     if cached is not None:
         return cached
 
+    # A government-bond yield (`UST:7Y`, rate_series.py) is published once a
+    # day: any bar under a day is answered with daily bars, said in `interval`.
+    is_series = ":" in symbol and rate_series.is_series_symbol(symbol)
+    if is_series and is_intraday:
+        yf_interval, interval, resample_rule, is_intraday = "1d", "1d", None, False
+
     import re as _re
     def _fetch_hist(sym: str):
         try:
@@ -940,7 +1017,7 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
         # Yahoo sometimes sends a daily / weekly series cut to a bar or two
         # while the hourly one is whole (^SET.BK, 2026-12-10) — rebuild it.
         resampled_from = None
-        if yf_interval in ("1d", "1wk"):
+        if yf_interval in ("1d", "1wk") and not is_series:
             hist, resampled_from = _fill_short_history(yf_symbol, hist, yf_period, yf_interval)
 
         # ── Resample 1h -> 2h or 4h ──────────────────────────────────────────
@@ -1156,7 +1233,9 @@ def _dated_values(series, field: str) -> list[dict]:
 @router.get("/api/stock/dividends/{symbol}")
 def stock_dividends(symbol: str):
     """Dividend history + splits, plus the next declared ex-dividend date."""
-    if symbol.upper().endswith(".PERP"):  # a Polymarket perp pays funding, never a dividend
+    # A Polymarket perp pays funding and a yield series (UST:7Y) is a rate —
+    # neither ever pays a dividend, and neither is a Yahoo symbol to ask.
+    if symbol.upper().endswith(".PERP") or rate_series.is_series_symbol(symbol):
         return {"dividends": [], "splits": [], "upcomingDividends": []}
     cache_key = f"divs:{symbol.upper()}"
     cached = _stock_cache.get(cache_key, ttl=_DETAIL_TTL)

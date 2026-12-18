@@ -29,6 +29,8 @@ from fastapi import APIRouter, Query
 from cache import TTLCache
 from market_requests import collect, error_item, parse_symbols
 import overnight_quotes
+import signal_panel
+from signal_panel import S
 from market_snapshots import daily_frames, history_future, lite_quote_future, quote_future, v7_quotes
 
 logger = logging.getLogger(__name__)
@@ -58,80 +60,19 @@ RANGE_LOW = 0.05
 
 
 # ── Indicator math ────────────────────────────────────────────────────────────
+# The numbers come from signal_panel (Rust `bt_native.signals`, pandas twin);
+# this router keeps the labels, thresholds, score and rounding.
 
 
-def _ema(values: pd.Series, period: int) -> Optional[float]:
-    if len(values) < period:
-        return None
-    return float(values.ewm(span=period, adjust=False).mean().iloc[-1])
-
-
-def _ema_series(values: pd.Series, period: int) -> pd.Series:
-    return values.ewm(span=period, adjust=False).mean()
+def _num(x: float) -> Optional[float]:
+    return None if np.isnan(x) else float(x)
 
 
 def _rsi(closes: pd.Series, period: int = RSI_PERIOD) -> Optional[float]:
-    """Wilder RSI of the last bar. Mirrors analytics._rsi_value."""
-    arr = closes.to_numpy(dtype=float)
-    if len(arr) < period + 1:
-        return None
-    deltas = np.diff(arr)
-    gains = np.where(deltas > 0, deltas, 0.0)
-    losses = np.where(deltas < 0, -deltas, 0.0)
-
-    avg_g = float(np.mean(gains[:period]))
-    avg_l = float(np.mean(losses[:period]))
-    for i in range(period, len(gains)):
-        avg_g = (avg_g * (period - 1) + gains[i]) / period
-        avg_l = (avg_l * (period - 1) + losses[i]) / period
-
-    if avg_l == 0.0:
-        return 100.0
-    rs = avg_g / avg_l
-    return round(100.0 - 100.0 / (1.0 + rs), 2)
-
-
-def _atr_pct(high: pd.Series, low: pd.Series, close: pd.Series) -> Optional[float]:
-    """ATR(14) expressed as a percentage of the last close."""
-    if len(close) < ATR_PERIOD + 1:
-        return None
-    prev_close = close.shift(1)
-    tr = pd.concat(
-        [high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1
-    ).max(axis=1)
-    atr = float(tr.ewm(alpha=1 / ATR_PERIOD, adjust=False).mean().iloc[-1])
-    last = float(close.iloc[-1])
-    if last <= 0:
-        return None
-    return round(atr / last * 100, 2)
-
-
-def _macd_state(closes: pd.Series) -> dict[str, Any]:
-    """Histogram sign plus how many bars ago it last flipped."""
-    if len(closes) < 35:
-        return {"state": "NONE", "barsSinceCross": None, "hist": None}
-    macd_line = _ema_series(closes, 12) - _ema_series(closes, 26)
-    hist = macd_line - _ema_series(macd_line, 9)
-    signs = np.sign(hist.to_numpy(dtype=float))
-    last_sign = signs[-1]
-    if last_sign == 0:
-        return {"state": "NONE", "barsSinceCross": None, "hist": round(float(hist.iloc[-1]), 4)}
-
-    bars = 0
-    for s in signs[-2::-1]:
-        if s == last_sign or s == 0:
-            bars += 1
-            continue
-        break
-    else:
-        # Never flipped inside the window — report it as "at least this long".
-        bars = len(signs) - 1
-
-    return {
-        "state": "BULL" if last_sign > 0 else "BEAR",
-        "barsSinceCross": bars,
-        "hist": round(float(hist.iloc[-1]), 4),
-    }
+    """Wilder RSI of the last bar. Mirrors analytics._rsi_value (alerts/operands
+    test against it)."""
+    v = signal_panel._rsi(closes.to_numpy(dtype=float), period)
+    return None if np.isnan(v) else round(v, 2)
 
 
 def _trend_state(close: float, e20: Optional[float], e50: Optional[float]) -> str:
@@ -143,6 +84,22 @@ def _trend_state(close: float, e20: Optional[float], e50: Optional[float]) -> st
     if close < e20 and e20 < e50:
         return "DOWN"
     return "FLAT"
+
+
+def _macd_state(p: np.ndarray) -> dict[str, Any]:
+    """Histogram sign plus how many bars ago it last flipped."""
+    sign = p[S["macd_sign"]]
+    if np.isnan(sign):
+        return {"state": "NONE", "barsSinceCross": None, "hist": None}
+    hist = round(float(p[S["macd_hist"]]), 4)
+    if sign == 0:
+        return {"state": "NONE", "barsSinceCross": None, "hist": hist}
+    bars = p[S["macd_bars"]]
+    return {
+        "state": "BULL" if sign > 0 else "BEAR",
+        "barsSinceCross": None if np.isnan(bars) else int(bars),
+        "hist": hist,
+    }
 
 
 # ── Per-symbol scan ───────────────────────────────────────────────────────────
@@ -157,47 +114,42 @@ def _scan(df: pd.DataFrame) -> Optional[dict[str, Any]]:
     close = df["Close"].astype(float)
     high = df["High"].astype(float)
     low = df["Low"].astype(float)
-    volume = df["Volume"].astype(float) if "Volume" in df else pd.Series(dtype=float)
+    volume = df["Volume"].astype(float) if "Volume" in df else None
+    p = signal_panel.panel(close.to_numpy(), high.to_numpy(), low.to_numpy(),
+                           None if volume is None else volume.to_numpy())
 
-    last = float(close.iloc[-1])
-    e20, e50, e200 = _ema(close, 20), _ema(close, 50), _ema(close, 200)
+    last = float(p[S["last"]])
+    e20, e50, e200 = _num(p[S["ema20"]]), _num(p[S["ema50"]]), _num(p[S["ema200"]])
     trend = _trend_state(last, e20, e50)
 
-    rsi = _rsi(close)
+    rsi = _num(p[S["rsi"]])
+    rsi = round(rsi, 2) if rsi is not None else None
     rsi_state = "NEUTRAL"
     if rsi is not None:
         rsi_state = "OB" if rsi >= RSI_OVERBOUGHT else "OS" if rsi <= RSI_OVERSOLD else "NEUTRAL"
 
     # RVOL vs the trailing average EXCLUDING today, so a spike can't dilute its
     # own baseline.
-    rvol = None
-    if len(volume) > RVOL_WINDOW:
-        baseline = float(volume.iloc[-(RVOL_WINDOW + 1) : -1].mean())
-        if baseline > 0:
-            rvol = round(float(volume.iloc[-1]) / baseline, 2)
+    rvol = round(float(p[S["rvol"]]), 2) if p[S["rvol_ok"]] == 1.0 else None
 
-    macd = _macd_state(close)
+    macd = _macd_state(p)
 
     # Donchian break measured against the PRIOR 20 bars — comparing today's close
     # to a window that contains it would make a break impossible.
     breakout = "NONE"
-    don_hi = don_lo = None
-    if len(close) > DONCHIAN + 1:
-        window_hi = high.iloc[-(DONCHIAN + 1) : -1]
-        window_lo = low.iloc[-(DONCHIAN + 1) : -1]
-        don_hi, don_lo = float(window_hi.max()), float(window_lo.min())
-        if last > don_hi:
-            breakout = "UP"
-        elif last < don_lo:
-            breakout = "DOWN"
+    don_hi, don_lo = _num(p[S["don_high"]]), _num(p[S["don_low"]])
+    if don_hi is not None and last > don_hi:
+        breakout = "UP"
+    elif don_lo is not None and last < don_lo:
+        breakout = "DOWN"
 
     # 52w position from daily bars (not the quote's own 52w fields, so every
     # symbol uses the same definition).
-    tail = close.iloc[-252:] if len(close) >= 252 else close
-    hi52, lo52 = float(tail.max()), float(tail.min())
+    hi52, lo52 = float(p[S["high_52w"]]), float(p[S["low_52w"]])
     pos52 = round((last - lo52) / (hi52 - lo52), 4) if hi52 > lo52 else None
 
-    atr_pct = _atr_pct(high, low, close)
+    atr = _num(p[S["atr_pct"]])
+    atr_pct = round(atr, 2) if atr is not None else None
 
     # ── Composite score ──
     score = 0

@@ -8,6 +8,7 @@ import { NEWS_TAB_KEY } from "./constants";
 import { DataTab } from "./data-tab";
 import { NewsFeedTab } from "./newsfeed-tab";
 import { PolymarketColumn } from "./polymarket-column";
+import { ResearchTab } from "./research-tab";
 import { SocialTab } from "./social-tab";
 import type { NewsTab, WatchlistMarket } from "./types";
 import { WatchlistNewsTab } from "./watchlist-tab";
@@ -18,6 +19,7 @@ const WatchlistTab = memo(WatchlistNewsTab);
 const FeedTab = memo(NewsFeedTab);
 const SocialFeedTab = memo(SocialTab);
 const SeriesTab = memo(DataTab);
+const SurveysTab = memo(ResearchTab);
 const MarketsColumn = memo(PolymarketColumn);
 
 const TABS: { id: NewsTab; label: string }[] = [
@@ -25,6 +27,7 @@ const TABS: { id: NewsTab; label: string }[] = [
   { id: "feed", label: "MACRO" },
   { id: "social", label: "SOCIAL" },
   { id: "data", label: "DATA" },
+  { id: "research", label: "RESEARCH" },
 ];
 
 interface NewsViewProps {
@@ -98,7 +101,9 @@ export default function NewsView({ isDarkMode }: NewsViewProps) {
               ? "topic newswire"
               : activeTab === "social"
                 ? "followed social accounts"
-                : "published series — recorded here one day at a time"}
+                : activeTab === "research"
+                  ? "forecaster and fund-manager surveys"
+                  : "published series — recorded here one day at a time"}
         </span>
       </div>
 
@@ -115,13 +120,14 @@ export default function NewsView({ isDarkMode }: NewsViewProps) {
             {activeTab === "feed" && <FeedTab colors={colors} />}
             {activeTab === "social" && <SocialFeedTab colors={colors} />}
             {activeTab === "data" && <SeriesTab colors={colors} />}
+            {activeTab === "research" && <SurveysTab />}
           </div>
         </div>
 
         <AskColumn />
 
         {/* The answer column takes this one's place while it is open. */}
-        {activeTab !== "data" && !askShown && (
+        {activeTab !== "data" && activeTab !== "research" && !askShown && (
           <MarketsColumn
             colors={colors}
             isDark={isDarkMode}

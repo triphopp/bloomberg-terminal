@@ -1,10 +1,14 @@
 "use client";
-import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { apiGet, errorText } from "../../../lib/api";
+import { localDay } from "../../../lib/trade-day";
+import { type WriteResult, sendWrite } from "../cash-write";
 import { type Colors, fmtAmt, pnlColor } from "../helpers";
+import { LatestOnly } from "../symbol-lookup";
 import type { CashAdjustment, Summary } from "../types";
 import { NumInput } from "../ui/NumInput";
+import { useCashChanged } from "../ui/ledger-client";
 
 interface Props {
   summary: Summary;
@@ -22,7 +26,7 @@ interface Props {
  * rides along — that is what makes this an edit rather than a frozen override.
  */
 export function CashReconcileModal({ summary, currency, colors, accountId, onClose }: Props) {
-  const qc = useQueryClient();
+  const cashChanged = useCashChanged();
   const accounts = summary.accounts;
   const [selected, setSelected] = useState(
     accounts.find((a) => a.account.id === accountId)?.account.id ?? accounts[0]?.account.id ?? ""
@@ -30,43 +34,47 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
   const stat = accounts.find((a) => a.account.id === selected);
   const current = stat?.cash_base ?? 0;
   const [actual, setActual] = useState<string>(current.toFixed(2));
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => localDay());
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<CashAdjustment[]>([]);
+  const historyLoads = useRef(new LatestOnly());
   const sym = currency === "THB" ? "฿" : "$";
   const money = (n: number, ccy = currency) =>
     `${n < 0 ? "-" : ""}${ccy === "THB" ? "฿" : "$"}${fmtAmt(Math.abs(n))}`;
 
   const loadHistory = useCallback(async () => {
     if (!selected) return;
+    const current = historyLoads.current.start();
     try {
-      const r = await fetch(`/api/v2/portfolio/cash/adjustments?account_id=${selected}`);
-      if (r.ok) setHistory(await r.json());
-    } catch {
-      /* history is secondary — the form still works */
+      const rows = await apiGet<CashAdjustment[]>(
+        `/api/v2/portfolio/cash/adjustments?account_id=${encodeURIComponent(selected)}`
+      );
+      if (current()) setHistory(rows);
+    } catch (e) {
+      // The form still works without it, but an empty list would say "no edits yet".
+      if (current()) setError(`HISTORY: ${errorText(e)}`);
     }
   }, [selected]);
 
   useEffect(() => {
+    const loads = historyLoads.current;
     void loadHistory();
+    return () => loads.cancel();
   }, [loadHistory]);
 
   // Seed the input on account switch only — a background summary refetch must
   // not overwrite a number the user is halfway through typing.
   const selectAccount = (id: string) => {
     setSelected(id);
+    setHistory([]);
+    setError(null);
     setActual((accounts.find((a) => a.account.id === id)?.cash_base ?? 0).toFixed(2));
   };
 
-  const refresh = async () => {
-    await Promise.all([
-      qc.invalidateQueries({ queryKey: ["portfolio", "summary"] }),
-      loadHistory(),
-    ]);
-  };
+  const refresh = () => Promise.all([cashChanged(), loadHistory()]);
 
   const parsed = Number.parseFloat(actual);
   const delta = Number.isFinite(parsed) ? parsed - current : 0;
@@ -75,39 +83,34 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
     if (!selected || !Number.isFinite(parsed)) return;
     setSaving(true);
     setError(null);
-    try {
-      const r = await fetch("/api/v2/portfolio/cash/reconcile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          account_id: selected,
-          actual_balance: parsed,
-          currency,
-          date,
-          note,
-          category,
-        }),
-      });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        setError(d.detail ?? d.error ?? `HTTP ${r.status}`);
-        return;
-      }
+    const r = await sendWrite("/api/v2/portfolio/cash/reconcile", "POST", {
+      account_id: selected,
+      actual_balance: parsed,
+      currency,
+      date,
+      note,
+      category,
+    });
+    if (r.status === "done") {
       setNote("");
       setCategory("");
-      await refresh();
-    } catch {
-      setError("Network error");
-    } finally {
-      setSaving(false);
     }
+    await settle(r);
+    setSaving(false);
   };
 
   const undo = async (id: string) => {
+    setSaving(true);
     setError(null);
-    const r = await fetch(`/api/v2/portfolio/cash/adjustments/${id}`, { method: "DELETE" });
-    if (!r.ok) setError(`Undo failed (HTTP ${r.status})`);
+    await settle(await sendWrite(`/api/v2/portfolio/cash/adjustments/${id}`, "DELETE"));
+    setSaving(false);
+  };
+
+  // Read the balance again whatever came back: after no answer, it is what says
+  // whether the edit went in.
+  const settle = async (r: WriteResult) => {
     await refresh();
+    if (r.status !== "done") setError(r.message);
   };
 
   const inputCls = "w-full bg-transparent border px-2 py-1 text-[10px] font-mono outline-none";
@@ -265,7 +268,7 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
 
         <div className="flex items-center gap-2 justify-end mb-3">
           {error && (
-            <span className="text-[9px] mr-auto" style={{ color: "#f87171" }}>
+            <span role="alert" className="text-[9px] mr-auto text-bb-down-soft">
               {error}
             </span>
           )}
@@ -327,7 +330,8 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
                   type="button"
                   title="Undo this adjustment"
                   onClick={() => undo(h.id)}
-                  className="p-0.5 hover:opacity-70"
+                  disabled={saving}
+                  className="p-0.5 hover:opacity-70 disabled:opacity-40"
                 >
                   <Undo2 className="h-3 w-3" style={{ color: "#f87171" }} />
                 </button>

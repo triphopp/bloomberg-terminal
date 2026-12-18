@@ -23,7 +23,7 @@ def env(tmp_path, monkeypatch):
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('acc','ACC','USD')")
         conn.execute(
             "INSERT INTO trades (id, account_id, symbol, date_entry, price_entry, volume, win_loss, note)"
-            " VALUES ('t1','acc','V','2026-09-28',369.38,19.1523365,'P','keep me')"
+            " VALUES ('t1','acc','V','2026-09-28',341.20,17.3023365,'P','keep me')"
         )
     return mod, db
 

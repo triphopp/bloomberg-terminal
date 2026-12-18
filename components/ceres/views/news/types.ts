@@ -317,4 +317,4 @@ export interface SocialPost {
   thumbnail: string | null;
 }
 
-export type NewsTab = "watchlist" | "feed" | "social" | "data";
+export type NewsTab = "watchlist" | "feed" | "social" | "data" | "research";

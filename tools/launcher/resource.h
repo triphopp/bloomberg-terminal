@@ -7,4 +7,5 @@
 #define IDM_QUIT      40006
 #define IDM_MODE_DEV  40007
 #define IDM_MODE_PROD 40008
+#define IDM_SYMBOLS   40009
 #define WM_TRAYICON   (WM_APP + 1)

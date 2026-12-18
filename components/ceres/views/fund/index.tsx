@@ -38,7 +38,7 @@ const PAGES: { id: Page; label: string }[] = [
   { id: "deposits", label: "DEPOSITS" },
   { id: "holdings", label: "HOLDINGS" },
   { id: "trades", label: "TRADES" },
-  { id: "entry", label: "ENTRY" },
+  { id: "entry", label: "RECORD" },
   { id: "analytics", label: "ANALYTICS" },
   { id: "risk", label: "RISK" },
   { id: "setup", label: "SETUP" },
@@ -262,6 +262,7 @@ export function FundView() {
         )}
         {page === "deposits" && detail && (
           <DepositsPage
+            key={detail.id}
             colors={colors}
             fund={detail}
             members={membersQ.data?.members ?? []}

@@ -12,7 +12,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const url = `${PYTHON_API}/api/options/${encodeURIComponent(symbol.toUpperCase())}/surface`;
-    const res = await fetch(url, {
+    const saved = searchParams.get("saved");
+    const res = await fetch(saved ? `${url}?saved=${encodeURIComponent(saved)}` : url, {
       signal: AbortSignal.timeout(60_000), // surface is slower (multiple fetches)
       cache: "no-store",
     });

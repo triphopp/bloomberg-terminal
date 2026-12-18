@@ -32,13 +32,13 @@ def test_rounded_dividend_conserves_cash(gross, rate):
 
 
 def test_ex_date_boundaries_and_subaccounts():
-    def t(sub, entry="2026-02-01", exit_=None, qty=4500):
+    def t(sub, entry="2026-02-01", exit_=None, qty=2100):
         return {"account_id": "finansia", "symbol": "OR", "date_entry": entry, "date_exit": exit_, "volume": qty, "note": f"Finansia ({sub})"}
-    rows = [t("6065151", exit_="2026-02-23"), t("6065157", qty=6900),
-            t("6065151", entry="2026-02-23", qty=100), t("6065157", exit_="2026-02-22", qty=100)]
+    rows = [t("1000002", exit_="2026-02-23"), t("1000003", qty=3200),
+            t("1000002", entry="2026-02-23", qty=100), t("1000003", exit_="2026-02-22", qty=100)]
     entitlements = entitlement_units(rows, "2026-02-23", today="2026-09-25")
-    assert [(e["sub_account"], e["units"]) for e in entitlements] == [("6065151", 4500), ("6065157", 6900)]
-    assert sum(e["units"] for e in entitlements) == 11400
+    assert [(e["sub_account"], e["units"]) for e in entitlements] == [("1000002", 2100), ("1000003", 3200)]
+    assert sum(e["units"] for e in entitlements) == 5300
     with pytest.raises(ValueError, match="on or after"):
         entitlement_units(rows, "2027-02-23", today="2026-09-25")
 
@@ -62,10 +62,10 @@ def test_wallet_fx_gain_is_not_deposit_and_missing_rates_never_zero():
 
 
 def test_actual_split_date_transfer_keeps_capital_in_transit():
-    args = {"out_date": "2026-07-14", "amount": 98833.91,
-            "in_legs": [{"date": "2026-07-14", "amount": 50000}, {"date": "2026-07-15", "amount": 48833.91}]}
+    args = {"out_date": "2026-07-14", "amount": 87654.32,
+            "in_legs": [{"date": "2026-07-14", "amount": 50000}, {"date": "2026-07-15", "amount": 37654.32}]}
     first = transfer_balance(**args, as_of="2026-07-14")
-    assert first["in_transit"] == 48833.91
+    assert first["in_transit"] == 37654.32
     assert first["received"] + first["in_transit"] + first["fee"] == first["amount"]
     assert first["all_scope_external_flow"] == 0
     assert transfer_balance(**args, as_of="2026-07-15")["in_transit"] == 0

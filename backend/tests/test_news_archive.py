@@ -214,3 +214,62 @@ def test_macro_failure_is_a_coverage_row(arch, monkeypatch):
     na.flush()
     (row,) = na.read_day("coverage", na._utcnow().date().isoformat())
     assert (row["origin"], row["via"], row["ok"], row["error"]) == ("macro", "rss:CNBC", False, "RuntimeError")
+
+
+# ── The background round ─────────────────────────────────────────────────────
+
+@pytest.fixture
+def round_(arch, monkeypatch):
+    """Two watchlist symbols, one ROT group; records what a round asks for and when."""
+    from routers import news, news_rotation, news_watchlist
+    asked: list[tuple[str, str]] = []
+    monkeypatch.setattr(na, "_last_new", {})
+    monkeypatch.setattr(na, "_last_asked", {})
+    monkeypatch.setitem(na._state, "lease", True)
+    monkeypatch.setattr(na, "_watchlist_symbols", lambda: ["AAA", "BBB"])
+    monkeypatch.setattr(news, "_build_feed", lambda *a: asked.append(("macro", "")))
+    monkeypatch.setattr(news_watchlist, "watchlist_news",
+                        lambda **k: asked.append((k["symbols"], k["sources"])))
+    monkeypatch.setattr(news_rotation, "background_groups", lambda: [("US", {"id": "XLK"})])
+    monkeypatch.setattr(news_rotation, "background_pull", lambda m, r: asked.append(("rot", r["id"])))
+    return asked
+
+
+def test_a_round_is_spread_and_leaves_nasdaq_alone(round_):
+    waits = []
+    assert na.pull_round(900, sleep=waits.append) == 4
+    assert [a[0] for a in round_] == ["macro", "AAA", "BBB", "rot"]
+    sources = round_[1][1].split(",")
+    assert "google" in sources and "nasdaq" not in sources
+    # 4 jobs over 80 % of 900 s: one every 180 s.
+    assert [round(w / 180) for w in waits] == [0, 1, 2, 3]
+
+
+def test_a_quiet_pair_is_asked_less_often(round_):
+    now = 1_000_000.0
+    key = ("watchlist", "AAA", "google")
+    na._last_asked[key] = now - 900
+    for hours_quiet, due_after in ((1, 900), (12, 1800), (72, 3600)):
+        na._last_new[key] = now - hours_quiet * 3600
+        for ago in (900, 1800, 3600):
+            na._last_asked[key] = now - ago
+            assert na._due(key, 900, now) is (ago >= due_after), (hours_quiet, ago)
+    # A longer round than the cap is never shortened by it.
+    na._last_asked[key] = now - 3500
+    assert na._due(key, 7200, now) is False
+
+
+def test_a_new_headline_wakes_the_pair(arch, monkeypatch):
+    monkeypatch.setattr(na, "_last_new", {})
+    na.record_and_cover([_item("One")], origin="watchlist", symbol="AAA", via="google")
+    na.record_and_cover([_item("One")], origin="watchlist", symbol="AAA", via="bing")  # seen already
+    assert list(na._last_new) == [("watchlist", "AAA", "google")]
+    na.flush()
+    na._last_new.clear()
+    na._load_last_new()                             # after a restart, from the recorded pulls
+    assert list(na._last_new) == [("watchlist", "AAA", "google")]
+
+
+def test_a_round_stops_when_another_machine_records(round_):
+    na._state["lease"] = False
+    assert na.pull_round(900, sleep=lambda s: None) == 0 and round_ == []

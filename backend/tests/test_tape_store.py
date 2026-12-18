@@ -141,6 +141,20 @@ def test_recorder_pull_and_refusals(monkeypatch):
     assert rec.tick(shut) == 30.0 and rec.state == "closed"
 
 
+def test_a_new_snapshot_never_pushes_out_a_series_under_way(monkeypatch):
+    import option_oi
+
+    stored = {"AAPL": 11, "INTC": 9, "SPY": 9, "ABBV": 1}
+    monkeypatch.setattr(option_oi, "target_symbols", lambda: ["AAPL", "ABBV", "ARM", "INTC", "SPY", "^VIX"])
+    monkeypatch.setattr(tape_store, "days", lambda s: ["d"] * stored.get(s, 0))
+    monkeypatch.setattr(tape_store, "_day_counts", {})
+    monkeypatch.delenv("TAPE_SYMBOLS", raising=False)
+    monkeypatch.setenv("TAPE_MAX_SYMBOLS", "3")
+    assert tape_store.target_symbols() == ["AAPL", "INTC", "SPY"]
+    monkeypatch.setenv("TAPE_SYMBOLS", "arm")
+    assert tape_store.target_symbols() == ["ARM", "AAPL", "INTC"]      # the user's list is never cut
+
+
 # ── the hedging test on a made-up tape ───────────────────────────────────────
 
 def synthetic_day(day: str, b_true: float, net_gex: float, rng):
@@ -180,6 +194,10 @@ def test_hedge_test_finds_a_planted_difference():
     assert out["difference"]["shortMinusLong"] > 0 and out["difference"]["t"] > 5
     assert not out["enough"]                       # 12 days a side is below MIN_DAYS
     assert out["days"][0]["hedgeSharesPer1Pct"] == pytest.approx(5e6)
+    # the route's answer is the generated HedgeTestOut, field for field
+    import api_schemas
+    from routers import tape as tape_router
+    api_schemas.HedgeTestOut.model_validate(tape_router._with_state("TST", "webull", out))
 
 
 def test_bars_are_masked_outside_coverage():

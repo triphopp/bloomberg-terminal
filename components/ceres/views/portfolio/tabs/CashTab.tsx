@@ -1,18 +1,22 @@
 "use client";
 import { Loader2, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiGet, errorText } from "../../../lib/api";
+import { localDay } from "../../../lib/trade-day";
+import { newRequestId, sendWrite, transferAccounts } from "../cash-write";
 import { BLANK_CASH, BLANK_DIV } from "../constants";
 import { type Colors, fmtAmt, pnlColor } from "../helpers";
 import { BLANK_FILTER, type LedgerFilter, applyFilter, yearsOf } from "../ledger-filter";
 import { CashReconcileModal } from "../modals/CashReconcileModal";
 import { ConfirmDeleteModal } from "../modals/ConfirmDeleteModal";
+import { LatestOnly } from "../symbol-lookup";
 import type { CashEntry, CashFlowForm, CashFlowType, Dividend, Summary, Trade } from "../types";
 import { AutoDividendStrip } from "../ui/AutoDividendStrip";
 import { LedgerFilterBar } from "../ui/LedgerFilterBar";
 import { NumInput } from "../ui/NumInput";
 import type { TransferHint } from "../ui/SlipReader";
 import { SubPortSelect } from "../ui/SubPortSelect";
-import { LedgerWalletStrip } from "../ui/ledger-client";
+import { LedgerWalletStrip, useCashChanged } from "../ui/ledger-client";
 
 type SubTab = "cash" | "dividends" | "reinvest";
 
@@ -35,6 +39,16 @@ interface DivCheck {
 }
 const FILTER_KEY = "bloomberg_cash_filters";
 
+/** The three lists, and the account they were read for: rows of another account
+ *  are never shown (or summed) under this one while its own are on the way. */
+interface Ledger {
+  scope: string;
+  cash: CashEntry[];
+  dividends: Dividend[];
+  reinvestTrades: Trade[];
+}
+const NOTHING_READ: Omit<Ledger, "scope"> = { cash: [], dividends: [], reinvestTrades: [] };
+
 export function CashTab({
   accountId,
   summary,
@@ -47,10 +61,13 @@ export function CashTab({
   /** A bank transfer slip read on ENTRY: open ADD CASH FLOW with it filled in. */
   prefill?: (TransferHint & { seq: number }) | null;
 }) {
-  const [cash, setCash] = useState<CashEntry[]>([]);
-  const [dividends, setDivs] = useState<Dividend[]>([]);
-  const [reinvestTrades, setReinvestTrades] = useState<Trade[]>([]);
+  const [book, setBook] = useState<Ledger | null>(null);
+  const ready = book?.scope === accountId;
+  const { cash, dividends, reinvestTrades } = ready ? book : NOTHING_READ;
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loads = useRef(new LatestOnly());
+  const cashChanged = useCashChanged();
   const [subTab, setSubTab] = useState<SubTab>("cash");
   // One filter per ledger, remembered across visits (read in the initializer,
   // written by the effect below — CLAUDE.md localStorage pattern).
@@ -83,9 +100,9 @@ export function CashTab({
   const [cashForm, setCashForm] = useState<CashFlowForm>(BLANK_CASH);
   const [cashError, setCashError] = useState<string | null>(null);
   const [transferForm, setTransferForm] = useState({
-    from_account_id: "finansia",
-    to_account_id: "dime",
-    date: new Date().toISOString().slice(0, 10),
+    from_account_id: "",
+    to_account_id: "",
+    date: localDay(),
     amount: 0,
     note: "",
   });
@@ -94,7 +111,14 @@ export function CashTab({
   // themselves, it follows the asset's (the old silent server override).
   const [divCheck, setDivCheck] = useState<DivCheck | null>(null);
   const [currencyTouched, setCurrencyTouched] = useState(false);
-  const [divSaveError, setDivSaveError] = useState<string | null>(null);
+  // `force`: refused by the unit check, which the user may overrule.
+  const [divSaveError, setDivSaveError] = useState<{ text: string; force: boolean } | null>(null);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+  // The id of the entry each form is about to make: one per opening, the same
+  // for every press of SAVE, so a press after "no answer" cannot book it twice.
+  const entryId = useRef("");
+  const transferId = useRef("");
   const [saving, setSaving] = useState(false);
   const [cashEditOpen, setCashEditOpen] = useState(false);
   const [deleteCashTarget, setDeleteCashTarget] = useState<CashEntry | null>(null);
@@ -111,67 +135,67 @@ export function CashTab({
   >([]);
   const [suggestLoading, setSuggestLoading] = useState(false);
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      try {
-        const qs = accountId !== "all" ? `?account_id=${accountId}` : "";
-        const tradeQs = accountId !== "all" ? `?account_id=${accountId}&` : "?";
-        const [cr, dr, tr] = await Promise.all([
-          fetch(`/api/v2/portfolio/cash${qs}`, { signal }).then((r) => {
-            if (!r.ok) throw new Error();
-            return r.json();
-          }),
-          fetch(`/api/v2/portfolio/dividends${qs}`, { signal }).then((r) => {
-            if (!r.ok) throw new Error();
-            return r.json();
-          }),
-          fetch(`/api/v2/portfolio/trades${tradeQs}is_reinvest=true`, { signal }).then((r) => {
-            if (!r.ok) throw new Error();
-            return r.json();
-          }),
-        ]);
-        setCash(Array.isArray(cr) ? cr : []);
-        setDivs(Array.isArray(dr) ? dr : []);
-        setReinvestTrades(Array.isArray(tr?.trades) ? tr.trades : []);
-      } catch (e) {
-        if ((e as Error)?.name === "AbortError") return;
-      } finally {
-        setLoading(false);
-      }
-    },
-    [accountId]
-  );
+  const load = useCallback(async () => {
+    const current = loads.current.start();
+    setLoading(true);
+    const scope = accountId !== "all" ? `account_id=${encodeURIComponent(accountId)}` : "";
+    try {
+      const [cashRows, divs, tagged] = await Promise.all([
+        apiGet<CashEntry[]>(`/api/v2/portfolio/cash?${scope}`),
+        apiGet<Dividend[]>(`/api/v2/portfolio/dividends?${scope}`),
+        apiGet<{ trades?: Trade[] }>(`/api/v2/portfolio/trades?${scope}&is_reinvest=true`),
+      ]);
+      if (!current()) return;
+      setBook({
+        scope: accountId,
+        cash: cashRows,
+        dividends: divs,
+        reinvestTrades: tagged.trades ?? [],
+      });
+      setLoadError(null);
+    } catch (e) {
+      if (current()) setLoadError(errorText(e));
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }, [accountId]);
 
   useEffect(() => {
-    const ac = new AbortController();
-    load(ac.signal);
-    return () => ac.abort();
+    const guard = loads.current;
+    setLoadError(null);
+    setRowError(null);
+    void load();
+    return () => guard.cancel();
   }, [load]);
 
-  const fetchSuggestions = useCallback(
-    async (signal?: AbortSignal) => {
-      setSuggestLoading(true);
-      try {
-        const qs = accountId !== "all" ? `?account_id=${accountId}` : "";
-        const r = await fetch(`/api/v2/portfolio/dividend-suggestions${qs}`, { signal });
-        if (!r.ok) throw new Error();
-        const data = await r.json();
-        setSuggestions(data.suggestions ?? []);
-      } catch (e) {
-        if ((e as Error)?.name === "AbortError") return;
-        setSuggestions([]);
-      } finally {
-        setSuggestLoading(false);
-      }
-    },
-    [accountId]
-  );
+  /** After any write, answered or not: the rows here, CASH in the header, the wallets. */
+  const reread = () => {
+    void load();
+    void cashChanged();
+  };
+
+  const suggestionLoads = useRef(new LatestOnly());
+  const fetchSuggestions = useCallback(async () => {
+    const current = suggestionLoads.current.start();
+    setSuggestLoading(true);
+    try {
+      const qs = accountId !== "all" ? `?account_id=${encodeURIComponent(accountId)}` : "";
+      const data = await apiGet<{ suggestions?: typeof suggestions }>(
+        `/api/v2/portfolio/dividend-suggestions${qs}`
+      );
+      if (current()) setSuggestions(data.suggestions ?? []);
+    } catch {
+      // Chips are a shortcut; without them the form still works.
+      if (current()) setSuggestions([]);
+    } finally {
+      if (current()) setSuggestLoading(false);
+    }
+  }, [accountId]);
 
   useEffect(() => {
-    const ac = new AbortController();
-    fetchSuggestions(ac.signal);
-    return () => ac.abort();
+    const guard = suggestionLoads.current;
+    void fetchSuggestions();
+    return () => guard.cancel();
   }, [fetchSuggestions]);
 
   // The slip's guess (DEPOSIT / WITHDRAW, which account) is shown pre-picked,
@@ -182,6 +206,7 @@ export function CashTab({
     setSubTab("cash");
     setEditId(null);
     setCashError(null);
+    entryId.current = newRequestId();
     setCashForm({
       ...BLANK_CASH,
       account_id: prefill.account_id ?? "",
@@ -204,6 +229,8 @@ export function CashTab({
     setSubTab("dividends");
     setShowForm(true);
     setEditId(null);
+    entryId.current = newRequestId();
+    setCurrencyTouched(false);
     setDivForm({
       account_id: s.account_id,
       asset: s.asset,
@@ -219,14 +246,15 @@ export function CashTab({
     });
   }, []);
 
-  const untagTrade = useCallback(async (tradeId: string) => {
-    const r = await fetch(`/api/v2/portfolio/trades/${tradeId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_reinvest: false, adjustment_reason: "Untagged from REINVEST" }),
+  const untagTrade = async (tradeId: string) => {
+    setRowError(null);
+    const r = await sendWrite(`/api/v2/portfolio/trades/${tradeId}`, "PATCH", {
+      is_reinvest: false,
+      adjustment_reason: "Untagged from REINVEST",
     });
-    if (r.ok) setReinvestTrades((list) => list.filter((t) => t.id !== tradeId));
-  }, []);
+    if (r.status !== "done") setRowError(`UNTAG: ${r.message}`);
+    reread();
+  };
 
   // Two different numbers on purpose: IN/INV are what was typed into this
   // ledger; CASH~ also folds in realized P&L from closed positions. Labelling
@@ -328,7 +356,7 @@ export function CashTab({
     })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const filteredCash = applyFilter(
     cash,
     filters.cash,
@@ -394,62 +422,64 @@ export function CashTab({
     if (!cashForm.date || !account || cashForm.amount <= 0) return;
     setSaving(true);
     setCashError(null);
-    try {
-      const url = editId ? `/api/v2/portfolio/cash/${editId}` : "/api/v2/portfolio/cash";
-      const method = editId ? "PUT" : "POST";
-      const r = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...cashForm, account_id: account, exchange_rate: 1 }),
-      });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        setCashError(typeof d?.detail === "string" ? d.detail : `Save failed (${r.status})`);
-        return;
-      }
-      // A server that predates typed flows drops flow_type/amount and posts a
-      // zero row without complaint — its reply has no entry_type to echo.
-      const saved = await r.json().catch(() => ({}));
-      if (!saved?.entry_type) {
-        setCashError("Backend is running old code — restart it, then delete any ฿0 row");
-        load();
-        return;
-      }
-      setShowForm(false);
-      setEditId(null);
-      setCashForm(BLANK_CASH);
-      load();
-    } catch {
-      setCashError("Backend unavailable");
-    } finally {
-      setSaving(false);
+    const entry = { ...cashForm, account_id: account };
+    const r = editId
+      ? await sendWrite(`/api/v2/portfolio/cash/${editId}`, "PUT", entry)
+      : await sendWrite("/api/v2/portfolio/cash", "POST", {
+          ...entry,
+          request_id: entryId.current,
+        });
+    setSaving(false);
+    reread();
+    if (r.status !== "done") {
+      setCashError(r.message);
+      return;
     }
+    // A server that predates typed flows drops flow_type/amount and posts a
+    // zero row without complaint — its reply has no entry_type to echo.
+    if (!r.body.entry_type) {
+      setCashError("Backend is running old code — restart it, then delete any ฿0 row");
+      return;
+    }
+    setShowForm(false);
+    setEditId(null);
+    setCashForm(BLANK_CASH);
   };
 
-  const deleteCash = async (id: string) => {
-    await fetch(`/api/v2/portfolio/cash/${id}`, { method: "DELETE" });
-    setDeleteCashTarget(null);
-    load();
+  /** For the delete dialog, which shows what is thrown and stays open. */
+  const deleteRow = async (url: string) => {
+    const r = await sendWrite(url, "DELETE");
+    reread();
+    if (r.status !== "done") throw new Error(r.message);
+  };
+
+  const openTransfer = () => {
+    transferId.current = newRequestId();
+    setTransferError(null);
+    setTransferForm({
+      ...transferAccounts(
+        accountOptions.map((a) => a.id),
+        accountId
+      ),
+      date: localDay(),
+      amount: 0,
+      note: "",
+    });
   };
 
   const saveTransfer = async () => {
     if (!transferForm.date || transferForm.amount <= 0) return;
     if (transferForm.from_account_id === transferForm.to_account_id) return;
     setSaving(true);
-    try {
-      await fetch("/api/v2/portfolio/cash/transfer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(transferForm),
-      });
-      setShowTransferForm(false);
-      setTransferForm((f) => ({ ...f, amount: 0, note: "" }));
-      load();
-    } catch {
-      /* ignore */
-    } finally {
-      setSaving(false);
-    }
+    setTransferError(null);
+    const r = await sendWrite("/api/v2/portfolio/cash/transfer", "POST", {
+      ...transferForm,
+      request_id: transferId.current,
+    });
+    setSaving(false);
+    reread();
+    if (r.status === "done") setShowTransferForm(false);
+    else setTransferError(r.message);
   };
 
   const editCash = (c: CashEntry) => {
@@ -474,39 +504,37 @@ export function CashTab({
     if (!divForm.asset) return;
     setSaving(true);
     setDivSaveError(null);
-    try {
-      const url = editId ? `/api/v2/portfolio/dividends/${editId}` : "/api/v2/portfolio/dividends";
-      const method = editId ? "PUT" : "POST";
-      const r = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...divForm, force }),
-      });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        // 422 = a unit problem the check calls an error; the panel shows it
-        // with a fix, and SAVE ANYWAY re-sends with force.
-        if (r.status === 422 && d?.detail?.check) setDivCheck(d.detail.check);
-        setDivSaveError(
-          typeof d?.detail === "string"
-            ? d.detail
-            : (d?.detail?.message ?? `Save failed (${r.status})`)
-        );
-        return;
-      }
-      setShowForm(false);
-      setEditId(null);
-      setDivForm(BLANK_DIV);
-      setDivCheck(null);
-      load();
-    } catch {
-      setDivSaveError("Backend unavailable");
-    } finally {
-      setSaving(false);
+    // Until the user picks a currency, the server says what the asset trades in —
+    // as the check below does, whose answer may not be in the form yet.
+    const currency = currencyTouched || !divDay ? divForm.currency : null;
+    const entry = { ...divForm, currency, force };
+    const r = editId
+      ? await sendWrite(`/api/v2/portfolio/dividends/${editId}`, "PUT", entry)
+      : await sendWrite("/api/v2/portfolio/dividends", "POST", {
+          ...entry,
+          request_id: entryId.current,
+        });
+    setSaving(false);
+    reread();
+    if (r.status !== "done") {
+      // 422 with a check = a unit problem; the panel shows it with a fix, and
+      // SAVE ANYWAY re-sends with force. Nothing else can be forced.
+      const check =
+        r.status === "refused"
+          ? (r.body.detail as { check?: DivCheck } | undefined)?.check
+          : undefined;
+      if (check) setDivCheck(check);
+      setDivSaveError({ text: r.message, force: !!check });
+      return;
     }
+    setShowForm(false);
+    setEditId(null);
+    setDivForm(BLANK_DIV);
+    setDivCheck(null);
   };
 
   // Live unit check while the dividend form is open (debounced).
+  const divDay = divForm.ex_date || divForm.pay_date;
   const divFormOpen = showForm && (subTab === "dividends" || subTab === "reinvest");
   useEffect(() => {
     // Any edit makes the last save's rejection stale.
@@ -540,12 +568,6 @@ export function CashTab({
       ac.abort();
     };
   }, [divFormOpen, divForm, currencyTouched]);
-
-  const deleteDiv = async (id: string) => {
-    await fetch(`/api/v2/portfolio/dividends/${id}`, { method: "DELETE" });
-    setDeleteDivTarget(null);
-    load();
-  };
 
   const editDiv = (d: Dividend) => {
     setDivForm({
@@ -611,9 +633,10 @@ export function CashTab({
             setShowForm(!showForm);
             setShowTransferForm(false);
             setEditId(null);
+            entryId.current = newRequestId();
             setCashForm({ ...BLANK_CASH, account_id: defaultAccount });
             setCashError(null);
-            setDivForm(BLANK_DIV);
+            setDivForm({ ...BLANK_DIV, account_id: defaultAccount });
             setCurrencyTouched(false);
             setDivCheck(null);
             setDivSaveError(null);
@@ -626,7 +649,9 @@ export function CashTab({
         {subTab === "cash" && (
           <button
             type="button"
+            disabled={accountOptions.length < 2}
             onClick={() => {
+              if (!showTransferForm) openTransfer();
               setShowTransferForm(!showTransferForm);
               setShowForm(false);
               setEditId(null);
@@ -677,10 +702,12 @@ export function CashTab({
             />
           )}
           <span style={{ color: colors.textSecondary }} title="Capital deposited (ledger, THB)">
-            DEP: <span style={{ color: "#4ade80" }}>฿{fmtAmt(totalDeposit)}</span>
+            DEP:{" "}
+            <span style={{ color: "#4ade80" }}>{ready ? `฿${fmtAmt(totalDeposit)}` : "—"}</span>
           </span>
           <span style={{ color: colors.textSecondary }} title="Capital withdrawn (ledger, THB)">
-            WD: <span style={{ color: "#f87171" }}>฿{fmtAmt(totalWithdraw)}</span>
+            WD:{" "}
+            <span style={{ color: "#f87171" }}>{ready ? `฿${fmtAmt(totalWithdraw)}` : "—"}</span>
           </span>
           {totalTransfer !== 0 && (
             <span style={{ color: colors.textSecondary }} title="Net transfers into this scope">
@@ -696,7 +723,7 @@ export function CashTab({
           >
             NET:{" "}
             <span style={{ color: colors.text }}>
-              {netCapital < 0 ? "-" : ""}฿{fmtAmt(Math.abs(netCapital))}
+              {ready ? `${netCapital < 0 ? "-" : ""}฿${fmtAmt(Math.abs(netCapital))}` : "—"}
             </span>
           </span>
           <span style={{ color: colors.textSecondary }}>
@@ -722,11 +749,20 @@ export function CashTab({
         </button>
       </div>
 
+      {(loadError || rowError) && (
+        <div role="alert" className="px-3 py-1 text-[9px] font-mono text-bb-down-soft">
+          {loadError &&
+            `อ่านรายการไม่ได้: ${loadError} — ${ready ? "ที่เห็นคือข้อมูลก่อนหน้า" : "ยังไม่มีข้อมูลของบัญชีนี้"} กด ↻ เพื่อลองใหม่`}
+          {loadError && rowError && " · "}
+          {rowError}
+        </div>
+      )}
+
       {subTab === "dividends" && (
         <AutoDividendStrip
           colors={colors}
           onBooked={() => {
-            load();
+            reread();
             fetchSuggestions();
           }}
         />
@@ -880,7 +916,7 @@ export function CashTab({
                 SUB-ACCOUNT
               </label>
               <SubPortSelect
-                accountId={cashForm.account_id}
+                accountId={cashForm.account_id || defaultAccount}
                 value={cashForm.note}
                 onChange={(v) => setCashForm((f) => ({ ...f, note: v }))}
                 colors={colors}
@@ -934,7 +970,7 @@ export function CashTab({
               );
             })()}
           {cashError && (
-            <div className="text-[8px] mt-1" style={{ color: "#f87171" }}>
+            <div role="alert" className="text-[9px] mt-1 text-bb-down-soft">
               {cashError}
             </div>
           )}
@@ -1013,7 +1049,7 @@ export function CashTab({
                 className="text-[8px]"
                 style={{ color: colors.textSecondary }}
               >
-                AMOUNT
+                AMOUNT (THB)
               </label>
               <NumInput
                 id="tr-amount"
@@ -1066,8 +1102,11 @@ export function CashTab({
             </div>
           </div>
           {transferForm.from_account_id === transferForm.to_account_id && (
-            <div className="text-[8px] mt-1" style={{ color: "#f87171" }}>
-              FROM and TO must differ
+            <div className="text-[8px] mt-1 text-bb-down-soft">FROM and TO must differ</div>
+          )}
+          {transferError && (
+            <div role="alert" className="text-[9px] mt-1 text-bb-down-soft">
+              {transferError}
             </div>
           )}
         </div>
@@ -1384,17 +1423,18 @@ export function CashTab({
             </div>
           )}
           {divSaveError && (
-            <div className="mt-1 text-[9px]" style={{ color: "#f87171" }}>
-              {divSaveError}
-              <button
-                type="button"
-                className="ml-2 underline font-bold"
-                style={{ color: "#f87171" }}
-                onClick={() => saveDiv(true)}
-                title="The numbers are right (special dividend, broker rounding…) — save as typed"
-              >
-                SAVE ANYWAY
-              </button>
+            <div role="alert" className="mt-1 text-[9px] text-bb-down-soft">
+              {divSaveError.text}
+              {divSaveError.force && (
+                <button
+                  type="button"
+                  className="ml-2 underline font-bold"
+                  onClick={() => saveDiv(true)}
+                  title="The numbers are right (special dividend, broker rounding…) — save as typed"
+                >
+                  SAVE ANYWAY
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1509,7 +1549,7 @@ export function CashTab({
               </tr>
             </thead>
             <tbody>
-              {cash.length === 0 && !loading && (
+              {cash.length === 0 && ready && (
                 <tr>
                   <td
                     colSpan={7}
@@ -1612,7 +1652,7 @@ export function CashTab({
               </tr>
             </thead>
             <tbody>
-              {dividends.length === 0 && !loading && (
+              {dividends.length === 0 && ready && (
                 <tr>
                   <td
                     colSpan={7}
@@ -1719,14 +1759,14 @@ export function CashTab({
               </tr>
             </thead>
             <tbody>
-              {reinvestRows.length === 0 && !loading && (
+              {reinvestRows.length === 0 && ready && (
                 <tr>
                   <td
                     colSpan={9}
                     className="px-3 py-4 text-center text-[9px]"
                     style={{ color: colors.textSecondary }}
                   >
-                    No reinvestments — tick REINVEST? in ENTRY, or fill reinvest fields in DIVIDENDS
+                    No reinvestments — tick REINVEST in RECORD, or fill reinvest fields in DIVIDENDS
                   </td>
                 </tr>
               )}
@@ -1818,7 +1858,10 @@ export function CashTab({
           }
           colors={colors}
           onCancel={() => setDeleteCashTarget(null)}
-          onConfirm={() => deleteCash(deleteCashTarget.id)}
+          onConfirm={async () => {
+            await deleteRow(`/api/v2/portfolio/cash/${deleteCashTarget.id}`);
+            setDeleteCashTarget(null);
+          }}
         />
       )}
 
@@ -1828,7 +1871,10 @@ export function CashTab({
           message={`Delete ${deleteDivTarget.asset} dividend (${deleteDivTarget.ex_date || deleteDivTarget.pay_date})? This cannot be undone.`}
           colors={colors}
           onCancel={() => setDeleteDivTarget(null)}
-          onConfirm={() => deleteDiv(deleteDivTarget.id)}
+          onConfirm={async () => {
+            await deleteRow(`/api/v2/portfolio/dividends/${deleteDivTarget.id}`);
+            setDeleteDivTarget(null);
+          }}
         />
       )}
     </div>

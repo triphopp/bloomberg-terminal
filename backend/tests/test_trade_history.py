@@ -16,9 +16,9 @@ from fastapi.testclient import TestClient
 
 # id, account, symbol, resolved, ccy, entry, exit, avg cost, exit px, volume, pnl, flag, strategy, note
 _LOTS = [
-    ("aaaaaa11-tu-won", "finansia", "TU", "TU.BK", "THB", "2026-01-10", "2026-02-10", 10.0, 15.0, 100, 500.0, "W", "Breakout", "Finansia (6065151)\n[SOLD 2026-02-10] @ 15"),
-    ("aaaaaa22-tune-lost", "finansia", "TUNE", "TUNE.BK", "THB", "2026-02-01", "2026-03-05", 5.0, 3.0, 100, -200.0, "L", "Swing", "Finansia (0153717)"),
-    ("bbbbbb33-tu-open", "finansia", "TU", "TU.BK", "THB", "2026-03-01", None, 12.0, None, 50, None, "P", "", "Finansia (6065151)"),
+    ("aaaaaa11-tu-won", "finansia", "TU", "TU.BK", "THB", "2026-01-10", "2026-02-10", 10.0, 15.0, 100, 500.0, "W", "Breakout", "Finansia (1000002)\n[SOLD 2026-02-10] @ 15"),
+    ("aaaaaa22-tune-lost", "finansia", "TUNE", "TUNE.BK", "THB", "2026-02-01", "2026-03-05", 5.0, 3.0, 100, -200.0, "L", "Swing", "Finansia (1000001)"),
+    ("bbbbbb33-tu-open", "finansia", "TU", "TU.BK", "THB", "2026-03-01", None, 12.0, None, 50, None, "P", "", "Finansia (1000002)"),
     ("cccccc44-mu-won", "dime", "MU", "MU", "USD", "2026-02-20", "2026-03-15", 100.0, 110.05, 10, 100.5, "W", "Swing", "Dime"),
     ("cccccc55-mu-lost", "dime", "MU", "MU", "USD", "2026-03-20", "2026-04-02", 100.0, 95.975, 10, -40.25, "L", "Swing", "Dime"),
     # flagged L although the P&L is positive — the flag is what the app counts
@@ -119,7 +119,7 @@ def test_strategy_and_sub_port_filters(th):
     mod, _ = th
     assert mod.list_lots(strategy="swing")["total_matching"] == 3
     assert sorted(_ids(mod.list_lots(strategy="(none)"))) == ["bbbbbb33-tu-open", "cccccc66-mu-odd"]
-    assert sorted(_ids(mod.list_lots(sub_port="6065151"))) == ["aaaaaa11-tu-won", "bbbbbb33-tu-open"]
+    assert sorted(_ids(mod.list_lots(sub_port="1000002"))) == ["aaaaaa11-tu-won", "bbbbbb33-tu-open"]
 
 
 # ── a page never passes for the whole list ───────────────────────────────────
@@ -160,7 +160,7 @@ def test_stored_values_pass_through_and_null_stays_null(th):
     for tid, px, vol, pnl in _sql(db, "SELECT id, price_entry, volume, pnl_amount FROM trades"):
         assert (rows[tid]["price_entry"], rows[tid]["volume"], rows[tid]["pnl_amount"]) == (px, vol, pnl)
     won = rows["aaaaaa11-tu-won"]
-    assert (won["status"], won["result"], won["holding_days"], won["sub_port"]) == ("CLOSED", "W", 31, "6065151")
+    assert (won["status"], won["result"], won["holding_days"], won["sub_port"]) == ("CLOSED", "W", 31, "1000002")
     assert (won["cost"], won["cost_source"]) == (1000.0, "price_entry × volume")
     brief = mod.list_lots()["rows"][0]
     assert "note" not in brief and set(brief) <= set(mod.FIELDS) | {"cost_source"}
@@ -223,7 +223,7 @@ def test_stats_groups_and_dates_use_the_exit_date(th):
     april = mod.lot_stats(date_from="2026-04-01", date_to="2026-04-30")
     assert [(t["currency"], t["closed_lots"], t["realized_pnl"]) for t in april["totals"]] == [("USD", 2, -35.25)]
     by_sub = {g["group"]: g["realized_pnl"] for g in mod.lot_stats(group_by="sub_port", account_id="finansia")["groups"]}
-    assert by_sub == {"6065151": 500.0, "0153717": -200.0}
+    assert by_sub == {"1000002": 500.0, "1000001": -200.0}
 
 
 def test_stats_convert_only_on_request_and_say_so(th):
@@ -308,7 +308,7 @@ def test_coverage_lists_what_exists_and_what_the_fields_mean(th):
     assert (cov["book"]["first_entry"], cov["book"]["last_exit"]) == ("2026-01-10", "2026-04-10")
     assert [(s["symbol"], s["lots"]) for s in cov["symbols"]] == [("MU", 3), ("TU", 2), ("TUNE", 1)]
     fin = next(a for a in cov["accounts"] if a["account_id"] == "finansia")
-    assert fin["sub_ports"] == ["0153717", "6065151"] and fin["currencies_traded"] == ["THB"]
+    assert fin["sub_ports"] == ["1000001", "1000002"] and fin["currencies_traded"] == ["THB"]
     assert "AVERAGE COST" in cov["fields"]["price_entry"]
     assert any("complete" in rule for rule in cov["rules"])
     assert cov["source"]["rows_in_table"] == 6

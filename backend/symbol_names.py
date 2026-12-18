@@ -7,6 +7,8 @@ lib/__tests__/symbol-display.test.ts pin the same cases).
   ^MOVE                    → MOVE                  (index caret)
   BH.BK / ^SET.BK          → BH / SET              (exchange suffix)
   BH_BUMRUNGRAD HOSPITAL   → BUMRUNGRAD HOSPITAL   (ticker prefix Yahoo puts on Thai names)
+  NVDA261218P00120000      → name "NVDA 18 Dec 2026 120 put" (Yahoo's has no day: two expiries of
+                             one month read the same)
 
 Display only. Quote, history, pin and every other API call keep the provider
 symbol (`^MOVE`, `BH.BK`) — a display symbol fed back in finds another ticker
@@ -21,6 +23,8 @@ consumer — ASK included.
 
 from __future__ import annotations
 
+import re
+
 # Suffixes hidden from display. Extend here and in symbol-display.ts.
 HIDDEN_SUFFIXES = (".BK",)
 
@@ -28,6 +32,21 @@ HIDDEN_SUFFIXES = (".BK",)
 NAME_FIXES: dict[str, str] = {
     "^MOVE": "ICE BofA MOVE Index",
 }
+
+
+# OCC option symbol: root, YYMMDD, C / P, strike × 1000 in eight digits.
+_OPTION = re.compile(r"([A-Z][A-Z0-9]{0,5})(\d\d)(0[1-9]|1[0-2])(\d\d)([CP])(\d{8})")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def option_name(symbol: str) -> str | None:
+    """"NVDA 18 Dec 2026 120 put" of an option contract, None for anything else."""
+    m = _OPTION.fullmatch((symbol or "").strip().upper())
+    if not m:
+        return None
+    root, yy, mm, dd, side, strike = m.groups()
+    price = f"{int(strike) / 1000:.3f}".rstrip("0").rstrip(".")
+    return f"{root} {int(dd)} {_MONTHS[int(mm) - 1]} 20{yy} {price} {'call' if side == 'C' else 'put'}"
 
 
 def _base(symbol: str) -> str:
@@ -52,6 +71,9 @@ def fix_name(symbol: str, name: str | None) -> str | None:
 
 
 def display_name(symbol: str, name: str | None) -> str:
+    option = option_name(symbol)
+    if option:
+        return option
     name = (fix_name(symbol, name) or "").strip()
     base = _base((symbol or "").strip()).upper()
     if base and name.upper().startswith(f"{base}_"):

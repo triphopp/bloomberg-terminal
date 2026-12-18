@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autoExtendSteps, periodStartIndex, warmupPeriod } from "../period-warmup.ts";
+import { ladderSteps, limitAutoJump, periodStartIndex, warmupPeriod } from "../period-warmup.ts";
 
 const DEC = new Date(Date.UTC(2026, 11, 1));
 
@@ -33,14 +33,23 @@ test("periodStartIndex reads intraday unix seconds", () => {
   assert.equal(periodStartIndex(bars, "1m"), 1);
 });
 
-test("zoom-out never climbs past 1Y by itself; a hand-picked 5Y/MAX stays", () => {
-  const rungs = (
-    p: Parameters<typeof autoExtendSteps>[1],
-    iv: Parameters<typeof autoExtendSteps>[0] = "1d"
-  ) => autoExtendSteps(iv, p, DEC).map((s) => s.period);
-  assert.deepEqual(rungs("3m"), ["1m", "3m", "ytd", "1y"]);
-  assert.deepEqual(rungs("1y"), ["1m", "3m", "ytd", "1y"]);
-  assert.deepEqual(rungs("5y"), ["1m", "3m", "ytd", "1y", "5y"]);
-  assert.deepEqual(rungs("max"), ["1m", "3m", "ytd", "1y", "5y", "max"]);
-  assert.deepEqual(rungs("1y", "1wk"), ["1y"]);
+// The zoom-out cap (1Y, then 5Y) froze the chart at its edge — "5Y·AUTO" and
+// the wheel did nothing (2026-12-16). Every rung is reachable now; past 5Y one
+// gesture climbs one rung, so MAX never comes straight from 5Y.
+test("zoom-out reaches every rung: 5Y → 10Y → MAX", () => {
+  const rungs = (iv: Parameters<typeof ladderSteps>[0]) =>
+    ladderSteps(iv, DEC).map((s) => s.period);
+  assert.deepEqual(rungs("1d"), ["1m", "3m", "ytd", "1y", "5y", "10y", "max"]);
+  assert.deepEqual(rungs("1wk"), ["1y", "5y", "10y", "max"]);
+});
+
+test("past 5Y one gesture climbs one rung, never 5Y straight to MAX", () => {
+  const steps = ladderSteps("1d", DEC);
+  assert.equal(limitAutoJump("max", "5y", steps), "10y");
+  assert.equal(limitAutoJump("10y", "5y", steps), "10y");
+  assert.equal(limitAutoJump("max", "10y", steps), "max");
+  assert.equal(limitAutoJump("max", "1y", steps), "5y");
+  // up to 5Y a wide zoom-out may still skip rungs
+  assert.equal(limitAutoJump("5y", "3m", steps), "5y");
+  assert.equal(limitAutoJump("1y", "1m", steps), "1y");
 });

@@ -121,7 +121,7 @@ def client(monkeypatch):
     monkeypatch.setattr(tape_router.tape_store, "days", lambda s: stored.get(s, []))
     calls = []
 
-    def fake_collect(symbol, bar_s, max_days, kind, gex_by):
+    def fake_collect(symbol, bar_s, max_days, kind, gex_by, source="webull"):
         calls.append((symbol, bar_s, max_days, kind, gex_by))
         return (_days(TRUE, 3, bars=60, group="long") + _days(TRUE, 3, bars=60, group="short", start=10))
 

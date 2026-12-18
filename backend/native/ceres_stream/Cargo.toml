@@ -1,8 +1,8 @@
 [package]
 name = "ceres_stream"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Live-quote fan-out for ceres: Yahoo streaming sockets -> SSE, same wire as backend/routers/stream.py (see README.md)"
+description = "ceres sidecar: live-quote fan-out (Yahoo sockets -> SSE) and the news-feed fetcher (see README.md)"
 publish = false
 
 [[bin]]
@@ -24,6 +24,9 @@ ryu = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"
+# News feeds (src/feeds.rs). native-tls again; h2 = many requests over one connection.
+reqwest = { version = "0.12", default-features = false, features = ["native-tls-alpn", "http2", "gzip", "stream"] }
+roxmltree = "0.20"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

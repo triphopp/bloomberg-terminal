@@ -10,7 +10,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       method: "PUT",
       headers: { "Content-Type": "application/json", ...ledgerHeaders(req) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(30_000),
     });
     const d = await r.json();
     return NextResponse.json(d, { status: r.status });
@@ -26,7 +26,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     const r = await fetch(`${API}/api/v2/portfolio/dividends/${id}`, {
       method: "DELETE",
       headers: ledgerHeaders(_req),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(30_000),
     });
     const d = await r.json();
     return NextResponse.json(d, { status: r.status });

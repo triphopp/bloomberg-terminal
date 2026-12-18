@@ -1,6 +1,7 @@
 "use client";
 import { ExternalLink, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { apiSend, errorText } from "../../../../../lib/api";
 import type { Colors } from "../../../helpers";
 import { ReadDot, useReads } from "../useReads";
 
@@ -80,7 +81,12 @@ export function GraphsPanel({
 
   const remove = async (slug: string) => {
     if (!window.confirm(`ลบหน้า research "${slug}" ออกจากรายการ? (ไฟล์ยังอยู่บนดิสก์)`)) return;
-    await fetch(`${API}/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    try {
+      await apiSend(`${API}/${encodeURIComponent(slug)}`, "DELETE");
+    } catch (e) {
+      setBanner(`ลบไม่สำเร็จ — ${errorText(e)}`);
+      return;
+    }
     await load();
   };
 

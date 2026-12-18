@@ -26,6 +26,25 @@ def test_unanswered_symbol_is_absent_and_negative_cached(monkeypatch):
     assert len(calls) == 1
 
 
+def test_a_currency_pair_answered_under_its_other_name_is_not_a_miss(monkeypatch):
+    """Yahoo answers JPY=X as USDJPY=X (and back) at random."""
+    calls = []
+    monkeypatch.setattr(ms, "_v7_fetch", lambda chunk: calls.append(list(chunk)) or [
+        _row("USDJPY=X", 150.0), _row("THB=X", 33.0), _row("EURUSD=X", 1.1)])
+    out = ms.v7_quotes(["JPY=X", "USDTHB=X", "EURUSD=X", "EURGBP=X"])
+    assert {s: q["regularMarketPrice"] for s, q in out.items()} == {
+        "JPY=X": 150.0, "USDTHB=X": 33.0, "EURUSD=X": 1.1}
+    assert out["JPY=X"]["symbol"] == "JPY=X"   # the name that was asked for
+    ms.v7_quotes(["JPY=X", "USDTHB=X"])
+    assert len(calls) == 1
+
+
+def test_only_dollar_pairs_have_another_name():
+    assert ms._other_name("JPY=X") == "USDJPY=X" and ms._other_name("USDJPY=X") == "JPY=X"
+    for symbol in ("EURUSD=X", "EURJPY=X", "USD=X", "USDUSD=X", "CL=F", "AAPL", "^GSPC"):
+        assert ms._other_name(symbol) is None
+
+
 def test_failed_batch_falls_back_without_raising(monkeypatch):
     def boom(chunk):
         raise RuntimeError("yahoo down")

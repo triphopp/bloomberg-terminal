@@ -62,7 +62,7 @@ NONE_LABEL = "(none)"  # an empty strategy / sector / sub-port, as a filter valu
 FIELDS: dict[str, str] = {
     "id": "Row id of the lot. Name it when you state a fact about a trade.",
     "account_id": "Broker account (see accounts in coverage).",
-    "sub_port": "DERIVED from the note's leading tag: 'Finansia (6065151)' → '6065151'. '' = no sub-account.",
+    "sub_port": "DERIVED from the note's leading tag: 'Finansia (1000002)' → '1000002'. '' = no sub-account.",
     "symbol": "Ticker as the user wrote it (DELTA).",
     "resolved_symbol": "Data-provider ticker (DELTA.BK).",
     "market": "US / TH / CRYPTO.",

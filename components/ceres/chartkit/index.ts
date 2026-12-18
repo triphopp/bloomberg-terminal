@@ -14,6 +14,7 @@ export {
   planExtend,
   requestedBarRatio,
 } from "./auto-extend.ts";
+export { clampToHistoryStart } from "./history-edge.ts";
 export {
   DEFAULT_PREFETCH_LEAD_RATIO,
   type PrefetchPlanInput,

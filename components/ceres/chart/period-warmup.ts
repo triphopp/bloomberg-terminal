@@ -34,6 +34,8 @@ export function periodSpanDays(period: TimePeriod, now: Date = new Date()): numb
       return 365;
     case "5y":
       return 1825;
+    case "10y":
+      return 3650;
     case "max":
       return Number.POSITIVE_INFINITY;
   }
@@ -48,26 +50,38 @@ export function ladderSteps(interval: BarInterval, now?: Date): LadderStep<TimeP
 }
 
 /**
- * Widest window a zoom-out may load by itself, in days (2026-12-10).
+ * Widest window a single zoom-out gesture may jump to, in days.
  *
- * Climbing on past 1Y pulled 5Y and then MAX — on ^GSPC daily bars back to
- * 1927, which made the chart lag for every indicator on it. 1Y is enough
- * history to scroll into; 5Y / MAX load only when picked by hand.
+ * History of the zoom-out limit:
+ * 2026-12-10: capped at 1Y — climbing on pulled MAX too, on ^GSPC daily bars
+ * back to 1927, and the chart lagged for every indicator on it.
+ * 2026-12-11: raised to 5Y. At 1Y the wheel simply stopped working once the
+ * year was on screen (the chart stops at the oldest bar instead of opening
+ * blank space, `chartkit/history-edge.ts`).
+ * 2026-12-16: no cap. At 5Y the chart froze the same way ("5Y·AUTO" and the
+ * wheel did nothing), which is not AUTO. The ladder is now 5Y → 10Y → MAX
+ * (10Y daily ≈ 2,500 bars), and what keeps MAX from loading by surprise is this
+ * limit: past it, one gesture climbs ONE rung (`limitAutoJump`), so ^GSPC's
+ * ~25,000 bars only come after the user has zoomed out past 10Y's oldest bar
+ * too. Nothing past `SETTLE_PREFETCH_MAX_SPAN_DAYS` is warmed unasked.
  */
-export const AUTO_EXTEND_MAX_SPAN_DAYS = 400;
+export const AUTO_EXTEND_FREE_JUMP_MAX_SPAN_DAYS = 1830;
 
 /**
- * The rungs a zoom-out may climb: those no wider than 1Y, or than the window
- * the user picked when that is wider already.
+ * The rung a zoom-out should actually load: `planned` (from `planExtend`, which
+ * may skip rungs when the viewport is far wider than the bars), but never more
+ * than one rung above `current` once the target is wider than
+ * `AUTO_EXTEND_FREE_JUMP_MAX_SPAN_DAYS`. A big wheel flick on 5Y lands on 10Y,
+ * not straight on MAX.
  */
-export function autoExtendSteps(
-  interval: BarInterval,
-  picked: TimePeriod,
-  now?: Date
-): LadderStep<TimePeriod>[] {
-  const steps = ladderSteps(interval, now);
-  const cap = Math.max(AUTO_EXTEND_MAX_SPAN_DAYS, periodSpanDays(picked, now));
-  return steps.filter((s) => s.spanDays <= cap || s.period === picked);
+export function limitAutoJump(
+  planned: TimePeriod,
+  current: TimePeriod,
+  steps: readonly LadderStep<TimePeriod>[]
+): TimePeriod {
+  const span = steps.find((s) => s.period === planned)?.spanDays ?? Number.POSITIVE_INFINITY;
+  if (span <= AUTO_EXTEND_FREE_JUMP_MAX_SPAN_DAYS) return planned;
+  return nextWider(buildLadder([...steps]), current) ?? planned;
 }
 
 /**

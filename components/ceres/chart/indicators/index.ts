@@ -78,6 +78,7 @@ export type { AtrRegimeConfig, AtrRegimePoint } from "./atr";
 export { createBollingerB } from "./bollinger-b.ts";
 export { createBollingerWidth } from "./bollinger-width.ts";
 export { createVWAP } from "./vwap.ts";
+export { createVolumeHeat, createVolumeHeatOverlay, VOLUME_HEAT_ID } from "./volume-heat.ts";
 export { createVolume } from "./volume.ts";
 export { createRVOL, RVOL_BASELINES, RVOL_MODES, RVOL_SCALES } from "./rvol.ts";
 export { createRealizedVol } from "./realized-vol.ts";
@@ -102,6 +103,7 @@ export { createFlowToxicity } from "./flow-toxicity.ts";
 export { createAbsorption } from "./absorption.ts";
 export { createStochastic } from "./stochastic.ts";
 export { createADX, adxColumns, ADX_COLORS } from "./adx.ts";
+export { createDrawdown, drawdownColumn, DRAWDOWN_COLOR } from "./drawdown.ts";
 export { createFearGreed, fearGreedZoneColor, fearGreedZoneName } from "./fear-greed.ts";
 export {
   createVolumeProfileOverlay,
@@ -124,7 +126,7 @@ export {
 } from "./sd-zones.ts";
 export type { SdZone, SdZoneKind, SdPattern, SdTrap, SdScan } from "./sd-zones";
 export type { ZigZagPivot, ZigZagResult } from "./zigzag";
-export { createFootprintOverlay } from "./order-footprint.ts";
+export { createFootprintOverlay, createLiveFootprintOverlay } from "./order-footprint.ts";
 export type { FootprintData, FootprintCandle, FootprintLevel } from "./order-footprint";
 
 import type { IndicatorRegistryEntry } from "../types";
@@ -145,6 +147,7 @@ import { ATR_REGIME_PARAMS, createATR } from "./atr.ts";
 import { createBollingerB } from "./bollinger-b.ts";
 import { createBollingerWidth } from "./bollinger-width.ts";
 import { createBollingerBands } from "./bollinger.ts";
+import { createDrawdown } from "./drawdown.ts";
 import { createEMA } from "./ema.ts";
 import { createFearGreed } from "./fear-greed.ts";
 import { createFlowToxicity } from "./flow-toxicity.ts";
@@ -165,6 +168,7 @@ import {
 import { SD_ZONE_PARAMS, createSdZones } from "./sd-zones.ts";
 import { createSMA } from "./sma.ts";
 import { createStochastic } from "./stochastic.ts";
+import { VOLUME_HEAT_ID, VOLUME_HEAT_PARAMS, createVolumeHeat } from "./volume-heat.ts";
 import { createVolume } from "./volume.ts";
 import { createVWAP } from "./vwap.ts";
 import { ZIGZAG_LABELS, ZIGZAG_LIVE, ZIGZAG_SOURCES, createZigZag } from "./zigzag.ts";
@@ -413,6 +417,19 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
     alertLabels: BB_WIDTH_LABELS,
   },
   {
+    id: "drawdown",
+    name: "Drawdown",
+    category: "volatility",
+    type: "pane",
+    description:
+      "% below the highest close so far (0 = new high) — peak counted from the first bar loaded, MAX = all-time",
+    defaultParams: [],
+    factory: createDrawdown,
+    // Read by its depth against the axis: 80px leaves a 10% fall a few pixels tall.
+    preferredPaneHeight: 120,
+    // No alert outputs: the peak depends on how much history the chart loaded.
+  },
+  {
     id: "realized-vol",
     name: "Realized Vol",
     category: "volatility",
@@ -577,6 +594,19 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
     // through setHeight() before the first layout; now that the requested
     // height is drawn exactly, this keeps the same thin strip (2026-12-02).
     preferredPaneHeight: SUB_PANE_MIN,
+  },
+  {
+    id: VOLUME_HEAT_ID,
+    name: "Volume Heat",
+    category: "volume",
+    type: "overlay",
+    description:
+      "Thermal backdrop: volume that builds up and cools — how active, never which direction",
+    defaultParams: VOLUME_HEAT_PARAMS,
+    // Only the cooling is a duration: `baseline` counts sessions on intraday
+    // bars (lib/volume-stats.ts), `window` is the length of the colour scale.
+    timeScalableParams: ["halfLife"],
+    factory: createVolumeHeat,
   },
   {
     id: "vwap",

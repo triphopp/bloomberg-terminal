@@ -33,12 +33,12 @@ export interface OptionEntryPrefill {
 }
 
 const FEES: { key: string; label: string; hint: string }[] = [
-  { key: "COMMISSION", label: "ค่าคอมมิชชัน", hint: "ตามสลิป" },
-  { key: "COMMISSION_DISCOUNT", label: "ส่วนลด / คูปอง", hint: "ติดลบ เช่น -5.50" },
+  { key: "COMMISSION", label: "COMMISSION", hint: "as on the slip" },
+  { key: "COMMISSION_DISCOUNT", label: "DISCOUNT", hint: "negative, e.g. -5.50" },
   { key: "VAT", label: "VAT 7%", hint: "" },
-  { key: "OCC", label: "OCC", hint: "ค่าธรรมเนียมซื้อขายออปชัน" },
-  { key: "ORF", label: "ORF", hint: "ค่าธรรมเนียมกำกับดูแล" },
-  { key: "TAF", label: "TAF", hint: "ฝั่งขายเท่านั้น" },
+  { key: "OCC", label: "OCC", hint: "options clearing fee" },
+  { key: "ORF", label: "ORF", hint: "options regulatory fee" },
+  { key: "TAF", label: "TAF", hint: "sells only" },
 ];
 
 // A US option is dated by the New York calendar. `toISOString()` (UTC) dated a
@@ -358,7 +358,7 @@ export function OptionEntryForm({
       }
       const realized = d.realized_total != null ? ` · realized ${fmtAmt(d.realized_total)}` : "";
       setSaved(
-        `${d.occ_symbol} ${f.action === "OPEN" ? "เปิด" : "ปิด"} ${fmtQty(body.quantity)} สัญญา${realized}`
+        `${d.occ_symbol} ${f.action === "OPEN" ? "opened" : "closed"} ${fmtQty(body.quantity)} contract${body.quantity === 1 ? "" : "s"}${realized}`
       );
       setF(blank(f.account_id));
       setShas([]);
@@ -384,7 +384,7 @@ export function OptionEntryForm({
   const dateWarning =
     closedReason ??
     (fillDay && f.trade_date && fillDay !== f.trade_date
-      ? `เวลา fill เป็นวันที่ ${fillDay} ตามเวลา New York`
+      ? `filled on ${fillDay}, New York time`
       : null);
   const iField = "text-[10px] font-mono px-2 py-1 border outline-none w-full";
   const iStyle = { background: "#0a0a0a", color: colors.text, borderColor: colors.border };
@@ -399,8 +399,8 @@ export function OptionEntryForm({
           colors={colors}
           value={f.side}
           options={[
-            { v: "BUY", label: "▲ ซื้อ", color: "#4ade80" },
-            { v: "SELL", label: "▼ ขาย", color: "#f87171" },
+            { v: "BUY", label: "▲ BUY", color: "#4ade80" },
+            { v: "SELL", label: "▼ SELL", color: "#f87171" },
           ]}
           onPick={(v) => {
             setAutoAction(false);
@@ -411,8 +411,8 @@ export function OptionEntryForm({
           colors={colors}
           value={f.action}
           options={[
-            { v: "OPEN", label: "เปิดสถานะ", color: colors.accent },
-            { v: "CLOSE", label: "ปิดสถานะ", color: "#fbbf24" },
+            { v: "OPEN", label: "OPEN", color: colors.accent },
+            { v: "CLOSE", label: "CLOSE", color: "#fbbf24" },
           ]}
           onPick={(v) => {
             setAutoAction(false);
@@ -422,12 +422,12 @@ export function OptionEntryForm({
         <span className="text-[8px]" style={{ color: colors.textSecondary }}>
           {f.action === "OPEN"
             ? f.side === "BUY"
-              ? "ซื้อเปิด — long"
-              : "ขายเปิด (write) — short, ได้ premium"
+              ? "long"
+              : "write — short, premium received"
             : f.side === "SELL"
-              ? "ขายปิด long ที่ถืออยู่"
-              : "ซื้อคืนปิด short"}
-          {autoAction && lotsQ.data && " · เลือกให้ตามล็อตที่ถืออยู่"}
+              ? "close a long"
+              : "buy back a short"}
+          {autoAction && lotsQ.data && " · set from the lots held"}
         </span>
       </div>
 
@@ -515,12 +515,12 @@ export function OptionEntryForm({
           />
         </div>
         <div>
-          <Label colors={colors}>PREMIUM / หุ้น {expired ? "" : "*"}</Label>
+          <Label colors={colors}>PREMIUM / SHARE {expired ? "" : "*"}</Label>
           <NumInput
             className={iField}
             style={iStyle}
             step="any"
-            placeholder={expired ? "0 — หมดอายุ" : "0.29"}
+            placeholder={expired ? "0 — expired" : "0.29"}
             disabled={expired}
             value={expired ? "" : f.price}
             onChange={set("price")}
@@ -542,7 +542,7 @@ export function OptionEntryForm({
           )}
         </div>
         <div>
-          <Label colors={colors}>FILL TIME (เวลาไทย)</Label>
+          <Label colors={colors}>FILL TIME (Bangkok)</Label>
           <input
             className={iField}
             style={iStyle}
@@ -576,21 +576,25 @@ export function OptionEntryForm({
       {f.action === "CLOSE" && (
         <div className="space-y-1">
           <div className="flex items-center gap-3 flex-wrap">
-            <Label colors={colors}>เหตุผลการปิด</Label>
+            <Label colors={colors}>CLOSED BY</Label>
             <Toggle
               colors={colors}
               value={f.close_reason}
               options={[
-                { v: "TRADE", label: f.side === "SELL" ? "ขาย" : "ซื้อคืน", color: colors.accent },
-                { v: "EXPIRED", label: "หมดอายุ", color: "#f87171" },
-                { v: "EXERCISED", label: "ใช้สิทธิ์", color: "#c084fc" },
-                { v: "ASSIGNED", label: "ถูก assign", color: "#c084fc" },
+                {
+                  v: "TRADE",
+                  label: f.side === "SELL" ? "SELL" : "BUY BACK",
+                  color: colors.accent,
+                },
+                { v: "EXPIRED", label: "EXPIRED", color: "#f87171" },
+                { v: "EXERCISED", label: "EXERCISED", color: "#c084fc" },
+                { v: "ASSIGNED", label: "ASSIGNED", color: "#c084fc" },
               ]}
               onPick={(v) => setF((x) => ({ ...x, close_reason: v }))}
             />
           </div>
           <div className="flex items-center gap-3 text-[9px]">
-            <span style={{ color: colors.textSecondary }}>ล็อตที่จะปิด:</span>
+            <span style={{ color: colors.textSecondary }}>Lots to close:</span>
             {(["fifo", "pick"] as const).map((m) => (
               <button
                 type="button"
@@ -598,13 +602,14 @@ export function OptionEntryForm({
                 onClick={() => setF((x) => ({ ...x, pick: m === "pick" }))}
                 style={{ color: f.pick === (m === "pick") ? colors.accent : colors.textSecondary }}
               >
-                {m === "fifo" ? "FIFO ตามเวลา fill" : "เลือกเอง"}
+                {m === "fifo" ? "FIFO" : "PICK"}
               </button>
             ))}
           </div>
           {lots.length === 0 ? (
             <div className="text-[9px]" style={{ color: "#fbbf24" }}>
-              ไม่มีล็อต {f.side === "SELL" ? "long" : "short"} ของสัญญานี้ในบัญชี — ตรวจ strike / expiry
+              No {f.side === "SELL" ? "long" : "short"} lot of this contract in the account — check
+              strike / expiry
             </div>
           ) : (
             <table className="text-[9px] font-mono">
@@ -616,7 +621,7 @@ export function OptionEntryForm({
                   >
                     <td className="pr-3">{l.entry_date}</td>
                     <td className="pr-3">@{fmtPx(l.entry_price)}</td>
-                    <td className="pr-3">คงเหลือ {fmtQty(Math.abs(l.quantity))}</td>
+                    <td className="pr-3">left {fmtQty(Math.abs(l.quantity))}</td>
                     <td>
                       {f.pick ? (
                         <NumInput
@@ -630,7 +635,7 @@ export function OptionEntryForm({
                           }
                         />
                       ) : matchedIds.has(l.id) ? (
-                        "← ปิด"
+                        "← close"
                       ) : (
                         ""
                       )}
@@ -645,7 +650,7 @@ export function OptionEntryForm({
 
       <div>
         <Label colors={colors} color="#facc15">
-          ค่าธรรมเนียม (ต่อคำสั่ง, USD) — รวม {fmtAmt(feeTotal)}
+          FEES (per order, USD) — total {fmtAmt(feeTotal)}
         </Label>
         <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>
           {FEES.map((fe) => (
@@ -682,7 +687,7 @@ export function OptionEntryForm({
             preview && (
               <>
                 <div style={{ color: colors.textSecondary }}>
-                  มูลค่าสัญญา {fmtAmt(preview.gross)} · ค่าธรรมเนียม {fmtAmt(preview.fees)} · เงินสด{" "}
+                  value {fmtAmt(preview.gross)} · fees {fmtAmt(preview.fees)} · cash{" "}
                   <span style={{ color: pnlColor(preview.cash_effect) }}>
                     {preview.cash_effect >= 0 ? "+" : ""}
                     {fmtAmt(preview.cash_effect)}
@@ -690,17 +695,17 @@ export function OptionEntryForm({
                 </div>
                 {preview.matches.map((m) => (
                   <div key={m.open_trade_id} style={{ color: colors.textSecondary }}>
-                    ปิดล็อต {m.entry_date} @{fmtPx(m.entry_price)} × {fmtQty(m.quantity)} · fees{" "}
+                    closes lot {m.entry_date} @{fmtPx(m.entry_price)} × {fmtQty(m.quantity)} · fees{" "}
                     {fmtAmt(m.fees_alloc)} · P&L{" "}
                     <span style={{ color: pnlColor(m.realized_pnl) }}>
-                      {m.realized_pnl == null ? "ไม่ทราบราคา" : fmtAmt(m.realized_pnl)}
+                      {m.realized_pnl == null ? "no price" : fmtAmt(m.realized_pnl)}
                     </span>
                   </div>
                 ))}
                 {preview.realized_total != null && (
                   <div className="font-bold" style={{ color: pnlColor(preview.realized_total) }}>
                     REALIZED {preview.realized_total >= 0 ? "+" : ""}
-                    {fmtAmt(preview.realized_total)} (หักค่าธรรมเนียมทั้งขาเปิดและขาปิด)
+                    {fmtAmt(preview.realized_total)} (after open and close fees)
                   </div>
                 )}
               </>
@@ -739,7 +744,7 @@ export function OptionEntryForm({
         </button>
         {shas.length > 0 && (
           <span className="text-[8px]" style={{ color: colors.textSecondary }}>
-            หลักฐาน: สลิป {shas.length} ภาพ
+            evidence: {shas.length} slip image{shas.length > 1 ? "s" : ""}
           </span>
         )}
         {saved && (

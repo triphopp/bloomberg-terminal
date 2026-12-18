@@ -399,8 +399,8 @@ export function DividendReinvestPanel({
             </>
           ) : (
             <div className="text-[9px] leading-relaxed" style={{ color: colors.textSecondary }}>
-              ยังไม่มี lot ที่ติด REINVEST ใน {currency}. ติดได้ตอนบันทึกการซื้อใน PORTFOLIO → ENTRY (ช่อง
-              REINVEST?) หรือแก้ trade เดิม — ทั้ง lot จะนับเป็นเงินที่นำปันผลกลับไปลงทุน.
+              ยังไม่มี lot ที่ติด REINVEST ใน {currency}. ติดได้ตอนบันทึกการซื้อใน PORTFOLIO → RECORD (ช่อง
+              REINVEST) หรือแก้ trade เดิม — ทั้ง lot จะนับเป็นเงินที่นำปันผลกลับไปลงทุน.
             </div>
           )}
         </div>

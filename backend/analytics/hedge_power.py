@@ -74,11 +74,11 @@ class Day:
 
 
 def collect(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
-            gex_by: str = "all") -> list[Day]:
+            gex_by: str = "all", source: str = "webull") -> list[Day]:
     """The stored days as hedge_test reads them."""
     out = []
-    for day in tape_store.days(symbol)[-max_days:]:
-        db = tape_flow.day_bars(symbol, day, bar_s)
+    for day in tape_flow.days(symbol, source)[-max_days:]:
+        db = tape_flow.day_bars(symbol, day, bar_s, source)
         gex = tape_flow._gex_of(db.meta, gex_by)
         group = "unknown" if gex is None else ("long" if gex["net"] > 0 else "short")
         volume = float(db.cols["volume"].sum())
@@ -226,12 +226,13 @@ def permutation(days: list[Day], perms: int | None = None, seed: int = SEED) -> 
 
 # ── all of it ──────────────────────────────────────────────────────────────────
 
-def power(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all", gex_by: str = "all") -> dict:
-    days = collect(symbol, bar_s, max_days, kind, gex_by)
+def power(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all", gex_by: str = "all",
+          source: str = "webull") -> dict:
+    days = collect(symbol, bar_s, max_days, kind, gex_by, source)
     cal = calibrate(days, bar_s)
     groups = {g: sum(d.group == g for d in days) for g in ("long", "short", "unknown")}
     out = {
-        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "gexBy": gex_by,
+        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "gexBy": gex_by, "source": source,
         "engine": hedge_sim.engine(), "studies": n_studies(), "seed": SEED, "tCrit": T_CRIT,
         "target": POWER_TARGET, "daysUsed": len(days), "groupDays": groups, "minDays": tape_flow.MIN_DAYS,
         "calibration": None, "check": None, "scenarios": [], "detectable": [], "permutation": None,

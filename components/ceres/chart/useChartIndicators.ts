@@ -19,8 +19,12 @@ import {
   type IndicatorSpec,
   chartHiddenIndicatorsAtom,
   chartIndicatorSpecsAtom,
+  chartOILinesAtom,
   chartOIMaxDteAtom,
+  chartOISdAtom,
+  chartOIStyleAtom,
   chartRegressionOptsAtom,
+  chartShowDarkFlowAtom,
   chartShowFootprintAtom,
   chartShowOIProfileAtom,
   chartShowPEAtom,
@@ -30,19 +34,24 @@ import {
   chartValuationModeAtom,
   chartWindowUnitAtom,
 } from "../atoms";
+import { useDarkFlowData } from "../hooks/useDarkFlowData";
 import { useFootprintData } from "../hooks/useFootprintData";
 import type { ValuationData } from "../lib/valuation";
 import type { ChartClickContext, ChartHoverPoint } from "./ModularChart";
 import { createBbVolumeOverlay } from "./bb-volume-overlay";
+import { type FootprintSource, US_FOOTPRINT_INTERVALS, isUsEquitySymbol } from "./footprint-source";
 import {
   INDICATOR_REGISTRY,
+  VOLUME_HEAT_ID,
   createCompositeVPOverlay,
   createIchimokuCloudOverlay,
   createSdTrapsOverlay,
   createSdZonesOverlay,
   createSessionVPOverlay,
+  createVolumeHeatOverlay,
 } from "./indicators";
-import { createFootprintOverlay } from "./indicators/order-footprint";
+import { createDarkFlowOverlay } from "./indicators/dark-flow";
+import { createLiveFootprintOverlay } from "./indicators/order-footprint";
 import { createPriceRangeOverlay } from "./indicators/price-range";
 import {
   DEFAULT_REGRESSION_OPTIONS,
@@ -68,6 +77,7 @@ import {
   createOIProfileOverlay,
   oiProfileEligible,
 } from "./oi-profile-overlay";
+import { createOiSdOverlay } from "./oi-sd-overlay";
 import type {
   BarInterval,
   CanvasOverlay,
@@ -203,8 +213,12 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const [hiddenIds, setHiddenIds] = useAtom(chartHiddenIndicatorsAtom);
   const [showVolumeProfile, setShowVolumeProfile] = useAtom(chartShowVolumeProfileAtom);
   const [showFootprint, setShowFootprint] = useAtom(chartShowFootprintAtom);
+  const [showDarkFlow, setShowDarkFlow] = useAtom(chartShowDarkFlowAtom);
   const [showOIProfile, setShowOIProfile] = useAtom(chartShowOIProfileAtom);
   const [oiMaxDte, setOIMaxDte] = useAtom(chartOIMaxDteAtom);
+  const [oiLines] = useAtom(chartOILinesAtom);
+  const [oiStyle] = useAtom(chartOIStyleAtom);
+  const [oiSd] = useAtom(chartOISdAtom);
   const [showPE, setShowPE] = useAtom(chartShowPEAtom);
   const [valuationMode, setValuationMode] = useAtom(chartValuationModeAtom);
   const [showVolumeEvents, setShowVolumeEvents] = useAtom(chartShowVolumeEventsAtom);
@@ -376,8 +390,28 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const supportsEvents = !!symbol && !isCryptoSymbol && !isFxSymbol;
 
   // ── Footprint data fetching ──
-  const fpEnabled = showFootprint && isCryptoSymbol && chartType === "candle";
-  const footprintQuery = useFootprintData(fpEnabled ? symbol : null, barInterval, fpEnabled);
+  // Crypto from Binance; US stocks / ETFs from SIP prints (regular session, whole-minute bars).
+  const footprintSource: FootprintSource | null = isCryptoSymbol
+    ? "crypto"
+    : isUsEquitySymbol(symbol) && US_FOOTPRINT_INTERVALS.has(barInterval)
+      ? "us"
+      : null;
+  const fpEnabled = showFootprint && footprintSource != null && chartType === "candle";
+  const {
+    query: footprintQuery,
+    feed: footprintFeed,
+    stream: footprintStream,
+  } = useFootprintData(
+    fpEnabled ? symbol : null,
+    barInterval,
+    fpEnabled,
+    footprintSource ?? "crypto"
+  );
+
+  // ── DARK: off-exchange levels + block / sweep markers (US stocks, intraday) ──
+  const darkFlowEligible = isUsEquitySymbol(symbol) && US_FOOTPRINT_INTERVALS.has(barInterval);
+  const darkEnabled = showDarkFlow && darkFlowEligible;
+  const darkQuery = useDarkFlowData(darkEnabled ? symbol : null, darkEnabled);
 
   // ── OI strip: open interest per strike (options-listed symbols) ──
   // One snapshot per US session (backend option_oi.py); while the session is
@@ -396,7 +430,14 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     },
     enabled: oiEnabled && !!symbol,
     staleTime: 5 * 60 * 1000,
-    refetchInterval: (q) => (q.state.data?.available && q.state.data.live ? 10 * 60 * 1000 : false),
+    // A kept snapshot is answered at once while a fresh one is taken behind it
+    // (`refreshing`, 2026-12-16): read again in a few seconds to pick it up.
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (!d?.available) return false;
+      if (d.refreshing) return 4000;
+      return d.live ? 10 * 60 * 1000 : false;
+    },
     retry: false,
   });
   const oiProfile: OiProfile | null =
@@ -586,7 +627,8 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     setRuntimeConfig({});
     setShowVolumeProfile(false);
     setShowFootprint(false);
-  }, [setSpecs, setShowVolumeProfile, setShowFootprint]);
+    setShowDarkFlow(false);
+  }, [setSpecs, setShowVolumeProfile, setShowFootprint, setShowDarkFlow]);
 
   const updateIndicatorConfig = useCallback(
     // biome-ignore lint/suspicious/noExplicitAny: config values are indicator-specific, intentionally untyped
@@ -619,6 +661,12 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     [visibleIndicators]
   );
 
+  // Volume Heat: same split — settings in the picker entry, colours an overlay.
+  const volumeHeatConfig = useMemo(
+    () => visibleIndicators.find((ind) => ind.id === VOLUME_HEAT_ID)?.config ?? null,
+    [visibleIndicators]
+  );
+
   // S/D zones: the picker entry carries the settings, the boxes are an overlay.
   const sdZonesConfig = useMemo(
     () => visibleIndicators.find((ind) => ind.id === "sdz")?.config ?? null,
@@ -639,22 +687,30 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
 
   const overlays: CanvasOverlay[] = useMemo(() => {
     const result: CanvasOverlay[] = [];
+    // The backdrop of the pane: under every other overlay.
+    if (volumeHeatConfig) result.push(createVolumeHeatOverlay(volumeHeatConfig));
     for (const c of ichimokuConfigs) result.push(createIchimokuCloudOverlay(c));
     // First, so VP strips, channels and chips all paint over it.
     if (bbVolumeConfig && chartType === "candle") {
       result.push(createBbVolumeOverlay(bbVolumeConfig));
     }
     if (sdZonesConfig) result.push(createSdZonesOverlay(sdZonesConfig));
-    if (showVolumeProfile) {
-      result.push(createSessionVPOverlay(intradayData, vpConfig));
-      result.push(createCompositeVPOverlay(vpConfig, intradayData));
-    }
-    if (showFootprint && footprintQuery.data) {
-      result.push(createFootprintOverlay(footprintQuery.data));
-    }
+    if (showVolumeProfile) result.push(createSessionVPOverlay(intradayData, vpConfig));
+    // Before the composite VP: the OI strip lays the backdrop both strips share,
+    // and VP's bars paint over it (oi-profile-overlay.ts).
     if (oiEnabled && (oiProfile || oiStatus)) {
-      result.push(createOIProfileOverlay(oiProfile, oiStatus, { vpOn: showVolumeProfile }));
+      result.push(
+        createOIProfileOverlay(oiProfile, oiStatus, {
+          vpOn: showVolumeProfile,
+          lines: oiLines,
+          style: oiStyle,
+        })
+      );
     }
+    if (showVolumeProfile) result.push(createCompositeVPOverlay(vpConfig, intradayData));
+    // The feed, never its data: new prints repaint this overlay in place.
+    if (fpEnabled) result.push(createLiveFootprintOverlay(footprintFeed));
+    if (darkEnabled && darkQuery.data) result.push(createDarkFlowOverlay(darkQuery.data));
     // The other half of S/D zones: trap candles + labels, over the candles.
     const sdTraps = sdZonesConfig ? createSdTrapsOverlay(sdZonesConfig) : null;
     if (sdTraps) result.push(sdTraps);
@@ -665,6 +721,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     }
     return result;
   }, [
+    volumeHeatConfig,
     ichimokuConfigs,
     bbVolumeConfig,
     sdZonesConfig,
@@ -672,13 +729,24 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     showVolumeProfile,
     intradayData,
     vpConfig,
-    showFootprint,
-    footprintQuery.data,
+    fpEnabled,
+    footprintFeed,
+    darkEnabled,
+    darkQuery.data,
     oiEnabled,
     oiProfile,
     oiStatus,
+    oiLines,
+    oiStyle,
     showVolumeEvents,
   ]);
+
+  // ±SD of the OI tool: in `drawingOverlay`, not `overlays`, so stepping through
+  // ±1 / ±2 / ±3 repaints in place. The lines follow the last bar's close.
+  const sdOverlay = useMemo(
+    () => (oiEnabled && oiProfile && oiSd > 0 ? createOiSdOverlay(oiProfile.sd, oiSd) : null),
+    [oiEnabled, oiProfile, oiSd]
+  );
 
   // User drawings — REG channels + trend lines — go to <ModularChart
   // drawingOverlay>, which repaints in place. Kept out of `overlays` because a
@@ -693,6 +761,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
         showLabel: channel.id === activeRegression?.id,
       })
     );
+    if (sdOverlay) parts.unshift(sdOverlay); // under the user's own drawings
     if (trendLines.length > 0 || trendPending) {
       parts.push(
         createTrendLineOverlay(
@@ -721,6 +790,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       },
     };
   }, [
+    sdOverlay,
     regressionChannels,
     activeRegression?.id,
     trendLines,
@@ -737,6 +807,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     [setShowVolumeProfile]
   );
   const toggleFootprint = useCallback(() => setShowFootprint((v) => !v), [setShowFootprint]);
+  const toggleDarkFlow = useCallback(() => setShowDarkFlow((v) => !v), [setShowDarkFlow]);
   const toggleOIProfile = useCallback(() => setShowOIProfile((v) => !v), [setShowOIProfile]);
   const toggleVolumeEvents = useCallback(
     () => setShowVolumeEvents((v) => !v),
@@ -1106,6 +1177,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     toggleOIProfile,
     oiEligible,
     oiMaxDte: oiMaxDte as OiMaxDte,
+    oiStyle,
     setOIMaxDte,
     oiProfile,
     oiStatus,
@@ -1113,7 +1185,18 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     showFootprint,
     toggleFootprint,
     isCryptoSymbol,
-    footprintLoading: footprintQuery.isLoading,
+    /** Where FP reads from for this symbol and interval; null = FP not offered. */
+    footprintSource,
+    footprintLoading: footprintQuery.isLoading || !!footprintQuery.data?.pending,
+    footprintError: footprintQuery.error ? String((footprintQuery.error as Error).message) : null,
+    /** US: the event stream's last word — `live` = prints arrive as they happen. */
+    footprintStream,
+    // DARK — off-exchange levels, blocks, sweeps (dark-flow.ts)
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading: darkQuery.isLoading || !!darkQuery.data?.pending,
+    darkFlowError: darkQuery.error ? String((darkQuery.error as Error).message) : null,
     // Indicator CRUD
     addIndicator,
     replaceIndicator,

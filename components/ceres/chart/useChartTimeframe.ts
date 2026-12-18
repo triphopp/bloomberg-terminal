@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BarInterval, TimePeriod } from "./types";
 import { INTERVAL_DEFAULT_RANGE, INTERVAL_VALID_RANGES } from "./types.ts";
 
-export const TIME_PERIODS: TimePeriod[] = ["1d", "5d", "1m", "3m", "ytd", "1y", "5y", "max"];
+export const TIME_PERIODS: TimePeriod[] = ["1d", "5d", "1m", "3m", "ytd", "1y", "5y", "10y", "max"];
 export const BAR_INTERVALS: BarInterval[] = [
   "1m",
   "5m",
@@ -25,6 +25,7 @@ export const PERIOD_LABEL: Record<TimePeriod, string> = {
   ytd: "YTD",
   "1y": "1Y",
   "5y": "5Y",
+  "10y": "10Y",
   max: "MAX",
 };
 
@@ -49,6 +50,7 @@ export const PERIOD_TO_YF: Record<TimePeriod, string> = {
   ytd: "ytd",
   "1y": "1y",
   "5y": "5y",
+  "10y": "10y",
   max: "max",
 };
 
@@ -160,7 +162,7 @@ export function applyPeriod(
   const fallback: BarInterval =
     p === "max"
       ? "1wk"
-      : p === "5y" || p === "1y" || p === "ytd"
+      : p === "10y" || p === "5y" || p === "1y" || p === "ytd"
         ? "1d"
         : p === "5d"
           ? "1h"

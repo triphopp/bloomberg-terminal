@@ -41,6 +41,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+import rolling_stats
+
 # Bars each feature needs before it produces anything. The longest one sets how
 # much history is burned before the model sees its first observation.
 RET_WINDOW = 20
@@ -95,12 +97,6 @@ REJECTED_DOC = {
 # |r| at or above this counts as redundant in the report.
 REDUNDANT_AT = 0.80
 
-# The volume z-score constants are shared with lib/volume-stats.ts — changing
-# one without the other makes "abnormal volume" mean two things in one product.
-_MIN_SAMPLES = 8
-_MAD_TO_SIGMA = 1.4826
-_MIN_SIGMA = 1e-6
-
 
 @dataclass
 class FeatureSet:
@@ -125,25 +121,7 @@ def _rolling_slope_t(log_px: pd.Series, window: int) -> pd.Series:
     trend line that the data scatters around, which is exactly the "strength"
     half of the reading.
     """
-    n = window
-    x = np.arange(n, dtype=float)
-    x_centred = x - x.mean()
-    sxx = float((x_centred**2).sum())
-
-    def _t(vals: np.ndarray) -> float:
-        y = vals
-        if not np.isfinite(y).all():
-            return np.nan
-        beta = float(x_centred @ (y - y.mean()) / sxx)
-        resid = y - (y.mean() + beta * x_centred)
-        dof = n - 2
-        s2 = float(resid @ resid) / dof
-        if s2 <= 0:
-            return 0.0
-        se = np.sqrt(s2 / sxx)
-        return beta / se if se > 0 else 0.0
-
-    return log_px.rolling(n).apply(_t, raw=True)
+    return pd.Series(rolling_stats.slope_t(log_px.to_numpy(dtype=float), window), index=log_px.index)
 
 
 def _robust_volume_z(volume: pd.Series, lookback: int = VOL_LOOKBACK) -> pd.Series:
@@ -152,25 +130,7 @@ def _robust_volume_z(volume: pd.Series, lookback: int = VOL_LOOKBACK) -> pd.Seri
     Mirrors volumeZ() in lib/volume-stats.ts for daily bars — see that file for
     why the baseline is a median of logs and not a mean of levels.
     """
-    v = volume.to_numpy(dtype=float)
-    out = np.full(len(v), np.nan)
-    logs = np.where(v > 0, np.log(np.where(v > 0, v, 1.0)), np.nan)
-
-    for i in range(len(v)):
-        if not v[i] > 0:
-            continue
-        window = logs[max(0, i - lookback):i]
-        window = window[~np.isnan(window)]
-        if len(window) < _MIN_SAMPLES:
-            continue
-        centre = float(np.median(window))
-        sigma = _MAD_TO_SIGMA * float(np.median(np.abs(window - centre)))
-        if not sigma >= _MIN_SIGMA:
-            sigma = float(np.std(window, ddof=1)) if len(window) > 1 else 0.0
-        if not sigma >= _MIN_SIGMA:
-            continue
-        out[i] = (logs[i] - centre) / sigma
-    return pd.Series(out, index=volume.index)
+    return pd.Series(rolling_stats.volume_z(volume.to_numpy(dtype=float), lookback), index=volume.index)
 
 
 def _wilder_rma(values: pd.Series, period: int) -> pd.Series:

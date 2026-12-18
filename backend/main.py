@@ -82,7 +82,7 @@ from analytics.regime_v2 import ensure_v2_fresh
 from contextlib import asynccontextmanager
 
 from analytics.bc_calibration import ensure_calibrated
-from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router
+from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router
 from routers import health as upstream_health_router
 from routers import chart_drawings
 from routers import changes as changes_router
@@ -91,6 +91,7 @@ from routers.chart_drawings import init_chart_drawings_schema
 from routers import dev as dev_router
 from routers import margin as margin_router
 from routers import calendar_feed as calendar_router
+from routers import rs_rating as rs_rating_router
 from routers import gcal as gcal_router
 from routers import ledger as ledger_router
 import ledger as ledger_core
@@ -105,6 +106,7 @@ import calendar_scheduler
 import research_figures
 import webull_scheduler
 import iv_scheduler
+import chain_store
 import option_oi
 import tape_store
 import series_scheduler
@@ -112,6 +114,8 @@ import fact_sheet_scheduler
 import tail_snapshots
 import news_archive
 import macro_themes
+import rs_rating
+import symbol_listing
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -213,6 +217,9 @@ iv_scheduler.start_background_recorder()
 # ── Option OI snapshots: Yahoo shows OI only in US hours; GEX needs it all day ──
 # See option_oi.py — re-takes the symbols opened on OPT → GEX, once per session.
 option_oi.start_background_capture()
+# Raw chains kept for the hours Yahoo has no quotes (chain_store.py, filed by the capture
+# above), a second look after the close, and the live check (chain_canary.py).
+chain_store.start_background()
 
 # ── Time and sales: Webull lists only the last ≤1000 prints — kept day by day for the
 # dealer-hedging test (tape_store.py, analytics/tape_flow.py). TAPE_INTERVAL=0 disables.
@@ -239,6 +246,12 @@ news_archive.start_background_recorder()
 # MACRO themes: a weekly DeepSeek pass proposes keywords / themes from the archived
 # MACRO headlines; the user accepts them on the tab. macro_themes.py · MACRO_THEMES=off.
 macro_themes.start_background()
+# RS Rating: relative strength of every US stock, once per session after the close
+# (rs_rating.py, files under <SYNC_DIR>/rs-rating/, one machine computes). RS_RATING=off.
+rs_rating.start_background()
+# Search box: the listing of Thai / US / Japanese shares and ETFs, read weekly from Yahoo's
+# screener and searched in memory (symbol_listing.py, symbol_search.py). SYMBOL_LISTING=off.
+symbol_listing.start_background()
 
 # ── Mount routers ─────────────────────────────────────────────────────────────
 app.include_router(dev_router.router)
@@ -252,6 +265,7 @@ app.include_router(news_watchlist.router, tags=["News"])
 app.include_router(news_rotation.router, tags=["News"])
 app.include_router(news_archive_router.router, tags=["News"])
 app.include_router(news_themes.router, tags=["News"])
+app.include_router(news_research.router, tags=["News"])
 app.include_router(news_ai.router, tags=["News"])
 app.include_router(social.router)
 app.include_router(macro.router)
@@ -331,8 +345,11 @@ app.include_router(webull.router, tags=["Webull"])
 app.include_router(tape.router, tags=["Tape"])
 from routers import prebuy_check as prebuy_check_router  # noqa: E402
 app.include_router(prebuy_check_router.router, tags=["Pre-buy CHECK"])
+app.include_router(rs_rating_router.router, tags=["RS Rating"])
 from routers import volume_profile as volume_profile_router  # noqa: E402
 app.include_router(volume_profile_router.router, tags=["Volume profile"])
+from routers import orderflow as orderflow_router  # noqa: E402
+app.include_router(orderflow_router.router, tags=["Order flow (SIP)"])
 
 
 # ── Sync gate ─────────────────────────────────────────────────────────────────

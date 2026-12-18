@@ -8,6 +8,692 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ChainOrigin
+         * @description The part every options answer shares: from which moment its quotes are.
+         */
+        ChainOrigin: {
+            /**
+             * Asof
+             * @description UTC moment of a saved chain's quotes; null = read now
+             */
+            asOf: string | null;
+            quotes: components["schemas"]["ChainQuotes"] | null;
+            saved: components["schemas"]["SavedChainStamp"] | null;
+        };
+        /** ChainQuotes */
+        ChainQuotes: {
+            /**
+             * Nearshare
+             * @description near-the-money contracts with a bid and an ask, 0–1
+             */
+            nearShare: number | null;
+            /**
+             * Thin
+             * @description under half of them: the minutes after the open, or a shut market
+             */
+            thin: boolean;
+        };
+        /** DarkDay */
+        DarkDay: {
+            /** Complete */
+            complete: boolean;
+            /** Day */
+            day: string;
+            /** Off */
+            off: number;
+            /** Offshare */
+            offShare: number | null;
+            /** Volume */
+            volume: number;
+        };
+        /**
+         * DarkFlowOut
+         * @description GET /api/orderflow/{symbol}/dark — context for where size traded, never a signal.
+         */
+        DarkFlowOut: {
+            /** Blockmin */
+            blockMin: number;
+            /** Blocks */
+            blocks: components["schemas"]["DarkPrint"][];
+            /** Days */
+            days: components["schemas"]["DarkDay"][];
+            /** Delayedminutes */
+            delayedMinutes: number;
+            /** Errors */
+            errors: components["schemas"]["OrderflowDayError"][];
+            /** Levels */
+            levels: components["schemas"]["DarkLevel"][];
+            /**
+             * Live
+             * @description US: the websocket is extending today's session (sip_stream.py); false for crypto
+             */
+            live: boolean;
+            /** Pending */
+            pending: number;
+            /** Plan */
+            plan: string;
+            /** Progress */
+            progress: components["schemas"]["OrderflowProgress"][];
+            /** Signing */
+            signing: string;
+            /** Source */
+            source: string;
+            /** Step */
+            step: number;
+            /** Sweepmin */
+            sweepMin: number;
+            /** Sweeps */
+            sweeps: components["schemas"]["DarkSweep"][];
+            /** Symbol */
+            symbol: string;
+            /**
+             * Through
+             * @description US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto
+             */
+            through: number | null;
+        };
+        /** DarkLevel */
+        DarkLevel: {
+            /** Buyvol */
+            buyVol: number;
+            /** Days */
+            days: string[];
+            /** Offvol */
+            offVol: number;
+            /** Price */
+            price: number;
+            /** Pricehigh */
+            priceHigh: number;
+            /** Pricelow */
+            priceLow: number;
+            /** Sellvol */
+            sellVol: number;
+            /**
+             * Share
+             * @description of all off-exchange volume in the window
+             */
+            share: number | null;
+        };
+        /** DarkPrint */
+        DarkPrint: {
+            /** Notional */
+            notional: number;
+            /** Off */
+            off: boolean;
+            /** Price */
+            price: number;
+            /**
+             * Side
+             * @description +1 buy, −1 sell, 0 unsigned
+             */
+            side: number;
+            /** Size */
+            size: number;
+            /**
+             * Time
+             * @description ms, exchange wall clock read as UTC
+             */
+            time: number;
+        };
+        /** DarkSweep */
+        DarkSweep: {
+            /** Notional */
+            notional: number;
+            /** Pricehigh */
+            priceHigh: number;
+            /** Pricelow */
+            priceLow: number;
+            /** Prints */
+            prints: number;
+            /** Side */
+            side: number;
+            /** Size */
+            size: number;
+            /** Time */
+            time: number;
+        };
+        /** FootprintCandle */
+        FootprintCandle: {
+            /** Close */
+            close: number;
+            /**
+             * Coverage
+             * @description share of the volume the rows hold (US: the signed share); null without rows
+             */
+            coverage: number | null;
+            /** High */
+            high: number;
+            /**
+             * Levels
+             * @description empty when the candle's rows are not read
+             */
+            levels: components["schemas"]["FootprintLevel"][];
+            /** Low */
+            low: number;
+            /** Maxdelta */
+            maxDelta: number | null;
+            /** Mindelta */
+            minDelta: number | null;
+            /**
+             * Offvol
+             * @description US: off-exchange volume of the candle; null for crypto
+             */
+            offVol: number | null;
+            /** Open */
+            open: number;
+            /**
+             * Opentime
+             * @description ms; crypto = UTC, US = exchange wall clock read as UTC (the chart's own stamp)
+             */
+            openTime: number;
+            /**
+             * Sweepbuyvol
+             * @description US: intermarket-sweep volume, buyer side; null for crypto
+             */
+            sweepBuyVol: number | null;
+            /**
+             * Sweepsellvol
+             * @description US: intermarket-sweep volume, seller side; null for crypto
+             */
+            sweepSellVol: number | null;
+            /** Totalbuyvol */
+            totalBuyVol: number;
+            /** Totalsellvol */
+            totalSellVol: number;
+            /** Trades */
+            trades: number | null;
+            /** Volume */
+            volume: number;
+        };
+        /**
+         * FootprintLevel
+         * @description One row of a candle: [priceLow, priceHigh) on the response's grid.
+         */
+        FootprintLevel: {
+            /** Buyvol */
+            buyVol: number;
+            /**
+             * Offvol
+             * @description US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto
+             */
+            offVol: number | null;
+            /** Pricehigh */
+            priceHigh: number;
+            /** Pricelow */
+            priceLow: number;
+            /** Sellvol */
+            sellVol: number;
+        };
+        /**
+         * FootprintOut
+         * @description GET /api/crypto/footprint/{symbol} (Binance) and GET /api/orderflow/{symbol}/footprint (US, SIP).
+         */
+        FootprintOut: {
+            /** Candles */
+            candles: components["schemas"]["FootprintCandle"][];
+            /**
+             * Days
+             * @description US: sessions held, oldest first; empty for crypto
+             */
+            days: string[];
+            /** Delayedminutes */
+            delayedMinutes: number;
+            /** Errors */
+            errors: components["schemas"]["OrderflowDayError"][];
+            /** Interval */
+            interval: string;
+            /**
+             * Live
+             * @description US: the websocket is extending today's session (sip_stream.py); false for crypto
+             */
+            live: boolean;
+            /**
+             * Pending
+             * @description candles (crypto) / sessions (US) still being read
+             */
+            pending: number;
+            /**
+             * Plan
+             * @description US: basic (15 min behind) | plus (real-time); null for crypto
+             */
+            plan: string | null;
+            /** Progress */
+            progress: components["schemas"]["OrderflowProgress"][];
+            /**
+             * Signing
+             * @description how each print's side was decided
+             */
+            signing: string;
+            /** Source */
+            source: string;
+            /** Step */
+            step: number;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Through
+             * @description US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto
+             */
+            through: number | null;
+        };
+        /** GexPhaseDay */
+        GexPhaseDay: {
+            /** Date */
+            date: string;
+            distance: components["schemas"]["GexPhaseDistance"] | null;
+            /**
+             * Lambda
+             * @description this day's own λ — mostly noise
+             */
+            lambda: number | null;
+            /**
+             * Lambdanorm
+             * @description λ ÷ σ
+             */
+            lambdaNorm: number | null;
+            /** @description first openMinutes of the session */
+            lambdaOpen: components["schemas"]["GexPhaseLambda"] | null;
+            /** @description Webull-sided prints only */
+            lambdaQuote: components["schemas"]["GexPhaseLambda"] | null;
+            lambdaRest: components["schemas"]["GexPhaseLambda"] | null;
+            /** Lambdase */
+            lambdaSe: number | null;
+            /** @description the λ to read first */
+            lambdaUsual: components["schemas"]["GexPhaseUsual"] | null;
+            /** Noise */
+            noise: number | null;
+            posterior: components["schemas"]["GexPhasePosterior"] | null;
+            /** Readings */
+            readings: components["schemas"]["GexPhaseReading"][];
+            /** Rows */
+            rows: number;
+            /**
+             * Sigma
+             * @description sd of the same bars' returns, bp
+             */
+            sigma: number | null;
+            /** Tozero */
+            toZero: number | null;
+            /** Volume */
+            volume: number;
+            /** Vr */
+            vr: number | null;
+            /** Vrblocks */
+            vrBlocks: number | null;
+            /** X */
+            x: number | null;
+            /** Xflow */
+            xFlow: number | null;
+        };
+        /**
+         * GexPhaseDistance
+         * @description D = 1 + λ·γ with its band.
+         */
+        GexPhaseDistance: {
+            /** Convention */
+            convention: number;
+            /**
+             * Days
+             * @description days with a posterior γ
+             */
+            days: number;
+            /** Daysneeded */
+            daysNeeded: number;
+            gamma: components["schemas"]["GexPhaseGamma"];
+            /**
+             * Gap
+             * @description why not: days (too few) · band (too wide to tell) · null
+             */
+            gap: string | null;
+            /** Hi */
+            hi: number;
+            /** Lo */
+            lo: number;
+            /** Loopgain */
+            loopGain: number;
+            /** Mean */
+            mean: number;
+            /**
+             * Measured
+             * @description false = read no number off this D, see gap
+             */
+            measured: boolean;
+        };
+        /** GexPhaseGamma */
+        GexPhaseGamma: {
+            /** Convention */
+            convention: number;
+            /** Mean */
+            mean: number;
+            /** Q05 */
+            q05: number;
+            /** Q95 */
+            q95: number;
+        };
+        /**
+         * GexPhaseLambda
+         * @description λ over one slice of a day's bars.
+         */
+        GexPhaseLambda: {
+            /**
+             * Lambda
+             * @description bp of return per unit of flow imbalance
+             */
+            lambda: number;
+            /**
+             * N
+             * @description bars used
+             */
+            n: number;
+            /** Se */
+            se: number;
+        };
+        /**
+         * GexPhaseOut
+         * @description GET /api/tape/{symbol}/phase — newest day first.
+         */
+        GexPhaseOut: {
+            /** Asof */
+            asOf: string;
+            /** Barseconds */
+            barSeconds: number;
+            /** Days */
+            days: components["schemas"]["GexPhaseDay"][];
+            /** Daysused */
+            daysUsed: number;
+            /**
+             * Flow
+             * @description all · quote
+             */
+            flow: string;
+            /** Legend */
+            legend: {
+                [key: string]: string;
+            };
+            /**
+             * Live
+             * @description today's session is open and its tape still growing
+             */
+            live: boolean;
+            /** Notes */
+            notes: string[];
+            /** Openminutes */
+            openMinutes: number;
+            /** Reading */
+            reading: string;
+            relation: components["schemas"]["GexPhaseRelation"] | null;
+            relationNorm: components["schemas"]["GexPhaseRelation"] | null;
+            /**
+             * Source
+             * @description sip (every print, Alpaca, NBBO quote rule) · webull (the recorder)
+             */
+            source: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** GexPhasePosterior */
+        GexPhasePosterior: {
+            /** Mean */
+            mean: number;
+            /** Plong */
+            pLong: number;
+            /** Sd */
+            sd: number;
+        };
+        /**
+         * GexPhaseReading
+         * @description One GEX reading the tape recorder kept.
+         */
+        GexPhaseReading: {
+            /** At */
+            at: string | null;
+            /** Gross */
+            gross: number | null;
+            /** Net */
+            net: number | null;
+            /** Signedshare */
+            signedShare: number | null;
+            /** Spot */
+            spot: number | null;
+            /** Tozero */
+            toZero: number | null;
+            /**
+             * X
+             * @description net ÷ gross, convention sign
+             */
+            x: number | null;
+            /** Xflow */
+            xFlow: number | null;
+            /** Zerogamma */
+            zeroGamma: number | null;
+        };
+        /** GexPhaseRelation */
+        GexPhaseRelation: {
+            /** Corr */
+            corr: number;
+            /** Days */
+            days: number;
+            /** Intercept */
+            intercept: number;
+            /** Slope */
+            slope: number;
+        };
+        /**
+         * GexPhaseUsual
+         * @description The stock's usual λ for a day, from the days before it.
+         */
+        GexPhaseUsual: {
+            /**
+             * Days
+             * @description earlier days averaged (≥ 3)
+             */
+            days: number;
+            /**
+             * Lambda
+             * @description mean λ/σ of the earlier days × this day's σ
+             */
+            lambda: number;
+            /**
+             * Scaled
+             * @description false = the day has no σ yet, plain mean of the earlier λ
+             */
+            scaled: boolean;
+            /**
+             * Se
+             * @description standard error of that mean
+             */
+            se: number;
+        };
+        /** HedgeDay */
+        HedgeDay: {
+            /** B */
+            b: number | null;
+            /** Coveredshare */
+            coveredShare: number;
+            /** Date */
+            date: string;
+            /** Gexgross */
+            gexGross: number | null;
+            /** Gexnet */
+            gexNet: number | null;
+            /**
+             * Group
+             * @description sign of the day's first GEX reading
+             * @enum {string}
+             */
+            group: "long" | "short" | "unknown";
+            /** Hedgeshareofvolume */
+            hedgeShareOfVolume: number | null;
+            /** Hedgesharesper1Pct */
+            hedgeSharesPer1Pct: number | null;
+            /** Holes */
+            holes: number;
+            /** Prints */
+            prints: number;
+            /**
+             * Quotesidedshare
+             * @description share of volume the quote decided (Webull side / NBBO)
+             */
+            quoteSidedShare: number | null;
+            /** Retautocorr */
+            retAutocorr: number | null;
+            /** Rows */
+            rows: number;
+            /** Seb */
+            seB: number | null;
+            /** Spot */
+            spot: number | null;
+            /** Volume */
+            volume: number;
+        };
+        /** HedgeDifference */
+        HedgeDifference: {
+            /** Se */
+            se: number;
+            /** Shortminuslong */
+            shortMinusLong: number;
+            /** T */
+            t: number | null;
+        };
+        /**
+         * HedgeGroupFit
+         * @description f[k+1] = a_day + b·r[k] + c·f[k] + e over one group of days; HC1 errors.
+         */
+        HedgeGroupFit: {
+            /** B */
+            b: number;
+            /** Bars */
+            bars: number;
+            /** C */
+            c: number;
+            /** Days */
+            days: number;
+            /** Seb */
+            seB: number;
+            /** Sec */
+            seC: number;
+            /** Tb */
+            tB: number | null;
+        };
+        /** HedgeGroups */
+        HedgeGroups: {
+            all: components["schemas"]["HedgeGroupFit"] | null;
+            long: components["schemas"]["HedgeGroupFit"] | null;
+            short: components["schemas"]["HedgeGroupFit"] | null;
+            unknown: components["schemas"]["HedgeGroupFit"] | null;
+        };
+        /**
+         * HedgeTestOut
+         * @description GET /api/tape/{symbol}/hedge-test — context for how moves may behave, never a direction.
+         */
+        HedgeTestOut: {
+            /** Asof */
+            asOf: string;
+            /** Barseconds */
+            barSeconds: number;
+            /** Days */
+            days: components["schemas"]["HedgeDay"][];
+            /**
+             * Daysstored
+             * @description days the recorder kept (GEX readings)
+             */
+            daysStored: number;
+            /** Daysused */
+            daysUsed: number;
+            difference: components["schemas"]["HedgeDifference"] | null;
+            /** Engine */
+            engine: string;
+            /** Enough */
+            enough: boolean;
+            /**
+             * Flow
+             * @enum {string}
+             */
+            flow: "all" | "quote";
+            /**
+             * Gexby
+             * @enum {string}
+             */
+            gexBy: "all" | "0-1" | "30-45";
+            groups: components["schemas"]["HedgeGroups"];
+            /** Mindays */
+            minDays: number;
+            /** Model */
+            model: string;
+            /** Reading */
+            reading: string;
+            /** Siperrors */
+            sipErrors: components["schemas"]["OrderflowDayError"][];
+            /**
+             * Sippending
+             * @description SIP sessions still to pull for the recorded days; null for webull
+             */
+            sipPending: number | null;
+            /** Sipprogress */
+            sipProgress: components["schemas"]["OrderflowProgress"][];
+            /**
+             * Source
+             * @description sip (every print, Alpaca) | webull (the recorder)
+             */
+            source: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** OptionsLastVerified */
+        OptionsLastVerified: {
+            /** At */
+            at: string;
+            /** Samecode */
+            sameCode: boolean;
+            /** Session */
+            session: string;
+        };
+        /**
+         * OptionsLiveCheck
+         * @description backend/chain_canary.py: has the code that is running been seen to work on Yahoo?
+         */
+        OptionsLiveCheck: {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /** Codehash */
+            codeHash: string;
+            /**
+             * Failed
+             * @default []
+             */
+            failed: string[];
+            lastVerified: components["schemas"]["OptionsLastVerified"] | null;
+            /**
+             * Session
+             * @default null
+             */
+            session: string | null;
+            /**
+             * State
+             * @description verified | failed | pending_live
+             */
+            state: string;
+        };
+        /** OrderflowDayError */
+        OrderflowDayError: {
+            /** Day */
+            day: string;
+            /** Error */
+            error: string | null;
+        };
+        /** OrderflowProgress */
+        OrderflowProgress: {
+            /** Day */
+            day: string;
+            /** Pages */
+            pages: number;
+            /** Prints */
+            prints: number;
+        };
+        /**
          * ProviderStatus
          * @description One quote vendor as `sources.registry.status()` reports it.
          */
@@ -37,6 +723,703 @@ export interface components {
             active: string;
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
+        };
+        /**
+         * RateRow
+         * @description One tenor of a government bond curve on the MARKET MONITOR board.
+         */
+        RateRow: {
+            /**
+             * Asof
+             * @description date of the value
+             */
+            asOf: string;
+            /**
+             * Changebp
+             * @description bp vs the previous observation
+             */
+            changeBp: number | null;
+            /**
+             * Chartnote
+             * @description what that chart draws, in words
+             */
+            chartNote: string | null;
+            /**
+             * Chartsymbol
+             * @description what the chart opens: a Yahoo yield index (^TNX, intraday) or a daily series of this row's own source (UST:7Y, JGB:10Y — rate_series.py); null when none
+             */
+            chartSymbol: string | null;
+            /**
+             * Country
+             * @description US · JP
+             */
+            country: string;
+            /**
+             * Id
+             * @description "US 10Y" — the row key (hide / select), never shown
+             */
+            id: string;
+            /**
+             * Label
+             * @description what the row shows: "10Y Note", "3M Bill", "30Y Bond", "10Y JGB"
+             */
+            label: string;
+            /**
+             * Source
+             * @description where the value is read: "FRED DGS10", "MOF"
+             */
+            source: string;
+            /** Sparkline1 */
+            sparkline1: number[];
+            /**
+             * Tenor
+             * @description "10Y"
+             */
+            tenor: string;
+            /**
+             * Value
+             * @description yield, %
+             */
+            value: number;
+            /**
+             * Ytdbp
+             * @description bp vs the first observation of the year
+             */
+            ytdBp: number;
+        };
+        /**
+         * RatesCurveOut
+         * @description GET /api/rates/curve — US Treasury (FRED) + JGB (MOF) curves as board rows.
+         */
+        RatesCurveOut: {
+            /** Asof */
+            asOf: string;
+            /** Jp */
+            jp: components["schemas"]["RateRow"][];
+            /**
+             * Jpsource
+             * @description mof · fred (OECD monthly 10Y, when MOF is down)
+             */
+            jpSource: string;
+            /** Jpstale */
+            jpStale: boolean;
+            /** Us */
+            us: components["schemas"]["RateRow"][];
+            /**
+             * Userror
+             * @description set when FRED_API_KEY is missing
+             */
+            usError: string | null;
+        };
+        /** ResearchHeadline */
+        ResearchHeadline: {
+            /** Outlet */
+            outlet: string;
+            /** Published At */
+            published_at: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** ResearchNews */
+        ResearchNews: {
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * @description bofa · pulse · jpm · gs
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["ResearchHeadline"][];
+            /** Label */
+            label: string;
+            /** Note */
+            note: string;
+            /** Pulled */
+            pulled: string | null;
+        };
+        /**
+         * ResearchOut
+         * @description GET /api/news/research — two Fed surveys with numbers, four sources as headlines.
+         */
+        ResearchOut: {
+            /** News */
+            news: components["schemas"]["ResearchNews"][];
+            /**
+             * Pending
+             * @description sources being read now — ask again shortly
+             */
+            pending: string[];
+            sme: components["schemas"]["SmePart"];
+            spf: components["schemas"]["SpfPart"];
+        };
+        /** RsCounts */
+        RsCounts: {
+            /** Downloaded */
+            downloaded: number;
+            /** Liquid */
+            liquid: number;
+            /**
+             * Members
+             * @description index members in the holdings file
+             */
+            members: number;
+            /** Ranked */
+            ranked: number;
+            /** Universe */
+            universe: number;
+        };
+        /** RsHistoryPoint */
+        RsHistoryPoint: {
+            /** Rs */
+            rs: number | null;
+            /** Rs Raw */
+            rs_raw: number | null;
+            /** Session */
+            session: string;
+        };
+        /** RsIndustry */
+        RsIndustry: {
+            /** Industry */
+            industry: string;
+            /**
+             * Median
+             * @description median member RS percentile
+             */
+            median: number;
+            /** Median 3M */
+            median_3m: number | null;
+            /** N */
+            n: number;
+            /**
+             * Rs
+             * @description percentile among industries
+             */
+            rs: number | null;
+            /** Sector */
+            sector: string | null;
+            /** Top */
+            top: string[];
+        };
+        /** RsListItem */
+        RsListItem: {
+            /**
+             * Adv50
+             * @description average $ volume, 50 sessions
+             */
+            adv50: number | null;
+            /**
+             * Close
+             * @description last adjusted close of the session
+             */
+            close: number | null;
+            /** Exch */
+            exch: string | null;
+            /**
+             * Falling
+             * @description the price itself is falling: ret3m < 0 and below the 200-session average; null when one of them is unknown
+             * @default null
+             */
+            falling: boolean | null;
+            /**
+             * From High
+             * @description % from the 52-week high (≤ 0)
+             */
+            from_high: number | null;
+            /** Industry */
+            industry: string | null;
+            /**
+             * Industry Rs
+             * @description the industry's percentile among industries
+             */
+            industry_rs: number | null;
+            /** Liquid */
+            liquid: boolean;
+            /** Mcap */
+            mcap: number | null;
+            /**
+             * Mom12 1
+             * @description 12-month return skipping the last 21 sessions, %
+             */
+            mom12_1: number | null;
+            /** Mom Pct */
+            mom_pct: number | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Ret3M
+             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @default null
+             */
+            ret3m: number | null;
+            /**
+             * Rs
+             * @description RS percentile today
+             */
+            rs: number | null;
+            /**
+             * Rs 1M
+             * @description RS percentile with data cut 20 sessions back
+             */
+            rs_1m: number | null;
+            /** Rs 3M */
+            rs_3m: number | null;
+            /** Rs 6M */
+            rs_6m: number | null;
+            /**
+             * Rs Raw
+             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             */
+            rs_raw: number | null;
+            /** Sector */
+            sector: string | null;
+            /**
+             * Symbol
+             * @description Yahoo spelling (BRK-B)
+             */
+            symbol: string;
+            /**
+             * Vs200
+             * @description % the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history
+             * @default null
+             */
+            vs200: number | null;
+        };
+        /**
+         * RsListOut
+         * @description GET /api/rs/list — one session's rows, filtered and sorted.
+         */
+        RsListOut: {
+            /** Complete */
+            complete: boolean;
+            /** Computed At */
+            computed_at: string | null;
+            counts: components["schemas"]["RsCounts"] | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /** Items */
+            items: components["schemas"]["RsListItem"][];
+            /** Liquid */
+            liquid: boolean;
+            /**
+             * Not Falling
+             * @description sort=fall only: names left out because their price is not falling
+             * @default null
+             */
+            not_falling: number | null;
+            /** Offset */
+            offset: number;
+            /**
+             * Price Fields
+             * @description the session's rows carry ret3m / vs200 (false = computed before 2026-12-15)
+             * @default null
+             */
+            price_fields: boolean | null;
+            /** Returned */
+            returned: number;
+            /** Session */
+            session: string | null;
+            /** Sort */
+            sort: string;
+            /** Total Matching */
+            total_matching: number;
+            /** @default null */
+            universe: components["schemas"]["RsUniverse"] | null;
+        };
+        /**
+         * RsRow
+         * @description One ranked US stock of a session. Percentiles are 0–99 over every ranked name.
+         */
+        RsRow: {
+            /**
+             * Adv50
+             * @description average $ volume, 50 sessions
+             */
+            adv50: number | null;
+            /**
+             * Close
+             * @description last adjusted close of the session
+             */
+            close: number | null;
+            /** Exch */
+            exch: string | null;
+            /**
+             * From High
+             * @description % from the 52-week high (≤ 0)
+             */
+            from_high: number | null;
+            /** Industry */
+            industry: string | null;
+            /** Liquid */
+            liquid: boolean;
+            /** Mcap */
+            mcap: number | null;
+            /**
+             * Mom12 1
+             * @description 12-month return skipping the last 21 sessions, %
+             */
+            mom12_1: number | null;
+            /** Mom Pct */
+            mom_pct: number | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Ret3M
+             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @default null
+             */
+            ret3m: number | null;
+            /**
+             * Rs
+             * @description RS percentile today
+             */
+            rs: number | null;
+            /**
+             * Rs 1M
+             * @description RS percentile with data cut 20 sessions back
+             */
+            rs_1m: number | null;
+            /** Rs 3M */
+            rs_3m: number | null;
+            /** Rs 6M */
+            rs_6m: number | null;
+            /**
+             * Rs Raw
+             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             */
+            rs_raw: number | null;
+            /** Sector */
+            sector: string | null;
+            /**
+             * Symbol
+             * @description Yahoo spelling (BRK-B)
+             */
+            symbol: string;
+            /**
+             * Vs200
+             * @description % the last close is above (+) / below (−) its 200-session average; null under 200 sessions of history
+             * @default null
+             */
+            vs200: number | null;
+        };
+        /**
+         * RsStatusOut
+         * @description GET /api/rs/status — the nightly job on this machine and the latest file.
+         */
+        RsStatusOut: {
+            /**
+             * Claim
+             * @description who is computing expected_session (device, heartbeat)
+             */
+            claim: {
+                [key: string]: unknown;
+            } | null;
+            /** Computed At */
+            computed_at: string | null;
+            /** Computed By */
+            computed_by: string | null;
+            counts: components["schemas"]["RsCounts"] | null;
+            /** Device */
+            device: string;
+            /** Done */
+            done: number;
+            /**
+             * Expected Session
+             * @description the latest US session whose data should be out
+             */
+            expected_session: string;
+            /** Last Check */
+            last_check: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Run */
+            last_run: {
+                [key: string]: unknown;
+            } | null;
+            /** Latest Session */
+            latest_session: string | null;
+            /**
+             * Mode
+             * @description auto · never · off (RS_RATING)
+             */
+            mode: string;
+            /**
+             * Phase
+             * @description universe · metadata · prices · compute
+             */
+            phase: string | null;
+            /**
+             * Root
+             * @description drive (shared folder) or local
+             */
+            root: string;
+            /** Running */
+            running: boolean;
+            /** Sessions */
+            sessions: number;
+            /** Total */
+            total: number;
+            /** @default null */
+            universe: components["schemas"]["RsUniverse"] | null;
+            /**
+             * Waiting
+             * @description why the run is paused (Yahoo cooldown)
+             */
+            waiting: string | null;
+        };
+        /**
+         * RsSymbolOut
+         * @description GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not).
+         */
+        RsSymbolOut: {
+            /** Computed At */
+            computed_at: string | null;
+            counts: components["schemas"]["RsCounts"] | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * History
+             * @default null
+             */
+            history: components["schemas"]["RsHistoryPoint"][] | null;
+            /** @default null */
+            industry: components["schemas"]["RsIndustry"] | null;
+            /** Ranked */
+            ranked: boolean;
+            /** @default null */
+            row: components["schemas"]["RsRow"] | null;
+            /** Session */
+            session: string | null;
+            /** Symbol */
+            symbol: string;
+            /** @default null */
+            universe: components["schemas"]["RsUniverse"] | null;
+        };
+        /** RsUniverse */
+        RsUniverse: {
+            /**
+             * As Of
+             * @description date of the member list used
+             */
+            as_of: string | null;
+            /**
+             * Id
+             * @description sp500
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * SavedChainStamp
+         * @description Which saved chain an options answer was made from.
+         */
+        SavedChainStamp: {
+            /**
+             * At
+             * @description when the quotes are from, UTC (the close, when read after it)
+             */
+            at: string;
+            /** Note */
+            note: string;
+            /**
+             * Quotedshare
+             * @description near-the-money contracts with a bid and an ask, 0–1
+             */
+            quotedShare: number | null;
+            /** Readat */
+            readAt: string | null;
+            /**
+             * Reason
+             * @description blank | failed (Yahoo, market shut) | picked | scenario
+             */
+            reason: string;
+            /**
+             * Scenario
+             * @default null
+             */
+            scenario: string | null;
+            /**
+             * Session
+             * @description US session, YYYY-MM-DD
+             */
+            session: string;
+            /**
+             * Slot
+             * @description last | open | mid
+             */
+            slot: string | null;
+        };
+        /** SavedScenario */
+        SavedScenario: {
+            /** At */
+            at: string;
+            /** Name */
+            name: string;
+            /** Why */
+            why: string;
+        };
+        /** SavedSession */
+        SavedSession: {
+            /** At */
+            at: string;
+            /** Expiries */
+            expiries: number;
+            /** Quotedshare */
+            quotedShare: number | null;
+            /** Session */
+            session: string;
+            /** Slots */
+            slots: string[];
+        };
+        /**
+         * SavedSessionsOut
+         * @description GET /api/options/{symbol}/saved-sessions
+         */
+        SavedSessionsOut: {
+            /** Keepsessions */
+            keepSessions: number;
+            liveCheck: components["schemas"]["OptionsLiveCheck"];
+            /** Scenarios */
+            scenarios: components["schemas"]["SavedScenario"][];
+            /** Sessions */
+            sessions: components["schemas"]["SavedSession"][];
+            /** Symbol */
+            symbol: string;
+        };
+        /** SmeGroup */
+        SmeGroup: {
+            /** Rows */
+            rows: components["schemas"]["SmeRow"][];
+            /** Title */
+            title: string;
+        };
+        /** SmePart */
+        SmePart: {
+            /** Error */
+            error: string | null;
+            /** Pulled */
+            pulled: string | null;
+            survey: components["schemas"]["SmeSurvey"] | null;
+        };
+        /** SmeRow */
+        SmeRow: {
+            /** Label */
+            label: string;
+            /**
+             * Median
+             * @description %
+             */
+            median: number;
+            /**
+             * N
+             * @description respondents who answered
+             */
+            n: number | null;
+            /** P25 */
+            p25: number | null;
+            /** P75 */
+            p75: number | null;
+            /**
+             * Prev
+             * @description median of the survey before; null = not asked then
+             */
+            prev: number | null;
+        };
+        /** SmeSurvey */
+        SmeSurvey: {
+            /** Data Url */
+            data_url: string;
+            /** Groups */
+            groups: components["schemas"]["SmeGroup"][];
+            /**
+             * Period
+             * @description "October 2026"
+             */
+            period: string;
+            /** Prev Period */
+            prev_period: string | null;
+            /**
+             * Released
+             * @description the day the questions went out
+             */
+            released: string | null;
+            /** Url */
+            url: string;
+        };
+        /** SpfPair */
+        SpfPair: {
+            /** New */
+            new: number | null;
+            /**
+             * Prev
+             * @description the previous survey's figure; null = not asked then
+             */
+            prev: number | null;
+        };
+        /** SpfPart */
+        SpfPart: {
+            /** Error */
+            error: string | null;
+            /** Pulled */
+            pulled: string | null;
+            survey: components["schemas"]["SpfSurvey"] | null;
+        };
+        /** SpfRow */
+        SpfRow: {
+            /**
+             * Group
+             * @description "Quarterly data", "Annual data (…)"
+             */
+            group: string;
+            /**
+             * Label
+             * @description "2026:Q4"
+             */
+            label: string;
+            /**
+             * Values
+             * @description one per entry of the table's columns
+             */
+            values: components["schemas"]["SpfPair"][];
+        };
+        /** SpfSurvey */
+        SpfSurvey: {
+            /**
+             * Headlines
+             * @description the release's own section headings
+             */
+            headlines: string[];
+            /**
+             * Period
+             * @description "2026 Q4"
+             */
+            period: string;
+            /** Released */
+            released: string | null;
+            /** Tables */
+            tables: components["schemas"]["SpfTable"][];
+            /** Url */
+            url: string;
+        };
+        /** SpfTable */
+        SpfTable: {
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: components["schemas"]["SpfRow"][];
+            /** Title */
+            title: string;
         };
     };
     responses: never;

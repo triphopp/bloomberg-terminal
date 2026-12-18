@@ -11,6 +11,7 @@
  * (A ×1 · B ×0.5 · C ×0), capped by TRADE GUARD. plans/pre-buy-check.md.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 
 import { useOpenRisk } from "../alerts/useOpenRisk";
@@ -25,7 +26,9 @@ import {
   usePrebuyCheck,
   useSymbolNews,
 } from "../hooks/usePrebuyCheck";
+import { apiGet } from "../lib/api";
 import { QUAD_COLOR, QUAD_MEANING } from "../lib/rrg-quadrant";
+import { type RsSymbolOut, rsCell, rsPath, rsTrend, sessionLabel } from "../lib/rs-rating";
 import type { ceresColors } from "../lib/theme-config";
 import { summarizeTone } from "./news/tone-summary";
 import { cellBg, cellFg } from "./rotation-table";
@@ -230,6 +233,13 @@ export const CheckPanel = memo(function CheckPanel({
   const proxyOf = target && symbol && target !== symbol.toUpperCase() ? symbol.toUpperCase() : null;
   const { data, isLoading, isError, error, refetch } = usePrebuyCheck(target, applies);
   const news = useSymbolNews(target, applies);
+  // RS Rating — momentum against the whole US market, context only (not a check, not counted).
+  const rs = useQuery<RsSymbolOut>({
+    queryKey: ["rs-symbol", target],
+    queryFn: ({ signal }) => apiGet(`/api/rs/symbol/${encodeURIComponent(target ?? "")}`, signal),
+    enabled: !!target && applies,
+    staleTime: 15 * 60_000,
+  });
   const openRisk = useOpenRisk();
   const openCalendar = useOpenCalendar();
   const openTools = useOpenTools();
@@ -426,6 +436,9 @@ export const CheckPanel = memo(function CheckPanel({
           />
         )}
 
+        {/* RS Rating — context only */}
+        {rs.data?.session && <RsBlock d={rs.data} cls={fsSmall} />}
+
         {/* News tone — context only */}
         {tone && (
           <div className="mt-1.5">
@@ -601,6 +614,65 @@ function MonthStrip({
           </span>
         </button>
       ))}
+    </div>
+  );
+}
+
+/** RS against every ranked US stock (backend/rs_rating.py) — context, not a check. */
+function RsBlock({ d, cls }: { d: RsSymbolOut; cls: string }) {
+  const r = d.row;
+  const trend = r ? rsTrend(r.rs, r.rs_3m) : null;
+  const ind = d.industry;
+  return (
+    <div className="mt-1.5">
+      <div className={`flex items-center gap-2 ${cls} text-bb-text-sec`}>
+        <span
+          className="whitespace-nowrap"
+          title="Relative strength vs SPY, percentile among the S&P 500 members"
+        >
+          RS · {d.universe?.name ?? "US"} · CLOSE {sessionLabel(d.session).toUpperCase()}
+        </span>
+        <span className="ml-auto whitespace-nowrap text-bb-text-dim">context, not counted</span>
+      </div>
+      {!r ? (
+        <div className={`${cls} text-bb-text-dim`}>
+          not ranked — not an S&P 500 member, or under 120 sessions of history
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-baseline gap-x-2 py-0.5" title={rsPath(r)}>
+            <span
+              className={`font-bold whitespace-nowrap ${trend === "up" ? "text-bb-up" : trend === "down" ? "text-bb-down" : "text-bb-text"}`}
+            >
+              RS {rsCell(r)}
+            </span>
+            <span className={`${cls} whitespace-nowrap text-bb-text-sec`}>
+              3M ago {r.rs_3m ?? "—"} · 6M ago {r.rs_6m ?? "—"}
+            </span>
+            {r.ret3m !== undefined && (
+              <span
+                className={`${cls} whitespace-nowrap text-bb-text-sec`}
+                title="The price's own 3-month return, not against SPY — RS is relative, so a low RS can still be a rising price"
+              >
+                price 3M {r.ret3m == null ? "—" : `${r.ret3m > 0 ? "+" : ""}${r.ret3m.toFixed(1)}%`}{" "}
+                abs
+              </span>
+            )}
+            <span className={`${cls} whitespace-nowrap text-bb-text-dim`}>
+              12-1 pct {r.mom_pct ?? "—"} ·{" "}
+              {r.from_high == null ? "—" : `${r.from_high.toFixed(1)}%`} from high
+            </span>
+          </div>
+          {ind && (
+            <div
+              className={`${cls} text-bb-text-dim truncate`}
+              title={`top: ${ind.top.join(", ")}`}
+            >
+              {ind.industry} · industry RS {ind.rs ?? "—"} of {ind.n} names · median {ind.median}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

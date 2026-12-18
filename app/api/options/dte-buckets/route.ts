@@ -11,6 +11,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "symbol is required" }, { status: 400 });
   }
   const params = new URLSearchParams();
+  const saved = searchParams.get("saved");
+  if (saved) params.set("saved", saved);
   if (searchParams.get("refresh") === "1") params.set("refresh", "true");
   try {
     const url = `${PYTHON_API}/api/options/${encodeURIComponent(symbol.toUpperCase())}/dte-buckets?${params}`;

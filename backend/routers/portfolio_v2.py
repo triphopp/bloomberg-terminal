@@ -6,6 +6,7 @@ import overnight_quotes
 import io
 import json
 import logging
+import math
 import re
 import sqlite3
 import threading
@@ -26,6 +27,7 @@ from sources import market_data
 from cache import TTLCache
 from db import audit_reason, get_db
 import ledger
+import market_snapshots
 import period_lock
 import perf_core
 import trade_dates
@@ -555,9 +557,10 @@ class CashIn(BaseModel):
     # calculation reads; `income` is display-only (the Excel import's gross).
     income: Optional[float] = None
     investment: float = 0
-    exchange_rate: float = 1
+    exchange_rate: Optional[float] = None   # blank = 1 on a new row, as stored on an edit
     note: str = ""
     wallet: Optional[str] = None   # ledger v2: THB wallet it lands in (blank = default)
+    request_id: Optional[str] = None   # see _request_id
 
 
 CASH_FLOW_TYPES = ("DEPOSIT", "WITHDRAW")
@@ -575,14 +578,14 @@ def _cash_values(body: "CashIn") -> tuple[str, float, float]:
         # A row with no money in it is never intended — it is what a client
         # sending fields this server does not know looks like after they are
         # dropped. Refuse it rather than post a silent zero.
-        if income == 0 and investment == 0:
+        if (income == 0 and investment == 0) or not (math.isfinite(income) and math.isfinite(investment)):
             raise HTTPException(status_code=400, detail="cash entry has no amount")
         return "CASH", income, investment
     ftype = body.flow_type.upper()
     if ftype not in CASH_FLOW_TYPES:
         raise HTTPException(status_code=400, detail=f"flow_type must be one of {CASH_FLOW_TYPES}")
     amount = float(body.amount or 0)
-    if amount <= 0:
+    if not (math.isfinite(amount) and amount > 0):
         raise HTTPException(status_code=400, detail="amount must be positive")
     signed = amount if ftype == "DEPOSIT" else -amount
     income = amount if body.income is None else float(body.income)
@@ -607,6 +610,7 @@ class CashTransferIn(BaseModel):
     date: str
     amount: float
     note: str = ""
+    request_id: Optional[str] = None   # see _request_id
 
 
 class CashReconcileIn(BaseModel):
@@ -636,6 +640,7 @@ class DividendIn(BaseModel):
     # saw the warning and confirmed).
     force: bool = False
     wallet: Optional[str] = None   # ledger v2: wallet the dividend is paid into
+    request_id: Optional[str] = None   # see _request_id
 
 
 # ── Symbol Resolver (plans/port-redesign.md Step 1) ──────────────────────────
@@ -793,7 +798,10 @@ def resolve_symbol(q: str = Query(..., min_length=1), account_id: str = Query(..
 def list_accounts(account_id: Optional[str] = Query(None)):
     """The accounts of one book: the personal accounts by default, a fund's
     with `account_id=fund:<id>`. A fund account is never listed with the
-    personal ones (account_scope.py)."""
+    personal ones (account_scope.py).
+
+    `sub_ports` = the sub-account tags its trades carry ("Finansia (1000002)"),
+    read from the book: real account numbers never go into the code."""
     if not isinstance(account_id, str):
         account_id = None
     _scope_sql, _scope_params = account_scope.accounts_where(account_id)
@@ -802,7 +810,11 @@ def list_accounts(account_id: Optional[str] = Query(None)):
             f"SELECT * FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql} ORDER BY created_at",
             _scope_params,
         ).fetchall()
-    return [dict(r) for r in rows]
+        tags: dict[str, set[str]] = {}
+        for r in conn.execute("SELECT DISTINCT account_id, note FROM trades WHERE note LIKE '%(%)%'"):
+            if tag := sub_port_segment(r["note"]):
+                tags.setdefault(r["account_id"], set()).add(tag)
+    return [{**dict(r), "sub_ports": sorted(tags.get(r["id"], ()))} for r in rows]
 
 
 @router.post("/accounts", status_code=201)
@@ -1020,12 +1032,9 @@ def create_trade(body: TradeIn):
                                               "date_entry": body.date_entry,
                                               "date_exit": body.date_exit,
                                               "executed_at": executed_at})
-        dup = slip_evidence.booked(conn, body.account_id, order_ref)
+        dup = slip_evidence.booked(conn, order_ref)
         if dup:
-            d = dup[0]
-            raise HTTPException(status_code=409, detail=(
-                f"Order {order_ref} is already in the book: {d['symbol']} {d['date_entry']} "
-                f"× {d['volume']} (trade {d['id'][:8]})"))
+            raise HTTPException(status_code=409, detail=slip_evidence.booked_message(order_ref, dup[0]))
         # Deterministic resolver evidence wins. Explicit currency supports the
         # confirmed manual-override path; account currency is only the last fallback.
         inferred = infer_instrument_currency(
@@ -1037,6 +1046,11 @@ def create_trade(body: TradeIn):
             or normalize_currency(acc["currency"], "THB")
             or "THB"
         )
+        if sidecar:
+            why = slip_evidence.mismatch(conn, sidecar, body.account_id, currency, body.market,
+                                         body.resolved_symbol or body.symbol)
+            if why:
+                raise HTTPException(status_code=409, detail=why)
         entry_fx = _capture_thb_rate(
             currency, body.date_entry, body.exchange_rate, conn=conn
         )
@@ -1680,7 +1694,7 @@ def get_takeover(account_id: Optional[str] = Query(None), base_currency: str = Q
     # Takeover debt: the inherited loss belongs to the sub-portfolio that was
     # taken over, and any profit that sub-portfolio makes afterwards — on the
     # transferred lots or on anything bought with its cash — pays it down.
-    # Scope = account + sub-port (Finansia 6065151 ≠ 0153717). Realized here;
+    # Scope = account + sub-port (Finansia 1000002 ≠ 1000001). Realized here;
     # the frontend adds the unrealized P&L of the scope's open positions.
     scopes: dict[tuple[str, str], dict] = {}
     for t, lot in zip(rows, lots):
@@ -1827,180 +1841,330 @@ def sell_position(body: SellIn):
         2. Reduces the original trade's volume (remaining shares stay open)
     """
     with get_db() as conn:
-        # Find the open position
-        row = conn.execute(
-            "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'",
-            (body.trade_id,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Open position not found")
+        return _sell_lot(conn, body)
 
-        pos = dict(row)
-        total_volume = float(pos["volume"])
-        sell_vol = float(body.sell_volume) if body.sell_volume > 0 else total_volume
-        _guard_trade_dates({**pos, "date_exit": body.sell_date}, only={"date_exit"})
-        period_lock.check_days(conn, pos["account_id"], (body.sell_date,), f"a {pos['symbol']} sale")
 
-        if sell_vol > total_volume:
-            raise HTTPException(status_code=400, detail=f"Sell volume ({sell_vol}) exceeds position volume ({total_volume})")
+def _sell_lot(conn, body: SellIn) -> dict:
+    """One lot's sale inside the caller's transaction (/sell and /sell-lots)."""
+    # Find the open position
+    row = conn.execute(
+        "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'",
+        (body.trade_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Open position not found")
 
-        # The sub-port this lot sits in: a sale is priced off that pool only —
-        # 6065151 and 6065157 hold the same stock as two positions at the broker.
-        pool = pool_of(conn, pos["account_id"], pos.get("note"))
+    pos = dict(row)
+    total_volume = float(pos["volume"])
+    sell_vol = float(body.sell_volume) if body.sell_volume > 0 else total_volume
+    _guard_trade_dates({**pos, "date_exit": body.sell_date}, only={"date_exit"})
+    period_lock.check_days(conn, pos["account_id"], (body.sell_date,), f"a {pos['symbol']} sale")
 
-        # Cost override takes priority; fall back to AVCO across the pool's open lots
-        override_row = conn.execute(
-            "SELECT avg_cost FROM position_cost_overrides WHERE account_id = ? AND symbol = ?",
+    if sell_vol > total_volume:
+        raise HTTPException(status_code=400, detail=f"Sell volume ({sell_vol}) exceeds position volume ({total_volume})")
+
+    # The sub-port this lot sits in: a sale is priced off that pool only —
+    # 1000002 and 1000003 hold the same stock as two positions at the broker.
+    pool = pool_of(conn, pos["account_id"], pos.get("note"))
+
+    # Cost override takes priority; fall back to AVCO across the pool's open lots
+    override_row = conn.execute(
+        "SELECT avg_cost FROM position_cost_overrides WHERE account_id = ? AND symbol = ?",
+        (pos["account_id"], pos["symbol"])
+    ).fetchone()
+    if override_row:
+        avg_cost = float(override_row["avg_cost"])
+    else:
+        all_lots = [l for l in conn.execute(
+            "SELECT price_entry, volume, note FROM trades "
+            "WHERE account_id = ? AND symbol = ? AND win_loss = 'P'",
             (pos["account_id"], pos["symbol"])
-        ).fetchone()
-        if override_row:
-            avg_cost = float(override_row["avg_cost"])
+        ).fetchall() if pool_of(conn, pos["account_id"], l["note"]) == pool]
+        total_vol_all = sum(float(l["volume"]) for l in all_lots)
+        if total_vol_all > 0:
+            avg_cost = sum(float(l["price_entry"]) * float(l["volume"]) for l in all_lots) / total_vol_all
         else:
-            all_lots = [l for l in conn.execute(
-                "SELECT price_entry, volume, note FROM trades "
-                "WHERE account_id = ? AND symbol = ? AND win_loss = 'P'",
-                (pos["account_id"], pos["symbol"])
-            ).fetchall() if pool_of(conn, pos["account_id"], l["note"]) == pool]
-            total_vol_all = sum(float(l["volume"]) for l in all_lots)
-            if total_vol_all > 0:
-                avg_cost = sum(float(l["price_entry"]) * float(l["volume"]) for l in all_lots) / total_vol_all
-            else:
-                avg_cost = float(pos["price_entry"])
+            avg_cost = float(pos["price_entry"])
 
-        entry_price = avg_cost
-        exit_price  = float(body.sell_price)
-        remaining   = round(total_volume - sell_vol, 8)
-        pos_ccy = _position_currency(pos)
-        exit_fx = _capture_thb_rate(pos_ccy, body.sell_date, conn=conn)
-        fee_exit, _ = _fee_for(conn, pos["account_id"], pos_ccy, "SELL",
-                               sell_vol, exit_price, body.commission)
-        fee_exit = fee_exit or 0.0
+    entry_price = avg_cost
+    exit_price  = float(body.sell_price)
+    remaining   = round(total_volume - sell_vol, 8)
+    pos_ccy = _position_currency(pos)
+    exit_fx = _capture_thb_rate(pos_ccy, body.sell_date, conn=conn)
+    fee_exit, _ = _fee_for(conn, pos["account_id"], pos_ccy, "SELL",
+                           sell_vol, exit_price, body.commission)
+    fee_exit = fee_exit or 0.0
 
-        if remaining <= 1e-8:
-            # ── Full sell: close the position ────────────────────────────────
-            pnl = round((exit_price - entry_price) * total_volume, 2)
-            pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
-            pnl_net = round(pnl - fee_exit, 2)
-            wl = "W" if pnl_net >= 0 else "L"
+    if remaining <= 1e-8:
+        # ── Full sell: close the position ────────────────────────────────
+        pnl = round((exit_price - entry_price) * total_volume, 2)
+        pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
+        pnl_net = round(pnl - fee_exit, 2)
+        wl = "W" if pnl_net >= 0 else "L"
 
-            new_vals = {
-                "date_exit": body.sell_date, "price_exit": exit_price,
-                "pnl_amount": pnl_net, "win_loss": wl, "pnl_percent": pnl_pct,
-                "exit_exchange_rate": exit_fx, "fee_exit": fee_exit,
-            }
-            # price_entry follows the AVCO the P&L was computed from, so the
-            # closed row's entry, exit and P&L agree in the trade log.
-            new_vals["price_entry"] = entry_price
-            conn.execute(
-                """UPDATE trades SET date_exit = ?, price_exit = ?,
-                   price_entry = ?,
-                   pnl_amount = ?, win_loss = ?, pnl_percent = ?,
-                   exit_exchange_rate = ?, fee_exit = ?, note = note || ?
-                   WHERE id = ?""",
-                (body.sell_date, exit_price, entry_price, pnl_net, wl, pnl_pct, exit_fx,
-                  fee_exit, f"\n[SOLD {body.sell_date}] @ {exit_price} | P&L: {pnl_net}",
-                  body.trade_id),
-            )
-            _set_exit_wallet(conn, [body.trade_id], pos, body.wallet, body.settlement_label)
-            _write_audit_log(conn, body.trade_id, "SELL_FULL", pos, new_vals,
-                             f"full sell {total_volume} @ {exit_price}, avg_cost={round(avg_cost, 4)}")
-            # Other lots of the same symbol may still be open — keep them on the
-            # same average this sale was priced at.
-            _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
-                                      pool=pool)
-            # The pool above is what is open now; a sale dated before a buy
-            # already in the book is re-priced by date here.
-            replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
-                                        f"sale {body.sell_date}")
-            row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
-                                   "FROM trades WHERE id = ?", (body.trade_id,)).fetchone()
+        new_vals = {
+            "date_exit": body.sell_date, "price_exit": exit_price,
+            "pnl_amount": pnl_net, "win_loss": wl, "pnl_percent": pnl_pct,
+            "exit_exchange_rate": exit_fx, "fee_exit": fee_exit,
+        }
+        # price_entry follows the AVCO the P&L was computed from, so the
+        # closed row's entry, exit and P&L agree in the trade log.
+        new_vals["price_entry"] = entry_price
+        conn.execute(
+            """UPDATE trades SET date_exit = ?, price_exit = ?,
+               price_entry = ?,
+               pnl_amount = ?, win_loss = ?, pnl_percent = ?,
+               exit_exchange_rate = ?, fee_exit = ?, note = note || ?
+               WHERE id = ?""",
+            (body.sell_date, exit_price, entry_price, pnl_net, wl, pnl_pct, exit_fx,
+              fee_exit, f"\n[SOLD {body.sell_date}] @ {exit_price} | P&L: {pnl_net}",
+              body.trade_id),
+        )
+        _set_exit_wallet(conn, [body.trade_id], pos, body.wallet, body.settlement_label)
+        _write_audit_log(conn, body.trade_id, "SELL_FULL", pos, new_vals,
+                         f"full sell {total_volume} @ {exit_price}, avg_cost={round(avg_cost, 4)}")
+        # Other lots of the same symbol may still be open — keep them on the
+        # same average this sale was priced at.
+        _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
+                                  pool=pool)
+        # The pool above is what is open now; a sale dated before a buy
+        # already in the book is re-priced by date here.
+        replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
+                                    f"sale {body.sell_date}")
+        row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
+                               "FROM trades WHERE id = ?", (body.trade_id,)).fetchone()
 
-            return {
-                "replay": replayed,
-                "ok": True,
-                "action": "full_sell",
-                "trade_id": body.trade_id,
-                "avg_cost": round(float(row_now["price_entry"]), 4),
-                "pnl_amount": row_now["pnl_amount"],
-                "pnl_percent": row_now["pnl_percent"],
-                "win_loss": row_now["win_loss"],
-                "fee_exit": fee_exit,
-            }
-        else:
-            # ── Partial sell: split into sold + remaining ────────────────────
-            sold_volume = sell_vol
-            sold_pnl = round((exit_price - entry_price) * sold_volume, 2)
-            sold_pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
-            sold_pnl_net = round(sold_pnl - fee_exit, 2)
-            sold_wl = "W" if sold_pnl_net >= 0 else "L"
+        return {
+            "replay": replayed,
+            "ok": True,
+            "action": "full_sell",
+            "trade_id": body.trade_id,
+            "avg_cost": round(float(row_now["price_entry"]), 4),
+            "pnl_amount": row_now["pnl_amount"],
+            "pnl_percent": row_now["pnl_percent"],
+            "win_loss": row_now["win_loss"],
+            "fee_exit": fee_exit,
+        }
+    else:
+        # ── Partial sell: split into sold + remaining ────────────────────
+        sold_volume = sell_vol
+        sold_pnl = round((exit_price - entry_price) * sold_volume, 2)
+        sold_pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
+        sold_pnl_net = round(sold_pnl - fee_exit, 2)
+        sold_wl = "W" if sold_pnl_net >= 0 else "L"
 
-            import uuid as _uuid
-            sold_id = str(_uuid.uuid4())
-            conn.execute(
-                """INSERT INTO trades (id, account_id, symbol, resolved_symbol, market,
-                   sector, date_entry, date_exit,
-                   price_entry, price_exit, volume, pnl_amount, win_loss, pnl_percent,
-                   currency, exchange_rate, exit_exchange_rate, strategy_name, note, fee_exit,
-                   acquisition_type, original_price_entry, transfer_price_entry,
-                   broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
-                   wallet_entry)
-                   SELECT ?, account_id, symbol, resolved_symbol, market,
-                   sector, date_entry, ?,
-                   ?, ?, ?, ?, ?, ?,
-                   currency, exchange_rate, ?, strategy_name, ?, ?,
-                   acquisition_type, original_price_entry, transfer_price_entry,
-                   broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
-                   wallet_entry
-                   FROM trades WHERE id = ?""",
-                (sold_id, body.sell_date, avg_cost, exit_price, sold_volume,
-                  sold_pnl_net, sold_wl, sold_pnl_pct, exit_fx,
-                  # Only the sub-port tag travels: the sold part still belongs
-                  # to its sub-port; the rest of the note stays the user's.
-                  sub_port_segment(pos.get("note")), fee_exit,
-                  body.trade_id),
-            )
+        import uuid as _uuid
+        sold_id = str(_uuid.uuid4())
+        conn.execute(
+            """INSERT INTO trades (id, account_id, symbol, resolved_symbol, market,
+               sector, date_entry, date_exit,
+               price_entry, price_exit, volume, pnl_amount, win_loss, pnl_percent,
+               currency, exchange_rate, exit_exchange_rate, strategy_name, note, fee_exit,
+               acquisition_type, original_price_entry, transfer_price_entry,
+               broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
+               wallet_entry)
+               SELECT ?, account_id, symbol, resolved_symbol, market,
+               sector, date_entry, ?,
+               ?, ?, ?, ?, ?, ?,
+               currency, exchange_rate, ?, strategy_name, ?, ?,
+               acquisition_type, original_price_entry, transfer_price_entry,
+               broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
+               wallet_entry
+               FROM trades WHERE id = ?""",
+            (sold_id, body.sell_date, avg_cost, exit_price, sold_volume,
+              sold_pnl_net, sold_wl, sold_pnl_pct, exit_fx,
+              # Only the sub-port tag travels: the sold part still belongs
+              # to its sub-port; the rest of the note stays the user's.
+              sub_port_segment(pos.get("note")), fee_exit,
+              body.trade_id),
+        )
 
-            _set_exit_wallet(conn, [sold_id], pos, body.wallet, body.settlement_label)
-            # Reduce the remaining open lot. The partial sell is captured in the
-            # audit log (below) — no auto-note appended to keep notes user-owned.
-            conn.execute(
-                "UPDATE trades SET volume = ?, price_entry = ? WHERE id = ?",
-                (remaining, avg_cost, body.trade_id),
-            )
-            # Any sibling lot still open carries the same average from here on.
-            _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
-                                      exclude_id=body.trade_id, pool=pool)
+        _set_exit_wallet(conn, [sold_id], pos, body.wallet, body.settlement_label)
+        # Reduce the remaining open lot. The partial sell is captured in the
+        # audit log (below) — no auto-note appended to keep notes user-owned.
+        conn.execute(
+            "UPDATE trades SET volume = ?, price_entry = ? WHERE id = ?",
+            (remaining, avg_cost, body.trade_id),
+        )
+        # Any sibling lot still open carries the same average from here on.
+        _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
+                                  exclude_id=body.trade_id, pool=pool)
 
-            # Log on BOTH the original lot (volume reduced) and the new sold record
-            _write_audit_log(conn, body.trade_id, "SELL_PARTIAL", pos,
-                             {"volume": remaining, "price_entry": avg_cost},
-                             f"partial sell {sold_volume} @ {exit_price}, avg_cost={round(avg_cost,4)}, remaining={remaining}")
-            sold_snap = {k: pos.get(k) for k in ["symbol", "price_entry", "date_entry"]}
-            _write_audit_log(conn, sold_id, "SELL_PARTIAL_CREATED", sold_snap,
-                             {"volume": sold_volume, "price_entry": avg_cost,
-                               "price_exit": exit_price,
-                               "win_loss": sold_wl, "pnl_amount": sold_pnl_net,
-                               "exit_exchange_rate": exit_fx},
-                             f"created from partial sell of {body.trade_id}")
-            replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
-                                        f"sale {body.sell_date}")
-            row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
-                                   "FROM trades WHERE id = ?", (sold_id,)).fetchone()
+        # Log on BOTH the original lot (volume reduced) and the new sold record
+        _write_audit_log(conn, body.trade_id, "SELL_PARTIAL", pos,
+                         {"volume": remaining, "price_entry": avg_cost},
+                         f"partial sell {sold_volume} @ {exit_price}, avg_cost={round(avg_cost,4)}, remaining={remaining}")
+        sold_snap = {k: pos.get(k) for k in ["symbol", "price_entry", "date_entry"]}
+        _write_audit_log(conn, sold_id, "SELL_PARTIAL_CREATED", sold_snap,
+                         {"volume": sold_volume, "price_entry": avg_cost,
+                           "price_exit": exit_price,
+                           "win_loss": sold_wl, "pnl_amount": sold_pnl_net,
+                           "exit_exchange_rate": exit_fx},
+                         f"created from partial sell of {body.trade_id}")
+        replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
+                                    f"sale {body.sell_date}")
+        row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
+                               "FROM trades WHERE id = ?", (sold_id,)).fetchone()
 
-            return {
-                "ok": True,
-                "replay": replayed,
-                "action": "partial_sell",
-                "avg_cost": round(float(row_now["price_entry"]), 4),
-                "sold_trade_id": sold_id,
-                "remaining_trade_id": body.trade_id,
-                "sold_volume": sold_volume,
-                "remaining_volume": remaining,
-                "pnl_amount": row_now["pnl_amount"],
-                "pnl_percent": row_now["pnl_percent"],
-                "win_loss": row_now["win_loss"],
-                "fee_exit": fee_exit,
-            }
+        return {
+            "ok": True,
+            "replay": replayed,
+            "action": "partial_sell",
+            "avg_cost": round(float(row_now["price_entry"]), 4),
+            "sold_trade_id": sold_id,
+            "remaining_trade_id": body.trade_id,
+            "sold_volume": sold_volume,
+            "remaining_volume": remaining,
+            "pnl_amount": row_now["pnl_amount"],
+            "pnl_percent": row_now["pnl_percent"],
+            "win_loss": row_now["win_loss"],
+            "fee_exit": fee_exit,
+        }
+
+
+class SellLotIn(BaseModel):
+    trade_id: str
+    sell_volume: float = 0               # 0 = the whole lot
+    held_volume: Optional[float] = None  # the lot's volume on the screen the order was typed from
+
+
+class SellLotsIn(BaseModel):
+    lots: list[SellLotIn]
+    sell_price: float
+    sell_date: str
+    commission: Optional[float] = None   # the whole order's fee; None = broker estimate
+    wallet: Optional[str] = None
+    settlement_label: Optional[str] = None
+    # The sell slip this order was read from (ENTRY → ขายจากล็อต): kept as the
+    # sale's evidence, as /trades keeps a buy slip's, and its order number is
+    # refused a second time.
+    slip_sha256: Optional[str] = None
+    # The slip's fee line items; kept only beside a typed `commission`.
+    fee_exit_breakdown: Optional[dict] = None
+
+
+def _exit_fee_details(fee_total: Optional[float], shares: list[Optional[float]],
+                      commission: Optional[float], items: Optional[dict]) -> list[Optional[dict]]:
+    """fee_detail["exit"] for each lot of a slip-read sale, or None where there is nothing to keep.
+
+    One lot: the shape /trades writes ({total, source: "slip", commission, vat, ...}).
+    Several: each lot keeps its own share as `total` and the slip's line items,
+    which are the whole order's, under `order` — they are not split by guess.
+    """
+    order = _with_breakdown({"total": float(commission), "source": "manual"}, items) \
+        if commission is not None and fee_total is not None else None
+    if not order or order.get("source") != "slip":
+        return [None] * len(shares)
+    if len(shares) == 1:
+        return [order]
+    return [{"total": share, "source": "slip", "order": order} for share in shares]
+
+
+@router.post("/sell-lots", status_code=201)
+def sell_lots(body: SellLotsIn):
+    """One sale order filled from one or more open lots — all of it or none.
+
+    Every lot goes through `_sell_lot`, so the numbers are those of `/sell` called
+    once per lot (cost override, sub-port pools, AVCO replay); what differs is
+    that they share one transaction: a lot that is refused leaves no earlier lot
+    sold. A lot that is no longer what the screen showed (`held_volume`) is
+    refused too — that is what stops a retry from selling twice after an answer
+    was lost on the way back.
+    """
+    if not body.lots:
+        raise HTTPException(status_code=400, detail="No lots to sell")
+    if not body.sell_price > 0:
+        raise HTTPException(status_code=400, detail="Sell price must be positive")
+    ids = [l.trade_id for l in body.lots]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="The same lot is listed twice")
+    if any(l.sell_volume < 0 for l in body.lots):
+        raise HTTPException(status_code=400, detail="Sell volume cannot be negative")
+    import slip_evidence
+    sidecar = None
+    order_ref = None
+    if body.slip_sha256:
+        sidecar = slip_evidence.load(body.slip_sha256)
+        if sidecar is None:
+            raise HTTPException(status_code=422, detail="Slip not found on the server — read the slip again")
+        order_ref = slip_evidence.provenance(sidecar).get("broker_order_ref")
+
+    with get_db() as conn:
+        rows = []
+        for lot in body.lots:
+            row = conn.execute(
+                "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'", (lot.trade_id,)
+            ).fetchone()
+            if not row:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A lot in this order is no longer open — nothing was sold; refresh the position")
+            held = float(row["volume"])
+            if lot.held_volume is not None and abs(held - lot.held_volume) > 1e-8:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"A lot holds {held:g}, not {lot.held_volume:g} as shown — "
+                           "nothing was sold; refresh the position")
+            rows.append(dict(row))
+        if len({(r["account_id"], r["symbol"]) for r in rows}) > 1:
+            raise HTTPException(status_code=400, detail="One order sells one symbol of one account")
+        account_id = rows[0]["account_id"]
+        if sidecar:
+            why = slip_evidence.mismatch(conn, sidecar, account_id, _position_currency(rows[0]),
+                                         rows[0]["market"], rows[0]["resolved_symbol"] or rows[0]["symbol"])
+            if why:
+                raise HTTPException(status_code=409, detail=f"{why}. Nothing was sold")
+        dup = slip_evidence.booked(conn, order_ref)
+        if dup:
+            raise HTTPException(status_code=409, detail=(
+                f"{slip_evidence.booked_message(order_ref, dup[0])} — nothing was sold"))
+
+        volumes = [l.sell_volume if l.sell_volume > 0 else float(r["volume"])
+                   for l, r in zip(body.lots, rows)]
+        total = sum(volumes)
+        # One order, one fee: shared by volume, the last lot taking the rounding.
+        fee_total, _ = _fee_for(conn, rows[0]["account_id"], _position_currency(rows[0]), "SELL",
+                                total, body.sell_price, body.commission)
+        shares: list[Optional[float]] = [None] * len(volumes)
+        if fee_total is not None:
+            shares = [round(fee_total * v / total, 6) for v in volumes]
+            shares[-1] = round(fee_total - sum(shares[:-1]), 6)
+
+        results = [
+            _sell_lot(conn, SellIn(
+                trade_id=lot.trade_id, sell_volume=lot.sell_volume, sell_price=body.sell_price,
+                sell_date=body.sell_date, commission=fee, wallet=body.wallet,
+                settlement_label=body.settlement_label,
+            ))
+            for lot, fee in zip(body.lots, shares)
+        ]
+        sold_ids = [r.get("sold_trade_id") or r["trade_id"] for r in results]
+        # The slip's fee lines beside the typed fee: what marks it POSTED, not
+        # ESTIMATED, in the ledger (ledger._fee_basis).
+        for tid, detail in zip(sold_ids, _exit_fee_details(fee_total, shares, body.commission,
+                                                          body.fee_exit_breakdown)):
+            if not detail:
+                continue
+            row = conn.execute("SELECT fee_detail FROM trades WHERE id = ?", (tid,)).fetchone()
+            try:
+                kept = json.loads(row["fee_detail"] or "{}") if row else {}
+            except (TypeError, ValueError):
+                kept = {}
+            conn.execute("UPDATE trades SET fee_detail = ? WHERE id = ?",
+                         (json.dumps({**kept, "exit": detail}), tid))
+        evidence_id = None
+        if sidecar:
+            try:
+                evidence_id = slip_evidence.record(conn, account_id, sold_ids[0],
+                                                   body.slip_sha256, sidecar)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Read back last: a later lot's replay can re-price an earlier one.
+        pnl = sum(float(conn.execute("SELECT pnl_amount FROM trades WHERE id = ?",
+                                     (i,)).fetchone()["pnl_amount"] or 0) for i in sold_ids)
+        return {"ok": True, "action": "sell_lots", "sold_trade_ids": sold_ids,
+                "sold_volume": total, "pnl_amount": round(pnl, 2), "fee_exit": fee_total or 0.0,
+                "evidence_id": evidence_id, "results": results}
 
 
 class SellAllLotsIn(BaseModel):
@@ -2110,58 +2274,136 @@ def _require_account(conn, account_id: str) -> None:
     if not conn.execute(
         "SELECT 1 FROM portfolio_accounts WHERE id = ?", (account_id,)
     ).fetchone():
-        raise HTTPException(status_code=404, detail="Account not found")
+        raise HTTPException(status_code=404, detail=f"Account not found: {account_id!r}")
+
+
+# The Next.js proxy gives up on a slow answer while the write may still commit
+# here, and the form then shows an error over a row that exists: pressing SAVE
+# again booked it twice (2026-12-18). So the form names its entry once, when it
+# opens, and sends that name with every press; the name is the row's id. No
+# column, no table — a peer on older code sees an ordinary row.
+
+def _request_id(value: Optional[str]) -> Optional[str]:
+    """The id a form gave its entry, as a row id; None when it gave none."""
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="request_id must be a UUID")
+
+
+def _same_request(stored, sent: dict) -> None:
+    """The row already booked under this id says what was sent — or 409: the
+    first press was saved, and other numbers must not be dropped in silence."""
+    def plain(v):
+        return float(v) if isinstance(v, (int, float)) else (v or "")
+    if any(plain(stored[k]) != plain(v) for k, v in sent.items()):
+        raise HTTPException(status_code=409, detail={
+            "code": "request_id_used",
+            "message": "รายการนี้บันทึกไปแล้วด้วยตัวเลขชุดก่อน — ปิดฟอร์มแล้วแก้ที่รายการเดิมในตาราง"})
+
+
+def _entry_day(value: Optional[str], field: str = "date") -> str:
+    """`value` when it is a calendar day written YYYY-MM-DD, else 422. Every
+    total by date compares these as text, so "18/12/2026" sorts as year 18."""
+    text = value or ""
+    try:
+        ok = datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d") == text
+    except ValueError:
+        ok = False
+    if not ok:
+        raise HTTPException(status_code=422, detail=f"{field} must be a date written YYYY-MM-DD, got {text!r}")
+    return text
+
+
+def _same_book(conn, old_account: str, new_account: str) -> None:
+    """An edit never moves a row between the personal book and a fund's.
+    (book_guard reads the request only: it cannot see where the row was.)"""
+    funds = account_scope.fund_account_ids(conn)
+    if funds.get(old_account) != funds.get(new_account):
+        raise HTTPException(status_code=409, detail={
+            "code": "cross_book",
+            "message": "A fund's entry and a personal one are never moved into each other."})
+
+
+def _moved_wallet(conn, row, account_id: str, currency: str, symbol: Optional[str],
+                  given: Optional[str]) -> Optional[str]:
+    """The wallet of an edited row: the one it has, unless another was typed or
+    the row now settles in another account or currency."""
+    moved = row["account_id"] != account_id or (row["currency"] or "THB").upper() != currency.upper()
+    if not given and not moved:
+        return row["wallet"]
+    return ledger.entry_wallet(conn, account_id, currency, symbol, given)
 
 
 @router.post("/cash", status_code=201)
 def add_cash(body: CashIn):
     entry_type, income, investment = _cash_values(body)
-    entry_id = str(uuid.uuid4())
+    day = _entry_day(body.date)
+    request_id = _request_id(body.request_id)
+    entry_id = request_id or str(uuid.uuid4())
     with get_db() as conn:
         _require_account(conn, body.account_id)
         # cash_ledger amounts are THB (ledger_backfill posts them as THB)
         wallet = ledger.entry_wallet(conn, body.account_id, "THB", None, body.wallet)
-        conn.execute("""
+        # DO NOTHING rather than look first: two presses at one moment both see no row.
+        new = conn.execute("""
             INSERT INTO cash_ledger (id, account_id, date, income, investment,
                                      exchange_rate, note, entry_type, wallet)
-            VALUES (?,?,?,?,?,?,?,?,?)
-        """, (entry_id, body.account_id, body.date, income, investment,
-              body.exchange_rate, body.note, entry_type, wallet))
-    return {"ok": True, "id": entry_id, "entry_type": entry_type, "investment": investment}
+            VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
+        """, (entry_id, body.account_id, day, income, investment,
+              1 if body.exchange_rate is None else body.exchange_rate,
+              body.note, entry_type, wallet)).rowcount
+        if not new:
+            _same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (entry_id,)).fetchone(),
+                          {"account_id": body.account_id, "date": day, "income": income,
+                           "investment": investment, "note": body.note, "entry_type": entry_type})
+    return {"ok": True, "id": entry_id, "entry_type": entry_type, "investment": investment,
+            "replayed": not new}
 
 
 @router.post("/cash/transfer", status_code=201)
 def transfer_cash(body: CashTransferIn):
     if body.from_account_id == body.to_account_id:
         raise HTTPException(status_code=400, detail="from/to account must differ")
-    if body.amount <= 0:
+    if not (math.isfinite(body.amount) and body.amount > 0):
         raise HTTPException(status_code=400, detail="amount must be positive")
-    link_id = str(uuid.uuid4())
-    out_id, in_id = str(uuid.uuid4()), str(uuid.uuid4())
+    day = _entry_day(body.date)
+    link_id = _request_id(body.request_id) or str(uuid.uuid4())
+    # Both legs are named from the link, so a second press finds both of them.
+    legs = [
+        (str(uuid.uuid5(uuid.UUID(link_id), "out")), body.from_account_id, -body.amount,
+         body.note or f"Transfer -> {body.to_account_id}"),
+        (str(uuid.uuid5(uuid.UUID(link_id), "in")), body.to_account_id, body.amount,
+         body.note or f"Transfer <- {body.from_account_id}"),
+    ]
+    new = 0
     with get_db() as conn:
-        conn.execute(
-            """INSERT INTO cash_ledger (id, account_id, date, income, investment,
-               exchange_rate, note, entry_type, linked_id)
-               VALUES (?,?,?,0,?,1,?,'TRANSFER',?)""",
-            (out_id, body.from_account_id, body.date, -body.amount,
-             body.note or f"Transfer -> {body.to_account_id}", link_id),
-        )
-        conn.execute(
-            """INSERT INTO cash_ledger (id, account_id, date, income, investment,
-               exchange_rate, note, entry_type, linked_id)
-               VALUES (?,?,?,0,?,1,?,'TRANSFER',?)""",
-            (in_id, body.to_account_id, body.date, body.amount,
-             body.note or f"Transfer <- {body.from_account_id}", link_id),
-        )
-    return {"ok": True, "linked_id": link_id, "ids": [out_id, in_id]}
+        for _, account_id, _, _ in legs:
+            _require_account(conn, account_id)
+        for leg_id, account_id, investment, note in legs:
+            wrote = conn.execute(
+                """INSERT INTO cash_ledger (id, account_id, date, income, investment,
+                   exchange_rate, note, entry_type, linked_id)
+                   VALUES (?,?,?,0,?,1,?,'TRANSFER',?) ON CONFLICT(id) DO NOTHING""",
+                (leg_id, account_id, day, investment, note, link_id),
+            ).rowcount
+            new += wrote
+            if not wrote:
+                _same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (leg_id,)).fetchone(),
+                              {"account_id": account_id, "date": day, "investment": investment, "note": note})
+    return {"ok": True, "linked_id": link_id, "ids": [leg[0] for leg in legs], "replayed": not new}
 
 
 @router.put("/cash/{entry_id}")
 def update_cash(entry_id: str, body: CashIn):
     entry_type, income, investment = _cash_values(body)
+    day = _entry_day(body.date)
     with get_db() as conn:
         row = conn.execute(
-            "SELECT entry_type FROM cash_ledger WHERE id = ?", (entry_id,)
+            "SELECT entry_type, account_id, wallet, exchange_rate, 'THB' AS currency "
+            "FROM cash_ledger WHERE id = ?", (entry_id,)
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Cash entry not found")
@@ -2170,13 +2412,26 @@ def update_cash(entry_id: str, body: CashIn):
         if row["entry_type"] == "TRANSFER":
             raise HTTPException(status_code=409, detail="Transfer legs cannot be edited; delete and re-enter")
         _require_account(conn, body.account_id)
+        _same_book(conn, row["account_id"], body.account_id)
+        _not_fund_capital(conn, entry_id)
+        wallet = _moved_wallet(conn, row, body.account_id, "THB", None, body.wallet)
         conn.execute("""
             UPDATE cash_ledger SET account_id=?, date=?, income=?, investment=?,
-                exchange_rate=?, note=?, entry_type=?
+                exchange_rate=?, note=?, entry_type=?, wallet=?
             WHERE id = ?
-        """, (body.account_id, body.date, income, investment,
-              body.exchange_rate, body.note, entry_type, entry_id))
+        """, (body.account_id, day, income, investment,
+              row["exchange_rate"] if body.exchange_rate is None else body.exchange_rate,
+              body.note, entry_type, wallet, entry_id))
     return {"ok": True, "entry_type": entry_type, "investment": investment}
+
+
+def _not_fund_capital(conn, entry_id: str) -> None:
+    """A fund's deposit issued units against this row: the FUND view reverses it."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fund_contributions'").fetchone() \
+            and conn.execute("SELECT 1 FROM fund_contributions WHERE cash_ledger_id = ?", (entry_id,)).fetchone():
+        raise HTTPException(status_code=409, detail={
+            "code": "fund_capital",
+            "message": "This row is a member's deposit in a fund — reverse it in the FUND view."})
 
 
 @router.delete("/cash/{entry_id}")
@@ -2187,6 +2442,7 @@ def delete_cash(entry_id: str):
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Cash entry not found")
+        _not_fund_capital(conn, entry_id)
         if row["entry_type"] == "TRANSFER" and row["linked_id"]:
             conn.execute("DELETE FROM cash_ledger WHERE linked_id = ?", (row["linked_id"],))
         else:
@@ -2216,12 +2472,12 @@ def reconcile_cash(body: CashReconcileIn):
     category = body.category.strip().upper()
     if category not in CASH_ADJUSTMENT_CATEGORIES:
         raise HTTPException(status_code=422, detail="Unknown cash adjustment category")
+    if not math.isfinite(body.actual_balance):
+        raise HTTPException(status_code=400, detail="actual_balance must be a number")
     ccy = report_currency(body.currency)
+    date = _entry_day((body.date or datetime.now().strftime("%Y-%m-%d"))[:10])
     with get_db() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM portfolio_accounts WHERE id = ?", (body.account_id,)
-        ).fetchone():
-            raise HTTPException(status_code=404, detail="Account not found")
+        _require_account(conn, body.account_id)
     # Current cash INCLUDING earlier adjustments, so a second reconcile stacks
     # on the first instead of double-counting it.
     summary = get_summary(base_currency=ccy, account_id=body.account_id)
@@ -2236,7 +2492,6 @@ def reconcile_cash(body: CashReconcileIn):
         return {"ok": True, "id": None, "amount": 0.0, "cash_before": current,
                 "cash_after": current, "currency": ccy}
     entry_id = str(uuid.uuid4())
-    date = (body.date or datetime.now().strftime("%Y-%m-%d"))[:10]
     with get_db() as conn, audit_reason(conn, body.note or "cash reconcile"):
         conn.execute(
             """INSERT INTO cash_adjustments
@@ -2391,46 +2646,74 @@ def check_dividend(body: DividendIn):
     return _run_dividend_check(body, currency)
 
 
+def _dividend_days(body: DividendIn) -> None:
+    """Either date may be blank; one that is given is a calendar day."""
+    for field in ("ex_date", "pay_date"):
+        if getattr(body, field):
+            _entry_day(getattr(body, field), field)
+
+
+_DIVIDEND_FIELDS = ("account_id", "asset", "ex_date", "pay_date", "amount_per_unit", "total_received",
+                    "reinvested_amount", "reinvest_asset", "reinvest_price", "reinvest_units")
+
+
 @router.post("/dividends", status_code=201)
 def add_dividend(body: DividendIn):
-    div_id = str(uuid.uuid4())
+    _dividend_days(body)
+    request_id = _request_id(body.request_id)
+    div_id = request_id or str(uuid.uuid4())
+    sent = {k: getattr(body, k) for k in _DIVIDEND_FIELDS}
+
+    def replayed(conn) -> Optional[dict]:
+        row = conn.execute("SELECT * FROM dividends WHERE id = ?", (div_id,)).fetchone()
+        if row is None:
+            return None
+        _same_request(row, {**sent, "currency": currency})
+        return {"ok": True, "id": div_id, "currency": currency, "check": {"issues": []}, "replayed": True}
+
     with get_db() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM portfolio_accounts WHERE id = ?", (body.account_id,)
-        ).fetchone():
-            raise HTTPException(status_code=404, detail="Unknown account")
+        _require_account(conn, body.account_id)
         currency = _dividend_currency(conn, body)
+        # Before the check: it would call the row already booked a duplicate.
+        if request_id and (done := replayed(conn)):
+            return done
     check = _guard_dividend(body, currency)
     with get_db() as conn:
         wallet = ledger.entry_wallet(conn, body.account_id, currency or "THB", body.asset, body.wallet)
-        conn.execute("""
+        new = conn.execute("""
             INSERT INTO dividends (id, account_id, asset, ex_date, pay_date,
                 amount_per_unit, total_received, reinvested_amount,
                 reinvest_asset, reinvest_price, reinvest_units, currency, wallet)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-        """, (div_id, body.account_id, body.asset, body.ex_date, body.pay_date,
-              body.amount_per_unit, body.total_received, body.reinvested_amount,
-              body.reinvest_asset, body.reinvest_price, body.reinvest_units, currency, wallet))
-    return {"ok": True, "id": div_id, "currency": currency, "check": check}
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
+        """, (div_id, *sent.values(), currency, wallet)).rowcount
+        if not new:
+            return replayed(conn)
+    return {"ok": True, "id": div_id, "currency": currency, "check": check, "replayed": False}
 
 
 @router.put("/dividends/{div_id}")
 def update_dividend(div_id: str, body: DividendIn):
+    _dividend_days(body)
     with get_db() as conn:
-        if not conn.execute("SELECT 1 FROM dividends WHERE id = ?", (div_id,)).fetchone():
+        row = conn.execute("SELECT account_id, currency, wallet FROM dividends WHERE id = ?",
+                           (div_id,)).fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="Dividend entry not found")
+        _require_account(conn, body.account_id)
+        _same_book(conn, row["account_id"], body.account_id)
         currency = _dividend_currency(conn, body)
     check = _guard_dividend(body, currency, div_id)
     with get_db() as conn:
+        wallet = _moved_wallet(conn, row, body.account_id, currency or "THB", body.asset, body.wallet)
         cur = conn.execute("""
             UPDATE dividends SET account_id=?, asset=?, ex_date=?, pay_date=?,
                 amount_per_unit=?, total_received=?, reinvested_amount=?,
-                reinvest_asset=?, reinvest_price=?, reinvest_units=?, currency=?
+                reinvest_asset=?, reinvest_price=?, reinvest_units=?, currency=?, wallet=?
             WHERE id = ?
         """, (body.account_id, body.asset, body.ex_date, body.pay_date,
               body.amount_per_unit, body.total_received, body.reinvested_amount,
               body.reinvest_asset, body.reinvest_price, body.reinvest_units,
-              currency, div_id))
+              currency, wallet, div_id))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Dividend entry not found")
     return {"ok": True, "currency": currency, "check": check}
@@ -3140,10 +3423,12 @@ def put_allocation_targets(body: list[AllocationTargetIn]):
 
 
 # ── Pre-/Post-Market Session Quotes ──────────────────────────────────────────
-# Pre-market prices are NOT in fast_info; they live in the full `.info` dict
-# (preMarketPrice / postMarketPrice / marketState). `.info` is heavier than the
-# batch fast_info used by /open-positions, so this is a SEPARATE endpoint the
-# frontend fetches in the background — it never blocks the positions table.
+# Pre-market prices are NOT in fast_info; they are in the batched v7 quote
+# (preMarketPrice / postMarketPrice / marketState), one request for the whole book,
+# shared with every other list for 30 s. Until 2026-12-17 each position asked
+# `.info` by itself, two requests a symbol; that is now only the fallback for a
+# symbol the batch does not answer. Still a SEPARATE endpoint the frontend fetches
+# in the background, so a slow fallback never blocks the positions table.
 
 _premarket_cache: TTLCache = TTLCache(ttl=30, maxsize=300)
 
@@ -3191,6 +3476,11 @@ def _fetch_session_quote(yf_sym: str) -> dict:
         raw = market_data.get_info(yf_sym).raw or {}
     except Exception:
         return _session_last_good_get(yf_sym) or {}
+    return _session_quote_from(yf_sym, raw)
+
+
+def _session_quote_from(yf_sym: str, raw: dict) -> dict:
+    """The session quote in a Yahoo payload (`.info` or a v7 row)."""
     if not raw:
         return _session_last_good_get(yf_sym) or {}
     # Yahoo keeps serving the LAST session's extended-hours quote long after it
@@ -3258,7 +3548,13 @@ def get_premarket(account_id: Optional[str] = Query(None)):
 
     result: dict[str, dict] = {}
     to_fetch: dict[str, str] = {}
+    rows_v7 = market_snapshots.v7_quotes(sym_map.values())
     for bare, yf_sym in sym_map.items():
+        row = rows_v7.get(yf_sym.upper())
+        if row is not None and row.get("marketState") is not None:
+            # Not put in _premarket_cache: the batch keeps its own 30 s.
+            result[bare] = _session_quote_from(yf_sym, row)
+            continue
         cached = _premarket_cache.get(yf_sym)
         if cached is not None:
             result[bare] = cached

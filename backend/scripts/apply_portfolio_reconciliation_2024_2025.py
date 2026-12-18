@@ -20,8 +20,8 @@ from pathlib import Path
 import openpyxl
 
 ROOT = Path(__file__).resolve().parents[2]
-RECON = Path(r"C:\Users\markereversey\Downloads\Portfolio Reconciliation 2024-2025.xlsx")
-ORIGINAL = Path(r"C:\Users\markereversey\Downloads\Portfolio Performance.xlsx")
+RECON = Path.home() / "Downloads" / "Portfolio Reconciliation 2024-2025.xlsx"
+ORIGINAL = Path.home() / "Downloads" / "Portfolio Performance.xlsx"
 DB = ROOT / "backend" / "portfolio.db"
 BACKUPS = ROOT / "backend" / "backups" / "portfolio-reconciliation"
 

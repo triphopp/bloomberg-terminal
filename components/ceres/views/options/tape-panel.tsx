@@ -12,6 +12,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { useAtom, useAtomValue } from "jotai";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -26,6 +27,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { tapeSourceAtom } from "../../atoms";
 import { fmtPriceStd, numberFormat } from "../../lib/number-format";
 import { usRegularSessionOpen } from "../../lib/options-live";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
@@ -88,6 +90,35 @@ export const VERDICT_COLOR: Record<VerdictKind, string | null> = {
   "no-effect": null,
 };
 
+const SOURCE_CHOICES = [
+  ["auto", "AUTO", "SIP when Alpaca keys are set, else the Webull recorder"],
+  [
+    "sip",
+    "SIP",
+    "Every print of the session, all venues (Alpaca SIP, 15 min behind on the free plan), signed by the NBBO quote rule — on the days the recorder kept GEX readings for",
+  ],
+  [
+    "webull",
+    "WEBULL",
+    "The recorder's prints (Webull OpenAPI: last ~1000 a pull, holes between pulls)",
+  ],
+] as const;
+
+/** One line on where the prints came from (and what SIP still has to pull). */
+function sourceLine(test: HedgeTest): string {
+  if (test.source !== "sip") return "SOURCE WEBULL recorder · Webull side, else the tick rule";
+  const pending = test.sipPending ?? 0;
+  const pulling = test.sipProgress.reduce((n, p) => n + p.prints, 0);
+  const parts = [
+    "SOURCE SIP · every print, all venues · NBBO quote rule, tick rule at the midpoint",
+    `${test.daysUsed} of ${test.daysStored} recorded days held`,
+  ];
+  if (pending > 0)
+    parts.push(`${pending} pulling${pulling ? ` (${INT.format(pulling)} prints so far)` : ""}`);
+  if (test.sipErrors.length) parts.push(`${test.sipErrors.length} failed`);
+  return parts.join(" · ");
+}
+
 const sessionPoll = (ms: number) => () => (usRegularSessionOpen(new Date()) ? ms : false);
 
 export function useTapeStatus(enabled = true) {
@@ -113,10 +144,11 @@ export function useHedgeTest(
   flow: "all" | "quote" = "all",
   gex: TapeGexBy = "all"
 ) {
+  const source = useAtomValue(tapeSourceAtom);
   return useQuery<HedgeTest | null, Error>({
-    queryKey: ["tape", "hedge-test", symbol, bar, flow, gex],
+    queryKey: ["tape", "hedge-test", symbol, bar, flow, gex, source],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex });
+      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex, source });
       const res = await fetch(`/api/tape/hedge-test?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Hedge test failed (${res.status})`);
@@ -131,10 +163,11 @@ export function useHedgeTest(
 }
 
 function useTapeBars(symbol: string, date: string | null, bar: number) {
+  const source = useAtomValue(tapeSourceAtom);
   return useQuery<TapeBars, Error>({
-    queryKey: ["tape", "bars", symbol, date, bar],
+    queryKey: ["tape", "bars", symbol, date, bar, source],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol, date: date ?? "", bar: String(bar) });
+      const qs = new URLSearchParams({ symbol, date: date ?? "", bar: String(bar), source });
       const res = await fetch(`/api/tape/bars?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Bars failed (${res.status})`);
@@ -207,6 +240,7 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
     }
   }, [bar, flow, gexBy]);
 
+  const [source, setSource] = useAtom(tapeSourceAtom);
   const status = useTapeStatus();
   const q = useHedgeTest(symbol, bar, flow, gexBy);
   const test = q.data ?? null;
@@ -229,6 +263,7 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
   const pickedRow = daysNewest.find((d) => d.date === chartDay);
 
   const sec = { color: colors.textSecondary };
+  const lineStyle = { borderColor: colors.border, color: colors.textSecondary };
   const g = test?.groups;
   const diff = test?.difference;
 
@@ -246,6 +281,13 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
         </span>
         <span style={{ color: VERDICT_COLOR[v.kind] ?? colors.textSecondary }}>{v.chip}</span>
         <span className="ml-auto inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <ToggleGroup
+            label="src"
+            options={SOURCE_CHOICES}
+            value={source}
+            onPick={setSource}
+            colors={colors}
+          />
           <ToggleGroup
             label="gex"
             options={GEX_CHOICES.map(
@@ -312,6 +354,16 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
       >
         {rec.text}
       </div>
+
+      {test ? (
+        <div
+          className="px-2 py-0.5 shrink-0 border-b truncate"
+          style={lineStyle}
+          title={sourceLine(test)}
+        >
+          {sourceLine(test)}
+        </div>
+      ) : null}
 
       {q.isPending ? (
         <div className="flex-1 flex items-center justify-center" style={sec}>
