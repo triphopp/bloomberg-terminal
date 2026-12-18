@@ -185,6 +185,7 @@ metadata:
 **View/Component:** `<component path>`
 **สร้างเมื่อ:** YYYY-MM-DD
 **สถานะ:** Planning — not yet implemented | In progress | Done
+**ภาษา:** Rust (kernel / bt_core / ceres_stream) — ส่วนที่เป็น Python ระบุว่าเข้าข้อยกเว้นข้อไหนใน `project_summary.md` → Direction
 
 ---
 
@@ -293,7 +294,8 @@ Step 2 (~Xm) — ...
 3. อ่าน `memory/sessions/INDEX.md` — ดู session ล่าสุดบนเครื่องนี้ (ไฟล์เฉพาะเครื่อง — ไม่มีก็ข้าม); อะไรเข้า `main` บ้างดูจาก git: `git log --merges --first-parent --date=short --format="%ad %s"`
 4. หากงานที่รับมีแผนใน `memory/plans/` → อ่านแผนนั้นก่อนลงมือ
 5. ตามชนิดงาน: จะแก้ bug → `reference/gotchas.md` ก่อน · จะหาข้อมูล → `reference/data-sources.md` ก่อนค้นเว็บ · ข้อมูลหาย/ช้า → `logs/upstream.jsonl` ก่อน (`CLAUDE.md`)
-6. จะเรียก backend ในฐานะ agent → `project_summary.md` → "Agent access" (MCP · ASK · REST) และ `docs/mcp-server.md`
+6. จะเขียน code ฝั่ง backend → `project_summary.md` → "Direction — Rust first" ก่อนเลือกภาษา (วิธีทำ: `../AGENTS.md`)
+7. จะเรียก backend ในฐานะ agent → `project_summary.md` → "Agent access" (MCP · ASK · REST) และ `docs/mcp-server.md`
 
 ### ระหว่างทำงาน
 - หากพบ bug หรือข้อสังเกตที่ไม่เกี่ยวกับงานหลัก → บันทึกใน session report ส่วน "ข้อสังเกตอื่น" — ห้ามแก้ code นอก scope โดยไม่บอก
@@ -376,6 +378,7 @@ Step 2 (~Xm) — ...
 | สิ่งที่นับ | นับจาก (รันจาก repo root) | เลขนี้ปรากฏที่ |
 |-----------|---------------------------|----------------|
 | Routers | `grep -c "include_router" backend/main.py` | `project_summary.md` (Stack + Backend Architecture) · `INDEX.md` · `reference/architecture.md` · `CLAUDE.md` (Memory files) · `README.md` |
+| Rust kernels | `grep -cE '^mod ' backend/native/bt_native/src/lib.rs` | `project_summary.md` (Direction + Stack) · ตาราง kernel ใน `backend/native/bt_native/README.md` |
 | Views | union ของ `currentViewAtom` ใน `components/ceres/atoms/index.ts` (ลบ `stock` = ไม่มีปุ่ม nav) | `project_summary.md` · `INDEX.md` · `reference/architecture.md` · `reference/frontend-structure.md` · `CLAUDE.md` (Views) · `README.md` |
 | MCP tools | `grep -c "@mcp.tool" backend/mcp_server.py` | `project_summary.md` → "Agent access" · `INDEX.md` · `docs/mcp-server.md` · `CLAUDE.md` |
 | ASK tools | `grep -cE '^\s*"name": "' backend/routers/news_ai.py` | `project_summary.md` (router `news_ai.py` + "Agent access") |

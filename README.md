@@ -65,7 +65,7 @@ Keys and the model are set from **MODEL ▸** in the panel (written to `backend/
 | State | Jotai atoms + TanStack React Query |
 | Charts | lightweight-charts (custom `chartkit/`) + Recharts |
 | Styling | Tailwind CSS |
-| Backend | Python FastAPI — 78 routers in `backend/routers/` |
+| Backend | Rust compute kernels, accounting core and live-quote service (`backend/native/`) behind a Python FastAPI shell — 92 routers in `backend/routers/`. New backend work is Rust first |
 | Database | SQLite (`backend/portfolio.db`); op-log sync between machines through a Google Drive folder |
 | Market data | yfinance (through a provider registry and an app-wide Yahoo request gate), Yahoo pricing WebSocket for live quotes |
 | Macro / rates | FRED, NY Fed ACM, Japan MOF, CBOE volatility CSVs, Treasury fiscaldata, EIA |
@@ -190,7 +190,7 @@ ceres/
 ├── backend/
 │   ├── main.py               app init + router mounting
 │   ├── dev_server.py         auto-reload runner (uvicorn's reloader without the Windows stall)
-│   ├── routers/              78 routers (market, stock, bonds, cot, portfolio_v2, news_ai, tail_risk …)
+│   ├── routers/              92 routers (market, stock, bonds, cot, portfolio_v2, news_ai, tail_risk …)
 │   ├── ask_*.py · web_reader.py   ASK: page data, research reads, saved conversations, page reading
 │   ├── analytics/            quantitative models (regime, market state, DCF, SVI, payoff …)
 │   ├── sources/ · sync/      quote provider registry · op-log sync

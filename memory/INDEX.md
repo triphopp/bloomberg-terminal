@@ -4,11 +4,11 @@
 
 ## Start here
 
-1. [`project_summary.md`](project_summary.md) — how to run, tests, stack, env vars, 79 routers, DB schema (107 tables), 7 views + ASK, **agent access** (77 MCP tools · 27 ASK tools · REST), known issues, plan list
+1. [`project_summary.md`](project_summary.md) — **direction (Rust first)**, how to run, tests, stack, env vars, 92 routers, DB schema (124 tables), 7 views + ASK, **agent access** (85 MCP tools · 30 ASK tools · REST), known issues, plan list
 2. [`AGENTS.md`](AGENTS.md) — writing rules for every file in `memory/` (read before writing)
 3. [`reference/gotchas.md`](reference/gotchas.md) — read before investigating a bug
 4. `sessions/INDEX.md` — what recent sessions changed (machine-local)
-5. Repo root: [`../CLAUDE.md`](../CLAUDE.md) (rules, ports, upstream log, pattern cookbook, **Rust kernels**, `scripts/setup.sh`) · [`../README.md`](../README.md) (user-facing overview)
+5. Repo root: [`../AGENTS.md`](../AGENTS.md) (Rust first: where a new piece goes, how to add a kernel, project structure) · [`../CLAUDE.md`](../CLAUDE.md) (rules, ports, upstream log, pattern cookbook, **Rust kernels**, `scripts/setup.sh`) · [`../README.md`](../README.md) (user-facing overview)
 6. Rust kernels: [`../backend/native/bt_native/README.md`](../backend/native/bt_native/README.md) — which kernels exist, build, why one is refused, how to add one
 
 ## โครงสร้าง
@@ -43,7 +43,7 @@ memory/
 
 1. อย่า fetch Yahoo จาก Next.js — ผ่าน Python backend เสมอ; proxy ทุกตัว import `PYTHON_API` จาก `lib/constants.ts`
 2. อย่า reintroduce `@upstash/redis` · `yahoo-finance2` · top-level scheduler singleton
-3. Endpoint ใหม่ → `backend/routers/` → `app.include_router()` ใน `main.py` → proxy `app/api/…` → อัปเดต `reference/api-endpoints.md`
+3. งานใหม่ฝั่ง backend เขียน Rust ก่อนเสมอ; Python เฉพาะข้อยกเว้นใน `project_summary.md` → Direction. Endpoint ใหม่ → ส่วนคำนวณเป็น kernel → `backend/routers/` → `app.include_router()` ใน `main.py` → proxy `app/api/…` → อัปเดต `reference/api-endpoints.md`
 4. View ใหม่ → atom → `useTerminalUI.ts` → `ceres-terminal.tsx` (+ `viewHref`) → nav item
 5. ห้าม rename Jotai atom values · cache file names · env var names; ห้ามเปลี่ยน response shape โดยไม่อัปเดต `data-shapes.md`
 6. Fetch ใหม่ใช้ `requests`/yfinance (ถูก log ใน `logs/upstream.jsonl`) + negative-cache เมื่อ fail
@@ -56,6 +56,9 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [US Order Flow (SIP)](plans/us-orderflow-sip.md) | 🔄 started 2026-12-18 — Alpaca SIP prints → US footprint, real volume profile, dark-pool levels, block / sweep markers; today streamed over the websocket |
+| [Option Chain Store](plans/option-chain-store.md) | 🔄 started 2026-12-18 — raw option chains of the last 20 US sessions on the Drive, replay scenarios, live check after 10:15 ET |
+| [RS Rating](plans/rs-rating.md) | 🔄 started 2026-12-12 — nightly IBD-style relative strength of the S&P 500 (own computation, date-aligned to SPY, 12-1 beside it), files under `<SYNC_DIR>/rs-rating/`, MKT left panel RS tab + CHECK context + ASK; upstream fixes sent as Fred6725/relative-strength #2–#4 |
 | [Fund fact sheet → annual report](plans/fund-fact-sheet.md) | 📋 planned 2026-12-09 — fact-sheet metrics (period / calendar-year returns, SD, MDD, recovering period, Sharpe, TE, PTR, TER, top 5, allocation) from the NAV series, monthly frozen export, then annual report statements; step 0 = user policy (scope, inception, FX source, benchmark) |
 | [Trade journal](plans/trade-journal.md) | 🔄 step 1 done 2026-12-09 (heatmap day → DAY panel, `/api/v2/journal/day/{day}`) — click a day on PORT → ANALYTICS heatmap → DAY panel (trades, decisions, CAL, market) + journal entries with images (files under `<SYNC_DIR>/trade-journal/`, no table), frozen after day+1 (hindsight = REVIEW entry), TOOLS → JOURNAL insights by tag |
 | [Rust stream sidecar](plans/rust-stream-sidecar.md) | 🔄 started 2026-12-08 — `ceres-stream` Rust binary (port 9319) serving the same SSE quote wire as `routers/stream.py`; Python hub stays as fallback; Yahoo first, Webull later |
@@ -186,8 +189,9 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 
 | ต้องการ | ไฟล์ |
 |---------|------|
-| **Agent ตัวอื่นเรียกอะไรได้บ้าง** — MCP 77 tools (แบ่งกลุ่ม + เขียนได้/อ่านอย่างเดียว), ASK 27 tools, REST, คำสั่งนับซ้ำ | `project_summary.md` → "Agent access" · setup + guard rails `../docs/mcp-server.md` |
-| **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 79 routers, 107 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
+| **Agent ตัวอื่นเรียกอะไรได้บ้าง** — MCP 85 tools (แบ่งกลุ่ม + เขียนได้/อ่านอย่างเดียว), ASK 30 tools, REST, คำสั่งนับซ้ำ | `project_summary.md` → "Agent access" · setup + guard rails `../docs/mcp-server.md` |
+| **จะเขียนของใหม่ด้วยภาษาอะไร วางที่ไหน** — Rust ก่อน, ข้อยกเว้นของ Python | `project_summary.md` → "Direction" · `../AGENTS.md` |
+| **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 92 routers, 124 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
 | **CAL** — ปฏิทินรวม, ไม่มีตารางของตัวเอง, เพิ่มแหล่งวันที่ใหม่ที่ไหน | `../CLAUDE.md` → "Calendar" · `reference/architecture.md` → Calendar |
 | **MKT DEPTH / Webull** — token, stream, TIME & SALES, VOL BY PRICE, วันหมดอายุ | `../CLAUDE.md` → Views `1` · `reference/api-endpoints.md` → Webull · `project_summary.md` → `WEBULL_*` |
 | **Open questions · Tracked numbers · Anti-thesis** — วิธีทำ + กฎที่ server บังคับ | `reference/question-research.md` · `reference/thesis-tracking.md` · `reference/anti-thesis.md` |

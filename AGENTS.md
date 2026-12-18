@@ -1,225 +1,145 @@
-# ceres — Codex Instructions
+# ceres — Agent Instructions
 
-> **Start every session by reading [`memory/project_summary.md`](memory/project_summary.md)**
-> It contains the full picture: features, architecture, all key files, env vars, run commands, and known issues.
-> **[`CLAUDE.md`](CLAUDE.md) is the full rulebook for every agent** (ports, data rules, account scope, ASK, number
-> format, chart rules, Rust kernels …). This file repeats what an agent needs first; where they differ, CLAUDE.md wins.
+> **Start every session by reading [`memory/project_summary.md`](memory/project_summary.md)** — the one picture of the
+> system: direction, how to run, routers, DB, views, agent access, known issues, open plans.
+> **[`CLAUDE.md`](CLAUDE.md) is the full rulebook for every agent**, whatever its name says (ports, data rules, account
+> scope, ASK, number format, chart rules …). This file holds what an agent needs before the first edit; where the two
+> differ, CLAUDE.md wins.
 
-## Quick reference
+## Direction — Rust first (the user's call, 2026-12-18)
+
+ceres began as a Python backend. From here on **anything new in the backend is written in Rust first**. Python is used
+for a piece only where Rust cannot take its place — above all a library Rust has no equal for. Most new code is Rust.
+
+### Decide before writing
+
+| New piece | Write it in | What stays in Python |
+|-----------|-------------|----------------------|
+| Compute: signing, reducing, bars, statistics, simulation, fitting, search, any loop over prints, bars, days, paths or contracts | **Rust** kernel `backend/native/bt_native/src/<name>.rs` | the call through `native_ext`, a twin, shaping the answer |
+| Money arithmetic: NAV, P&L, FX, performance | **Rust** `backend/native/bt_core` (no I/O), reached as `bt_native.acct` | reading the rows, handing them over, a twin |
+| A long-running network job: live stream, socket, feed, shared request budget | **Rust** `backend/native/ceres_stream` (sidecar, port 9319) | a thin client, the fallback, `upstream_health.record` |
+| A route under `/api/**` | Python (FastAPI), thin: check input → fetch or read → call Rust → shape the answer | all of it; no arithmetic in the route |
+| UI | TypeScript (Next.js), unchanged by this rule | — |
+
+### Python is right only for
+
+1. **A library Rust cannot replace** — `yfinance` (Yahoo), a vendor's own SDK, `rapidocr` (slip OCR), `hmmlearn`'s start values.
+2. **The FastAPI shell and SQLite.** Every read and write of `portfolio.db` goes through `backend/db.py`, which carries the
+   pool, the audit reason, the period lock and the sync log. Rust never opens that file.
+3. **A plain fetch** through what already exists (`requests` + `upstream_health`, `yahoo_gate`, the caches). Python pulls;
+   the work on what was pulled is Rust.
+4. **A one-off script** — a migration, a repair, an import.
+
+When a new module stays Python, say which of the four it is in its docstring. **Not reasons:** "the time is I/O", "numpy
+vectorises it", "it is fast enough", "it is shorter in Python". In doubt → Rust. A new crate or a new binary → ask the
+user first.
+
+### Code that is already Python
+
+- It stays. No rewrite for its own sake, and no mixing a port into an unrelated change.
+- When its compute is next changed, that compute moves to Rust in the same piece of work.
+- Some modules still explain themselves by the old rule ("Rust only where numpy cannot take the whole array", "measure
+  first": `analytics/dealer_inventory.py`, `day_profile.py`, `rs_rating.py`). That says why they are Python today; it is
+  not a precedent.
+
+### What does not change
+
+- **Every kernel keeps a Python twin** and a test holding the two equal; change both together. No code path may fail when
+  a Rust build is missing on a machine.
+- **One kernel crate, one loader.** Python loads a kernel only with `native_ext.load_logged("<name>", VERSION)`; never
+  `import bt_native` elsewhere.
+
+### Adding a kernel
+
+1. `backend/native/bt_native/src/<name>.rs` — `pub const KERNEL_VERSION`, `pub fn register`.
+2. One block in `src/lib.rs`.
+3. The Python caller: `load_logged`, use it when not None, else the twin. 2-D arrays go in C-ordered (`np.ascontiguousarray`).
+4. `backend/tests/test_<name>_native.py` — kernel = twin.
+5. A row in [`backend/native/bt_native/README.md`](backend/native/bt_native/README.md) (the kernel table) and the module in
+   `memory/reference/architecture.md`.
+6. `python backend/native/bt_native/build.py`, restart the backend, read `GET /api/health/native`.
+
+Bump `KERNEL_VERSION` when the Python call changes. Write `.rs` / `.py` with the editor tool, not a Git Bash heredoc (it
+mangles `\r`, `\0`, `\t`). Never commit build output (`target/`, `dist/`, `*.pyd`, `*.so`) — the repo is public.
+
+The sidecar has its own rules: [`backend/native/ceres_stream/README.md`](backend/native/ceres_stream/README.md). A change to
+its wire is made on both sides (`tests/test_stream_sidecar_contract.py`, `tests/test_feed_engine.py`).
+
+## Project structure
+
+```
+Browser ── Next.js 9318 ──┬── app/api/** proxies ──> FastAPI 9317 ──> SQLite · Yahoo · FRED · SEC · …
+ (TypeScript UI)          │                             └── native_ext ──> bt_native (Rust) ──> bt_core (Rust)
+                          └── /api/stream/** ──────> ceres-stream 9319 (Rust; falls back to FastAPI)
+                                                        └── also fetches news feeds for FastAPI
+```
+
+| Folder | Language | Holds |
+|--------|----------|-------|
+| `backend/native/bt_native/` | Rust | compute kernels, one submodule each (PyO3) |
+| `backend/native/bt_core/` | Rust | portfolio accounting, no I/O |
+| `backend/native/ceres_stream/` | Rust | sidecar: live quotes (SSE), news feeds |
+| `backend/routers/`, `backend/main.py` | Python | HTTP routes, thin |
+| `backend/*.py`, `backend/analytics/` | Python | fetching, caches, schedulers, kernel callers and their twins |
+| `backend/db.py`, `backend/sync/` | Python | SQLite access, schema, sync between machines |
+| `backend/tests/` | Python | tests, incl. kernel = twin |
+| `app/api/`, `components/ceres/`, `lib/` | TypeScript | proxies, views, shared helpers |
+| `tools/launcher/` | C | `ceres.exe`, the Windows tray launcher |
+| `memory/` | — | shared docs; read [`memory/AGENTS.md`](memory/AGENTS.md) before writing there |
+
+## Run and test
 
 ```bash
-# New machine / after a pull: tools, pip, npm, Rust kernels, env files, API keys
-bash scripts/setup.sh            # --check = report only (what agents run) · --keys · --help
+bash scripts/setup.sh --check    # what this machine lacks (agents run only --check; keys are the user's to type)
 
-# Backend (Terminal 1) — macOS/Linux
-cd backend
-# env vars are in backend/.env — loaded automatically by python-dotenv
-python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
+# Backend — Windows
+cd backend && python dev_server.py --port 9317
+# Backend — macOS / Linux
+cd backend && python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
+# Frontend
+npm run dev                      # http://ceres.localhost:9318
 
-# Backend (Terminal 1) — Windows PowerShell
-cd backend
-python dev_server.py --port 9317
-
-# Frontend (Terminal 2)
-npm run dev   # → http://ceres.localhost:9318
+python backend/native/bt_native/build.py                        # after any change under bt_native/src or bt_core/src
+cd backend/native/ceres_stream && cargo build --release         # after a change to the sidecar
+cd backend && python -m pytest -q -p no:cacheprovider --basetemp=<writable folder>
+npm run typecheck && npm run lint && npm test
 ```
 
-Windows: `ceres.exe` (tray launcher) runs both — see CLAUDE.md → Quick reference.
+On Windows `ceres.exe` runs the servers — check whether it is up before starting a second one (CLAUDE.md → Quick reference).
 
-## Rules
-- Never fetch Yahoo Finance directly from Next.js — always go through the Python backend
-- Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton
-- Backend is modular: `main.py` (app init) + `config.py` + `db.py` + `routers/*.py`
-- State lives in Jotai atoms (`components/ceres/atoms/index.ts`) + React Query for server data
-- Native `<select>` menus must use the app-wide popup palette in `styles/globals.css` (`color-scheme` plus explicit `<option>` foreground/background, with light/forced-colors variants). Do not style only the closed select with light text on a transparent background: Windows can render its popup with a light system background. Verify new selectors in DCF/IV-style panels on Windows and Mac when available.
+## Rules that bite first
 
-## Rust kernels — `backend/native/bt_native` (2026-12-02)
+- Never fetch Yahoo Finance from Next.js — always through the backend. Proxies import `PYTHON_API` from `lib/constants.ts`.
+- Never reintroduce `@upstash/redis`, `yahoo-finance2`, or any top-level scheduler singleton.
+- Which accounts a request is about is decided in `backend/account_scope.py` and nowhere else.
+- Data missing, stale or slow → read the upstream log first (`python backend/scripts/upstream_report.py`).
+- Frontend reads go through `apiGet` / `apiSend` (`components/ceres/lib/api.ts`), never `.then(r => r.json())`.
+- State lives in Jotai atoms (`components/ceres/atoms/index.ts`) + React Query for server data.
+- Prices show at least 2 decimals; use the helpers in CLAUDE.md → Number format.
+- Investigating a bug → `memory/reference/gotchas.md` first. Looking for data → `memory/reference/data-sources.md` first.
 
-The backend has Rust. **One crate, `bt_native`** (PyO3 + maturin, abi3 wheel), each kernel a submodule with its own
-`KERNEL_VERSION`. Today: `bt_native.iv` = CRR American tree + Black-76 IV bisection behind `analytics/american_iv.py`
-(IV CRR, 17–22× the numpy speed). Kernel table and how to add one: `backend/native/bt_native/README.md`.
+## Where the rest is
 
-- **Optional on every machine.** Python loads a kernel only through `backend/native_ext.py`
-  (`load_logged("iv", 2)` → submodule, or None + the reason). Not installed, another `KERNEL_VERSION`, or built from
-  older source (`SOURCE_HASH` stamped by `build.rs` over `src/*.rs` ≠ the checkout) → the numpy twin runs, same
-  numbers, slower, and the log says why. `/api/options/{symbol}/american-iv` reports `engine: "rust" | "numpy"`.
-- **Build:** `bash scripts/setup.sh` (step 4) or `python backend/native/bt_native/build.py`, then restart the backend.
-  Needed after any change under `src/` — yours or a pull. `pytest tests/test_american_iv_native.py` fails on a stale
-  build on purpose. On Windows never `pip install ./backend/native/bt_native` (maturin.exe is not on PATH).
-- **Rust only where numpy cannot take the whole array in one call** — a step that depends on the step before it (a
-  tree, a recursion, a path with a per-day condition). Measure first (cProfile, warm call; cold calls are mostly
-  Yahoo waits that Rust cannot help). Work that vectorises stays numpy: `/risk/metrics` was vectorised, not ported
-  (235 → ~90 ms, `tests/test_risk_vectorized.py` holds it to the old loops).
-- **Every kernel keeps a numpy twin** in Python and a test holding the two equal; change both together. No code path
-  may fail when `bt_native` is missing.
-- **New kernel** = `src/<name>.rs` with `pub fn register` + one block in `src/lib.rs` + `native_ext.load_logged` in the
-  caller + equivalence test + a row in the crate README. Never a second crate, a second loader, or an import of
-  `bt_native` outside `native_ext.py`. Bump the kernel's `KERNEL_VERSION` when its Python call changes.
-- Build output (`target/`, `dist/`, `*.pyd`, `*.so`) is gitignored — never commit it (the repo is public).
-- Writing `.rs` / `.py` from a Git Bash heredoc mangles backslash escapes (`\r`, `\0`, `\t` became real bytes,
-  2026-12-02) — write such files with the editor tool.
+| Need | Read |
+|------|------|
+| Views and their keys, pattern cookbook, what to update after a change | `CLAUDE.md` |
+| Routers, DB schema, env vars, MCP / ASK tools | `memory/project_summary.md` |
+| Data flow, module notes | `memory/reference/architecture.md` |
+| Endpoints · response shapes · component tree | `memory/reference/{api-endpoints,data-shapes,frontend-structure}.md` |
+| "วิเคราะห์พื้นฐาน [ticker]" | `memory/reference/fundamental-analysis.md`, followed exactly |
+| Open questions · tracked numbers · anti-thesis · interview | `memory/reference/{question-research,thesis-tracking,anti-thesis,thesis-interview}.md` |
 
-## Setting up a machine — `scripts/setup.sh` (2026-12-02)
+## 3 mandatory rules (all agents, every session)
 
-`bash scripts/setup.sh` (macOS / Linux / Git Bash on Windows) installs what is missing — Node ≥ 20.9, Python ≥ 3.11,
-Rust, `backend/requirements.txt` (macOS / Linux into `.venv/`), `npm install`, the `bt_native` build — creates the env
-files, asks for API keys (hidden input, written to `backend/.env` only, values never printed) and offers
-`npm run build`. Every step skips itself when done; `--check` reports only, `--keys` asks keys only, `--help`. A
-new tool, requirement or key the app needs → add it to that script (keys: the `KEYS` list there), not only to a README.
-Agents run `--check` (never the interactive key step — keys are the user's to type).
+1. **Plan created** → `memory/plans/<name>.md` + a `- [ ]` line in `project_summary.md` + a row in `INDEX.md`. The plan
+   says which language each piece is written in, and why when it is Python.
+2. **Plan completed** → move it to `plans/completed/` only when no `- [ ]` is left **and** it has a
+   `## ✅ Completion Evidence` section (date + at least one piece of evidence). Otherwise write `BLOCKED: missing evidence`
+   and stop.
+3. **Bug risk spotted outside the task** → do not fix it; write `memory/reports/<topic>-risk-report.md`, and add it to
+   `gotchas.md` when it is a pattern.
 
-## Fundamental analysis — "วิเคราะห์พื้นฐาน [ticker]" (2026-09-27)
-
-When the user asks for a fundamental analysis (วิเคราะห์พื้นฐาน) of a stock, follow
-**[`memory/reference/fundamental-analysis.md`](memory/reference/fundamental-analysis.md)** exactly:
-which data to pull (MCP `get_stock_data` kinds, `get_filings` 10-K/20-F, earnings call, `get_news`),
-the 12-section Thai beginner report, and the rules — facts only, say "ไม่ชัด" when unclear, latest numbers first.
-
-## Memory Maintenance — What to Update After Each Change
-
-| Changed | อัปเดตไฟล์เหล่านี้ |
-|---------|-------------------|
-| เพิ่ม router ใหม่ | `project_summary.md` (routers table) + `reference/api-endpoints.md` + `reference/architecture.md` |
-| เพิ่ม endpoint ใหม่ | `reference/api-endpoints.md` + `reference/data-shapes.md` (ถ้า shape ใหม่) |
-| เปลี่ยน response shape | `reference/data-shapes.md` ⚠️ อย่าลืม — frontend hardcode field names |
-| เพิ่ม view ใหม่ | `project_summary.md` (views table) + `AGENTS.md` (views table) + `reference/frontend-structure.md` |
-| เพิ่ม component / hook | `reference/frontend-structure.md` (exports table) |
-| เพิ่ม TypeScript interface | `reference/data-shapes.md` + `reference/frontend-structure.md` (exports) |
-| เพิ่ม env var | `project_summary.md` (env vars) + `reference/gotchas.md` (env var → feature map) |
-| เพิ่ม DB table | `project_summary.md` (SQLite schema) + `reference/data-shapes.md` |
-| แก้ bug ที่เป็น pattern | `reference/gotchas.md` (เพิ่ม error + fix) |
-| เพิ่ม analytics module | `reference/architecture.md` (analytics folder section) |
-| เพิ่ม / แก้ Rust kernel (`backend/native/bt_native/src`) | ตาราง kernel ใน `backend/native/bt_native/README.md` + numpy twin + equivalence test + `reference/architecture.md`; rebuild (`build.py`) |
-| ต้องใช้ tool / package / API key ใหม่ | `scripts/setup.sh` (ขั้นที่เกี่ยว / รายการ `KEYS`) + `backend/.env.example` |
-
-**Before investigating a bug:** อ่าน `reference/gotchas.md` ก่อน — อาจเคยเจอแล้ว
-
-## Pattern Cookbook
-
-### Add a new backend endpoint
-1. Create/edit `backend/routers/X.py` — define `router = APIRouter()`
-2. Mount in `backend/main.py` — `app.include_router(x_router, tags=["X"])`
-3. Create Next.js proxy `app/api/X/route.ts` — fetch `${PYTHON_API}/api/X`
-4. Update `memory/reference/api-endpoints.md` + `memory/project_summary.md` routers table
-
-### Add a new frontend view
-1. `atoms/index.ts` — add string literal to view atom union
-2. `hooks/useTerminalUI.ts` — add keyboard handler case
-3. `layout/ceres-terminal.tsx` — add `{currentView === "X" && <XView />}` block
-4. `layout/terminal-header.tsx` — add nav button
-5. Update `memory/reference/frontend-structure.md` + `memory/project_summary.md` views table
-
-### Add a new tab inside a tabbed view (credit-view, portfolio, …)
-1. Create `views/X-tab.tsx` — component with `h-full flex flex-col overflow-hidden` root
-2. Import + add to tab array in parent view
-3. Wire `Alt+N` shortcut in `terminal-layout.tsx` if needed
-
-### Add a new portfolio tab
-1. Create `views/portfolio/tabs/XTab.tsx`
-2. Add to `tabList` array in `views/portfolio/index.tsx`
-3. Types go in `portfolio/types.ts`, constants in `portfolio/constants.ts`, helpers in `portfolio/helpers.ts`
-
-### localStorage persistence (React — correct pattern)
-```tsx
-// READ in useState initializer (not useEffect — fires too late)
-const [val, setVal] = useState<T>(() => {
-  if (typeof window === "undefined") return DEFAULT;
-  try {
-    const s = localStorage.getItem("key");
-    if (s) return JSON.parse(s) as T;
-  } catch { /* ignore */ }
-  return DEFAULT;
-});
-// WRITE in useEffect keyed on the value
-useEffect(() => { localStorage.setItem("key", JSON.stringify(val)); }, [val]);
-// Side-effects: call setVal directly in handlers — NOT through a state-watching effect
-```
-Never use `useEffect([dense])` to reset cols — it fires on mount and overwrites loaded state.
-
-### Scrollable section inside fixed-height container
-```tsx
-// Parent must be h-full flex flex-col
-<div className="flex flex-col h-full">
-  <div className="shrink-0">header / tabs</div>
-  <div className="flex-1 overflow-y-auto">scrollable content</div>
-</div>
-```
-Without `h-full` on root or `shrink-0` on header, content gets clipped by parent `overflow-hidden`.
-
-### React Query data fetch (standard pattern)
-```tsx
-const { data, isLoading, error } = useQuery({
-  queryKey: ["X", param],
-  queryFn: () => fetch(`/api/X?param=${param}`).then(r => r.json()),
-  staleTime: 60_000,
-});
-```
-
-### SQLite schema update
-Add table in `backend/db.py` → `init_db()` function. Use `IF NOT EXISTS`. Run via `get_db()` context manager. Never alter production columns directly — add new columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
-
-### Caching in a new router
-```python
-from cache import TTLCache
-_cache = TTLCache()
-
-@router.get("/api/X")
-async def get_x():
-    cached = _cache.get("x")
-    if cached: return cached
-    data = await fetch_data()
-    _cache.set("x", data, ttl=300)
-    return data
-```
-
-## Views (9 views, post-RMI removal 2026-05-24)
-
-| Key | Button | View | Content |
-|-----|--------|------|---------|
-| `1` | MKT   | market-view    | Watchlist · Chart · Global indices ticker |
-| `2` | NEWS  | news-view      | Financial news · Facebook social feed · Polymarket column (right 256px) |
-| `3` | GMOV  | market-movers  | Global indices table · Heatmap treemap |
-| `4` | CLIP  | clippings-view | Obsidian markdown notes · Ollama AI |
-| `T` | TAIL  | tail-risk-view | 6 risk dimensions (composite) + MACRO CONTEXT (not in composite): event strip FOMC/SEP/CPI/NFP/PCE/GDP + EVENT WINDOW tag on VIX signals, Fed rate/stance, 10Y−2Y/10Y−3M, regime, latest prints, event markers on 90D chart |
-| `6` | CRDT  | credit-view    | 4 tabs: overview, spreads, stress, consumer |
-| `P` | PORT  | portfolio-view | 4 top-level: PORTFOLIO (sub: POSITIONS·OPTIONS·TRADES·CASH) · ANALYTICS (P&L) · RISK · TOOLS (sub: THESES·IMPORT) |
-| `C` | CRYP  | crypto-view    | 20 crypto coins · Chart |
-| `E` | FX    | fx-view        | 20 FX pairs · Chart |
-
-**Removed:** GVOL (fake `Math.random()` data), EQTY (duplicates MKT search), RMI (removed 2026-05-24)  
-**Stock analysis** (9 tabs: financials, options, etc.) still accessible from global search / heatmap click  
-**MACRO `5` removed 2026-09-17** — US macro (Fed, curve, indicators, regime) + FOMC/release calendar moved into TAIL as context; COUNTRY (World Bank) and SIGNALS (country rotation / sector selection / allocation) tabs were deleted with it. Backend routers remain (`/api/macro`, `/api/sovereign/*`, `/api/country-rotation`, `/api/sector`, `/api/allocation`) — TAIL reads `/api/macro` in-process. Key `5` is free.
-
-## 3 Mandatory Rules (ALL agents, every session)
-
-**Rule 1 — Plan created:**
-สร้าง `memory/plans/<name>.md` → เพิ่ม `- [ ] **Feature** — desc (\`plans/<name>.md\`)` ใน `project_summary.md` → เพิ่มใน `INDEX.md`
-
-**Rule 2 — Plan completed:**
-ย้ายไฟล์ → `plans/completed/` → เปลี่ยน `[ ]` เป็น `[x] done YYYY-MM-DD` ใน `project_summary.md` → อัปเดต `INDEX.md`
-
-**Rule 3 — Bug risk spotted:**
-ไม่แก้ถ้าไม่ใช่ scope → สร้าง `memory/reports/<topic>-risk-report.md` พร้อม: ไฟล์, บรรทัด, พฤติกรรม, ความเสี่ยง, วิธี reproduce → เพิ่มใน `gotchas.md` ถ้าเป็น pattern
-
-> รายละเอียด format ทั้งหมด → `memory/AGENTS.md` Section 6b
-
-## Memory files (in this repo)
-```
-memory/
-├── INDEX.md               ← navigation map
-├── AGENTS.md              ← format rules (อ่านก่อนเขียนไฟล์ใดๆ ใน memory/)
-├── project_summary.md     ← slim core: stack, env vars, 26 routers, DB schema, 9 views, known issues
-├── reference/
-│   ├── architecture.md         ← data flow, key files, 26 routers table
-│   ├── api-endpoints.md        ← all endpoints + caching strategy + Next.js proxy routes
-│   ├── frontend-structure.md   ← full component tree + key exports + keyboard shortcuts
-│   ├── data-shapes.md          ← API response shapes (avoid reading router files)
-│   └── data-catalog.md         ← 17 data categories available for analysis
-├── plans/                 ← feature plans (active + completed/)
-└── sessions/              ← audit trail + reports
-```
-
-**Before writing any file in `memory/`: read `memory/AGENTS.md` for format rules.**
+Formats: `memory/AGENTS.md` §6b.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

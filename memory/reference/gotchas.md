@@ -7,6 +7,25 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### `next dev` answers 404 (HTML) on every `/api/*` route after `ceres.exe --mode dev` (2026-12-12)
+
+Seen once, right after a new route folder (`app/api/rs/[...path]`) was added while `next start` served and the
+launcher was then switched to dev: the page loaded, every `/api/**` request came back as Next's own 404 page (not the
+backend's JSON), and `logs/frontend.log` showed no compile for any route. Moving one `route.ts` out and back (any
+change under `app/api`) made Turbopack re-read the route tree and every route answered again. Before debugging a
+"missing" route in dev: `curl :9317/...` (backend) vs `curl :9318/...` — an HTML 404 from :9318 with a 200 from :9317
+is this, not a code bug. **Again 2026-12-17** (untracked `app/api/rs/`, `app/api/news/research/` in the tree): first-level routes
+answered 200, every nested one 404; moving `app/api/options/surface/route.ts` out for 3 s and back fixed all of them.
+
+### A panel flickers every frame at one exact size, and stops when resized by a pixel (2026-12-17)
+
+OPT -> SURFACE with the split dragged to its end: type size came from the row height, the table's minimum width came
+from the type size, so a larger type brought a horizontal scrollbar, which took 15 px of height, which made the type
+smaller, which removed the scrollbar. Two rules break such a loop: measure the box with `borderBoxSize` (a scrollbar
+does not change it; `contentRect` / `clientHeight` do), and never let a size chosen from the height widen the content
+(`marginFont` / `marginsFit` in `lib/surface-columns.ts`). To find one: step the size 5 px at a time and count how often
+`clientHeight` / `fontSize` change over a few frames - a handful of screen sizes will miss it.
+
 ### A file Python wrote to %LOCALAPPDATA% is not there for xelatex / Explorer (2026-12-09)
 
 **Symptom:** the fact sheet failed with `xelatex failed: exit 1` and `texput.log` said `! Emergency stop. <*> factsheet.tex` — the .tex Python had just written was not in the folder.
@@ -23,6 +42,8 @@
 
 | Symptom | Root cause | Fix |
 |---|---|---|
+| One deposit / transfer / dividend booked twice after an error on SAVE; a CASH delete or transfer that failed but looked done; a transfer to an account that does not exist | The proxy gives up while the backend still commits, so the form says "failed" over a saved row and the next press books another; `await fetch()` without reading the status | 2026-12-18: the form names its entry when it opens (`request_id` = the row's id; a repeat returns the same row, other values are 409) and `cash-write.ts` `sendWrite` reads three endings — done, refused, **no answer**. No new column: a peer on older code sees an ordinary row. A new entry form that creates a money row → the same two pieces; never tell two presses apart by comparing amounts (two equal deposits on one day are real) |
+| ENTRY books MSFT priced as AAPL; a sector from another symbol; a multi-lot sale half done; a delete / note that "worked" but is still there | Four forms of one mistake: a `fetch` whose late answer is kept after the form moved on, or whose refusal is never read (`await fetch(…)` then close the form) | 2026-12-18: lookups go through `LatestOnly` (`views/portfolio/symbol-lookup.ts`) and SAVE waits for the answer; a sale is one `/sell-lots` transaction; writes use `apiSend` / `r.ok` and keep the form open on refusal. Proxies must forward the backend's status and body, not `throw new Error("Backend 409")`. A form's default day is `lib/trade-day.ts`, never `toISOString()` |
 | A FRED release the user follows (GDP on 2026-11-25) is not on CAL; NFCI, STLFSI, mortgage rates, CFNAI, Sahm, UMich… never had a date there | CAL took MACRO only from `event_calendar.FRED_RELEASES` — TAIL's 8 market-moving releases — asked of FRED **inside the request** with an in-memory 12 h cache and no fallback: when FRED answered with a non-JSON page (`[event_calendar] FRED release 53 failed: Expecting value…`, 2026-10-21) every release dropped off the calendar and the next request asked again | `backend/fred_release_dates.py`: every FRED release the backend reads a series from (series → release asked of `fred/series/release`), pulled behind the request into `backend/cache/calendar_fred.json`, last good dates kept on failure, negative-cached, a non-JSON 200 recorded in `logs/upstream.jsonl` as `bad_body`. **A new FRED series in the backend → add its release to `RELEASES`** (or to `SKIPPED` with the reason if it is daily). First open on a machine with no cache file shows FOMC/rule dates and "กำลังอ่านวันประกาศตัวเลขจาก FRED" for ~10 s. |
 | CAL shows `CPI n/a` on 2026-11-10 | CPI of Oct 2025 was never collected (2025 shutdown) — FRED holds "." there, so no y/y for Oct 2026 from the index. Not a bug | The figure says n/a rather than a wrong y/y. Any y/y over that month (CPI, PCE…) has the same hole |
 | A release day on CAL has no figure ("ยังไม่มีตัวเลขบน FRED") | FRED picks a print up after the agency posts it (hours); UMich `UMCSENT` reaches FRED about a month late (licensing), so its release days never get a figure | Figures are the FRED vintage of that exact day — never borrow a later vintage for an earlier date |
@@ -318,7 +339,9 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | FRED `Read timed out (read timeout=15)` / 502 เป็นช่วงๆ → bar เหลืองขึ้นบ่อย | startup ยิง FRED พร้อมกัน 20+ (rates 11 tenor/6 thread, crisis 8, macro 4, calendar 4, TAIL) ไม่มี retry — ช้าครั้งเดียว = fail = alert แม้ call ถัดไปผ่าน | **FIXED 2026-09-24** ใน `upstream_health.install()` (hook ของ `requests`): FRED ≤3 พร้อมกัน, GET retry 2 ครั้ง (1s, 3s) เฉพาะ timeout/connection/5xx/429 — **ไม่ retry DNS**, ไม่ retry POST, หยุด retry เมื่อแหล่งนั้นพลาด 3 ครั้งติดใน 60s (fail-fast); นับเฉพาะผลสุดท้าย (`retries_window` แยก); DEGRADED ต้อง ≥2 final failures/10 นาที. วัดหลังแก้: startup retry ช่วยไว้ 2, final fail 1 → overall OK |
 | FRED `api_key` โผล่ใน `logs/backend.log` | exception ของ requests quote URL เต็ม และโค้ดหลายที่ `print(f"...{exc}")` | **FIXED 2026-09-24** — hook redact `api_key/apikey/token/key=` ใน exception args และ `response.url` (ที่ `raise_for_status` ใช้) ก่อนส่งกลับ; log เก่า 19 จุดถูก mask ด้วย `*` แล้ว (2026-09-24, แทนที่ byte-for-byte ขณะ backend ยังเขียนอยู่) |
 | "FRED สะดุด" ขึ้นซ้ำทุกไม่กี่นาที | **ไม่ใช่ FRED ช้า** — FRED ลบ series `BAMLHE00EHY0D` (EM HY OAS, `em_hy_spread` ใน crisis.py): JSON API ตอบ 400 "series does not exist" → fallback `fredgraph.csv` แขวนจน timeout 5s → retry → ~20s → ไม่ cache อะไร → call ถัดไป (~70s) เริ่มใหม่. วัด: FRED JSON ปกติตอบ 0.7–1.8s | **FIXED 2026-09-24** — `crisis._miss_until`: series ที่ว่างจากทุกแหล่ง ไม่ขอซ้ำ 6h (test `test_crisis_miss_backoff.py`); หา target ได้จาก `recent_retries`/`incidents[].targets` ใน `/api/health/upstream` + log `[upstream] FRED …`. EM HY OAS ถูกลบออกจาก crisis config + CRDT แล้ว (2026-09-24). **กฎ:** fetch ที่ fail ต้องมี negative cache — ไม่งั้น "ว่าง = หมดอายุ" = ยิงซ้ำทุก request |
-| `www.nasdaq.com DOWN` ใน upstream ทั้งวัน, ~50 call/10 นาที ล้มหมด (2026-12-10) | negative cache ของ NEWS watchlist เป็นราย (symbol, source) 90 s — แหล่งที่ **ปฏิเสธทุก symbol** (4xx ไม่ใช่ 404) จึงถูกยิงซ้ำทุก symbol ทุก 90 s ตลอดไป | **FIXED 2026-12-10** — `news_watchlist._source_refused`: 4xx ติดกัน 5 ครั้ง (ข้าม symbol) → พักทั้งแหล่ง 30 นาที (429 = 10 นาที), symbol ใช้ pull เก่าที่ดี, ตอบได้ครั้งเดียว = reset; timeout/5xx ไม่นับ. **กฎ:** แหล่งที่ปฏิเสธเราต้องพักระดับ host ไม่ใช่ราย key. `pytest tests/test_news_watchlist.py`. ในวันเดียวกัน: launcher cap log 20 MB (เคยโต 57 MB) และ `sync: N graph page(s) skipped on push` log เฉพาะตอนชุดที่ข้ามเปลี่ยน (เคยขึ้นทุก ~17 s) |
+| `www.nasdaq.com DOWN` ใน upstream ทั้งวัน, ~50 call/10 นาที ล้มหมด (2026-12-10) | negative cache ของ NEWS watchlist เป็นราย (symbol, source) 90 s — แหล่งที่ **ปฏิเสธทุก symbol** (4xx ไม่ใช่ 404) จึงถูกยิงซ้ำทุก symbol ทุก 90 s ตลอดไป | **FIXED 2026-12-10** — `news_watchlist._source_refused`: 4xx ติดกัน 5 ครั้ง (ข้าม symbol) → พักทั้งแหล่ง 30 นาที (429 = 10 นาที), symbol ใช้ pull เก่าที่ดี, ตอบได้ครั้งเดียว = reset; timeout/5xx ไม่นับ. **กฎ:** แหล่งที่ปฏิเสธเราต้องพักระดับ host ไม่ใช่ราย key. `pytest tests/test_news_watchlist.py`. ในวันเดียวกัน: launcher cap log 20 MB (เคยโต 57 MB) และ `sync: N graph page(s) skipped on push` log เฉพาะตอนชุดที่ข้ามเปลี่ยน (เคยขึ้นทุก ~17 s) · **แก้ซ้ำ 2026-12-17:** ตัวนับ "ปฏิเสธติดกัน" ถูกล้างโดย symbol ที่แหล่งนั้นไม่รองรับ (`^MOVE` `^OVX` `CL=F` คืน `[]` โดยไม่ยิงอะไรเลย แต่ถูกนับเป็น "ตอบแล้ว"); และ `_US_LIKE` เดิมปล่อย `BH.BK` ไปถาม SEC → Nasdaq ยังโดนยิง 263 ครั้ง/วัน. กฎย้ายไปอยู่ที่ host (`feed_gate.py` / `src/feeds.rs`) นับเฉพาะคำตอบ HTTP จริง |
+| NEWS ไม่มีเอกสาร 8-K เลย, `sec: HTTPError 400` ทุก symbol ทั้งวัน (2026-12-16) | `browse-edgar` รับ `count` เฉพาะ 10, 20 … 100; เราขอ 6 | ขอเป็นหลักสิบแล้วตัดเอง (`news_watchlist._src_sec`). **บทเรียน:** 4xx ซ้ำ ๆ อ่าน body ของคำตอบก่อนสรุปว่า "โดนบล็อก" |
+| Google News 429 วันละ ~120 ครั้ง (2026-12-16) | WATCHLIST / ROTATION / RESEARCH จำกัดตัวเองแยกกัน + ตัวเก็บข่าวยิง ~250 รายการในนาทีเดียวทุก 15 นาที (92% ไม่มีข่าวใหม่) | เพดานและการพักเป็นของ host (`feed_hosts.json`); รอบเบื้องหลังกระจายตลอด interval และเว้นคู่ที่เงียบ (`news_archive.round_jobs`) |
 | หน้าจอ risk ขึ้น "ALL CLEAR" ทั้งที่ backend ล่ม | helper แบบ `except: return {}` ทำให้ signal ที่ดึงจาก router อื่นไม่ถูก set → นับเป็น False = ปลอดภัย (fail-open) | risk monitor ต้อง fail-closed: แยก `unknown` ออกจาก `false` และส่ง `data_health` ขึ้นหน้าจอ |
 | หุ้นหลุด stop มาหลายวัน ลง −35% แต่ไม่มีเตือนอีก ไฟ GUARD แดงค้างจนไม่มีใครดู (2026-09-30) | notifier ยิงเฉพาะ transition (code เพิ่งปรากฏ) สถานะที่ค้างอยู่ไม่ยิงซ้ำ · HOLD ไม่มีวันหมดอายุ · quote ล้ม → ตำแหน่งหลุดจากการประเมิน (ไฟ GREEN ได้) | การเตือนที่ต้องให้คนตัดสินใจ ต้องเตือนซ้ำจนกว่าจะตัดสินใจ และ override ต้องมีวันหมดอายุ (floor ต้องอิงราคา ณ ตอน override ไม่ใช่ stop). **FIXED 2026-09-30** (daily STOP_HIT, HOLD review/floor, DATA + scan heartbeat) — [risk report](../reports/risk-guard-human-error-risk-report.md) |
 | โฟลเดอร์ที่ config ชี้ ไปโผล่ผิดที่ (`backend/research/graphs/` แทน `research/graphs/`) | path ใน `config.py` เขียนแบบ relative (`./research/graphs`) แต่ backend ถูกสตาร์ทด้วย cwd = `backend/` — เหตุผลเดียวกับที่ `PORTFOLIO_DB="portfolio.db"` หมายถึง `backend/portfolio.db` ไม่ใช่ที่ root | path ที่ต้องอยู่ใน repo ให้ anchor กับไฟล์: `Path(__file__).resolve().parent.parent / "research" / "graphs"` (`GRAPHS_DIR`, 2026-09-18) อย่าพึ่ง cwd |
@@ -450,6 +473,7 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `BOT_STATS_TOKEN` | `/api/bot/statistics/*` → 401 |
 | `SEC2_API_KEY` | All `/api/sec/v2/*` routes fail |
 | `BINANCE_API_KEY` | `/api/crypto/footprint` fails |
+| `ALPACA_API_KEY_ID` + `ALPACA_API_SECRET_KEY` | US order flow (2026-12-18): chart FP on US stocks, DARK overlay, VOL BY PRICE · DAY from prints (`routers/orderflow.py`, `sip_prints.py`); missing → 424 / FP stays crypto-only / VOL BY PRICE uses Yahoo. `ALPACA_DATA_PLAN` (basic · plus), `ALPACA_STREAM_FEED` (auto · delayed_sip · sip · off), `ALPACA_CALLS_PER_MIN`, `SIP_KEEP_DAYS`. Paper-account keys work on both hosts (`ALPACA_TRADING_URL` paper by default, `ALPACA_DATA_URL`). Free Basic plan: the latest 15 min of SIP are refused (403 `subscription does not permit querying recent SIP data`). Checked 2026-12-18 on a paper account: `/v2/stocks/trades?feed=sip` and `/quotes?feed=sip` answer history; off-exchange prints = `x: "D"` (FINRA ADF) and `f` (TRF id) is already in responses; NVDA 1 min at 15:00 ET = 4,021 prints, 56% of volume on `D`; `iex` alone = 111 prints. Conditions `W` (average price) / `4` (derivatively priced) are not at-the-moment prices. Restart the backend after editing |
 | `FISCAL_AI_API_KEY` | `/api/fiscal/*` + MCP `get_fiscal_data` → 424 "not set". Free trial covers only 100 fixed companies (list: docs.fiscal.ai free-trial) — others will 4xx. Key rides in the `apiKey` query param: never log request URLs |
 | `EIA_API_KEY` | optional — TAIL OIL · EIA WEEKLY + ENERGY → CPI axis. Unset → public `DEMO_KEY` (10 calls/h per address; the panel says so). Sent as `X-Api-Key` header, never in the URL |
 | `FISCAL_AI_DAILY_LIMIT` (optional, default 250) | Local call budget for Fiscal.ai; above the plan limit → upstream 429s |
@@ -467,11 +491,16 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `TAIL_SNAPSHOT_INTERVAL=0` | TAIL board recorder pass off (default 3600 s); a /signals compute still records its day — a day nobody opens TAIL then leaves no row in `tail_signal_snapshots`, and credit / DCC / regime / events / risk level for that day are gone for good |
 | `CALENDAR_SCAN_INTERVAL=0` | CALENDAR reminders off (default 1800 s) — the CAL view still works; no `cal:<KIND>` rows reach the alert strip |
 | `DIVIDEND_AUTO_INTERVAL=0` | AUTO DIV off (default 21600 s) — dividends are no longer booked by themselves; DIV SUGGESTIONS chips still offer them. `DIVIDEND_AUTO_LOOKBACK_DAYS` (default 60) = how far back an ex-date is booked automatically; older gaps stay chips |
+| `OI_FETCH_WORKERS=1` | OI captures read Yahoo chains one after another again: a first capture of the session 2–3.5 s instead of ~0.35–0.5 s (default 10; lower it if `rate_limit` on Yahoo shows in `logs/upstream.jsonl`) (same requests, same snapshot) |
 | `OI_SNAPSHOT_INTERVAL=0` | OI of OPT → GEX symbols no longer re-taken in US hours by the background loop; GEX then refreshes only when the page is opened in session, else shows the last kept session (`live:false`, `oiAsOf` older) |
+| `OPTIONS_CHAIN_STORE=read` / `off` | No new option chains kept (`read` still opens the old ones; `off` neither) — OPT is empty again in the Thai morning, and the live check does not run |
+| `OPTIONS_CHAIN_KEEP` (20) / `OPTIONS_CHAIN_SAMPLES` (SPY,NVDA,BULL) | Sessions kept per symbol / symbols also kept at the open and midday and looked at by the live check; from the 3rd on judged as thin names |
 | `TONE_MODEL=llm-entity` | Every WATCHLIST / ROTATION headline goes to DeepSeek once per (headline, symbol) — needs `DEEPSEEK_API_KEY`; new headlines read NEU until the background batch answers (seconds), and the hourly archive rescore labels every archived pair of the day. Without a key it shows NEU everywhere and `ready()` is false |
 | `TONE_MODEL=<name>` | Changes the tone every NEWS surface shows (WATCHLIST, ROTATION, members) — `tone_models`; an unknown name falls back to `lm-moves` silently except in `tone_model` of each response. ROTATION caches each group's labels for 10 min, so a switch shows there after the next pull. Scores already archived for another model stay under its own id |
 | `NEWS_ARCHIVE=off` | NEWS headlines are no longer kept (`news_archive.py`) — tone is still shown, but nothing is added to `<SYNC_DIR>/news-tone/` for the sentiment model, and **the gap is permanent** (feeds roll over in days, Yahoo 1-minute prices in 7). `local` = no Drive copy. `NEWS_ARCHIVE_INTERVAL=0` = no background pulls: only what the NEWS view happens to pull is kept (biased to when someone looked). Only the lease holder (`news-tone/recorder.json`) pulls in the background and joins days — two machines with the same hostname both think they hold it → set `SYNC_DEVICE_ID`. Tests set `NEWS_ARCHIVE=off` in `conftest.py` |
 | `MACRO_THEMES=off` | MACRO themes never call DeepSeek (weekly run and RUN NOW refused); the tab's own ON/OFF switch is the everyday way. Without `DEEPSEEK_API_KEY` nothing runs (RUN NOW → 409). `NEWS_ARCHIVE=off` also starves it (no headlines to send, no daily counts) |
+| `RS_RATING=off` / `never` | The MKT RS tab and CHECK's RS block show the last file only (or "no RS session yet"). `never` still reads the other machine's files on the Drive; `off` stops the loop. A run is ~505 Yahoo history requests (S&P 500; batches of 100, waits out `upstream_cooldown`) plus one State Street GET — when that GET fails the saved `members.json` (≤ 7 days) is used, older = the run fails. The first version ranked the whole market: ~5,700 requests in 9 min drew 146 Yahoo rate-limit refusals on quote / quoteSummary for the rest of the app (2026-12-12) — do not widen the universe without pacing the download. A session whose SPY candle Yahoo has not published yet fails with that reason and is retried an hour later. Tests set `RS_RATING=off` in `conftest.py` |
+| `SYMBOL_LISTING=off` | The search box asks Yahoo for every text (~700 ms, Yahoo's order — no PTT for "pt"); the TH / US / JP filter still works on Yahoo's rows. Also the state of a new machine for its first ~3 minutes, until the first listing is read |
 | `TAPE_INTERVAL=0` | Webull time-and-sales recorder off (default 20 s per symbol, `tape_store.py`) → no new days in `backend/cache/tape/`, `/api/tape/*/hedge-test` stops gaining days. **The gap is permanent**: Webull's list holds only the last ≤1000 prints and takes no start time. Also off while the Webull token is missing (status `waiting_token`) or the keys are unset. `TAPE_SYMBOLS` (added first) · `TAPE_MAX_SYMBOLS` (8) · `TAPE_CALLS_PER_MIN` (100 of Webull's 300 / 60 s) · `TAPE_KEEP_DAYS` (90). Tests set `TAPE_INTERVAL=0` in `conftest.py`. **Shared via Drive** (`tape_drive.py`, `<SYNC_DIR>/tape`): one machine records — lease `recorder.json`, stale after 180 s; `TAPE_RECORDER=never` = read only; status `drive.state` writer / reader / local_only. Pieces `<start>-<end>-<device>.bin.gz` every `TAPE_DRIVE_CHUNK_S` (60), joined into `<day>.bin.gz` after the close. **Two machines with the same hostname** both think they hold the lease → set `SYNC_DEVICE_ID`. A machine whose local copy no longer continues the Drive's chain (another took over) never uploads it — `drive.lastUpload.skipped` says so; `TAPE_DRIVE=off` = local only |
 | `IV_SNAPSHOT_INTERVAL=0` | ATM IV recorder off → SD heatmap stops gaining columns. **The gap is permanent**: the provider exposes only the CURRENT IV of a chain, so a day nobody recorded can never be back-filled |
 
@@ -1450,7 +1479,7 @@ IV/greeks/spot ณ อดีต **rebuild ไม่ได้** เพราะ p
 | ratio เทียบข้าม symbol ไม่ได้ | z-score | variance ต่างกัน → threshold เดียวหมายถึงคนละเรื่อง |
 | MAD = 0 (ค่าซ้ำเกินครึ่ง) | fallback เป็น σ แล้วถ้ายัง 0 → คืน null | float error ทิ้ง σ ไว้ ~1e-16 → หารแล้ว z ระเบิดเป็น 1e15 (`MIN_SIGMA` 1e-6) |
 
-**ที่อยู่:** `components/ceres/lib/volume-stats.ts` (frontend) + `backend/alerts/operands._vol_z_series`
+**ที่อยู่:** `components/ceres/lib/volume-stats.ts` (frontend) + `backend/rolling_stats.volume_z` (Rust `bt_native.rolling`; alerts + market state ใช้ตัวเดียวกัน)
 (daily bars, mirror กันเป๊ะ — มี pinned vector ใน `tests/test_alerts_operands.py` กันไม่ให้ drift)
 
 ---
@@ -2174,6 +2203,9 @@ Tested for NEWS → ASK: DuckDuckGo `html`/`lite` → 202 bot challenge, Brave H
 ## `--reload` hangs at "Waiting for connections to close" (2026-09-26)
 A long-lived connection (the frontend's stream) keeps the old worker alive; `/api/dev/status` shows `stale: true` forever and RESTART does not help. Stop the old `spawn_main` child (its parent is the reloader) and the reloader starts a fresh one. **Only if a watched file changed:** stopping the child with no pending change leaves the reloader holding :9317 with no worker (connection timeouts) — `touch backend/config.py` to make it spawn one. Same trick after editing `backend/.env` (not watched) to load a new key (2026-09-29).
 
+## A slip is checked against the account at save, not only preselected (2026-12-19)
+ENTRY preselects the slip's account, but account, symbol match and currency can be changed before SAVE, and the duplicate check looked inside one account only. `slip_evidence.mismatch` (broker → account by `BROKER_ACCOUNT`, else the broker's name in the account's `name` / `broker`; currency; market) and `slip_evidence.booked` (any account) now run in all three write paths: `/trades`, `/sell-lots`, `option_fills.plan`. A new slip parser → its broker in `BROKER_ACCOUNT`; a new path that takes a slip → both calls. Not covered: a symbol changed after reading drops the slip from the request, so the row is a manual one. What started it was no wrong entry: the violet `TH` beside a symbol in POSITIONS meant "has a thesis" and read as Thailand — the mark is gone (the row's THESIS / +THESIS action, violet when there is one, says it).
+
 ## Dime slip: shown price is rounded, value is not (2026-09-26)
 COST 2.0751791 × 914.11 = 1,896.94 but the slip's มูลค่าหุ้น is 1,896.96 → true fill 914.1187. Book `price_entry = value / qty` (4 dp) or qty × price drifts from the broker by cents. Dime commission 2.84 where the schedule rounds 2.85 — the slip wins (`broker_fees` is ±1¢).
 
@@ -2316,6 +2348,14 @@ the observer fired again → endless re-render (screen shook, memory climbed). F
 inline-size` wrapper INSIDE the scroll box and `width: calc(100cqw − 28px)` (1px slack). Not on the scroll box itself:
 its `cqw` includes the scrollbar and overflows by ~14px. Rule: never size content from a measurement of the box it sits in.
 
+## Sync says CATCHING UP while a peer's money rows really differ (found 2026-12-18)
+`oplog.status()` compares fingerprints only when both machines have applied exactly the same ops; two machines that both
+write are rarely there, so `trades` / `ledger_events` differed from alvis for a month with no DIVERGED. To see which rows:
+`python backend/scripts/compare_devices.py export` on the other machine, `… diff` here (read-only; WAITING = syncing
+settles it, DRIFTED = it never will, with the side that left the log). The export holds the portfolio: it goes to
+`<SYNC_DIR>/device-compare/`, never into the repo. Scripts resolve the DB against `backend/` — a `portfolio.db` in the
+repo root is a stray, empty database. [risk report](../reports/oplog-silent-divergence-risk-report.md)
+
 ## `adopt_db_copy.py adopt` under op-log restarts this device's seq (found 2026-10-03)
 Device id lives beside the DB, but the own-op counter (`sync_oplog_meta["seq:<device>"]`) lives inside it — an adopted copy
 has no such key, so ops restart at seq 1 while the peer already saw up to N and skips them. After an op-log adopt, delete
@@ -2384,6 +2424,36 @@ and the MKT index/VIX builders prefetch the whole list. Steady state went ~148 �
 the log carry `top_targets` too. Tests: `tests/conftest.py` stubs `_v7_fetch` (no network) — stub it yourself to test v7.
 **Rule:** new per-symbol quote code → `v7_quotes` / `download_quotes`, never a loop over `fast_info` or `.info`.
 **Follow-up (same day):** rich quote (`_quote_info`) = v7 row (price/session, 30 s) + `info` reused 30 min for fundamentals with every session key dropped (`regularMarket*`, `pre/postMarket*`, `previousClose`, `marketState`…) — a 30-min-old previousClose would show yesterday's move. `v7_quotes` never holds its lock across I/O (in-flight events; a slow Yahoo call used to stall every quote path).
+
+## A third of the day's Yahoo calls bought nothing — three callers (fixed 2026-12-17)
+**Symptom:** ~26,800 Yahoo calls in 9 active hours; `top_targets` (8 per 10 min) explained a third of them.
+Found by replaying every screen's requests in a separate process and counting calls per route.
+| Caller | Cost | Cause | Fix |
+|---|---|---|---|
+| `news_rotation.background_groups` (news recorder) | 198 calls per 15 min, market open or shut | read the groups' NAMES off `rotation_table`, which downloads 9 months of closes | `rotation.group_list(market)` — names, no prices: 0 calls |
+| `/api/fx` | 48 calls a minute instead of 1 | Yahoo answers `JPY=X` as `USDJPY=X` at random (other pairs the next minute); read as "no such symbol" and kept as a miss for 5 min → `fast_info` per pair | `market_snapshots._other_name` takes either name |
+| `/api/v2/portfolio/premarket` | 2 calls per position per poll | `.info` per symbol; pre/post fields are in the v7 row too | `v7_quotes` for the book, `.info` only for a symbol it does not answer |
+
+**Who called:** since then each call in the upstream log carries its origin (`call_origin.py`): `top_callers` in the
+10-min summary, `top_callers_10m` in `/api/health/upstream`, "WHO CALLED" in `upstream_report.py`. Read
+`who asked < where it started`: a route function = a screen, a `_loop` = a background job.
+**Rules:** code that hands vendor work to a thread wraps it: `pool.submit(call_origin.carry(fn), …)` — else the log
+names only the worker. Need a list of names → never take it from an endpoint that prices them.
+**Side effect:** the recorder no longer keeps the ROT table warm, so the first ROT open after 15 min waits for its
+own download (TH ~4 s, US ~1 s).
+
+## IV recorder: 437 Yahoo calls per restart, and 3.13 % filed as an implied vol (fixed 2026-12-17)
+**Symptom:** `WHO CALLED Yahoo` led by `record_snapshot_now < iv_scheduler.py:_loop`; the log said
+`recorded=0 failed=86 (of 94 needing)` after every backend start. `iv_snapshots` had UNH 0.0313 a day after 0.3792.
+**Cause 1:** with the US market shut Yahoo zeroes bid / ask, so the after-close refresh fails; "already tried" was a
+dict in memory, gone at each restart. **Cause 2:** an unquoted contract's IV is the step Yahoo's solver stopped at — a power of
+two (0.5 … 0.0313, 0.0156). 1/32 passed the 3 % floor, and the upsert put it over the day's good reading. The same
+happens 09:30–10:15 ET, before quotes exist.
+**Fix:** tries are kept in `backend/cache/iv_attempts.json` (one after the close per symbol and session; in the
+session again after 45 min, 4 at most); no pass before 10:15 ET, and the loop wakes up for it (`next_wait`);
+`sd_bands.is_placeholder_iv` drops those contracts for every writer of `iv_snapshots`; `IV_SANITY_MIN` 3.0 → 3.2 %, which
+also hides the 137 stored 0.0313 rows from the SD heatmap (they are still in the table). Spot from the v7 batch: 5 → ~2 calls a symbol.
+**Rule:** an IV without a bid and an ask is not a reading. "Tried today" kept in memory is forgotten at every reload.
 
 ## Quote stream: never reopen for a symbol change (2026-09-28)
 The page's one EventSource is a backend session (`lib/quote-stream-client.ts` ↔ `backend/stream_sessions.py`). Symbol-set changes go through `POST /api/stream/interest` (diff). Reopening re-subscribes every symbol and Yahoo sends no snapshot on subscribe — prices go quiet until the next trade. Don't POST before `event: ready` (headers arrive before the session is attached → 404 → reopen loop). A resumed session keeps its OLD set, not the URL's: `ready.resumed` → resend. Attach happens inside the SSE generator — a response that is never iterated never runs `finally` and would leak hub refs.
@@ -2868,6 +2938,7 @@ reports a delay and React Query retries something that cannot succeed. Test:
 - **Cause:** not a bug — outside 09:30–16:00 ET Yahoo zeroes bid, ask and OI and leaves placeholder `impliedVolatility` (≈0 on calls, 0.125 / 0.5 on puts). Volume and last price stay. Any curve read off those IVs is fiction.
 - **Rule:** read IV from two-sided quotes only (bid > 0 and ask > 0) — the smile's QUOTED default, `lib/options-term.ts` `isQuoted`, `ask_pages._surface`. A new reader of option IV applies the same filter and says the market is shut when nothing is left, never draws the placeholders. ALL IV stays a switch the user flips.
 - **Same cause, OI (2026-12-02):** outside US hours Yahoo's OI is 0 on every contract, yet `clean_df` marks it `openInterestAvailable: true` (a reported 0) — the IV panel's OI overlay then draws an empty book. Anything that needs OI outside the session reads the kept session (`backend/option_oi.py`) instead. CBOE's delayed-quotes JSON (which carries OI) sits behind a Cloudflare bot wall (403) — do not try to get around it.
+- **Blank chains after the close come and go (2026-12-18):** at 07:18 Thai time 88 of 90 symbols had no usable quote, at 09:15 the same chains were 87–95% quoted again (the closing quotes). So a blank read is retried, never filed over a good one (`chain_store._merge`), and a read after the bell is stamped with the bell. A saved chain's days and BS time come from `asOf` — a page that counts them from today is a day (or 20) off.
 - **Same cause, session open (2026-12-02 09:44 ET):** OI is back at the open but bid / ask fill over the first minutes — SPY 3 of 3,098 contracts quoted. An hourly OI snapshot taken then gave GEX IVs from 3 strikes and dropped 5.4M OI for an hour. `option_oi.needs_capture` now retakes a capture under `THIN_QUOTES` (50%) quoted after `THIN_REFRESH_S` (5 min); the route adds `quotedShare` and a note, the panel a THIN QUOTES line.
 
 ### Chart header "not live" before the US open — PRE price squeezed to 0px (2026-12-02)
@@ -2951,6 +3022,14 @@ reports a delay and React Query retries something that cannot succeed. Test:
 **Rule:** every series added to a `ModularChart` gets its data through `setSeriesData(series, data, seriesGroup)` — a bare `series.setData` puts the bug back and blinds the group. Re-test when lightweight-charts is upgraded: 3,600 random setData sequences threw 84 times without the workaround, 0 with it.
 
 **Finding the stack next time:** the browser's errors, with the full call stack, are in `.next/dev/logs/next-development.log`.
+
+## Bug: "Value is null" again — several candle series, one with an option just changed (fixed 2026-12-17, COMPARE)
+
+**Symptom:** hide / show a symbol on COMPARE, change the range with the pointer on the chart → `MKT STOPPED · Value is null`. Stack: `setSeriesData` → `series.setData` → `updateCrosshair` → `hitTest` → `_updateOptions` → `ensureNotNull`.
+**Root cause:** lightweight-charts 5.2.0 refills the series one by one when the time axis changes and hit-tests ALL of them under the crosshair after each. A series still waiting its turn whose options were changed since its last draw re-colours its old items by their old slots, which the new axis does not have.
+**Fix:** `CompareChart.dropCrosshair()` — `chart.clearCrosshairPosition()` before any refill that changes the times, and before series are added / removed. The next mouse move brings the crosshair back.
+**Rule:** a chart with more than one candle series clears the crosshair before a non-tail refill. `ModularChart` has one candle series and has not shown it.
+**Also there:** `data ?? []` in a render is a new array each time — an effect that compares by identity then sets state loops ("Maximum update depth"); use one shared empty constant. `useQueries` gives a changed key no previous data, so hold the drawn bars yourself.
 
 ## Changing the host the app is opened at looks like every setting was lost (2026-12-03, rename to ceres)
 
@@ -3242,3 +3321,82 @@ null and the M-score ran on 7 terms — now `_SGA_ROWS`; M-scores move a little 
 `sources/yfinance_source.py` `get_financials` wrote `t.income_stmt or t.financials` — a DataFrame's truth value raises,
 so that path always failed; it now picks frames with `routers.stock._get_df` and passes the balance sheet for EPS.
 **Never `df_a or df_b` on DataFrames.**
+
+## MKT chart on 1Y·AUTO: blank future on the right, blank space on the left (fixed 2026-12-11)
+**Symptom:** after zooming out (wheel) far enough that history auto-extended to 1Y, MU filled only the middle of the
+plot — blank to Sep 2027 on the right and before the first bar on the left; "AUTO does not fit".
+**Cause:** `1Y·AUTO` is the auto-extend badge (`useAutoExtendRange`), not an autoscale mode. lightweight-charts' wheel
+zoom keeps the bar under the CURSOR in place (`rightBarStaysOnScroll: false` default), so every zoom out pushed the
+newest bar left and opened future space; and auto-extend stops at 1Y (`AUTO_EXTEND_MAX_SPAN_DAYS`), so zooming out past
+the oldest bar after that left blank space. The y-axis was right for what was on screen (bars + bands + 10% rail margin).
+**Fix:** `ModularChart` sets `rightBarStaysOnScroll: true` (wheel / pinch zoom around the newest bar; a drag still pans
+into the future for drawings), and with `historyComplete` (`useAutoExtendRange().historyComplete` = at max history,
+nothing in flight) the viewport stops at the oldest bar — `chartkit/history-edge.ts` `clampToHistoryStart` (pure,
+`chartkit/__tests__/history-edge.test.ts`): a zoom out keeps the right edge, a pan keeps the zoom. Never clamp while a
+wider window can still load — zooming out past the oldest bar is how more history is asked for.
+**Same day, follow-up:** with the clamp, the 1Y auto-extend cap (2026-12-10) made the wheel stop dead once the year
+was on screen, and a 1Y pick could not be zoomed out at all ("scrolling out doesn't work"). `AUTO_EXTEND_MAX_SPAN_DAYS`
+→ 1830: a zoom-out climbs to 5Y (~1,260 daily bars), MAX still only by hand (the lag the cap was for was MAX, ^GSPC
+back to 1927). Any future cap must leave a wheel-out somewhere to go from the default window.
+
+### OI window cut short by a count cap (2026-12-15)
+`option_oi.MAX_EXPIRIES = 12` was meant as a guard on Yahoo calls, but SPY lists 13 expiries inside 60 days, so the
+13th (2027-01-29) never entered the snapshot: GEX "≤60D" and the OI strip's 60D stopped at ~38 days on SPY, silently.
+Now 40. A cap on a list that defines a window must sit well above the window's real size, or say when it bites.
+Also: `refresh=true` on `/gex` / `/oi-profile` does not force a capture — `capture()` returns the current snapshot
+while `needs_capture` is False (hourly), so a "refresh" inside the hour reads the same file.
+
+## Chart zoom-out froze at "5Y·AUTO" (fixed 2026-12-16)
+A cap on how far auto-extend climbs (`AUTO_EXTEND_MAX_SPAN_DAYS`, 1Y then 5Y, against ^GSPC MAX ≈ 25,000 daily bars) plus `chartkit/history-edge.ts` (stops the view at the oldest bar once `historyComplete`) = the wheel does nothing at the cap — it looks fixed, not AUTO. Fix: no cap; daily / weekly ladder gained `10y` (Yahoo range, ~2,500 daily bars; backend `PERIOD_TO_YF` / `HISTORY_PERIOD_MAP`), and past 5Y one gesture climbs ONE rung (`period-warmup.ts` `limitAutoJump`, also applied to the edge prefetch), so MAX comes only after zooming past 10Y's oldest bar. Never cap the ladder again to save bars — limit the jump instead.
+
+## Price grid cost 7–8 ms every frame on a long chart (fixed 2026-12-16)
+`price-grid-overlay.ts` found its vertical lines by giving every bar of the series a calendar key (a `Date` + a string), up to four passes, inside `draw()` — O(n) per frame whatever was on screen: ~7–8 ms on ^GSPC MAX (24,851 bars), the largest single cost of a pan once the candles were small. It also counted boundaries over all loaded bars, so a MAX chart (~1,190 month starts) drew no vertical line at all, even zoomed into 3 months. Fix: closed form + binary search — `nextPeriodStart` gives the next year/month/week/day/hour start, `lowerBound` the first bar at or after it, over the visible bars only (`getVisibleRange` → `visibleBarRange`), stopping once past the line budget: O(lines · log n), 0.2–0.9 ms. Boundaries are held bar-for-bar to the old scan (`__tests__/legacy/price-grid-boundaries.ts`). Rule: an overlay `draw()` never walks the whole series — find the visible bars by binary search, or cache per data.
+
+## Candles conflated, nothing else (2026-12-16; columnar indicators now conflated + drawn by M4 — next entry)
+`minBarSpacing: 0.05` lets a whole MAX chart fit (^GSPC 24,851 bars ≈ 0.03 px a bar), and lightweight-charts drew every candle anyway — ~45k `fillRect` a frame onto ~600 pixel columns. `enableConflation: true` (ModularChart time scale) merges sub-pixel candles before drawing: open first, high max, low min, close last — the same column the overdrawn candles painted. 10.8–12.9 → 4.4–8.4 ms a frame at full zoom (noisy pane). LW 5.2 has no per-series switch; it conflates a line / histogram by keeping each group's LAST value (a one-bar spike would vanish), so every other series spreads `...NO_CONFLATION` (`conflationThresholdFactor: 0` = threshold 0 px). `__tests__/conflation-rule.test.ts` fails on an `addSeries` without it. Gotcha found while measuring: `series.applyOptions({conflationThresholdFactor: undefined})` does NOT reset an earlier value — set a number.
+
+## Indicator lines cost 16 ms a frame on a long chart — drawn by M4 now (2026-12-16)
+^GSPC MAX (24,851 bars), EMA 20/50 + SMA 200 + Bollinger + volume + RSI, 1920×1000: candles 2.3 ms, whole chart 18–19 ms — lightweight-charts strokes every point of every line (84k + 55k `lineTo`) and every volume bar (14k `fillRect`) however many share a pixel. The sub-panes were not the cause (one chart, one frame; cost follows points, not panes). `lineVisible: false` alone still cost ~0.55 ms a line (the library converts every visible point), and LW's own line conflation keeps ONE value per group (the high or low further from the last), so a custom series was tried too: 13.6 ms at 300 bars because LW maps ALL its items every frame. Feeding LW decimated points is out: `setData` costs 21–47 ms a series. What works: the series stays (scale, autoscale, crosshair, tick `update()`), conflated + hidden, and `M4Primitive` (chart/m4-primitive.ts) draws it from the columns. Full MAX 18–19 → 6–8 ms, 3000 bars 4.7–10.8 → 4.2–6.9, 300 bars ~3 ms (unchanged). Lines are pixel-identical to LW at 300 bars (0 px differ) and within 16 px of 35k at full zoom; volume's alpha is within ~1/255 of the true overdraw. Translucent histograms are why bars are layered (`m4BarLayers`): one M4 bar per column painted volume at alpha 141 where the overdraw showed 253.
+
+**Frame time is not JS time (2026-12-16, follow-up).** The 6–8 ms above was LW's rAF callback only. The real frame interval at MAX was 27–33 ms: the GPU rasterising ten zigzag polylines (4 points a column, round joins) cost ~18 ms after the JS returned (without the M4 lines: 9–11 ms; miter joins alone: 22 ms). So once points are ≤ 1 device px apart a solid line is painted as one 1-px rect a column (`m4LineSpans` — each column's span is exactly what the polyline covers there, the segment into it cut at the column edge), and a one-colour line reads its column extremes from a `MinMaxTable` (sparse table over 4-slot blocks; a tick's new array is re-synced from its first changed slot, ~20 µs). Kernel cost for 24,851 points on 690 columns: pass 320 µs → table 41 µs; full build 0.6 ms a series. A prototype of the spans measured 28 → 16 ms a frame. Measuring: frame gaps need the Claude window in front — a hidden or covered window drops rAF to 1 Hz (gaps ~1000 ms), and an offscreen canvas read back with `getImageData` is rasterised on the CPU, so neither stands in for the GPU cost. Batching volume rects into Path2D per colour was slower (many stacked-alpha colours).
+
+## No GPU: the ticker crawl and a pulse cost more than the chart (2026-12-16)
+Chrome with `--disable-gpu --disable-software-rasterizer` (= remote desktop, VM, blocked driver), 1920×1080, DPR 1.25, ^GSPC MAX + EMA20/50, SMA200, BB, volume, RSI: an idle page 12.8 ms a frame (GPU: 4.2), the chart 26 ms at MAX and **27 ms at 300 bars** — zooming in did not help, so the cost was not the chart. `document.getAnimations()` named two: the alert ticker's `ticker-scroll` and the alerts badge's `animate-pulse`. Without a GPU every animated frame re-composites the whole window on the CPU. Fix: `lib/render-mode.ts` asks WebGL with `failIfMajorPerformanceCaveat` once (refused = software) and the shell sets `<html data-render="software">`; `globals.css` then steps the crawl (`steps(var(--ticker-steps))`, `tickerSteps`; 8× a second at first, 30 since the same day — see below) and stops `.animate-pulse`. After: idle 4.1 ms, MAX 18–20, 3,000 bars 15, 300 bars 12–13.5. GPU machines unchanged (MAX ~9, 300 bars ~4). **A new always-running animation (a marquee, a spinner, a pulse) costs a whole-window composite per frame on such a machine — give it a stepped or no-animation form under `data-render="software"`.** How it was measured: a separate Chrome on a temp profile driven over CDP (`--remote-debugging-port`, `--disable-backgrounding-occluded-windows` so a covered window is not throttled to 1 Hz, `Browser.setWindowBounds` to fix the size — a fresh profile opened at 1536×739 once). The in-app browser pane is slower than real Chrome (MAX 16 ms there vs ~9) and throttles to 1 Hz when the app window is not in view.
+
+**"The alert strip stutters" = Chrome's graphics acceleration is off** (2026-12-16, on the RTX 3080 machine: `hardware_acceleration_mode.enabled = false` in Chrome's `Local State`, chrome://settings/system). At 8 steps a second the crawl (~40 px/s) jumped 5 px at a time. `SOFTWARE_TICKER_FPS` is 30 now: 1.3 px every 33 ms, even gaps at 60 Hz (40 alternates 17 / 34 ms). CPU of the whole browser on MKT, % of one core, two noisy 8 s runs each: 8/s 4–7, 30/s 8–10, 60/s 12–31; with `--disable-software-rasterizer` 8/s 7–16, 30/s 7–25, 60/s 26–31. The chart frame times above were measured at 8/s and not repeated at 30.
+
+## Yahoo screener: past 10,000 rows it repeats a page, no error (2026-12-17)
+`yf.screen(query, offset=…)` serves the first ~10,000 rows of a query; a larger offset answers 200 with a page already seen, so a loop that counts rows believes it has them all. Read from both ends (`sortField="ticker"`, ascending then descending = 20,000), split a longer region by exchange, and compare the distinct symbols with `total` (`symbol_listing.fetch_part`); an incomplete answer must not replace the rows already held (`_checked`). Its region listing is not complete either: TH lacks FE and TR, which Yahoo quotes.
+
+## pytest: `PermissionError … Temp\pytest-of-<user>` on every test (2026-12-17)
+The folder pytest keeps its temp files in can no longer be opened on this Windows machine; not a code fault. Run with `--basetemp=<a folder you can write>`. `test_db_pool.py::test_recreated_file_at_same_path…` fails there on its own (Windows will not delete an open SQLite file).
+
+## SIP session files re-pulled after an upgrade; tests pulled real Alpaca (2026-12-18)
+`sip_prints.FORMAT` went 1 → 2 (minute bars gained `buy_quote` / `sell_quote` for TAPE on SIP) → 3 (`mid` = NBBO mid at each
+minute end): every session file of an older format is ignored and pulled again — a busy stock's first FP / PATTERN after the upgrade waits again (≈10 min a session).
+Bump FORMAT whenever the stored arrays change, never read an old file into a new shape. With Alpaca keys in `backend/.env`
+the tests reached the real API (`tape_flow.resolve_source("auto")` → sip): `tests/conftest.py` `_no_real_alpaca` blanks the
+keys — a test that needs SIP stubs `sip_prints.sessions`.
+
+**Alpaca's stream: one connection per feed for the whole account (2026-12-18).** A second machine (or a script) on the same keys
+gets 406 `connection limit exceeded` — FP then says so and stays on REST; `/api/orderflow/status` → `stream.state: "busy"`. Free plan:
+30 subscriptions, trades and quotes counted apart = 15 symbols; one too many is refused whole (405), the rest stays. `delayed_sip` works
+on the free plan and carries off-exchange prints; `iex` is real time but 2–6 % of the volume with another delta — never draw from it.
+Alpaca's REST `end` is **inclusive**: slices that share an edge must drop rows stamped at it (`sip_prints._trim`), or a print counts twice.
+
+**`biome check --write` on a folder rewrites every CRLF file in it as LF (2026-12-18)** — and `npm run lint` on a Windows checkout
+with `autocrlf` reports hundreds of format errors that are only CRLF. CI (LF) is the judge; write only the files you changed.
+
+**Returns on last-print closes lie in a thin name.** IXG 1-minute closes had lag-1 autocorrelation −0.4: each close sits
+at the bid or the ask and bounces back, so every pattern read ≈ −8 bp 15 minutes later, worst on the side whose bar was
+buy-heavy (closed at the ask) — exactly the comparison PATTERN makes. Forward returns run on `Session.mid` (NBBO mid at
+the bar's close, `minute_mids`); after the fix the means sit near 0. Measure any forward return on the mid.
+
+## A test with a fixed expiry date fails on a date, not on a change (2026-12-18)
+`tests/test_port_option_greeks.py` prices against `EXPIRY = "2027-03-19"` counted from today: as T shrinks, the 150-step
+theta drifts past its tolerance (failed 2026-12-18, Rust = numpy). A test that counts days to a fixed date must pin the
+clock or set the date relative to today. **Fixed the same day:** the file pins `TODAY = 2026-12-05` and an autouse
+fixture monkeypatches `greeks.date` + `portfolio_options.date` (each module reads `date` from its own globals — patch
+the module that calls `date.today()`, not `datetime`). Never loosen the tolerance instead: the 150-step theta near a
+discrete dividend jumps 0.0003–0.0024 from one T to the next (lattice alignment), so a moving T fails at random.
+Report: `memory/reports/port-option-greeks-date-risk-report.md`.
