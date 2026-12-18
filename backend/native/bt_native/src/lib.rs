@@ -18,6 +18,7 @@
 //!          ANALYTICS statistics + NAV index (perf_core.py)
 //!   hedgesim — tape hedge-test simulator: days with a set dealer gamma, the FE-OLS / HC1
 //!              estimator on day moment sums, permutation test (analytics/hedge_sim.py)
+//!   symsearch — symbol search over the listing: sorted arrays + binary search (symbol_search.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -31,6 +32,7 @@ mod hmm;
 mod iv;
 mod paths;
 mod svi;
+mod symsearch;
 mod tape;
 
 #[pymodule]
@@ -69,5 +71,8 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let acct_mod = PyModule::new(py, "acct")?;
     acct::register(&acct_mod)?;
     m.add_submodule(&acct_mod)?;
+    let symsearch_mod = PyModule::new(py, "symsearch")?;
+    symsearch::register(&symsearch_mod)?;
+    m.add_submodule(&symsearch_mod)?;
     Ok(())
 }

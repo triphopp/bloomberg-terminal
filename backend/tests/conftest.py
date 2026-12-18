@@ -31,6 +31,8 @@ os.environ["TAPE_INTERVAL"] = "0"
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
 os.environ["RS_RATING"] = "off"
+# No test searches this machine's saved listing, or reads Yahoo's screener (symbol_listing.py).
+os.environ["SYMBOL_LISTING"] = "off"
 
 
 import pytest

@@ -12,6 +12,7 @@
  *   ^MOVE               → MOVE          (index caret)
  *   BH.BK / ^SET.BK     → BH / SET      (hide known exchange suffixes)
  *   BH_BUMRUNGRAD HOSP  → BUMRUNGRAD…   (strip duplicated ticker prefix)
+ *   NVDA261218P00120000 → name "NVDA 18 Dec 2026 120 put" (Yahoo's has no day)
  *   ^MOVE "Northern Trust iBoxx…" → "ICE BofA MOVE Index" (Yahoo mislabel)
  *
  * Never feed the display symbol back into an API call — quote/history/pin
@@ -39,6 +40,18 @@ const NAME_FIXES: Record<string, string> = {
   "^MOVE": "ICE BofA MOVE Index",
 };
 
+// OCC option symbol: root, YYMMDD, C / P, strike × 1000 in eight digits.
+const OPTION = /^([A-Z][A-Z0-9]{0,5})(\d\d)(0[1-9]|1[0-2])(\d\d)([CP])(\d{8})$/;
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+/** "NVDA 18 Dec 2026 120 put" of an option contract, null for anything else. */
+export function optionName(symbol: string): string | null {
+  const m = OPTION.exec(symbol.trim().toUpperCase());
+  if (!m) return null;
+  const [, root, yy, mm, dd, side, strike] = m;
+  return `${root} ${Number(dd)} ${MONTHS[Number(mm) - 1]} 20${yy} ${Number(strike) / 1000} ${side === "C" ? "call" : "put"}`;
+}
+
 export function displaySymbol(item: SymbolLike): string {
   if (item.display_symbol) return item.display_symbol;
   let sym = item.symbol ?? "";
@@ -53,6 +66,8 @@ export function displaySymbol(item: SymbolLike): string {
 export function displayName(item: SymbolLike): string {
   if (item.display_name) return item.display_name;
   const symbol = item.symbol ?? "";
+  const option = optionName(symbol);
+  if (option) return option;
   const name = (NAME_FIXES[symbol.toUpperCase()] ?? (item.shortname || item.longname || "")).trim();
   const base = symbol.replace(/^\^/, "").split(".")[0].toUpperCase();
   if (base && name.toUpperCase().startsWith(`${base}_`)) {

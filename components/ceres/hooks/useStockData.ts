@@ -17,13 +17,28 @@ async function stockFetch(params: Record<string, string>, signal?: AbortSignal) 
   return marketJson<any>(`/api/stock?${new URLSearchParams(params)}`, signal);
 }
 
-export function useStockSearch(query: string) {
-  return useQuery({
+/**
+ * Symbol search in two steps. `typed` is the text as it stands: the backend's
+ * in-memory listing answers it in milliseconds, on every keystroke. `query` is
+ * the same text once typing pauses: the full answer, with Yahoo's extra rows
+ * behind the same first ones.
+ */
+export function useStockSearch(query: string, typed: string = query) {
+  const fast = useQuery({
+    queryKey: ["stock", "search-fast", typed],
+    queryFn: ({ signal }) => stockFetch({ symbol: typed, type: "search", fast: "1" }, signal),
+    enabled: typed.length >= 1,
+    staleTime: 30_000,
+  });
+  const full = useQuery({
     queryKey: ["stock", "search", query],
-    queryFn: () => stockFetch({ symbol: query, type: "search" }),
+    queryFn: ({ signal }) => stockFetch({ symbol: query, type: "search" }, signal),
     enabled: query.length >= 1,
     staleTime: 30_000,
   });
+  const settled = query === typed;
+  const data = (settled ? full.data : undefined) ?? fast.data;
+  return { data, isLoading: !data?.length && (!settled || full.isLoading) };
 }
 
 /**

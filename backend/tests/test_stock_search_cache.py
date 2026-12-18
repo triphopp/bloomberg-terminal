@@ -42,7 +42,7 @@ def clean(monkeypatch):
     monkeypatch.setattr(st.market_data, "search", fake_search)
     monkeypatch.setattr(st.requests, "get", lambda *a, **k: calls.__setitem__("rest", calls["rest"] + 1) or _Resp())
     import polymarket_perps
-    monkeypatch.setattr(polymarket_perps, "search", lambda q: [])  # no perps call in these tests
+    monkeypatch.setattr(polymarket_perps, "search", lambda q, cached_only=False: [])  # no perps call in these tests
     yield calls
 
 
@@ -110,11 +110,42 @@ def test_resolve_bare_thai_ticker(clean, monkeypatch):
     assert st.resolve_symbol("NOPE") == "NOPE"
 
 
-def test_perps_follow_yahoo_rows_and_are_not_cached(monkeypatch):
+def _perp(symbol, exact, tracks=()):
+    return {"symbol": symbol, "typeDisp": "PERP", "_exact": exact, "_tracks": tracks}
+
+
+def test_perps_are_placed_by_the_row_they_track_and_are_not_cached(monkeypatch):
     import polymarket_perps
-    perp = {"symbol": "NVDA.PERP", "typeDisp": "PERP"}
-    monkeypatch.setattr(polymarket_perps, "search", lambda q: [perp] if q == "nvda" else [])
+    asked = []
+
+    def fake(q, cached_only=False):
+        asked.append(cached_only)
+        return [_perp("NVDA.PERP", True, ("NVDA",)), _perp("NVDX.PERP", False)] if q == "nvda" else []
+
+    monkeypatch.setattr(polymarket_perps, "search", fake)
     rows = st.stock_search("nvda")
-    assert rows[0]["symbol"] == "NVDA" and rows[-1] == perp
+    assert [r["symbol"] for r in rows[:2]] == ["NVDA", "NVDA.PERP"]   # exact → after the row it tracks
+    assert rows[-1]["symbol"] == "NVDX.PERP"                           # a prefix match follows all
+    assert all("_exact" not in r and "_tracks" not in r for r in rows)
     assert all(r["symbol"] != "NVDA.PERP" for r in st._search_cache.get("nvda"))
-    assert st.stock_search("nvda")[-1] == perp   # from cache, perps added again
+    assert st.stock_search("nvda")[1]["symbol"] == "NVDA.PERP"   # from cache, perps added again
+    assert st.stock_search("nvda", fast=True)[1]["symbol"] == "NVDA.PERP"
+    assert asked[-1] is True                                     # keystroke answer: held list only
+    assert all(r["symbol"] != "NVDA.PERP" for r in st.stock_search("nvda", market="US"))
+
+
+def test_an_exact_perp_with_nothing_to_follow_leads(monkeypatch):
+    import polymarket_perps
+    monkeypatch.setattr(st, "_yahoo_rows", lambda key: [{"symbol": "SP50001.BK"}])
+    monkeypatch.setattr(polymarket_perps, "search",
+                        lambda q, cached_only=False: [_perp("SP500.PERP", True, ("^GSPC",))])
+    assert st._with_perps("sp500", [{"symbol": "SP50001.BK"}])[0]["symbol"] == "SP500.PERP"
+    rows = st._with_perps("ant", [{"symbol": "ANT"}, {"symbol": "ANTE"}])
+    assert [r["symbol"] for r in rows][:2] == ["ANT", "SP500.PERP"]   # the exact ticker keeps row 1
+
+
+def test_keystroke_search_never_asks_the_venue(monkeypatch):
+    import polymarket_perps
+    monkeypatch.setattr(polymarket_perps, "_last_good", {})
+    monkeypatch.setattr(polymarket_perps, "instruments", lambda: (_ for _ in ()).throw(AssertionError("fetched")))
+    assert polymarket_perps.search("nvda", cached_only=True) == []

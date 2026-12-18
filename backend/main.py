@@ -114,6 +114,7 @@ import tail_snapshots
 import news_archive
 import macro_themes
 import rs_rating
+import symbol_listing
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -244,6 +245,9 @@ macro_themes.start_background()
 # RS Rating: relative strength of every US stock, once per session after the close
 # (rs_rating.py, files under <SYNC_DIR>/rs-rating/, one machine computes). RS_RATING=off.
 rs_rating.start_background()
+# Search box: the listing of Thai / US / Japanese shares and ETFs, read weekly from Yahoo's
+# screener and searched in memory (symbol_listing.py, symbol_search.py). SYMBOL_LISTING=off.
+symbol_listing.start_background()
 
 # ── Mount routers ─────────────────────────────────────────────────────────────
 app.include_router(dev_router.router)

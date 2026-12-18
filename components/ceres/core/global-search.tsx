@@ -35,6 +35,7 @@ import {
   tickerEnabledAtom,
 } from "../atoms";
 import { usePerpSymbols } from "../hooks/usePerps";
+import { apiGet, errorText } from "../lib/api";
 import { resolveSymbol } from "../lib/resolve-symbol";
 import { recordSearchHit } from "../lib/search-stats";
 import { displayName, displaySymbol } from "../lib/symbol-display";
@@ -77,6 +78,45 @@ const searchCache = new Map<string, { at: number; results: SearchResult[] }>();
 
 function searchKey(q: string): string {
   return q.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Most rows listed: the listing's 8, Yahoo's 6 behind them, then perps. */
+const MAX_ROWS = 18;
+
+const MARKETS = [
+  ["", "ALL"],
+  ["TH", "TH"],
+  ["US", "US"],
+  ["JP", "JP"],
+] as const;
+
+async function fetchSearch(
+  key: string,
+  market: string,
+  fast: boolean,
+  signal: AbortSignal
+): Promise<SearchResult[]> {
+  const params = new URLSearchParams({ type: "search", symbol: key });
+  if (market) params.set("market", market);
+  if (fast) params.set("fast", "1");
+  const rows = await apiGet<SearchResult[]>(`/api/stock?${params}`, signal);
+  return Array.isArray(rows) ? rows.slice(0, MAX_ROWS) : [];
+}
+
+const FEAR_GREED: SearchResult = {
+  symbol: "FEAR-GREED",
+  shortname: "Fear & Greed Index",
+  longname: "CNN-style Fear & Greed composite (VIX, momentum, safe-haven, junk bonds, breadth)",
+  typeDisp: "Index",
+};
+
+/** Our own index, ahead of the listed matches. From four letters on: "F", "G"
+ *  and "FE" are tickers (Ford, Genpact, FirstEnergy). */
+function withFearGreed(q: string, rows: SearchResult[]): SearchResult[] {
+  const named =
+    ["FG", "F&G", "SENTIMENT"].includes(q) ||
+    (q.length >= 4 && ("FEAR-GREED".startsWith(q) || "GREED".startsWith(q)));
+  return named ? [FEAR_GREED, ...rows] : rows;
 }
 
 function cachedSearch(key: string): SearchResult[] | null {
@@ -335,7 +375,7 @@ function ResultRow({
         style={{ background: isActive ? colors.accent : "transparent" }}
       />
       <span
-        className="font-bold font-mono text-sm w-24 shrink-0"
+        className="font-bold font-mono text-sm min-w-24 max-w-[50%] truncate shrink-0"
         style={{ color: colors.accent }}
         title={result.symbol}
       >
@@ -420,6 +460,7 @@ export function GlobalSearch() {
   // ── Stock search state ─────────────────────────────────────────────────────
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [market, setMarket] = useState("");
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -481,6 +522,7 @@ export function GlobalSearch() {
     if (!isOpen) return;
     void ensureLoaded();
     setQuery("");
+    setMarket("");
     setResults([]);
     setActiveIdx(0);
     setPickerFor(null);
@@ -499,8 +541,10 @@ export function GlobalSearch() {
   );
 
   // ── Stock search — cheapest source first ───────────────────────────────────
-  // synthetic (client) → session cache (no request) → backend (debounced,
-  // superseded requests aborted so an old reply never overwrites a newer one)
+  // session cache (no request) → the backend's in-memory listing, at once →
+  // the full answer once typing pauses: Yahoo's extra rows behind the same first
+  // ones, so the list grows and what is on screen stays put. Superseded requests
+  // are aborted so an old reply never overwrites a newer one.
   useEffect(() => {
     if (!query.trim() || isCommandMode) {
       setResults([]);
@@ -509,64 +553,47 @@ export function GlobalSearch() {
       return;
     }
     const q = query.trim().toUpperCase();
-    if (
-      "FEAR-GREED".startsWith(q) ||
-      "FEAR".startsWith(q) ||
-      "GREED".startsWith(q) ||
-      q === "FG" ||
-      q === "F&G" ||
-      q === "SENTIMENT"
-    ) {
-      setResults([
-        {
-          symbol: "FEAR-GREED",
-          shortname: "Fear & Greed Index",
-          longname:
-            "CNN-style Fear & Greed composite (VIX, momentum, safe-haven, junk bonds, breadth)",
-          typeDisp: "Index",
-        },
-      ]);
-      setSearchError(null);
-      setActiveIdx(0);
-      setLoading(false);
-      return;
-    }
-
     const key = searchKey(query);
-    const cached = cachedSearch(key);
+    const cacheKey = `${market}:${key}`;
+    const cached = cachedSearch(cacheKey);
+    setSearchError(null);
     if (cached) {
-      setResults(cached);
-      setSearchError(null);
+      setResults(withFearGreed(q, cached));
       setActiveIdx(0);
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    setSearchError(null);
     const ctrl = new AbortController();
+    let settled = false; // the full answer is in: a late fast one is dropped
+    let listed = false; // the listing already filled the list: keep the cursor
+    fetchSearch(key, market, true, ctrl.signal)
+      .then((rows) => {
+        if (ctrl.signal.aborted || settled || !rows.length) return;
+        listed = true;
+        setResults(withFearGreed(q, rows));
+        setActiveIdx(0);
+      })
+      .catch(() => {
+        /* the full request reports the failure */
+      });
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/stock?type=search&symbol=${encodeURIComponent(key)}`, {
-          signal: ctrl.signal,
-        });
-        const data = await res.json();
+        const rows = await fetchSearch(key, market, false, ctrl.signal);
         if (ctrl.signal.aborted) return;
-        if (!res.ok || data?.error) {
-          setSearchError(data?.error ?? `Backend error ${res.status}`);
-          setResults([]);
-          return;
-        }
-        const arr: SearchResult[] = (Array.isArray(data) ? data : (data.quotes ?? [])).slice(0, 10);
+        settled = true;
         // Empty may be an upstream outage (backend serves [] then) — don't pin it
-        if (arr.length) storeSearch(key, arr);
-        setResults(arr);
-        setSearchError(null);
-        setActiveIdx(0);
-      } catch {
+        if (rows.length) storeSearch(cacheKey, rows);
+        setResults(withFearGreed(q, rows));
+        if (!listed) setActiveIdx(0);
+      } catch (e) {
         if (ctrl.signal.aborted) return;
-        setSearchError("Cannot reach backend — is the Python server running?");
-        setResults([]);
+        settled = true;
+        if (!listed) {
+          setSearchError(errorText(e));
+          setResults([]);
+        }
       } finally {
         if (!ctrl.signal.aborted) setLoading(false);
       }
@@ -575,7 +602,7 @@ export function GlobalSearch() {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [query, isCommandMode]);
+  }, [query, market, isCommandMode]);
 
   // ── Clear result when query changes ───────────────────────────────────────
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed on query only
@@ -854,6 +881,26 @@ export function GlobalSearch() {
             <X className="h-4 w-4 hover:opacity-70" style={{ color: colors.textSecondary }} />
           </button>
         </div>
+
+        {/* ── Market filter ── */}
+        {!isCommandMode && query.trim() && (
+          <div className="flex items-center gap-4 px-4 py-1.5 text-xs font-mono font-bold">
+            {MARKETS.map(([code, label]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={market === code}
+                className={market === code ? "text-bb-accent" : "text-bb-text-sec"}
+                onClick={() => {
+                  setMarket(code);
+                  inputRef.current?.focus();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* ── Results ── */}
         <div ref={listRef} className="overflow-y-auto" style={{ maxHeight: "min(65vh, 480px)" }}>

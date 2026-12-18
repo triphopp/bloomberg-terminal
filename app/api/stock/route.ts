@@ -14,7 +14,8 @@ export async function GET(request: Request) {
 
   switch (type) {
     case "search":
-      pythonUrl = `${PYTHON_API}/api/stock/search?q=${encodeURIComponent(symbol)}`;
+      // fast=1: the in-memory listing only, no Yahoo call · market=US|TH|JP: one market
+      pythonUrl = `${PYTHON_API}/api/stock/search?q=${encodeURIComponent(symbol)}${searchParams.get("fast") ? "&fast=1" : ""}${searchParams.get("market") ? `&market=${encodeURIComponent(searchParams.get("market") ?? "")}` : ""}`;
       break;
     case "resolve":
       if (!symbol) return NextResponse.json({ error: "Missing symbol" }, { status: 400 });

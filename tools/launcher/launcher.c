@@ -47,6 +47,12 @@
  *                       frontend answers again: exit 0, 1 = no launcher running,
  *                       2 = it did not come back within 90 s. `prod` serves the
  *                       build that exists — run `npm run build` first.
+ *   --update-symbols    have the backend read the search box's symbol list again
+ *                       now (= tray "Update symbol list now"; it does so weekly
+ *                       by itself). Waits for the end, ~2 min: exit 0, 1 = the
+ *                       backend does not answer or refused, 2 = something was
+ *                       not updated (the tray balloon and /api/stock/search-listing
+ *                       say what).
  */
 
 #include <winsock2.h>   /* must precede windows.h */
@@ -147,6 +153,8 @@ static BOOL    g_gaveUp           = FALSE;
 static HWND    g_hwnd         = NULL;
 static NOTIFYICONDATAW g_nid;
 static BOOL    g_healthy      = FALSE;
+/* GetTickCount when "Update symbol list now" was asked for, 0 = not waiting. */
+static DWORD   g_symbolsSince = 0;
 
 /* ───────────────────────────── helpers ─────────────────────────────────── */
 
@@ -390,19 +398,22 @@ static BOOL portOpen(int port)
     return open;
 }
 
-/* GET http://127.0.0.1:<port>/health — TRUE on HTTP 200. */
-static BOOL checkHealth(void)
+/* One request to http://127.0.0.1:<backend port><path>. TRUE on HTTP 200; the
+ * first cap-1 bytes of the answer go to body (may be NULL), always terminated. */
+static BOOL backendRequest(const wchar_t *method, const wchar_t *path,
+                           char *body, DWORD cap, int timeoutMs)
 {
     BOOL ok = FALSE;
+    if (body && cap) body[0] = 0;
     HINTERNET s = WinHttpOpen(L"ceres-launcher/1.0",
                               WINHTTP_ACCESS_TYPE_NO_PROXY,
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return FALSE;
-    WinHttpSetTimeouts(s, 1000, 1000, 1000, 1000);
+    WinHttpSetTimeouts(s, 1000, 1000, timeoutMs, timeoutMs);
 
     HINTERNET c = WinHttpConnect(s, L"127.0.0.1", (INTERNET_PORT)g_backendPort, 0);
     if (c) {
-        HINTERNET r = WinHttpOpenRequest(c, L"GET", L"/health", NULL,
+        HINTERNET r = WinHttpOpenRequest(c, method, path, NULL,
                                          WINHTTP_NO_REFERER,
                                          WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
         if (r) {
@@ -413,6 +424,11 @@ static BOOL checkHealth(void)
                 WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                     WINHTTP_HEADER_NAME_BY_INDEX, &code, &len, WINHTTP_NO_HEADER_INDEX);
                 ok = (code == 200);
+                DWORD used = 0, got = 0;
+                while (ok && body && used + 1 < cap &&
+                       WinHttpReadData(r, body + used, cap - 1 - used, &got) && got)
+                    used += got;
+                if (body && cap) body[used] = 0;
             }
             WinHttpCloseHandle(r);
         }
@@ -420,6 +436,60 @@ static BOOL checkHealth(void)
     }
     WinHttpCloseHandle(s);
     return ok;
+}
+
+/* GET http://127.0.0.1:<port>/health — TRUE on HTTP 200. */
+static BOOL checkHealth(void)
+{
+    return backendRequest(L"GET", L"/health", NULL, 0, 1000);
+}
+
+/* ── symbol list of the search box (backend/symbol_listing.py) ──────────── */
+
+/* The text of "key":"…" in a flat JSON answer; FALSE when absent or null. The
+ * backend keeps these values ASCII without quotes or backslashes. */
+static BOOL jsonText(const char *body, const char *key, wchar_t *out, int cap)
+{
+    char want[48];
+    snprintf(want, sizeof(want), "\"%s\":\"", key);
+    const char *p = strstr(body, want);
+    if (!p) return FALSE;
+    int n = 0;
+    for (p += strlen(want); *p && *p != '"' && n < cap - 1; p++)
+        out[n++] = (wchar_t)(unsigned char)*p;
+    out[n] = 0;
+    return TRUE;
+}
+
+/* Ask the backend to read the list again. TRUE when a run is under way (ours or
+ * one it had already started); otherwise why says what is wrong. */
+static BOOL symbolsStart(wchar_t *why, int cap)
+{
+    char body[512];
+    if (!backendRequest(L"POST", L"/api/stock/search-listing/refresh", body, sizeof(body), 5000)) {
+        _snwprintf(why, cap, L"The backend does not answer.");
+        why[cap - 1] = 0;
+        return FALSE;
+    }
+    if (strstr(body, "\"started\":true") || strstr(body, "already running")) return TRUE;
+    if (!jsonText(body, "why", why, cap)) _snwprintf(why, cap, L"The backend refused.");
+    why[cap - 1] = 0;
+    return FALSE;
+}
+
+/* -1 = still running or no answer, 0 = all updated, 2 = not all of it, 1 = the
+ * run is gone (the backend restarted under it). text = the result in a line. */
+static int symbolsResult(wchar_t *text, int cap)
+{
+    static char body[16384];
+    if (!backendRequest(L"GET", L"/api/stock/search-listing", body, sizeof(body), 2000)) return -1;
+    if (strstr(body, "\"running\":true")) return -1;
+    if (!jsonText(body, "message", text, cap)) {
+        _snwprintf(text, cap, L"Stopped: the backend restarted. Ask again.");
+        text[cap - 1] = 0;
+        return 1;
+    }
+    return strstr(body, "\"last_error\":null") ? 0 : 2;
 }
 
 static void openFrontend(void)
@@ -805,6 +875,8 @@ static void showMenu(void)
         wcscpy(quotes, L"Quotes: backend (ceres-stream down, see logs\\stream.log)");
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, quotes);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING | (g_healthy && !g_symbolsSince ? 0 : MF_GRAYED), IDM_SYMBOLS,
+                g_symbolsSince ? L"Updating symbol list..." : L"Update symbol list now (~2 min)");
     AppendMenuW(m, MF_STRING, IDM_RESTART, L"Restart servers");
     AppendMenuW(m, MF_STRING, IDM_LOGS,    L"Open logs folder");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -936,6 +1008,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
 
+            /* Every 3 s, and not in the first 3: the answer to what the tray asked. */
+            if (g_symbolsSince && g_healthy && (now - g_symbolsSince) / 1000 % 3 == 2) {
+                wchar_t text[256];
+                int res = symbolsResult(text, ARRAYSIZE(text));
+                if (res >= 0) {
+                    g_symbolsSince = 0;
+                    notify(res == 0 ? L"Symbol list updated" : L"Symbol list", text);
+                }
+            }
+
             if (!g_healthy && !g_gaveUp) {
                 g_healthTicks++;
                 if (checkHealth()) {
@@ -979,6 +1061,17 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (!g_streamExternal)   waitPortFree(g_streamPort, 8000);
             startServers();
             break;
+        case IDM_SYMBOLS: {
+            wchar_t why[160];
+            if (g_symbolsSince) break;
+            if (symbolsStart(why, ARRAYSIZE(why))) {
+                g_symbolsSince = GetTickCount() | 1;   /* never the 0 that means "not waiting" */
+                notify(APP_NAME, L"Updating the symbol list, about 2 minutes. Search keeps working.");
+            } else {
+                notify(L"Symbol list not updated", why);
+            }
+            break;
+        }
         case IDM_MODE_DEV:  switchFrontend(FALSE); break;
         case IDM_MODE_PROD: switchFrontend(TRUE);  break;
         case IDM_LOGS:
@@ -1016,6 +1109,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* --mode dev|prod: TRUE = prod, FALSE = dev, -1 = not asked. */
 static int g_modeCmd = -1;
+static BOOL g_symbolsCmd = FALSE;        /* --update-symbols */
 
 static void parseArgs(BOOL *installStartup, BOOL *uninstallStartup, BOOL *stop, BOOL *restart)
 {
@@ -1033,6 +1127,7 @@ static void parseArgs(BOOL *installStartup, BOOL *uninstallStartup, BOOL *stop, 
             if      (!wcscmp(argv[i], L"prod")) g_modeCmd = TRUE;
             else if (!wcscmp(argv[i], L"dev"))  g_modeCmd = FALSE;
         }
+        else if (!wcscmp(argv[i], L"--update-symbols"))    g_symbolsCmd = TRUE;
         else if (!wcscmp(argv[i], L"--local-only"))        g_localOnly = TRUE;
         else if (!wcscmp(argv[i], L"--install-startup"))   *installStartup = TRUE;
         else if (!wcscmp(argv[i], L"--uninstall-startup")) *uninstallStartup = TRUE;
@@ -1085,6 +1180,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmdLine, int show)
         if (!other) other = FindWindowW(WNDCLASS_NAME, NULL);
         if (other) PostMessageW(other, WM_COMMAND, doStop ? IDM_QUIT : IDM_RESTART, 0);
         return other ? 0 : 1;
+    }
+    if (g_symbolsCmd) {
+        /* Straight to the backend: it needs no running launcher, only the server. */
+        wchar_t text[256];
+        if (!symbolsStart(text, ARRAYSIZE(text))) return 1;
+        for (int i = 0; i < 600; i++) {          /* 20 min: a Yahoo cooldown is waited out */
+            Sleep(2000);
+            int res = symbolsResult(text, ARRAYSIZE(text));
+            if (res >= 0) return res;
+        }
+        return 2;
     }
     if (g_modeCmd != -1) {
         HWND other = FindWindowExW(HWND_MESSAGE, NULL, WNDCLASS_NAME, NULL);

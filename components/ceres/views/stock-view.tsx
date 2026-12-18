@@ -4502,7 +4502,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     setShowDropdown(false);
   }, [inputValue]);
 
-  const searchResult = useStockSearch(searchQuery);
+  const searchResult = useStockSearch(searchQuery, inputValue);
   const quoteQuery = useStockQuote(activeSymbol);
   // Area chart: no explicit interval → backend uses per-period default (e.g. 5m for 1d)
   const areaHistQuery = useStockHistory(activeSymbol, timePeriod);
@@ -4687,7 +4687,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                 onMouseDown={() => handleSelectSuggestion(item.symbol)}
               >
                 <span
-                  className="font-bold w-16 shrink-0"
+                  className="font-bold min-w-16 max-w-[50%] truncate shrink-0"
                   style={{ color: colors.accent }}
                   title={item.symbol}
                 >

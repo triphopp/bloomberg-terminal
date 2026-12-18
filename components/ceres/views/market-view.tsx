@@ -1827,7 +1827,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     setSearchQuery("");
   }, [searchInput]);
 
-  const searchResult = useStockSearch(searchQuery);
+  const searchResult = useStockSearch(searchQuery, searchInput);
 
   const quoteQuery = useStockQuote(selectedSymbol);
   // Zoom out past the oldest bar and the chart loads more history by itself:
@@ -3304,7 +3304,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                         }
                       >
                         <span
-                          className="font-bold font-mono w-16 shrink-0"
+                          className="font-bold font-mono min-w-16 max-w-[50%] truncate shrink-0"
                           style={{ color: colors.accent }}
                           title={r.symbol}
                         >
@@ -3380,7 +3380,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                           }
                         >
                           <span
-                            className="font-bold font-mono w-16 shrink-0"
+                            className="font-bold font-mono min-w-16 max-w-[50%] truncate shrink-0"
                             style={{ color: colors.accent }}
                             title={item.symbol}
                           >

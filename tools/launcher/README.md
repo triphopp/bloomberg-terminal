@@ -51,6 +51,7 @@ ative\ceres_stream	argetelease\ceres-stream.exe --port 9319`, 2026-12-08)
 | Open Terminal | opens `http://ceres.localhost:9318` (also: double-click the icon) |
 | Backend API docs | opens `http://localhost:9317/docs` |
 | Quotes: … | (grey, info) where live quotes come from — `ceres-stream (:9319)`, or the backend and why |
+| Update symbol list now | the backend reads the search box's list (Thai / US / Japanese shares + ETFs) from Yahoo again, ~2 min, search keeps working; a balloon gives the result. It does so weekly by itself — this is for a new listing that cannot wait |
 | Restart servers | kills all children (sidecar included) and starts them again — after building `ceres-stream`, this picks it up |
 | Open logs folder | opens `logs\` |
 | Run at Windows start-up | toggles `HKCU\...\Run\ceres` |
@@ -119,6 +120,7 @@ start-up entry — the next log-on starts as the command line says.
 | `--install-startup` | register in `HKCU\...\Run` and exit |
 | `--uninstall-startup` | remove that entry and exit |
 | `--stop` | tell a running instance to quit (stops the servers) and exit |
+| `--update-symbols` | read the symbol list again now (= tray "Update symbol list now"); talks to the backend, so it needs the server, not a running launcher. Returns at the end: exit 0, 1 = no backend / refused, 2 = part of it was not updated (`GET /api/stock/search-listing` says which) |
 | `--restart` | tell a running instance to restart both servers (= tray "Restart servers"); exit 1 when none runs |
 
 **Restart waits for the old servers to be gone** (2026-11-25). Before, Restart killed the
