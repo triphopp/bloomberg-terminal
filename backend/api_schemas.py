@@ -407,6 +407,7 @@ class GexPhaseOut(_Shape):
 
     symbol: str
     barSeconds: int
+    flow: str = Field(description="all · quote")
     source: str = Field(description="sip (every print, Alpaca, NBBO quote rule) · webull (the recorder)")
     daysUsed: int
     live: bool = Field(description="today's session is open and its tape still growing")
@@ -612,7 +613,78 @@ class DarkFlowOut(_Shape):
     errors: list[OrderflowDayError]
 
 
+# ── OPT → TAPE · HEDGE CHECK (analytics/tape_flow.py) ───────────────────────
+
+class HedgeGroupFit(_Shape):
+    """f[k+1] = a_day + b·r[k] + c·f[k] + e over one group of days; HC1 errors."""
+
+    b: float
+    seB: float
+    tB: float | None
+    c: float
+    seC: float
+    bars: int
+    days: int
+
+
+class HedgeGroups(_Shape):
+    long: HedgeGroupFit | None
+    short: HedgeGroupFit | None
+    unknown: HedgeGroupFit | None
+    all: HedgeGroupFit | None
+
+
+class HedgeDifference(_Shape):
+    shortMinusLong: float
+    se: float
+    t: float | None
+
+
+class HedgeDay(_Shape):
+    date: str
+    group: Literal["long", "short", "unknown"] = Field(description="sign of the day's first GEX reading")
+    gexNet: float | None
+    gexGross: float | None
+    spot: float | None
+    rows: int
+    b: float | None
+    seB: float | None
+    coveredShare: float
+    holes: int
+    prints: int
+    volume: float
+    quoteSidedShare: float | None = Field(description="share of volume the quote decided (Webull side / NBBO)")
+    retAutocorr: float | None
+    hedgeSharesPer1Pct: float | None
+    hedgeShareOfVolume: float | None
+
+
+class HedgeTestOut(_Shape):
+    """GET /api/tape/{symbol}/hedge-test — context for how moves may behave, never a direction."""
+
+    symbol: str
+    barSeconds: int
+    flow: Literal["all", "quote"]
+    gexBy: Literal["all", "0-1", "30-45"]
+    engine: str
+    source: str = Field(description="sip (every print, Alpaca) | webull (the recorder)")
+    daysStored: int = Field(description="days the recorder kept (GEX readings)")
+    daysUsed: int
+    groups: HedgeGroups
+    difference: HedgeDifference | None
+    enough: bool
+    minDays: int
+    days: list[HedgeDay]
+    model: str
+    reading: str
+    asOf: str
+    sipPending: int | None = Field(description="SIP sessions still to pull for the recorded days; null for webull")
+    sipProgress: list[OrderflowProgress]
+    sipErrors: list[OrderflowDayError]
+
+
 SCHEMAS: list[type[BaseModel]] = [
-    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut, ResearchOut,
-    GexPhaseOut, ChainOrigin, SavedSessionsOut, FootprintOut, DarkFlowOut,
+    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
+    ResearchOut, GexPhaseOut, ChainOrigin, SavedSessionsOut, FootprintOut, DarkFlowOut,
+    HedgeTestOut,
 ]

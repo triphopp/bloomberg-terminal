@@ -401,6 +401,11 @@ export interface components {
             days: components["schemas"]["GexPhaseDay"][];
             /** Daysused */
             daysUsed: number;
+            /**
+             * Flow
+             * @description all · quote
+             */
+            flow: string;
             /** Legend */
             legend: {
                 [key: string]: string;
@@ -498,6 +503,141 @@ export interface components {
              * @description standard error of that mean
              */
             se: number;
+        };
+        /** HedgeDay */
+        HedgeDay: {
+            /** B */
+            b: number | null;
+            /** Coveredshare */
+            coveredShare: number;
+            /** Date */
+            date: string;
+            /** Gexgross */
+            gexGross: number | null;
+            /** Gexnet */
+            gexNet: number | null;
+            /**
+             * Group
+             * @description sign of the day's first GEX reading
+             * @enum {string}
+             */
+            group: "long" | "short" | "unknown";
+            /** Hedgeshareofvolume */
+            hedgeShareOfVolume: number | null;
+            /** Hedgesharesper1Pct */
+            hedgeSharesPer1Pct: number | null;
+            /** Holes */
+            holes: number;
+            /** Prints */
+            prints: number;
+            /**
+             * Quotesidedshare
+             * @description share of volume the quote decided (Webull side / NBBO)
+             */
+            quoteSidedShare: number | null;
+            /** Retautocorr */
+            retAutocorr: number | null;
+            /** Rows */
+            rows: number;
+            /** Seb */
+            seB: number | null;
+            /** Spot */
+            spot: number | null;
+            /** Volume */
+            volume: number;
+        };
+        /** HedgeDifference */
+        HedgeDifference: {
+            /** Se */
+            se: number;
+            /** Shortminuslong */
+            shortMinusLong: number;
+            /** T */
+            t: number | null;
+        };
+        /**
+         * HedgeGroupFit
+         * @description f[k+1] = a_day + b·r[k] + c·f[k] + e over one group of days; HC1 errors.
+         */
+        HedgeGroupFit: {
+            /** B */
+            b: number;
+            /** Bars */
+            bars: number;
+            /** C */
+            c: number;
+            /** Days */
+            days: number;
+            /** Seb */
+            seB: number;
+            /** Sec */
+            seC: number;
+            /** Tb */
+            tB: number | null;
+        };
+        /** HedgeGroups */
+        HedgeGroups: {
+            all: components["schemas"]["HedgeGroupFit"] | null;
+            long: components["schemas"]["HedgeGroupFit"] | null;
+            short: components["schemas"]["HedgeGroupFit"] | null;
+            unknown: components["schemas"]["HedgeGroupFit"] | null;
+        };
+        /**
+         * HedgeTestOut
+         * @description GET /api/tape/{symbol}/hedge-test — context for how moves may behave, never a direction.
+         */
+        HedgeTestOut: {
+            /** Asof */
+            asOf: string;
+            /** Barseconds */
+            barSeconds: number;
+            /** Days */
+            days: components["schemas"]["HedgeDay"][];
+            /**
+             * Daysstored
+             * @description days the recorder kept (GEX readings)
+             */
+            daysStored: number;
+            /** Daysused */
+            daysUsed: number;
+            difference: components["schemas"]["HedgeDifference"] | null;
+            /** Engine */
+            engine: string;
+            /** Enough */
+            enough: boolean;
+            /**
+             * Flow
+             * @enum {string}
+             */
+            flow: "all" | "quote";
+            /**
+             * Gexby
+             * @enum {string}
+             */
+            gexBy: "all" | "0-1" | "30-45";
+            groups: components["schemas"]["HedgeGroups"];
+            /** Mindays */
+            minDays: number;
+            /** Model */
+            model: string;
+            /** Reading */
+            reading: string;
+            /** Siperrors */
+            sipErrors: components["schemas"]["OrderflowDayError"][];
+            /**
+             * Sippending
+             * @description SIP sessions still to pull for the recorded days; null for webull
+             */
+            sipPending: number | null;
+            /** Sipprogress */
+            sipProgress: components["schemas"]["OrderflowProgress"][];
+            /**
+             * Source
+             * @description sip (every print, Alpaca) | webull (the recorder)
+             */
+            source: string;
+            /** Symbol */
+            symbol: string;
         };
         /** OptionsLastVerified */
         OptionsLastVerified: {

@@ -76,10 +76,11 @@ class DayIn:
     flow_pairs: int | None
 
 
-def collect(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -> list[DayIn]:
+def collect(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
+            source: str = "webull") -> list[DayIn]:
     out = []
-    for day in tape_store.days(symbol)[-max_days:]:
-        db = tape_flow.day_bars(symbol, day, bar_s)
+    for day in tape_flow.days(symbol, source)[-max_days:]:
+        db = tape_flow.day_bars(symbol, day, bar_s, source)
         g = tape_flow._gex_of(db.meta, "all") or {}
         fl = g.get("flow") or {}
         out.append(DayIn(
@@ -226,14 +227,15 @@ def posterior(days: list[DayIn], cal: dict, bar_s: int = 60, reach=REACH, conv_w
     return out
 
 
-def dealer_posterior(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -> dict:
-    days = collect(symbol, bar_s, max_days, kind)
+def dealer_posterior(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
+                     source: str = "webull") -> dict:
+    days = collect(symbol, bar_s, max_days, kind, source)
     hp_days = [hedge_power.Day(d.date, "unknown", d.rows,
                                (abs(d.net / d.spot) / d.volume) if d.net is not None and d.spot and d.volume > 0
                                else None) for d in days]
     cal = hedge_power.calibrate(hp_days, bar_s)
     out = {
-        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "engine": hedge_sim.engine(),
+        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "source": source, "engine": hedge_sim.engine(),
         "settings": {"convWeight": CONV_WEIGHT, "flowSd": FLOW_SD, "xGrid": len(X_GRID),
                      "reach": list(REACH), "simDays": sim_days(), "seed": SEED, "alpha": hedge_power.ALPHA},
         "daysUsed": len(days), "calibration": None, "reach": [], "days": [], "table": None,

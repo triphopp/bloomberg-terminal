@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from analytics import gex, gex_phase, hedge_sim, tape_flow
+from api_schemas import GexPhaseOut
 from routers import tape as tape_router
 
 
@@ -83,7 +84,7 @@ def fake_tape(monkeypatch):
     xs = [0.6, -0.6, 0.3, -0.3, 0.1, -0.1]
     days = [f"2026-11-{i + 1:02d}" for i in range(len(xs))]
     monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: days if s == "AAPL" else [])
-    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60: _db(days.index(d), xs[days.index(d)]))
+    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60, src="webull": _db(days.index(d), xs[days.index(d)]))
     return days, xs
 
 
@@ -153,6 +154,7 @@ def test_endpoint(fake_tape):
     r = c.get("/api/tape/aapl/phase")
     assert r.status_code == 200, r.text
     assert r.json()["symbol"] == "AAPL" and len(r.json()["days"]) == 6
+    GexPhaseOut.model_validate(r.json())                        # the shape the frontend's types come from
     assert c.get("/api/tape/MSFT/phase").json()["detail"]["code"] == "empty"
     assert c.get("/api/tape/AAPL/phase?bar=7").status_code == 422
 
@@ -196,7 +198,7 @@ def test_lambda_quote_leaves_tick_signed_prints_out(monkeypatch):
     db.cols["buyTick"] = (1 + tick) / 2 * v
     db.cols["sellTick"] = (1 - tick) / 2 * v
     monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: [db.day])
-    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60: db)
+    monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60, src="webull": db)
     d = gex_phase.phase("AAPL")["days"][0]
     _, _, r_q, f_q = tape_flow.day_rows_at(db, "quote")
     assert d["lambdaQuote"]["lambda"] == pytest.approx(gex_phase.impact(r_q, f_q)["lambda"])

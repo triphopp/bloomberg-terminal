@@ -187,6 +187,53 @@ def test_candle_kernel_refuses_what_it_cannot_read():
             _installed.sip.candles(*bad)
 
 
+@needs_build
+@pytest.mark.parametrize("bar_s", [60, 300, 1800])
+def test_tape_bars_equal_twin(bar_s):
+    from analytics import tape_flow
+
+    sess = _session_obj(11)
+    m, n = bar_s // 60, 390 * 60 // bar_s
+    cols = [np.ascontiguousarray(sess.bars[c], np.float64) for c in tape_flow._SIP_COLS]
+    minute = np.ascontiguousarray(sess.bar_minute, np.int16)
+    rust = _installed.sip.tape_bars(minute, *cols, m, n)
+    twin = tape_flow._sip_tape_bars_numpy(minute, cols, m, n)
+    for name, a, b in zip(tape_flow.COLUMNS, rust, twin):
+        np.testing.assert_array_equal(a, b, err_msg=name)
+
+
+def test_sip_tape_bars_add_up():
+    """Runs with or without the build: the tape columns account for every share."""
+    from analytics import tape_flow
+
+    sess = _session_obj(12)
+    c = tape_flow.sip_bars(sess, 300)
+    total = c["buyQuote"] + c["sellQuote"] + c["buyTick"] + c["sellTick"] + c["unsigned"]
+    np.testing.assert_allclose(total, c["volume"])
+    assert c["volume"].sum() == sess.bars["volume"].sum()
+    assert c["count"].sum() == sess.bars["prints"].sum()
+    with pytest.raises(ValueError):
+        tape_flow.sip_bars(sess, 30)
+
+
+def test_sip_day_bars_keep_the_recorders_gex_and_have_no_holes(monkeypatch):
+    from analytics import tape_flow
+
+    sess = _session_obj(13)
+    monkeypatch.setattr(sp, "sessions", lambda sym, days: ([sess], {"pending": 0}))
+    monkeypatch.setattr(tape_flow.tape_store, "read_meta",
+                        lambda s, d: {"gex": [{"net": 5.0, "spot": 50.0}], "holes": [[1, 2]]})
+    monkeypatch.setattr(tape_flow.tape_store, "days", lambda s: [DAY.isoformat(), "2026-12-16"])
+    db = tape_flow.day_bars("TEST", DAY.isoformat(), 60, "sip")
+    assert db.meta["holes"] == [] and db.meta["gex"][0]["net"] == 5.0 and db.meta["source"] == "sip"
+    assert db.covered.all()
+    assert tape_flow.days("TEST", "sip") == [DAY.isoformat()]        # 12-16 not held → left out
+    assert tape_flow.days("TEST", "webull") == [DAY.isoformat(), "2026-12-16"]
+    sess.complete, sess.until_ns = False, START + 100 * 60 * 10**9
+    db = tape_flow.day_bars("TEST", DAY.isoformat(), 60, "sip")
+    assert db.covered.sum() == 100                                     # bars after the pull are not covered
+
+
 @pytest.mark.parametrize("seed", [1, 2])
 def test_minute_mids_equal_twin(seed):
     rng = np.random.default_rng(seed)

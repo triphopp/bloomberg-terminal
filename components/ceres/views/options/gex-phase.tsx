@@ -19,6 +19,7 @@
 
 import type { components } from "@/lib/api-types.gen";
 import { useQuery } from "@tanstack/react-query";
+import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import {
   Area,
@@ -34,6 +35,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { tapeSourceAtom } from "../../atoms";
 import { dSide, notMeasured, readDistance } from "../../lib/gex-phase-read";
 import { fmtPriceStd } from "../../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
@@ -94,10 +96,12 @@ function useGexCells(symbol: string, maxDte: number, sign: GexSign, saved: strin
 }
 
 function usePhase(symbol: string) {
+  const source = useAtomValue(tapeSourceAtom);
   return useQuery<Phase | null, Error>({
-    queryKey: ["tape", "phase", symbol],
+    queryKey: ["tape", "phase", symbol, source],
     queryFn: async ({ signal }) => {
-      const res = await fetch(`/api/tape/phase?symbol=${encodeURIComponent(symbol)}`, { signal });
+      const qs = new URLSearchParams({ symbol, source });
+      const res = await fetch(`/api/tape/phase?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Phase failed (${res.status})`);
       return body.empty ? null : (body as Phase);

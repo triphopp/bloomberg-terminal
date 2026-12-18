@@ -194,6 +194,10 @@ def test_hedge_test_finds_a_planted_difference():
     assert out["difference"]["shortMinusLong"] > 0 and out["difference"]["t"] > 5
     assert not out["enough"]                       # 12 days a side is below MIN_DAYS
     assert out["days"][0]["hedgeSharesPer1Pct"] == pytest.approx(5e6)
+    # the route's answer is the generated HedgeTestOut, field for field
+    import api_schemas
+    from routers import tape as tape_router
+    api_schemas.HedgeTestOut.model_validate(tape_router._with_state("TST", "webull", out))
 
 
 def test_bars_are_masked_outside_coverage():

@@ -199,12 +199,13 @@ def _reading(g: dict) -> dict:
             "zeroGamma": zg, "toZero": ((spot - zg) / spot) if (spot and zg) else None}
 
 
-def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -> dict:
-    stored = tape_store.days(symbol)[-max_days:]
+def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all",
+          source: str = "webull") -> dict:
+    stored = tape_flow.days(symbol, source)[-max_days:]
     days_in, rows_out = [], []
     past: list[tuple[float, float]] = []          # (λ, σ) of the days before this one
     for day in stored:
-        db = tape_flow.day_bars(symbol, day, bar_s)
+        db = tape_flow.day_bars(symbol, day, bar_s, source)
         k_at, y_k, r_k, f_k = tape_flow.day_rows_at(db, kind)
         rows = (y_k, r_k, f_k)
         readings = [_reading(g) for g in db.meta.get("gex") or [] if g.get("net") is not None]
@@ -276,7 +277,7 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
     notes.append("D is the linear model's distance to its singularity, not a forecast: it says how strongly "
                  "hedging feeds back today, never whether or when a squeeze comes.")
     return {
-        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "daysUsed": len(stored),
+        "symbol": symbol, "barSeconds": bar_s, "flow": kind, "source": source, "daysUsed": len(stored),
         "live": is_live(stored[-1] if stored else None), "openMinutes": OPEN_MINUTES,
         "days": list(reversed(rows_out)), "relation": relation, "relationNorm": relation_norm, "notes": notes,
         "legend": {
@@ -284,8 +285,8 @@ def phase(symbol: str, bar_s: int = 60, max_days: int = 60, kind: str = "all") -
             "chi": "λ = bp of the bar's return per unit of its flow imbalance (Kyle's lambda); "
                    "VR = Var(5-bar) ÷ 5·Var(1-bar): > 1 moves run on, < 1 reverse; "
                    "λ/σ = λ ÷ the sd of the same bars' returns (takes out the day's volatility); "
-                   "λ QUOTE = Webull-sided prints only (the tick rule signs by the move r is made of, "
-                   "which lifts λ); λ OPEN / REST = the first openMinutes of the session / the rest "
+                   "λ QUOTE = quote-sided prints only (Webull's side, or the NBBO quote rule on SIP prints — "
+                   "the tick rule signs by the move r is made of, which lifts λ); λ OPEN / REST = the first openMinutes of the session / the rest "
                    "(impact is highest after the open — compare days on REST); λ is per unit of "
                    "flow share, so it grows with the bar length",
             "usual": "λ USUAL = mean λ/σ of the earlier days × this day's σ (se = of that mean, ≥ 3 days). "

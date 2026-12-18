@@ -1056,6 +1056,11 @@
             "title": "Daysused",
             "type": "integer"
           },
+          "flow": {
+            "description": "all · quote",
+            "title": "Flow",
+            "type": "string"
+          },
           "legend": {
             "additionalProperties": {
               "type": "string"
@@ -1116,6 +1121,7 @@
         "required": [
           "symbol",
           "barSeconds",
+          "flow",
           "source",
           "daysUsed",
           "live",
@@ -1335,6 +1341,439 @@
           "scaled"
         ],
         "title": "GexPhaseUsual",
+        "type": "object"
+      },
+      "HedgeDay": {
+        "additionalProperties": false,
+        "properties": {
+          "b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "coveredShare": {
+            "title": "Coveredshare",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "gexGross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gexgross"
+          },
+          "gexNet": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gexnet"
+          },
+          "group": {
+            "description": "sign of the day's first GEX reading",
+            "enum": [
+              "long",
+              "short",
+              "unknown"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "hedgeShareOfVolume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hedgeshareofvolume"
+          },
+          "hedgeSharesPer1Pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hedgesharesper1Pct"
+          },
+          "holes": {
+            "title": "Holes",
+            "type": "integer"
+          },
+          "prints": {
+            "title": "Prints",
+            "type": "integer"
+          },
+          "quoteSidedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "share of volume the quote decided (Webull side / NBBO)",
+            "title": "Quotesidedshare"
+          },
+          "retAutocorr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retautocorr"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "seB": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seb"
+          },
+          "spot": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "group",
+          "gexNet",
+          "gexGross",
+          "spot",
+          "rows",
+          "b",
+          "seB",
+          "coveredShare",
+          "holes",
+          "prints",
+          "volume",
+          "quoteSidedShare",
+          "retAutocorr",
+          "hedgeSharesPer1Pct",
+          "hedgeShareOfVolume"
+        ],
+        "title": "HedgeDay",
+        "type": "object"
+      },
+      "HedgeDifference": {
+        "additionalProperties": false,
+        "properties": {
+          "se": {
+            "title": "Se",
+            "type": "number"
+          },
+          "shortMinusLong": {
+            "title": "Shortminuslong",
+            "type": "number"
+          },
+          "t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T"
+          }
+        },
+        "required": [
+          "shortMinusLong",
+          "se",
+          "t"
+        ],
+        "title": "HedgeDifference",
+        "type": "object"
+      },
+      "HedgeGroupFit": {
+        "additionalProperties": false,
+        "description": "f[k+1] = a_day + b·r[k] + c·f[k] + e over one group of days; HC1 errors.",
+        "properties": {
+          "b": {
+            "title": "B",
+            "type": "number"
+          },
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "c": {
+            "title": "C",
+            "type": "number"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "seB": {
+            "title": "Seb",
+            "type": "number"
+          },
+          "seC": {
+            "title": "Sec",
+            "type": "number"
+          },
+          "tB": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tb"
+          }
+        },
+        "required": [
+          "b",
+          "seB",
+          "tB",
+          "c",
+          "seC",
+          "bars",
+          "days"
+        ],
+        "title": "HedgeGroupFit",
+        "type": "object"
+      },
+      "HedgeGroups": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "long": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "short": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unknown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeGroupFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "long",
+          "short",
+          "unknown",
+          "all"
+        ],
+        "title": "HedgeGroups",
+        "type": "object"
+      },
+      "HedgeTestOut": {
+        "additionalProperties": false,
+        "description": "GET /api/tape/{symbol}/hedge-test — context for how moves may behave, never a direction.",
+        "properties": {
+          "asOf": {
+            "title": "Asof",
+            "type": "string"
+          },
+          "barSeconds": {
+            "title": "Barseconds",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/HedgeDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "daysStored": {
+            "description": "days the recorder kept (GEX readings)",
+            "title": "Daysstored",
+            "type": "integer"
+          },
+          "daysUsed": {
+            "title": "Daysused",
+            "type": "integer"
+          },
+          "difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HedgeDifference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "enough": {
+            "title": "Enough",
+            "type": "boolean"
+          },
+          "flow": {
+            "enum": [
+              "all",
+              "quote"
+            ],
+            "title": "Flow",
+            "type": "string"
+          },
+          "gexBy": {
+            "enum": [
+              "all",
+              "0-1",
+              "30-45"
+            ],
+            "title": "Gexby",
+            "type": "string"
+          },
+          "groups": {
+            "$ref": "#/components/schemas/HedgeGroups"
+          },
+          "minDays": {
+            "title": "Mindays",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reading": {
+            "title": "Reading",
+            "type": "string"
+          },
+          "sipErrors": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowDayError"
+            },
+            "title": "Siperrors",
+            "type": "array"
+          },
+          "sipPending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SIP sessions still to pull for the recorded days; null for webull",
+            "title": "Sippending"
+          },
+          "sipProgress": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowProgress"
+            },
+            "title": "Sipprogress",
+            "type": "array"
+          },
+          "source": {
+            "description": "sip (every print, Alpaca) | webull (the recorder)",
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "barSeconds",
+          "flow",
+          "gexBy",
+          "engine",
+          "source",
+          "daysStored",
+          "daysUsed",
+          "groups",
+          "difference",
+          "enough",
+          "minDays",
+          "days",
+          "model",
+          "reading",
+          "asOf",
+          "sipPending",
+          "sipProgress",
+          "sipErrors"
+        ],
+        "title": "HedgeTestOut",
         "type": "object"
       },
       "OptionsLastVerified": {

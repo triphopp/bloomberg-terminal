@@ -11,6 +11,6 @@ export async function GET(req: NextRequest) {
   }
   return tapeGet(
     `/api/tape/${encodeURIComponent(symbol.toUpperCase())}/bars`,
-    pick(searchParams, ["date", "bar"])
+    pick(searchParams, ["date", "bar", "source"])
   );
 }

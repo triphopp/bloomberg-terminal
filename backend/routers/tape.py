@@ -21,6 +21,11 @@
                                              OPT → GEX → PHASE: per day M (dealers' net Γ ÷ gross),
                                              χ (Kyle λ, variance ratio), flow noise, distance to
                                              the zero-gamma level, χ against M across days
+
+Every test takes `source=auto|sip|webull` (2026-12-18): sip = every print of the
+session from Alpaca (sip_prints.py), on the days the recorder kept GEX readings
+for; auto = sip when Alpaca keys are set. SIP days not pulled yet are queued and
+counted in `sipPending`; SIP bars are whole minutes.
 """
 from __future__ import annotations
 
@@ -30,7 +35,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 import tape_store
 from analytics import dealer_posterior, gex_phase, hedge_power, tape_flow
-from api_schemas import GexPhaseOut
+from api_schemas import GexPhaseOut, HedgeTestOut
 from cache import TTLCache
 
 router = APIRouter()
@@ -45,6 +50,27 @@ _phase_cache = TTLCache(ttl=1800, maxsize=50)
 # showed λ 168.7 while the tape said 75 (INTC 2026-12-10). While today's session is open
 # it is recomputed after a minute; the frontend polls it at the same pace (`live`).
 PHASE_LIVE_TTL = 60
+
+
+_SOURCE = Query("auto", pattern="^(auto|sip|webull)$")
+
+
+def _source(source: str, bar: int) -> str:
+    src = tape_flow.resolve_source(source)
+    if src == "sip" and bar % 60:
+        raise HTTPException(422, {"message": "SIP bars are whole minutes: bar must be a multiple of 60",
+                                  "code": "bad_bar"})
+    return src
+
+
+def _with_state(sym: str, src: str, out: dict) -> dict:
+    out = dict(out)
+    out["source"] = src
+    out["sipPending"], out["sipProgress"], out["sipErrors"] = None, [], []
+    if src == "sip":
+        st = tape_flow.sip_state(sym)
+        out["sipPending"], out["sipProgress"], out["sipErrors"] = st["pending"], st["progress"], st["errors"]
+    return out
 
 
 def _symbol(symbol: str) -> str:
@@ -77,75 +103,90 @@ def tape_days(symbol: str):
 
 
 @router.get("/api/tape/{symbol}/bars")
-def tape_bars(symbol: str, date: str = Query(...), bar: int = Query(60, ge=5, le=1800)):
+def tape_bars(symbol: str, date: str = Query(...), bar: int = Query(60, ge=5, le=1800),
+              source: str = _SOURCE):
     sym = _symbol(symbol)
     if not _DATE.match(date):
         raise HTTPException(422, {"message": "date must be YYYY-MM-DD", "code": "bad_date"})
     if (tape_flow.SESSION_MINUTES * 60) % bar:
         raise HTTPException(422, {"message": "bar must divide the 390-minute session", "code": "bad_bar"})
-    if date not in tape_store.days(sym):
-        raise HTTPException(404, {"message": f"{sym}: no prints stored for {date}", "code": "empty"})
-    return {"symbol": sym, **tape_flow.bars_payload(tape_flow.day_bars(sym, date, bar))}
+    src = _source(source, bar)
+    if date not in tape_flow.days(sym, src):
+        raise HTTPException(404, {"message": f"{sym}: no {src} prints held for {date}", "code": "empty"})
+    return {"symbol": sym, "source": src, **tape_flow.bars_payload(tape_flow.day_bars(sym, date, bar, src))}
 
 
-@router.get("/api/tape/{symbol}/hedge-test")
+@router.get("/api/tape/{symbol}/hedge-test", responses={200: {"model": HedgeTestOut}})
 def tape_hedge_test(symbol: str, bar: int = Query(60, ge=5, le=1800),
                     days: int = Query(60, ge=1, le=250),
                     flow: str = Query("all", pattern="^(all|quote)$"),
-                    gex: str = Query("all", pattern="^(all|0-1|30-45)$")):
+                    gex: str = Query("all", pattern="^(all|0-1|30-45)$"), source: str = _SOURCE):
     sym = _symbol(symbol)
     if (tape_flow.SESSION_MINUTES * 60) % bar:
         raise HTTPException(422, {"message": "bar must divide the 390-minute session", "code": "bad_bar"})
+    src = _source(source, bar)
     if not tape_store.days(sym):
         raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
                                              "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
-    return tape_flow.hedge_test(sym, bar_s=bar, max_days=days, kind=flow, gex_by=gex)
+    return _with_state(sym, src, tape_flow.hedge_test(sym, bar_s=bar, max_days=days, kind=flow, gex_by=gex,
+                                                      source=src))
 
 
 @router.get("/api/tape/{symbol}/hedge-power")
 def tape_hedge_power(symbol: str, bar: int = Query(60, ge=5, le=1800),
                      days: int = Query(60, ge=1, le=250),
                      flow: str = Query("all", pattern="^(all|quote)$"),
-                     gex: str = Query("all", pattern="^(all|0-1|30-45)$")):
+                     gex: str = Query("all", pattern="^(all|0-1|30-45)$"), source: str = _SOURCE):
     sym = _symbol(symbol)
     if (tape_flow.SESSION_MINUTES * 60) % bar:
         raise HTTPException(422, {"message": "bar must divide the 390-minute session", "code": "bad_bar"})
-    stored = tape_store.days(sym)
+    src = _source(source, bar)
+    if not tape_store.days(sym):
+        raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
+                                             "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
+    stored = tape_flow.days(sym, src) or ["-"]
     if not stored:
         raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
                                              "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
-    key = f"{sym}|{bar}|{days}|{flow}|{gex}|{','.join(stored[-days:])}"
-    return _power_cache.get_or_set(key, lambda: hedge_power.power(sym, bar_s=bar, max_days=days,
-                                                                  kind=flow, gex_by=gex))
+    key = f"{sym}|{bar}|{days}|{flow}|{gex}|{src}|{','.join(stored[-days:])}"
+    return _with_state(sym, src, _power_cache.get_or_set(key, lambda: hedge_power.power(
+        sym, bar_s=bar, max_days=days, kind=flow, gex_by=gex, source=src)))
 
 
 @router.get("/api/tape/{symbol}/dealer-posterior")
 def tape_dealer_posterior(symbol: str, bar: int = Query(60, ge=5, le=1800),
                           days: int = Query(60, ge=1, le=250),
-                          flow: str = Query("all", pattern="^(all|quote)$")):
+                          flow: str = Query("all", pattern="^(all|quote)$"), source: str = _SOURCE):
     sym = _symbol(symbol)
     if (tape_flow.SESSION_MINUTES * 60) % bar:
         raise HTTPException(422, {"message": "bar must divide the 390-minute session", "code": "bad_bar"})
-    stored = tape_store.days(sym)
+    src = _source(source, bar)
+    if not tape_store.days(sym):
+        raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
+                                             "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
+    stored = tape_flow.days(sym, src) or ["-"]
     if not stored:
         raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
                                              "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
-    key = f"{sym}|{bar}|{days}|{flow}|{','.join(stored[-days:])}"
-    return _posterior_cache.get_or_set(key, lambda: dealer_posterior.dealer_posterior(
-        sym, bar_s=bar, max_days=days, kind=flow))
+    key = f"{sym}|{bar}|{days}|{flow}|{src}|{','.join(stored[-days:])}"
+    return _with_state(sym, src, _posterior_cache.get_or_set(key, lambda: dealer_posterior.dealer_posterior(
+        sym, bar_s=bar, max_days=days, kind=flow, source=src)))
 
 
 @router.get("/api/tape/{symbol}/phase", responses={200: {"model": GexPhaseOut}})
 def tape_phase(symbol: str, bar: int = Query(60, ge=5, le=1800),
                days: int = Query(60, ge=1, le=250),
-               flow: str = Query("all", pattern="^(all|quote)$")):
+               flow: str = Query("all", pattern="^(all|quote)$"), source: str = _SOURCE):
     sym = _symbol(symbol)
     if (tape_flow.SESSION_MINUTES * 60) % bar:
         raise HTTPException(422, {"message": "bar must divide the 390-minute session", "code": "bad_bar"})
+    src = _source(source, bar)
     stored = tape_store.days(sym)
     if not stored:
         raise HTTPException(404, {"message": f"{sym}: no prints stored yet — the recorder keeps the "
                                              "symbols with an OI snapshot plus TAPE_SYMBOLS", "code": "empty"})
-    key = f"{sym}|{bar}|{days}|{flow}|{','.join(stored[-days:])}"
+    used = tape_flow.days(sym, src) or ["-"]
+    key = f"{sym}|{bar}|{days}|{flow}|{src}|{','.join(used[-days:])}"
     ttl = PHASE_LIVE_TTL if gex_phase.is_live(stored[-1]) else None
-    return _phase_cache.get_or_set(key, lambda: gex_phase.phase(sym, bar_s=bar, max_days=days, kind=flow), ttl=ttl)
+    return _phase_cache.get_or_set(key, lambda: gex_phase.phase(sym, bar_s=bar, max_days=days, kind=flow,
+                                                                source=src), ttl=ttl)
