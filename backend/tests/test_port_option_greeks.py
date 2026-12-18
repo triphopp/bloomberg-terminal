@@ -13,17 +13,40 @@ American IV of the contract's mid. What has to hold:
 * the lot takes the American IV when the expiry has one, Yahoo's otherwise,
   and says which; an index option or missing inputs is Black-Scholes.
 """
+from datetime import date
+
 import numpy as np
 import pytest
 
+import greeks
 import portfolio_options as po
 from analytics import american_iv as am
 from analytics.option_payoff import LegPricing, leg_greeks
-from greeks import _days_to_expiry, compute_greeks
+from greeks import compute_greeks
 
+# The clock is pinned: every function here counts days to EXPIRY from
+# `date.today()`, so with the real clock T shrank daily and the 150-step theta
+# of the dividend call drifted out of its tolerance on 2026-12-18 (the lattice
+# error of a one-day theta moves with where the dividend falls between steps).
+# TODAY = the day this file was written; T stays 104/365 on any real date.
+TODAY = date(2026, 12, 5)
 EXPIRY = "2027-03-19"
-T = _days_to_expiry(EXPIRY)
+T = (date.fromisoformat(EXPIRY) - TODAY).days / 365.0
 KEYS = ("delta", "gamma", "theta", "vega")
+
+
+class _PinnedDate(date):
+    @classmethod
+    def today(cls):
+        return cls(TODAY.year, TODAY.month, TODAY.day)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_clock(monkeypatch):
+    """`greeks._days_to_expiry` (→ leg_greeks, compute_greeks) and
+    portfolio_options read `date` from their own module globals."""
+    monkeypatch.setattr(greeks, "date", _PinnedDate)
+    monkeypatch.setattr(po, "date", _PinnedDate)
 
 
 def _leg(kind="call", strike=100.0, expiry=EXPIRY):
