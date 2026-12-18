@@ -52,6 +52,7 @@ import {
   viewFromSearch,
   viewHref,
 } from "../layout/view-navigation";
+import { renderMode } from "../lib/render-mode";
 import { ceresColors } from "../lib/theme-config";
 import type { MarketItem } from "../types";
 import { ErrorBoundary } from "./error-boundary";
@@ -123,6 +124,12 @@ function CeresTerminal() {
     handleHelpClick,
   } = useTerminalUI();
   const [urlReady, setUrlReady] = useState(false);
+
+  // No GPU → <html data-render="software">: globals.css calms the animations that
+  // would re-composite the whole window every frame (lib/render-mode.ts).
+  useEffect(() => {
+    document.documentElement.dataset.render = renderMode();
+  }, []);
 
   // A new tab and browser Back/Forward must restore the same view as the URL.
   // A bare `/` (the launcher opening the app after a restart) reopens the view

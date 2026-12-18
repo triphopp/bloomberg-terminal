@@ -200,6 +200,18 @@ interface PushedColumns {
 const lastColumns = new WeakMap<object, PushedColumns>();
 
 /**
+ * What `series` holds now, as columns: what `setSeriesColumns` last pushed and
+ * the bars it was computed on. The M4 primitive (`m4-primitive.ts`) draws from
+ * this instead of the library's own copy of the points. Undefined for a series
+ * filled through `setSeriesData`.
+ */
+export function pushedColumns(
+  series: object
+): { readonly cols: SeriesColumns; readonly bars: BarColumns } | undefined {
+  return lastColumns.get(series);
+}
+
+/**
  * First slot `update()` must send for `next` to replace what the series holds,
  * or -1 when only `setData` can do it.
  *

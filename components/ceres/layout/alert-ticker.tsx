@@ -21,6 +21,7 @@ import { useAlertNotifications } from "../hooks/useAlertNotifications";
 import { type AlertEvent, ruleDisplayName } from "../hooks/useAlertRules";
 import { apiGet } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
+import { tickerSteps } from "../lib/render-mode";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -634,14 +635,18 @@ Click to ${alertLinkLabel(chipTarget).toLowerCase()}`}
             the bar, where each half still fills it so the loop never trails a
             blank gap. */}
         <div
-          className="inline-flex items-baseline whitespace-nowrap shrink-0 w-max"
-          style={{
-            minWidth: "200%",
-            animationName: "ticker-scroll",
-            animationDuration: `${durationSec}s`,
-            animationTimingFunction: "linear",
-            animationIterationCount: "infinite",
-          }}
+          className="ticker-crawl inline-flex items-baseline whitespace-nowrap shrink-0 w-max"
+          style={
+            {
+              minWidth: "200%",
+              animationName: "ticker-scroll",
+              animationDuration: `${durationSec}s`,
+              animationTimingFunction: "linear",
+              animationIterationCount: "infinite",
+              // Without a GPU the crawl steps (lib/render-mode.ts).
+              "--ticker-steps": tickerSteps(durationSec),
+            } as React.CSSProperties
+          }
         >
           <span className="inline-flex items-baseline gap-0 pr-12 flex-1 shrink-0">{content}</span>
           <span className="inline-flex items-baseline gap-0 pr-12 flex-1 shrink-0">{content}</span>

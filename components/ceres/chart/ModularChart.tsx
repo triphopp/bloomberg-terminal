@@ -60,6 +60,7 @@ import {
   rsiAxisFormatter,
   rsiLevelPreview,
 } from "./indicators/rsiScale";
+import { M4Primitive } from "./m4-primitive";
 import { OverlayPrimitive } from "./overlay-primitive";
 import {
   TIME_AXIS_FALLBACK,
@@ -286,6 +287,31 @@ export const NO_EVENT_MARKERS: ChartEventMarker[] = [];
  * the rail paints on top, so without this the lowest wicks disappear under it.
  */
 const RAIL_SCALE_MARGIN = 0.1;
+
+/**
+ * Conflation (2026-12-16). It is on for the chart (`enableConflation`) so that,
+ * zoomed out past one bar per device pixel, bars are merged before they are
+ * drawn — ^GSPC MAX, 24,851 bars: candles 10.8 → 4.4 ms a frame, 45k → 14k
+ * `fillRect`. A merged candle keeps the group's open, highest high, lowest low
+ * and last close, so the pixel column shows exactly what the 30-odd overdrawn
+ * candles did. Only the drawing is merged; series data, autoscale, the
+ * crosshair and every indicator still see each bar.
+ *
+ * A merged line or histogram point is ONE value — whichever of the group's
+ * high and low is further from its last — so a spike can vanish. Hence:
+ *  - an indicator series filled from columns (nearly all) is conflated AND drawn
+ *    by an `M4Primitive` (m4-primitive.ts) from those columns, which keeps each
+ *    pixel column's first, lowest, highest and last point: lines spread
+ *    `M4_LINE` (the library's own line hidden); a histogram becomes a hidden
+ *    line (`M4_BARS`) and the primitive paints its bars;
+ *  - every other series spreads `NO_CONFLATION` (factor 0 = a threshold of 0 px,
+ *    which no bar spacing is below) and is drawn point for point.
+ * `__tests__/conflation-rule.test.ts` holds every `addSeries` to one of the two.
+ */
+const NO_CONFLATION = { conflationThresholdFactor: 0 } as const;
+const M4_LINE = { lineVisible: false } as const;
+/** A histogram drawn by the M4 primitive rides on a hidden line (see m4-primitive.ts). */
+const M4_BARS = { lineVisible: false, crosshairMarkerVisible: false } as const;
 
 function fixedLineOptions(l: ChartPriceLine) {
   return {
@@ -626,6 +652,8 @@ export function ModularChart({
         // and the wheel simply stops responding. Lower so the user can keep
         // zooming out — which is also what asks for the next history window.
         minBarSpacing: 0.05,
+        // Candles and M4-drawn indicators — see NO_CONFLATION / M4_LINE.
+        enableConflation: true,
         // The wheel zooms around the newest bar, not around the cursor. The
         // library's default keeps the bar under the cursor in place, so every
         // zoom out pushed the newest bar left and opened blank future on the
@@ -710,7 +738,9 @@ export function ModularChart({
       const labelers: (PointLabelsPrimitive | null)[] = [];
       for (const output of outputs) {
         if (output.type === "line") {
+          const m4 = isColumns(output);
           const series = chart.addSeries(LineSeries, {
+            ...(m4 ? M4_LINE : NO_CONFLATION),
             color: output.color ?? "#ffc107",
             lineWidth: (output.lineWidth ?? 1) as 1 | 2 | 3 | 4,
             lineStyle:
@@ -724,6 +754,7 @@ export function ModularChart({
             crosshairMarkerVisible: false,
           });
           fillSeries(series, output, data, seriesGroup);
+          if (m4) series.attachPrimitive(new M4Primitive("line"));
           built.push(series);
           const labels = isColumns(output) ? undefined : output.labels;
           const labeler = labels
@@ -793,6 +824,7 @@ export function ModularChart({
           // range is pinned so lightweight-charts cannot autoscale to a single
           // value and collapse the pane.
           const anchor = subPane.addSeries(LineSeries, {
+            ...NO_CONFLATION,
             color: "transparent",
             lineWidth: 1,
             priceLineVisible: false,
@@ -825,17 +857,34 @@ export function ModularChart({
         }
 
         if (output.type === "histogram") {
-          const series = subPane.addSeries(HistogramSeries, {
-            priceFormat: isVolume
-              ? { type: "volume" }
-              : { type: "price", precision: 4, minMove: 0.0001 },
-            priceLineVisible: false,
-            lastValueVisible: false,
-          });
-          fillSeries(series, output, data, seriesGroup);
-          builtSeries.push(series);
+          const priceFormat = isVolume
+            ? ({ type: "volume" } as const)
+            : ({ type: "price", precision: 4, minMove: 0.0001 } as const);
+          if (isColumns(output)) {
+            // Drawn by the primitive; the hidden line carries the data.
+            const series = subPane.addSeries(LineSeries, {
+              ...M4_BARS,
+              priceFormat,
+              priceLineVisible: false,
+              lastValueVisible: false,
+            });
+            fillSeries(series, output, data, seriesGroup);
+            series.attachPrimitive(new M4Primitive("bars"));
+            builtSeries.push(series);
+          } else {
+            const series = subPane.addSeries(HistogramSeries, {
+              ...NO_CONFLATION,
+              priceFormat,
+              priceLineVisible: false,
+              lastValueVisible: false,
+            });
+            fillSeries(series, output, data, seriesGroup);
+            builtSeries.push(series);
+          }
         } else if (output.type === "line") {
+          const m4 = isColumns(output);
           const series = subPane.addSeries(LineSeries, {
+            ...(m4 ? M4_LINE : NO_CONFLATION),
             color: output.color ?? "#888",
             lineWidth: (output.lineWidth ?? 1) as 1 | 2 | 3 | 4,
             lineStyle:
@@ -855,6 +904,7 @@ export function ModularChart({
             ...(rsiPriceFormat ? { priceFormat: rsiPriceFormat } : {}),
           });
           fillSeries(series, output, data, seriesGroup);
+          if (m4) series.attachPrimitive(new M4Primitive("line"));
           builtSeries.push(series);
         }
       }

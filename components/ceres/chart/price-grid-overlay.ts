@@ -70,25 +70,106 @@ export function priceLevels(min: number, max: number, targetRows = TARGET_ROWS):
  * 5Y chart a sensible ruling and a 3M chart exactly two lines. The draw picks
  * the finest division that still fits (see `chooseBoundaries`).
  */
-export type GridPeriod = "month" | "week" | "day" | "hour";
+export type GridPeriod = "year" | "month" | "week" | "day" | "hour";
 
-const MS_PER_DAY = 86_400_000;
+const SEC_PER_DAY = 86_400;
 
-/** Calendar key a bar belongs to at the given division. */
-function periodKey(time: string | number, period: GridPeriod): string {
-  const date =
-    typeof time === "number" ? new Date(time * 1000) : new Date(`${time.slice(0, 10)}T00:00:00Z`);
-  const y = date.getUTCFullYear();
-  if (period === "month") return `${y}-${date.getUTCMonth()}`;
-  if (period === "week") {
-    // Whole weeks since the epoch, shifted so a week starts on Monday — the
-    // epoch itself is a Thursday, and unshifted buckets would break the ruling
-    // in the middle of a trading week. No year-boundary special case either: a
-    // week straddling New Year stays one week.
-    return String(Math.floor((date.getTime() / MS_PER_DAY + 3) / 7));
+/**
+ * A bar time as UTC seconds.
+ *
+ * Daily bars ("YYYY-MM-DD…") count from their date's midnight — the time part
+ * is ignored, as it always was. Intraday bars are already seconds, holding the
+ * exchange's wall clock, so UTC arithmetic on them is the exchange's calendar.
+ * A `{ year, month, day }` business day (what the chart may hand back for a
+ * visible range) is read the same way as its date string.
+ */
+export function barSec(time: unknown): number {
+  if (typeof time === "number") return time;
+  if (typeof time === "string") {
+    const y = Number(time.slice(0, 4));
+    const m = Number(time.slice(5, 7));
+    const d = Number(time.slice(8, 10));
+    return Date.UTC(y, m - 1, d) / 1000;
   }
-  const day = `${y}-${date.getUTCMonth()}-${date.getUTCDate()}`;
-  return period === "day" ? day : `${day}-${date.getUTCHours()}`;
+  if (time && typeof time === "object" && "year" in time) {
+    const t = time as { year: number; month: number; day: number };
+    return Date.UTC(t.year, t.month - 1, t.day) / 1000;
+  }
+  return Number.NaN;
+}
+
+/**
+ * Closed form: the first instant after `sec` that opens a new `period`.
+ *
+ * Everything in [sec, the answer) shares `sec`'s period, which is what lets the
+ * search below jump from one boundary straight to the next. Weeks start on
+ * Monday: whole weeks since the epoch shifted by 3 days, the epoch being a
+ * Thursday — no year-boundary special case, a week straddling New Year stays
+ * one week.
+ */
+export function nextPeriodStart(sec: number, period: GridPeriod): number {
+  switch (period) {
+    case "year": {
+      const d = new Date(sec * 1000);
+      return Date.UTC(d.getUTCFullYear() + 1, 0, 1) / 1000;
+    }
+    case "month": {
+      const d = new Date(sec * 1000);
+      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
+    }
+    case "week": {
+      const week = Math.floor((sec / SEC_PER_DAY + 3) / 7);
+      return ((week + 1) * 7 - 3) * SEC_PER_DAY;
+    }
+    case "day":
+      return (Math.floor(sec / SEC_PER_DAY) + 1) * SEC_PER_DAY;
+    case "hour":
+      return (Math.floor(sec / 3600) + 1) * 3600;
+  }
+}
+
+/** First index in [lo, hi) whose bar time is ≥ `sec` (`hi` when none). Bars ascend. */
+export function lowerBound(data: OhlcvBar[], sec: number, lo = 0, hi = data.length): number {
+  let a = lo;
+  let b = hi;
+  while (a < b) {
+    const mid = (a + b) >>> 1;
+    if (barSec(data[mid].time) < sec) a = mid + 1;
+    else b = mid;
+  }
+  return a;
+}
+
+/**
+ * Bars in (from, to] that open a new period — a bar whose period differs from
+ * the bar before it — or null as soon as there are more than `limit`.
+ *
+ * No bar is read in between: from each boundary the next period's start comes
+ * from the calendar (`nextPeriodStart`) and the first bar at or after it from a
+ * binary search. A gap — a holiday, a weekend, a month with no bars — simply
+ * lands on the next bar there is. Cost O(lines · log n), never O(n).
+ */
+export function boundariesBetween(
+  data: OhlcvBar[],
+  from: number,
+  to: number,
+  period: GridPeriod,
+  limit = Number.POSITIVE_INFINITY
+): number[] | null {
+  const out: number[] = [];
+  if (from < 0 || to >= data.length || to <= from) return out;
+  const endSec = barSec(data[to].time);
+  let j = from;
+  for (;;) {
+    const next = nextPeriodStart(barSec(data[j].time), period);
+    if (!(next <= endSec)) break; // also stops on NaN
+    const i = lowerBound(data, next, j + 1, to + 1);
+    if (i > to) break;
+    out.push(i);
+    if (out.length > limit) return null;
+    j = i;
+  }
+  return out;
 }
 
 /**
@@ -99,37 +180,60 @@ function periodKey(time: string | number, period: GridPeriod): string {
 export function periodBoundaries(data: OhlcvBar[], period?: GridPeriod): number[] {
   if (data.length < 2) return [];
   const division = period ?? (typeof data[0].time === "number" ? "day" : "month");
-  const out: number[] = [];
-  let previous = periodKey(data[0].time, division);
-  for (let i = 1; i < data.length; i++) {
-    const key = periodKey(data[i].time, division);
-    if (key !== previous) out.push(i);
-    previous = key;
-  }
-  return out;
+  return boundariesBetween(data, 0, data.length - 1, division) ?? [];
 }
 
 /** Coarsest to finest. A division below the bar interval yields nothing and is skipped. */
-const PERIOD_ORDER: GridPeriod[] = ["month", "week", "day", "hour"];
+const PERIOD_ORDER: GridPeriod[] = ["year", "month", "week", "day", "hour"];
 
 /**
- * The finest calendar division whose lines still fit in `maxLines`.
+ * The finest calendar division whose lines still fit in `maxLines`, over the
+ * bars `from..to` (default: all of them).
  *
  * Ruling a 3M daily chart on months gives two lines, which is not a grid; ruling
- * a 5Y chart on days gives one per bar, which is a wash. Choosing per draw —
- * from the bars actually loaded and the width actually available — is what lets
- * the same grid density hold across every timeframe.
+ * a 5Y chart on days gives one per bar, which is a wash. The draw passes the
+ * bars actually on screen, so the ruling follows the zoom — years on a whole
+ * MAX chart, months or weeks once zoomed in — instead of being decided by how
+ * much history happens to be loaded (2026-12-16: a MAX chart counted ~1,190
+ * month starts, found they did not fit and drew no vertical line at all).
  */
-export function chooseBoundaries(data: OhlcvBar[], maxLines: number): number[] {
+export function chooseBoundaries(
+  data: OhlcvBar[],
+  maxLines: number,
+  from = 0,
+  to = data.length - 1
+): number[] {
   if (maxLines < 1) return [];
   let best: number[] = [];
   for (const period of PERIOD_ORDER) {
-    const boundaries = periodBoundaries(data, period);
+    const boundaries = boundariesBetween(data, from, to, period, maxLines);
+    if (boundaries === null) {
+      // Finer divisions only get denser. Even the coarsest one overflowing (a
+      // century of years) still rules the chart: `thin` spaces it out.
+      if (best.length === 0) return boundariesBetween(data, from, to, period) ?? [];
+      break;
+    }
     if (boundaries.length === 0) continue;
-    if (boundaries.length > maxLines) break; // finer divisions only get denser
     best = boundaries;
   }
   return best;
+}
+
+/**
+ * The bar range to search for the visible part of the chart, as (from, to) for
+ * `chooseBoundaries`: `from` is the bar before the first visible one, so a
+ * boundary on the first visible bar still counts. Null when nothing is visible.
+ */
+export function visibleBarRange(
+  data: OhlcvBar[],
+  fromSec: number,
+  toSec: number
+): [number, number] | null {
+  if (data.length < 2 || !(fromSec <= toSec)) return null;
+  const first = lowerBound(data, fromSec);
+  const last = lowerBound(data, toSec + 1) - 1;
+  if (first > last) return null;
+  return [Math.max(0, first - 1), last];
 }
 
 /**
@@ -213,7 +317,12 @@ export function createPriceGridOverlay(color: string): CanvasOverlay {
       // ── Vertical: calendar boundaries in the data ──
       const timeScale = chart.timeScale();
       const xs: number[] = [];
-      for (const index of chooseBoundaries(data, Math.floor(rect.width / MIN_VERT_GAP))) {
+      const visible = timeScale.getVisibleRange();
+      const bars = visible ? visibleBarRange(data, barSec(visible.from), barSec(visible.to)) : null;
+      const boundaries = bars
+        ? chooseBoundaries(data, Math.floor(rect.width / MIN_VERT_GAP), bars[0], bars[1])
+        : [];
+      for (const index of boundaries) {
         const x = timeScale.timeToCoordinate(data[index].time as Time);
         if (x === null || x < 0 || x > rect.width) continue;
         xs.push(x);
