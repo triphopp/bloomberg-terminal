@@ -61,6 +61,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import chain_store
 import option_flow
 import us_session
 
@@ -241,6 +242,10 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
         # Far expiries already read this session are carried; only those missing are asked for.
         same_session = bool(current) and current.get("sessionDate") == session.isoformat()
         carried = set(current.get("outerExpiries") or []) & set(far) if same_session else set()
+        # OI needs a far chain once a session; its quotes, kept by chain_store, go stale sooner.
+        held = {e: [r for r in current.get("outer") or [] if r["expiry"] == e]
+                for e in chain_store.far_due(symbol, far, now) & carried} if carried else {}
+        carried -= set(held)
         outer: list[dict] = ([r for r in current.get("outer") or [] if r["expiry"] in carried]
                              if carried else [])
         to_read_far = [e for e in far if e not in carried]
@@ -288,6 +293,9 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
         for exp in to_read_far:
             chain = chains.get(exp)
             if chain is None:  # retried by the next capture of the session
+                if exp in held:
+                    outer += held[exp]
+                    outer_read.append(exp)
                 continue
             for is_call, df in ((True, chain.calls), (False, chain.puts)):
                 for row in df.to_dict("records"):
@@ -320,6 +328,11 @@ def capture(symbol: str, now: datetime | None = None) -> dict:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(snap, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, path)
+        try:
+            chain_store.record(symbol, spot, chains,
+                               [e for e in (*chosen, *to_read_far) if e not in chains], now)
+        except Exception as exc:  # noqa: BLE001 — nor must the chain file
+            logger.warning("chain store %s: %s", symbol, exc)
         return snap
 
 

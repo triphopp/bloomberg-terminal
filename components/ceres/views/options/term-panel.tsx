@@ -23,13 +23,15 @@ import {
 import { useOptionsSurface } from "../../hooks/useStockData";
 import { fmtPriceStd } from "../../lib/number-format";
 import { type SurfacePoint, type TermRow, termShape, termStructure } from "../../lib/options-term";
+import { type ChainOrigin, asOfDay } from "../../lib/saved-chain";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
 import { listedStrikes } from "../../lib/surface-columns";
 import type { ceresColors } from "../../lib/theme-config";
+import { SavedChainTag } from "./saved-chain-tag";
 
 type Colors = typeof ceresColors.dark;
 
-interface SurfacePayload {
+interface SurfacePayload extends Partial<ChainOrigin> {
   symbol: string;
   spot: number;
   surface: SurfacePoint[];
@@ -47,9 +49,10 @@ const vp = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.to
 export function useTermStructure(
   symbol: string | null,
   quotedOnly: boolean,
-  refetchMs: number | false = false
+  refetchMs: number | false = false,
+  saved?: string
 ) {
-  const query = useOptionsSurface(symbol, !!symbol, refetchMs);
+  const query = useOptionsSurface(symbol, !!symbol, refetchMs, saved);
   const data = query.data as SurfacePayload | undefined;
   const rows = useMemo<TermRow[]>(
     () =>
@@ -58,7 +61,7 @@ export function useTermStructure(
             data.surface ?? [],
             data.spot,
             data.expirations ?? [],
-            undefined,
+            asOfDay(data.asOf),
             quotedOnly
           )
         : [],
@@ -71,6 +74,7 @@ export function useTermStructure(
     noQuotes: rows.length > 0 && rows.every((r) => r.n === 0 && r.unquoted > 0),
     shape: useMemo(() => termShape(rows), [rows]),
     spot: data?.symbol === symbol ? data.spot : null,
+    origin: data?.symbol === symbol ? data : null,
     /** Every strike these expiries list, quoted or not (the vol surface's columns). */
     strikes: useMemo(
       () => (data && data.symbol === symbol ? listedStrikes(data.surface ?? []) : []),
@@ -142,6 +146,7 @@ export function TermPanel({
             {shape.shape}
           </span>
         )}
+        <SavedChainTag origin={model.origin} />
         <span
           className="ml-auto"
           style={sec}

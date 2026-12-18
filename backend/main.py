@@ -106,6 +106,7 @@ import calendar_scheduler
 import research_figures
 import webull_scheduler
 import iv_scheduler
+import chain_store
 import option_oi
 import tape_store
 import series_scheduler
@@ -216,6 +217,9 @@ iv_scheduler.start_background_recorder()
 # ── Option OI snapshots: Yahoo shows OI only in US hours; GEX needs it all day ──
 # See option_oi.py — re-takes the symbols opened on OPT → GEX, once per session.
 option_oi.start_background_capture()
+# Raw chains kept for the hours Yahoo has no quotes (chain_store.py, filed by the capture
+# above), a second look after the close, and the live check (chain_canary.py).
+chain_store.start_background()
 
 # ── Time and sales: Webull lists only the last ≤1000 prints — kept day by day for the
 # dealer-hedging test (tape_store.py, analytics/tape_flow.py). TAPE_INTERVAL=0 disables.

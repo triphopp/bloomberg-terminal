@@ -16,6 +16,11 @@
  * re-reads the chains every 5 min and the term surface every 10 (the backend's
  * cache for each, `lib/options-live.ts`); shut, it reads once and waits for ↻.
  * The header says which, and how old the data is.
+ *
+ * Yahoo blanks option quotes for much of the time the US market is shut (the Thai
+ * morning). DATA = AUTO then shows the last saved session, marked SAVED · date; the
+ * menu opens any of the ~20 sessions kept (`lib/saved-chain.ts`), and then nothing
+ * live is mixed in: no live SPOT, no re-read, days counted from that day.
  */
 
 import { useAtom, useAtomValue } from "jotai";
@@ -24,7 +29,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAskContext } from "../../ask";
 import { isDarkModeAtom, optionsSymbolAtom } from "../../atoms";
 import { useIvSmile } from "../../hooks/useIvSmile";
-import { useStockQuote } from "../../hooks/useStockData";
+import { useSavedSessions, useStockQuote } from "../../hooks/useStockData";
 import { optionsUnderlying } from "../../lib/index-proxy";
 import { fmtPriceStd } from "../../lib/number-format";
 import {
@@ -33,12 +38,14 @@ import {
   liveInterval,
   usRegularSessionOpen,
 } from "../../lib/options-live";
+import { SAVED_AUTO, isPickedDay, savedChoices } from "../../lib/saved-chain";
 import { ceresColors } from "../../lib/theme-config";
 import { IvSmilePanel } from "../iv-smile-panel";
 import { type ChainFocus, OptionsTab } from "../options-tab";
 import { DtePanel } from "./dte-panel";
 import { GexPanel } from "./gex-panel";
 import { PanelTabs } from "./opt-controls";
+import { SavedChainTag } from "./saved-chain-tag";
 import { SPLIT_V, SplitDivider, useSplitShare } from "./split-divider";
 import { TapePanel } from "./tape-panel";
 import { TermPanel, useTermStructure } from "./term-panel";
@@ -105,18 +112,26 @@ export function OptionsView() {
   }, [right]);
 
   const now = useNow();
-  const live = usRegularSessionOpen(new Date(now));
+  // Which chain the page reads: AUTO, or a saved day. Of this symbol only, and not kept
+  // across a reload — a page must not open on an old day without being asked to.
+  const [day, setDay] = useState<{ symbol: string; saved: string } | null>(null);
+  const saved = day?.symbol === symbol ? day.saved : SAVED_AUTO;
+  const pickedDay = isPickedDay(saved);
+  const sessions = useSavedSessions(symbol || null).data;
+  const check = sessions?.liveCheck;
+  const live = usRegularSessionOpen(new Date(now)) && !pickedDay;
   const chainMs = liveInterval(live, OPT_REFRESH_MS.chain);
-  const smile = useIvSmile(symbol || null, !!symbol, chainMs);
+  const smile = useIvSmile(symbol || null, !!symbol, chainMs, saved);
   // A surface cell clicked → the CHAIN below opens at that strike (nonce: the same cell again
   // scrolls again). Cleared with the symbol.
   const [chainFocus, setChainFocus] = useState<ChainFocus | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: symbol is the trigger
-  useEffect(() => setChainFocus(null), [symbol]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: symbol and day are the trigger
+  useEffect(() => setChainFocus(null), [symbol, saved]);
   const term = useTermStructure(
     symbol || null,
     smile.quotedOnly,
-    liveInterval(live, OPT_REFRESH_MS.surface)
+    liveInterval(live, OPT_REFRESH_MS.surface),
+    saved
   );
   const updatedAt = Math.max(term.updatedAt, ...smile.slices.map((s) => s.dataVersion ?? 0));
   const age = fmtDataAge(updatedAt, now);
@@ -130,10 +145,14 @@ export function OptionsView() {
   const chainSpot = smile.slices.find((s) => s.data)?.data?.spot ?? term.spot ?? null;
   const quote = useStockQuote(symbol || null).data;
   const livePx =
-    quote && quote.regularMarketPrice > 0 && String(quote.symbol ?? "").toUpperCase() === symbol
+    !pickedDay &&
+    quote &&
+    quote.regularMarketPrice > 0 &&
+    String(quote.symbol ?? "").toUpperCase() === symbol
       ? quote.regularMarketPrice
       : null;
   const spot = livePx ?? chainSpot;
+  const origin = smile.origin?.saved ? smile.origin : term.origin;
   const chainLag =
     livePx != null &&
     chainSpot != null &&
@@ -146,7 +165,9 @@ export function OptionsView() {
     symbol
       ? {
           symbols: [symbol],
-          note: `Options analysis of ${symbol}${expiry ? `, expiry ${expiry}` : ""}`,
+          note: `Options analysis of ${symbol}${expiry ? `, expiry ${expiry}` : ""}${
+            origin?.saved ? `, from the saved US session of ${origin.saved.session}` : ""
+          }`,
         }
       : null
   );
@@ -243,13 +264,41 @@ export function OptionsView() {
               : "US market shut: Yahoo zeroes bid / ask / OI outside 09:30–16:00 ET, so the page does not re-read. ↻ reads now."
           }
         >
-          {live ? (
+          {check?.state === "failed" && (
+            <span
+              className="text-bb-down"
+              title={`The last check of the options pages against Yahoo (${check.session}) found: ${(check.failed ?? []).join(" · ")}`}
+            >
+              LIVE CHECK FAILED ·{" "}
+            </span>
+          )}
+          {origin?.saved ? (
+            <SavedChainTag origin={origin} />
+          ) : live ? (
             <span style={{ color: LIVE_COLOR }}>● AUTO 5M</span>
           ) : (
             <span style={sec}>MARKET SHUT · NO AUTO</span>
           )}
-          {age && <span style={sec}> · DATA {age.toUpperCase()}</span>}
+          {age && !origin?.saved && <span style={sec}> · DATA {age.toUpperCase()}</span>}
         </span>
+        <label
+          className="flex items-center gap-1 text-bb-text-sec"
+          title={`Which option chain the page reads. AUTO = Yahoo now, or the last saved session when the US market is shut and Yahoo has no quotes. The last ${sessions?.keepSessions ?? 20} US sessions are kept. Live check of this code: ${check ? check.state.replace("_", " ") : "unknown"}${check?.lastVerified ? `, last passed ${check.lastVerified.session}` : ""}.`}
+        >
+          DATA
+          <select
+            aria-label="Option chain session"
+            value={saved}
+            onChange={(e) => setDay({ symbol, saved: e.target.value })}
+            className={`bg-transparent cursor-pointer py-0.5 ${pickedDay ? "text-bb-accent" : "text-bb-text"}`}
+          >
+            {savedChoices(sessions).map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           type="button"
           aria-label="Refresh options data"
@@ -304,10 +353,16 @@ export function OptionsView() {
                     symbol={symbol}
                     colors={colors}
                     liveSpot={livePx}
+                    saved={saved}
                     onOpenTape={() => setRight("tape")}
                   />
                 ) : right === "dte" ? (
-                  <DtePanel symbol={symbol} colors={colors} onOpenTape={() => setRight("tape")} />
+                  <DtePanel
+                    symbol={symbol}
+                    saved={saved}
+                    colors={colors}
+                    onOpenTape={() => setRight("tape")}
+                  />
                 ) : right === "tape" ? (
                   <TapePanel symbol={symbol} colors={colors} />
                 ) : (
@@ -338,8 +393,9 @@ export function OptionsView() {
             style={{ background: colors.background }}
           >
             <OptionsTab
-              key={symbol}
+              key={`${symbol}:${saved}`}
               symbol={symbol}
+              saved={saved}
               colors={colors}
               expiry={expiry}
               onExpiryChange={smile.selectExpiry}

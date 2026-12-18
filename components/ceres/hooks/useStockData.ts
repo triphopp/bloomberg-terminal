@@ -9,6 +9,7 @@ import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
 import type { IvMinimumResponse } from "../lib/iv-minimum";
 import { patchQuote } from "../lib/live-quotes";
+import { SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
 import { isOpenMarketState } from "../lib/stream-cadence";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
 
@@ -294,16 +295,19 @@ async function optionsFetch(path: string, params: Record<string, string> = {}) {
   return res.json();
 }
 
-/** `refetchMs`: re-read on that interval (OPT, US session only); default none. */
+/** `refetchMs`: re-read on that interval (OPT, US session only); default none.
+ *  `saved`: which chain (lib/saved-chain.ts) — the options hooks only feed viewing pages, so
+ *  they fall back to the last saved session by default. */
 export function useOptions(
   symbol: string | null,
   expiry?: string,
-  refetchMs: number | false = false
+  refetchMs: number | false = false,
+  saved = SAVED_AUTO
 ) {
   return useQuery({
-    queryKey: ["options", "chain", symbol, expiry ?? "default"],
+    queryKey: ["options", "chain", symbol, expiry ?? "default", saved],
     queryFn: () => {
-      const params: Record<string, string> = { symbol: symbol as string };
+      const params: Record<string, string> = { symbol: symbol as string, saved };
       if (expiry) params.expiry = expiry;
       return optionsFetch("options", params);
     },
@@ -320,18 +324,23 @@ export function useIvMinimum(
   enabled = false,
   refetchMs: number | false = false,
   /** An expiry that must be a row (the one the page shows), on top of the spread pick. */
-  include?: string | null
+  include?: string | null,
+  saved = SAVED_AUTO
 ) {
   return useQuery<IvMinimumResponse>({
-    queryKey: ["options", "iv-minimum", symbol, include ?? null],
+    queryKey: ["options", "iv-minimum", symbol, include ?? null, saved],
     queryFn: () =>
       optionsFetch("options/iv-minimum", {
         symbol: symbol as string,
+        saved,
         ...(include ? { include } : {}),
       }),
     // Another expiry picked on the page: keep this symbol's surface on screen while it re-fits.
-    placeholderData: (previous) =>
-      previous?.symbol === symbol?.toUpperCase() ? previous : undefined,
+    // Another day picked is another surface: nothing of the old one stays.
+    placeholderData: (previous, query) =>
+      previous?.symbol === symbol?.toUpperCase() && query?.queryKey[4] === saved
+        ? previous
+        : undefined,
     enabled: !!symbol && enabled,
     staleTime: 5 * 60_000,
     refetchInterval: refetchMs,
@@ -342,14 +351,27 @@ export function useIvMinimum(
 export function useOptionsSurface(
   symbol: string | null,
   enabled = false,
-  refetchMs: number | false = false
+  refetchMs: number | false = false,
+  saved = SAVED_AUTO
 ) {
   return useQuery({
-    queryKey: ["options", "surface", symbol],
-    queryFn: () => optionsFetch("options/surface", { symbol: symbol as string }),
+    queryKey: ["options", "surface", symbol, saved],
+    queryFn: () => optionsFetch("options/surface", { symbol: symbol as string, saved }),
     enabled: !!symbol && enabled,
     staleTime: 10 * 60_000,
     refetchInterval: refetchMs,
+    retry: QUERY_RETRY_ONCE,
+  });
+}
+
+/** The saved US sessions of a symbol and the state of the live check (OPT's DATA menu). */
+export function useSavedSessions(symbol: string | null) {
+  return useQuery<SavedSessions>({
+    queryKey: ["options", "saved-sessions", symbol],
+    queryFn: () => optionsFetch("options/saved-sessions", { symbol: symbol as string }),
+    enabled: !!symbol,
+    staleTime: 5 * 60_000,
+    refetchInterval: 10 * 60_000,
     retry: QUERY_RETRY_ONCE,
   });
 }

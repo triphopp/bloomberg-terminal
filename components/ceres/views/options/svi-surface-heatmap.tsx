@@ -31,6 +31,7 @@ import {
 } from "../../lib/iv-minimum";
 import { SIDE_COLOR } from "../../lib/iv-smile";
 import { fmtPriceStd } from "../../lib/number-format";
+import { asOfDate } from "../../lib/saved-chain";
 import {
   type ListedStrike,
   type SurfaceSide,
@@ -88,12 +89,13 @@ function computeSurfaceMetric(
   K: number,
   expiry: string,
   avgIV: number, // IV in % (e.g. 25.0)
-  side: "call" | "put"
+  side: "call" | "put",
+  now?: Date
 ): number {
   if (!avgIV || avgIV <= 0) return 0;
   if (metric === "iv") return avgIV;
 
-  const T = Math.max(0.003, daysToExpiry(expiry) / 365); // min 1 day
+  const T = Math.max(0.003, daysToExpiry(expiry, now) / 365); // min 1 day
   const sig = Math.max(0.005, avgIV / 100);
   const r = 0.05;
 
@@ -197,6 +199,8 @@ export interface SviSurfaceHeatmapProps {
   embedded?: boolean;
   /** Re-fit on this interval (OPT while the US session is open). */
   refetchMs?: number | false;
+  /** Which chain (lib/saved-chain.ts); default: the last saved session when there are no quotes. */
+  saved?: string;
   /** Cell click: that expiry and strike (▼ / ▲ cells: their exact strike), OTM side — OPT opens
    *  it in the CHAIN below to read bid / ask. */
   onSelectCell?: (cell: SurfaceCellPick) => void;
@@ -233,6 +237,7 @@ export function SviSurfaceHeatmap({
   onSelectExpiry,
   embedded = false,
   refetchMs = false,
+  saved,
   onSelectCell,
   strikes = NO_STRIKES,
   chainOf,
@@ -274,8 +279,10 @@ export function SviSurfaceHeatmap({
   };
   // One raw SVI fit per expiry on OTM quotes (backend analytics/svi_surface.py, out to ~1 year):
   // the heatmap is that fitted surface, drawn only inside each expiry's quoted strikes.
-  const query = useIvMinimum(symbol, surfaceEnabled, refetchMs, selectedExpiry);
+  const query = useIvMinimum(symbol, surfaceEnabled, refetchMs, selectedExpiry, saved);
   const data = query.data;
+  const asOf = data?.asOf;
+  const now = useMemo(() => asOfDate(asOf), [asOf]);
   // Embedded (OPT → IV SMILE panel): the grid fills the room it is given — rows share the
   // height, strike columns share the width, and the type grows with the cell.
   // Measured on the WRAPPER, whose size comes from the flex layout, never from the table, and
@@ -345,12 +352,13 @@ export function SviSurfaceHeatmap({
                 c.strike,
                 row.expiry,
                 iv,
-                sideAt(side, c.strike, spot)
+                sideAt(side, c.strike, spot),
+                now
               )
             : null;
         })
       ),
-    [heat, metric, spot, columns, side]
+    [heat, metric, spot, columns, side, now]
   );
   const shades = useMemo(() => surfaceShades(values, scale), [values, scale]);
 
@@ -576,6 +584,7 @@ export function SviSurfaceHeatmap({
           pick={picked}
           source={chainOf ? (picked ? chainOf(picked.expiry) : null) : undefined}
           spot={spot}
+          now={now}
           movePct={picked ? (movePctOf?.(picked.expiry) ?? null) : null}
           expiryLabel={picked ? shortExpiry(picked.expiry) : ""}
           pinned={pinned}

@@ -37,6 +37,7 @@ import { SD_COUNTS, SD_INSIDE, type SdCount, sdLevels } from "../lib/options-ter
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
 import type { ListedStrike } from "../lib/surface-columns";
 import type { ceresColors } from "../lib/theme-config";
+import { SavedChainTag } from "./options/saved-chain-tag";
 import { type SurfaceCellPick, SviSurfaceHeatmap } from "./options/svi-surface-heatmap";
 
 export interface IvSmilePanelProps {
@@ -209,7 +210,7 @@ export function IvSmilePanel({
   const sdInk = { color: SD_COLOR, fontWeight: 700 };
   const control = { background: "transparent", color: "#f1f1f1", borderColor: "transparent" };
   const selectControl = { ...control, appearance: "none" as const, cursor: "pointer" as const };
-  const expirations = model.expirations.filter((value) => expiryDays(value) >= 0);
+  const expirations = model.expirations.filter((value) => expiryDays(value, model.today) >= 0);
   const firstData = model.slices.find((s) => s.data)?.data;
   const message = !symbol
     ? "Select a symbol on the MKT chart."
@@ -360,12 +361,13 @@ export function IvSmilePanel({
               {!expirations.length && <option value="">—</option>}
               {expirations.map((value) => (
                 <option key={value} value={value}>
-                  {value} · {expiryDays(value)}D
+                  {value} · {expiryDays(value, model.today)}D
                 </option>
               ))}
             </select>
           </label>
         )}
+        <SavedChainTag origin={model.origin} />
         {!showSurface && (
           <button
             type="button"
@@ -398,6 +400,7 @@ export function IvSmilePanel({
           autoLoad
           embedded
           refetchMs={surfaceRefetchMs}
+          saved={model.savedMode}
           onSelectCell={onSelectSurfaceCell}
           selectedExpiry={compare ? null : expiry}
           onSelectExpiry={(value) => {

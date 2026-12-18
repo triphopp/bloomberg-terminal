@@ -421,7 +421,77 @@ class GexPhaseOut(_Shape):
 
 
 #: Every model that goes into lib/api-schema.json, in a stable order.
+# ── /api/options/* read from a saved session (backend/chain_source.py) ──────
+
+
+class SavedChainStamp(_Shape):
+    """Which saved chain an options answer was made from."""
+
+    session: str = Field(description="US session, YYYY-MM-DD")
+    slot: str | None = Field(description="last | open | mid")
+    at: str = Field(description="when the quotes are from, UTC (the close, when read after it)")
+    readAt: str | None
+    quotedShare: float | None = Field(description="near-the-money contracts with a bid and an ask, 0–1")
+    reason: str = Field(description="blank | failed (Yahoo, market shut) | picked | scenario")
+    note: str
+    scenario: str | None = None
+
+
+class ChainQuotes(_Shape):
+    nearShare: float | None = Field(description="near-the-money contracts with a bid and an ask, 0–1")
+    thin: bool = Field(description="under half of them: the minutes after the open, or a shut market")
+
+
+class ChainOrigin(_Shape):
+    """The part every options answer shares: from which moment its quotes are."""
+
+    asOf: str | None = Field(description="UTC moment of a saved chain's quotes; null = read now")
+    saved: SavedChainStamp | None
+    quotes: ChainQuotes | None
+
+
+class OptionsLastVerified(_Shape):
+    session: str
+    at: str
+    sameCode: bool
+
+
+class OptionsLiveCheck(_Shape):
+    """backend/chain_canary.py: has the code that is running been seen to work on Yahoo?"""
+
+    state: str = Field(description="verified | failed | pending_live")
+    codeHash: str
+    lastVerified: OptionsLastVerified | None
+    session: str | None = None
+    at: str | None = None
+    failed: list[str] = []
+
+
+class SavedSession(_Shape):
+    session: str
+    slots: list[str]
+    at: str
+    quotedShare: float | None
+    expiries: int
+
+
+class SavedScenario(_Shape):
+    name: str
+    at: str
+    why: str
+
+
+class SavedSessionsOut(_Shape):
+    """GET /api/options/{symbol}/saved-sessions"""
+
+    symbol: str
+    keepSessions: int
+    sessions: list[SavedSession]
+    scenarios: list[SavedScenario]
+    liveCheck: OptionsLiveCheck
+
+
 SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut, ResearchOut,
-    GexPhaseOut,
+    GexPhaseOut, ChainOrigin, SavedSessionsOut,
 ]

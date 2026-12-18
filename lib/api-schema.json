@@ -1,6 +1,79 @@
 {
   "components": {
     "schemas": {
+      "ChainOrigin": {
+        "additionalProperties": false,
+        "description": "The part every options answer shares: from which moment its quotes are.",
+        "properties": {
+          "asOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC moment of a saved chain's quotes; null = read now",
+            "title": "Asof"
+          },
+          "quotes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChainQuotes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "saved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedChainStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "asOf",
+          "saved",
+          "quotes"
+        ],
+        "title": "ChainOrigin",
+        "type": "object"
+      },
+      "ChainQuotes": {
+        "additionalProperties": false,
+        "properties": {
+          "nearShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "near-the-money contracts with a bid and an ask, 0–1",
+            "title": "Nearshare"
+          },
+          "thin": {
+            "description": "under half of them: the minutes after the open, or a shut market",
+            "title": "Thin",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nearShare",
+          "thin"
+        ],
+        "title": "ChainQuotes",
+        "type": "object"
+      },
       "GexPhaseDay": {
         "additionalProperties": false,
         "properties": {
@@ -652,6 +725,94 @@
           "scaled"
         ],
         "title": "GexPhaseUsual",
+        "type": "object"
+      },
+      "OptionsLastVerified": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "sameCode": {
+            "title": "Samecode",
+            "type": "boolean"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "at",
+          "sameCode"
+        ],
+        "title": "OptionsLastVerified",
+        "type": "object"
+      },
+      "OptionsLiveCheck": {
+        "additionalProperties": false,
+        "description": "backend/chain_canary.py: has the code that is running been seen to work on Yahoo?",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "codeHash": {
+            "title": "Codehash",
+            "type": "string"
+          },
+          "failed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "lastVerified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionsLastVerified"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session"
+          },
+          "state": {
+            "description": "verified | failed | pending_live",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "codeHash",
+          "lastVerified"
+        ],
+        "title": "OptionsLiveCheck",
         "type": "object"
       },
       "ProviderStatus": {
@@ -2106,6 +2267,197 @@
           "as_of"
         ],
         "title": "RsUniverse",
+        "type": "object"
+      },
+      "SavedChainStamp": {
+        "additionalProperties": false,
+        "description": "Which saved chain an options answer was made from.",
+        "properties": {
+          "at": {
+            "description": "when the quotes are from, UTC (the close, when read after it)",
+            "title": "At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "quotedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "near-the-money contracts with a bid and an ask, 0–1",
+            "title": "Quotedshare"
+          },
+          "readAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readat"
+          },
+          "reason": {
+            "description": "blank | failed (Yahoo, market shut) | picked | scenario",
+            "title": "Reason",
+            "type": "string"
+          },
+          "scenario": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scenario"
+          },
+          "session": {
+            "description": "US session, YYYY-MM-DD",
+            "title": "Session",
+            "type": "string"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last | open | mid",
+            "title": "Slot"
+          }
+        },
+        "required": [
+          "session",
+          "slot",
+          "at",
+          "readAt",
+          "quotedShare",
+          "reason",
+          "note"
+        ],
+        "title": "SavedChainStamp",
+        "type": "object"
+      },
+      "SavedScenario": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "at",
+          "why"
+        ],
+        "title": "SavedScenario",
+        "type": "object"
+      },
+      "SavedSession": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "expiries": {
+            "title": "Expiries",
+            "type": "integer"
+          },
+          "quotedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotedshare"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session",
+          "slots",
+          "at",
+          "quotedShare",
+          "expiries"
+        ],
+        "title": "SavedSession",
+        "type": "object"
+      },
+      "SavedSessionsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/options/{symbol}/saved-sessions",
+        "properties": {
+          "keepSessions": {
+            "title": "Keepsessions",
+            "type": "integer"
+          },
+          "liveCheck": {
+            "$ref": "#/components/schemas/OptionsLiveCheck"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/SavedScenario"
+            },
+            "title": "Scenarios",
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SavedSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "keepSessions",
+          "sessions",
+          "scenarios",
+          "liveCheck"
+        ],
+        "title": "SavedSessionsOut",
         "type": "object"
       },
       "SmeGroup": {

@@ -31,6 +31,8 @@ os.environ["TAPE_INTERVAL"] = "0"
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
 os.environ["RS_RATING"] = "off"
+# No test files an option chain on this machine or the Drive (chain_store.py).
+os.environ["OPTIONS_CHAIN_STORE"] = "off"
 # No test asks the running ceres-stream for a feed: it would fetch the real site (rss.py).
 os.environ["FEED_ENGINE"] = "python"
 # No test searches this machine's saved listing, or reads Yahoo's screener (symbol_listing.py).

@@ -8,6 +8,7 @@
  * option there is cheap.
  */
 import type { RawSviFit, RawSviParameters } from "./iv-smile.ts";
+import type { ChainOrigin } from "./saved-chain.ts";
 
 export interface SviMinimum {
   /** ln(K_min / F). */
@@ -98,7 +99,7 @@ export interface IvMinimumSlice {
   calendar: IvMinimumCalendar | null;
 }
 
-export interface IvMinimumResponse {
+export interface IvMinimumResponse extends Partial<ChainOrigin> {
   symbol: string;
   spot: number | null;
   model: "raw_svi";

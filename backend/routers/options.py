@@ -10,13 +10,16 @@ import time
 import uuid
 from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
-from typing import Any, Literal, Optional, Sequence
+from typing import Annotated, Any, Literal, Optional, Sequence
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query, Depends
 from pydantic import BaseModel, Field
 
 import account_scope
+import api_schemas
+import chain_source
+import chain_store
 from book_guard import book_guard
 import period_lock
 
@@ -382,10 +385,128 @@ def fit_options_smile(body: SviFitIn):
     })
 
 
-@router.get("/api/options/{symbol}")
-def get_options_chain(symbol: str, expiry: str | None = Query(None)):
-    """Get options chain with data freshness metadata."""
+#: `saved=`: where the chain is read from (chain_source.py). `Annotated`, so a plain Python
+#: call that leaves it out gets None and not a Query object.
+Saved = Annotated[Optional[str], Query(max_length=80, description="auto | off | YYYY-MM-DD[.open|.mid] | scenario:<name>")]
+
+
+def _quotes_block(calls: list[dict], puts: list[dict], spot: float) -> dict:
+    """How much of the chain near the money has a two-sided quote."""
+    share = chain_store.records_share(calls, puts, spot)
+    return {"nearShare": share, "thin": share is not None and share < chain_store.GOOD_QUOTES}
+
+
+def _chain_payload(symbol: str, expiry: str, expirations: list[str], calls: list[dict],
+                   puts: list[dict], spot: float, freshness: dict) -> dict:
+    """One expiry's chain in the API's shape — the same for a live and a saved chain."""
+    call_oi = sum(c.get("openInterest", 0) for c in calls)
+    put_oi = sum(p.get("openInterest", 0) for p in puts)
+    iv_call, iv_put, iv_mid, atm_strike = atm_iv_pair(calls, puts, spot)
+    return {
+        "symbol": symbol,
+        "spot": spot,
+        "expiry": expiry,
+        "expirations": list(expirations),
+        "calls": calls,
+        "puts": puts,
+        # `ivCurrent` predates the put side and is call-only by definition —
+        # existing callers read it as "ATM call IV", so it keeps that meaning
+        # and the mid is exposed alongside rather than replacing it.
+        "ivCurrent": round(iv_call, 4) if iv_call is not None else 0.0,
+        "ivCall": round(iv_call, 4) if iv_call is not None else None,
+        "ivPut": round(iv_put, 4) if iv_put is not None else None,
+        "ivMid": round(iv_mid, 4) if iv_mid is not None else None,
+        "atmStrike": atm_strike,
+        "pcRatio": round(put_oi / call_oi, 4) if call_oi > 0 else 0.0,
+        "callOI": call_oi,
+        "putOI": put_oi,
+        "callVolume": sum(c.get("volume", 0) for c in calls),
+        "putVolume": sum(p.get("volume", 0) for p in puts),
+        "quotes": _quotes_block(calls, puts, spot),
+        "asOf": None,
+        "saved": None,
+        "freshness": freshness,
+    }
+
+
+def _saved_freshness(doc: dict, at: str) -> dict:
+    """`fetched_at` = when the quotes were read, so every cache keyed on it keeps days apart."""
+    return {"source": "saved_chain", "fetched_at": f"{at}#{doc['session']}.{doc.get('slot')}"
+            f"{'.' + doc['scenario'] if doc.get('scenario') else ''}",
+            "is_realtime": False, "delay_minutes": None,
+            "warning": f"Saved option chain of the {doc['session']} US session, not live quotes."}
+
+
+_saved_chain_cache = TTLCache(ttl=600, maxsize=200)
+
+
+def _saved_chain(symbol: str, expiry: str | None, doc: dict, reason: str) -> dict:
+    """The chain of a saved session, through the same cleaning as a live one."""
+    listed = chain_store.expirations(doc)
+    if expiry and expiry in listed:
+        row = chain_store.slice_for(doc, expiry)
+        if row is None:
+            raise HTTPException(status_code=502, detail=f"{expiry} could not be read when the "
+                                                        f"{doc['session']} session was saved.")
+    else:
+        row = doc["slices"][0]
+    fresh = _saved_freshness(doc, row["at"])
+    key = f"{symbol}:{row['expiry']}:{reason}:{fresh['fetched_at']}"
+    cached = _saved_chain_cache.get(key)
+    if cached is not None:
+        return cached
+    data = _chain_payload(symbol, row["expiry"], listed, clean_df(chain_store.unpack_side(row, True)),
+                          clean_df(chain_store.unpack_side(row, False)), float(row["spot"]), fresh)
+    data["asOf"] = row["at"]
+    data["saved"] = chain_source.stamp(doc, reason)
+    _saved_chain_cache.set(key, data)
+    return data
+
+
+def _chain(symbol: str, expiry: str | None, saved: str | None) -> dict:
+    return get_options_chain(symbol, expiry) if saved is None else get_options_chain(symbol, expiry, saved)
+
+
+def _today_of(chain: dict) -> date:
+    """The day a chain is read as of: its US session when saved, else today."""
+    moment = chain_source.as_of(chain)
+    return moment.astimezone(us_session.ET).date() if moment else date.today()
+
+
+def _saved_inputs(symbol: str, saved: str | None) -> dict:
+    """The saved document behind `saved`, for its rate and dividends ({} when live)."""
+    picked = chain_source.pick(symbol, saved, get_options_chain)
+    return picked[0] if picked else {}
+
+
+@router.get("/api/options/{symbol}/saved-sessions",
+            responses={200: {"model": api_schemas.SavedSessionsOut}})
+def saved_sessions(symbol: str):
+    """The sessions kept for this symbol, newest first, and whether the code that reads
+    them has passed its live check (chain_canary.py)."""
+    import chain_canary
+
     symbol = symbol.upper()
+    rows = []
+    for session, slots in chain_store.sessions(symbol).items():
+        doc = chain_store.load(symbol, session, "last") or chain_store.load(symbol, session, slots[0])
+        if doc:
+            rows.append({"session": session, "slots": slots, "at": doc["at"],
+                         "quotedShare": doc.get("quotedShare"), "expiries": len(doc["slices"])})
+    return {"symbol": symbol, "keepSessions": chain_store.keep_sessions(), "sessions": rows,
+            "scenarios": [{"name": name, "at": doc["at"], "why": doc.get("why") or ""}
+                          for name, doc in chain_store.scenarios_of(symbol)],
+            "liveCheck": chain_canary.state()}
+
+
+@router.get("/api/options/{symbol}")
+def get_options_chain(symbol: str, expiry: str | None = Query(None), saved: Saved = None):
+    """Get options chain with data freshness metadata. `saved` = where it is read from
+    (chain_source.py); `asOf` and `saved` in the answer are null for a live chain."""
+    symbol = symbol.upper()
+    picked = chain_source.pick(symbol, saved, get_options_chain)
+    if picked:
+        return _saved_chain(symbol, expiry, *picked)
     cache_key = f"chain:{symbol}:{expiry or 'default'}"
 
     cached = _options_chain_cache.get(cache_key)
@@ -413,17 +534,7 @@ def get_options_chain(symbol: str, expiry: str | None = Query(None)):
         calls = clean_df(chain.calls)
         puts = clean_df(chain.puts)
 
-        call_oi = sum(c.get("openInterest", 0) for c in calls)
-        put_oi = sum(p.get("openInterest", 0) for p in puts)
-        call_volume = sum(c.get("volume", 0) for c in calls)
-        put_volume = sum(p.get("volume", 0) for p in puts)
-        pc_ratio = round(put_oi / call_oi, 4) if call_oi > 0 else 0.0
-
         iv_call, iv_put, iv_mid, atm_strike = atm_iv_pair(calls, puts, spot)
-        # `ivCurrent` predates the put side and is call-only by definition —
-        # existing callers read it as "ATM call IV", so it keeps that meaning
-        # and the mid is exposed alongside rather than replacing it.
-        iv_current = round(iv_call, 4) if iv_call is not None else 0.0
 
         # Accumulating the IV history is a side effect of normal chain use: the
         # provider has no IV history to back-fill from, so a series only exists
@@ -432,27 +543,8 @@ def get_options_chain(symbol: str, expiry: str | None = Query(None)):
             symbol, target_expiry, spot, atm_strike, iv_call, iv_put, iv_mid
         )
 
-        freshness = _provider.make_freshness().__dict__
-
-        data = {
-            "symbol": symbol,
-            "spot": spot,
-            "expiry": target_expiry,
-            "expirations": list(expirations),
-            "calls": calls,
-            "puts": puts,
-            "ivCurrent": iv_current,
-            "ivCall": round(iv_call, 4) if iv_call is not None else None,
-            "ivPut": round(iv_put, 4) if iv_put is not None else None,
-            "ivMid": round(iv_mid, 4) if iv_mid is not None else None,
-            "atmStrike": atm_strike,
-            "pcRatio": pc_ratio,
-            "callOI": call_oi,
-            "putOI": put_oi,
-            "callVolume": call_volume,
-            "putVolume": put_volume,
-            "freshness": freshness,
-        }
+        data = _chain_payload(symbol, target_expiry, list(expirations), calls, puts, spot,
+                              _provider.make_freshness().__dict__)
 
         _options_chain_cache.set(cache_key, data)
         return data
@@ -478,7 +570,8 @@ def _quoted(rows: list[dict]) -> list[dict]:
 
 @router.get("/api/options/{symbol}/american-iv")
 def american_iv(symbol: str, expiry: str | None = Query(None),
-                steps: int = Query(american_iv_engine.DEFAULT_STEPS, ge=50, le=1000)):
+                steps: int = Query(american_iv_engine.DEFAULT_STEPS, ge=50, le=1000),
+                saved: Saved = None):
     """Implied volatility of every quoted contract the way Cboe / OptionMetrics
     quote a US equity option: CRR American with discrete dividends and a short
     rate, plus an ORATS-style residual yield that puts call and put IV together
@@ -494,8 +587,9 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
     symbol = symbol.upper()
     if option_inputs.is_european(symbol):
         raise HTTPException(status_code=422, detail=f"{symbol} options are European; use Black-76.")
-    chain = get_options_chain(symbol, expiry)
+    chain = _chain(symbol, expiry, saved)
     exp = chain["expiry"]
+    as_of = chain_source.as_of(chain)
     key = f"{symbol}:{exp}:{steps}:{chain.get('freshness', {}).get('fetched_at')}"
     cached = _american_iv_cache.get(key)
     if cached is not None:
@@ -506,26 +600,29 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
     spot = float(chain.get("spot") or 0)
     if spot <= 0:
         raise HTTPException(status_code=422, detail=f"No spot price for {symbol}.")
-    if option_inputs.time_to_expiry(exp) <= 1 / (365 * 24):
+    if option_inputs.time_to_expiry(exp, as_of) <= 1 / (365 * 24):
         raise HTTPException(status_code=422, detail=f"{exp} expires within the hour; no tree IV.")
 
+    doc = _saved_inputs(symbol, saved) if as_of else {}
     try:
-        rate_info = _risk_free("USD")
+        rate_info = doc.get("rate") or _risk_free("USD")
+        if doc and not doc.get("rate"):
+            notes.append("The saved session has no short rate; today's is used.")
     except Exception:
         rate_info = {"rate": 0.0425, "source": "static fallback 4.25%", "as_of": None}
         notes.append("Short rate unavailable; 4.25% assumed.")
     rate = option_inputs.continuous_rate(rate_info)
 
     try:
-        d = stock_router.stock_dividends(symbol)
+        d = doc.get("dividends") or stock_router.stock_dividends(symbol)
         dividends, div_note = option_inputs.project_dividends(
-            d.get("dividends", []), d.get("upcomingDividends", []), exp)
+            d.get("dividends", []), d.get("upcomingDividends", []), exp, _today_of(chain) if as_of else None)
     except Exception as exc:  # noqa: BLE001 — the residual yield takes up a missed dividend
         dividends, div_note = [], f"Dividends unavailable ({type(exc).__name__}); none assumed."
     if div_note:
         notes.append(div_note)
 
-    market = option_inputs.build_market(spot, rate, exp, dividends)
+    market = option_inputs.build_market(spot, rate, exp, dividends, as_of)
     calls, puts = _quoted(chain["calls"]), _quoted(chain["puts"])
     mid = lambda r: (r["bid"] + r["ask"]) / 2  # noqa: E731
 
@@ -591,6 +688,7 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
         "contracts": contracts,
         "priced": int(np.isfinite(iv_mid).sum()),
         "elapsedMs": round((_time.perf_counter() - started) * 1000),
+        "asOf": chain.get("asOf"),
         "freshness": chain.get("freshness"),
     }
     _american_iv_cache.set(key, result)
@@ -600,15 +698,17 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
 _iv_minimum_cache = TTLCache(ttl=300, maxsize=60)
 
 
-def _european_slice(symbol: str, exp: str) -> dict:
+def _european_slice(symbol: str, exp: str, saved: str | None = None) -> dict:
     """Index options: Black-76 on the parity forward — no tree, same contract shape."""
     from routers.risk import _risk_free
 
-    chain = get_options_chain(symbol, exp)
+    chain = _chain(symbol, exp, saved)
     spot = float(chain.get("spot") or 0)
-    t = option_inputs.time_to_expiry(exp)
+    as_of = chain_source.as_of(chain)
+    t = option_inputs.time_to_expiry(exp, as_of)
     try:
-        rate = option_inputs.continuous_rate(_risk_free("USD"))
+        doc = _saved_inputs(symbol, saved) if as_of else {}
+        rate = option_inputs.continuous_rate(doc.get("rate") or _risk_free("USD"))
         notes = []
     except Exception:
         rate, notes = 0.0425, ["Short rate unavailable; 4.25% assumed."]
@@ -643,7 +743,8 @@ def iv_minimum(symbol: str,
                max_days: int = Query(400, ge=1, le=730),
                max_expiries: int = Query(10, ge=1, le=12),
                range_pct: float = Query(30, ge=5, le=80),
-               include: str | None = Query(None, max_length=10)):
+               include: str | None = Query(None, max_length=10),
+               saved: Saved = None):
     """Raw SVI per expiry on OTM quotes (log K/F) and the lowest-IV point of each
     slice in closed form, plus the lowest covered one over the surface and a
     calendar-arbitrage flag between consecutive slices (analytics/svi_surface.py).
@@ -656,13 +757,13 @@ def iv_minimum(symbol: str,
     from analytics import svi_surface
 
     symbol = symbol.upper()
-    head = get_options_chain(symbol, None)
+    head = _chain(symbol, None, saved)
     key = (f"{symbol}:{min_days}:{max_days}:{max_expiries}:{range_pct}:{include}:"
            f"{head.get('freshness', {}).get('fetched_at')}")
     cached = _iv_minimum_cache.get(key)
     if cached is not None:
         return cached
-    today = date.today()
+    today = _today_of(head)
     # 0–1 DTE smiles are a few strikes of noise; daily-expiry names are thinned over the span.
     dated = [(e, (date.fromisoformat(e) - today).days) for e in sorted(head.get("expirations", []))]
     expiries = svi_surface.pick_expiries(
@@ -676,9 +777,10 @@ def iv_minimum(symbol: str,
         base = {"expiry": exp, "days": (date.fromisoformat(exp) - today).days}
         try:
             if european:
-                got = _european_slice(symbol, exp)
+                got = _european_slice(symbol, exp, saved)
             else:
-                got = american_iv(symbol, exp, american_iv_engine.DEFAULT_STEPS)
+                got = (american_iv(symbol, exp, american_iv_engine.DEFAULT_STEPS) if saved is None
+                       else american_iv(symbol, exp, american_iv_engine.DEFAULT_STEPS, saved))
                 got = {"timeYears": got["timeYears"], "forward": got["forward"],
                        "model": "crr_american", "notes": got.get("notes", []),
                        "contracts": got["contracts"], "freshness": got.get("freshness")}
@@ -704,6 +806,9 @@ def iv_minimum(symbol: str,
         "rangePct": range_pct,
         "minDays": min_days,
         "maxDays": max_days,
+        "asOf": head.get("asOf"),
+        "saved": head.get("saved"),
+        "quotes": head.get("quotes"),
         "freshness": head.get("freshness"),
         **built,
     }
@@ -711,10 +816,72 @@ def iv_minimum(symbol: str,
     return result
 
 
+def _surface_points(exp: str, calls: pd.DataFrame, puts: pd.DataFrame, spot: float) -> list[dict]:
+    """Yahoo's IV of every strike within 40% of spot, with its quote."""
+    out = []
+    for option_type, df in [("call", calls), ("put", puts)]:
+        for row in df.to_dict("records"):
+            strike, iv = _finite(row.get("strike")), _finite(row.get("impliedVolatility"))
+            moneyness = round(((strike - spot) / spot) * 100, 4)
+            if abs(moneyness) <= 40 and iv > 0.01:
+                # bid/ask let a reader keep two-sided quotes only: outside US
+                # hours Yahoo zeroes both and leaves placeholder IVs behind.
+                out.append({
+                    "expiry": exp,
+                    "strike": round(strike, 4),
+                    "moneyness": moneyness,
+                    "iv": round(iv * 100, 4),
+                    "type": option_type,
+                    "bid": _finite(row.get("bid")),
+                    "ask": _finite(row.get("ask")),
+                })
+    return out
+
+
+def _finite(value: Any) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if math.isfinite(v) else 0.0
+
+
+def _surface_quotes(surface: list[dict], spot: float) -> dict:
+    return _quotes_block([p for p in surface if p["type"] == "call"],
+                         [p for p in surface if p["type"] == "put"], spot)
+
+
+def _saved_surface(symbol: str, doc: dict, reason: str) -> dict:
+    surface = []
+    expiries = chain_store.expirations(doc)[:10]
+    for exp in expiries:
+        row = chain_store.slice_for(doc, exp)
+        if row is not None:
+            surface += _surface_points(exp, chain_store.unpack_side(row, True),
+                                       chain_store.unpack_side(row, False), float(row["spot"]))
+    spot = float(doc["spot"])
+    return {"symbol": symbol, "spot": spot, "surface": surface, "expirations": expiries,
+            "quotes": _surface_quotes(surface, spot), "asOf": doc["at"],
+            "saved": chain_source.stamp(doc, reason), "freshness": _saved_freshness(doc, doc["at"])}
+
+
+def _keep_chain_of(symbol: str) -> None:
+    """A symbol opened on OPT in US hours is captured from then on (option_oi.py files its
+    chain), so it can be opened again when the market is shut."""
+    import option_oi
+
+    if chain_store.mode() == "auto" and option_oi.market_open() and option_oi.load(symbol) is None:
+        _capture_in_background(symbol)
+
+
 @router.get("/api/options/{symbol}/surface")
-async def get_options_surface(symbol: str):
+def get_options_surface(symbol: str, saved: Saved = None):
     """Get volatility surface data with freshness metadata."""
     symbol = symbol.upper()
+    picked = chain_source.pick(symbol, saved, get_options_chain)
+    if picked:
+        return _saved_surface(symbol, *picked)
+    _keep_chain_of(symbol)
     cache_key = f"surface:{symbol}"
 
     cached = _options_surface_cache.get(cache_key)
@@ -747,31 +914,16 @@ async def get_options_surface(symbol: str):
             except Exception:
                 continue
 
-            for option_type, df in [("call", chain.calls), ("put", chain.puts)]:
-                for _, row in df.iterrows():
-                    strike = float(row.get("strike", 0))
-                    iv = float(row.get("impliedVolatility", 0))
-                    moneyness = round(((strike - spot) / spot) * 100, 4)
-
-                    if abs(moneyness) <= 40 and iv > 0.01:
-                        # bid/ask let a reader keep two-sided quotes only: outside US
-                        # hours Yahoo zeroes both and leaves placeholder IVs behind.
-                        bid, ask = row.get("bid", 0), row.get("ask", 0)
-                        surface.append({
-                            "expiry": exp,
-                            "strike": round(strike, 4),
-                            "moneyness": moneyness,
-                            "iv": round(iv * 100, 4),
-                            "type": option_type,
-                            "bid": float(bid) if pd.notna(bid) else 0.0,
-                            "ask": float(ask) if pd.notna(ask) else 0.0,
-                        })
+            surface += _surface_points(exp, chain.calls, chain.puts, spot)
 
         data = {
             "symbol": symbol,
             "spot": spot,
             "surface": surface,
             "expirations": target_expirations,
+            "quotes": _surface_quotes(surface, spot),
+            "asOf": None,
+            "saved": None,
             "freshness": _provider.make_freshness().__dict__,
         }
 
@@ -854,7 +1006,8 @@ def options_gex(symbol: str,
                 max_dte: int = Query(60, ge=0, le=60, alias="maxDte"),
                 refresh: bool = Query(False),
                 sign: str = Query("convention", pattern="^(convention|flow)$"),
-                cells: bool = Query(False)):
+                cells: bool = Query(False),
+                saved: Saved = None):
     """Gamma exposure of the near expiries (analytics/gex.py) from the OI of the
     last US session (option_oi.py — Yahoo reports OI only while the market is
     open). During the session the snapshot is taken / refreshed on read; outside
@@ -870,16 +1023,18 @@ def options_gex(symbol: str,
 
     symbol = symbol.upper()
     notes: list[str] = []
-    snap = _oi_snapshot(symbol, refresh, notes)
+    doc = _picked_day(symbol, saved)
+    snap = chain_store.as_oi_snapshot(doc) if doc else _oi_snapshot(symbol, refresh, notes)
     if not snap:
         return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
 
-    key = f"{symbol}:{max_dte}:{sign}:{int(cells is True)}:{snap.get('capturedAt')}"
+    key = f"{symbol}:{max_dte}:{sign}:{int(cells is True)}:{snap.get('capturedAt')}:{saved if doc else ''}"
     cached = _gex_cache.get(key)
     if cached is not None:
         return cached
 
-    spot, rate, rate_info = _spot_and_rate(symbol, snap, notes)
+    spot, rate, rate_info = _spot_and_rate(symbol, snap, notes, doc)
+    as_of = chain_store.parse(doc["at"]) if doc else None
 
     session = date.fromisoformat(snap["sessionDate"])
     inventory = _flow_positions(symbol, snap) if sign == "flow" else None
@@ -896,7 +1051,7 @@ def options_gex(symbol: str,
             expiry=c["expiry"], strike=float(c["strike"]), is_call=bool(c["call"]),
             oi=oi, iv=float(c["iv"]) if c.get("iv") else None,
             quoted=float(c.get("bid") or 0) > 0 and float(c.get("ask") or 0) > 0,
-            t=option_inputs.time_to_expiry(c["expiry"]),
+            t=option_inputs.time_to_expiry(c["expiry"], as_of),
             dealer=None if inventory is None else (
                 est["dealer"] if est else (1.0 if c["call"] else -1.0) * oi),
             signed=None if inventory is None else (
@@ -941,7 +1096,8 @@ def options_gex(symbol: str,
         "oiAsOf": snap["sessionDate"],
         "capturedAt": snap["capturedAt"],
         "quotedShare": option_oi.quoted_share(snap),
-        "live": option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
+        "saved": chain_source.stamp(doc, "scenario" if doc.get("scenario") else "picked") if doc else None,
+        "live": doc is None and option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
         "maxDte": max_dte,
         "expiriesCaptured": snap.get("expiries", []),
         "convention": GEX_CONVENTION,
@@ -1033,18 +1189,34 @@ def _oi_snapshot(symbol: str, refresh: bool, notes: list[str], background: bool 
     return snap or None
 
 
-def _spot_and_rate(symbol: str, snap: dict, notes: list[str]) -> tuple[float, float, dict]:
-    """Current price (the snapshot's when Yahoo has none) and the continuous short rate."""
+def _picked_day(symbol: str, saved: str | None) -> dict | None:
+    """The saved session GEX / 0DTE should read. `auto` is not one: they keep their own
+    last OI snapshot (option_oi.py) for the hours the market is shut."""
+    if saved in (None, "", "off", "auto"):
+        return None
+    picked = chain_source.pick(symbol, saved, get_options_chain)
+    return picked[0] if picked else None
+
+
+def _spot_and_rate(symbol: str, snap: dict, notes: list[str],
+                   doc: dict | None = None) -> tuple[float, float, dict]:
+    """Current price (the snapshot's when Yahoo has none) and the continuous short rate —
+    both the saved day's when `doc` is one."""
     from routers.risk import _risk_free
 
     spot = float(snap.get("spot") or 0)
+    if doc is not None and doc.get("rate") and spot > 0:
+        return spot, option_inputs.continuous_rate(doc["rate"]), doc["rate"]
     try:
+        if doc is not None:
+            raise LookupError("a saved day keeps its own price")
         info = market_data.get_ticker(symbol).info or {}
         live_spot = float(info.get("regularMarketPrice") or info.get("currentPrice") or 0)
         if live_spot > 0:
             spot = live_spot
     except Exception:  # noqa: BLE001 — the snapshot's own spot stands in
-        notes.append("Current price unavailable; the snapshot's spot is used.")
+        if doc is None:
+            notes.append("Current price unavailable; the snapshot's spot is used.")
     if spot <= 0:
         raise HTTPException(status_code=422, detail=f"No spot price for {symbol}.")
     try:
@@ -1140,7 +1312,7 @@ def options_oi_profile(symbol: str,
 
 
 @router.get("/api/options/{symbol}/dte-buckets")
-def options_dte_buckets(symbol: str, refresh: bool = Query(False)):
+def options_dte_buckets(symbol: str, refresh: bool = Query(False), saved: Saved = None):
     """0–1 DTE against 30–45 DTE from the last OI snapshot (analytics/dte_buckets.py):
     GEX by open interest and by today's volume, its share of every expiry ≤ 60 days,
     and the IV of each expiry (ATM, 25Δ skew, ±1σ)."""
@@ -1150,17 +1322,19 @@ def options_dte_buckets(symbol: str, refresh: bool = Query(False)):
 
     symbol = symbol.upper()
     notes: list[str] = []
-    snap = _oi_snapshot(symbol, refresh, notes)
+    doc = _picked_day(symbol, saved)
+    snap = chain_store.as_oi_snapshot(doc) if doc else _oi_snapshot(symbol, refresh, notes)
     if not snap:
         return {"symbol": symbol, "available": False, "reason": _NO_OI_SNAPSHOT}
 
-    key = f"dte:{symbol}:{snap.get('capturedAt')}"
+    key = f"dte:{symbol}:{snap.get('capturedAt')}:{saved if doc else ''}"
     cached = _gex_cache.get(key)
     if cached is not None:
         return cached
 
-    spot, rate, rate_info = _spot_and_rate(symbol, snap, notes)
-    result = dte_buckets.build(snap, spot, rate, option_inputs.time_to_expiry)
+    spot, rate, rate_info = _spot_and_rate(symbol, snap, notes, doc)
+    as_of = chain_store.parse(doc["at"]) if doc else None
+    result = dte_buckets.build(snap, spot, rate, lambda e: option_inputs.time_to_expiry(e, as_of))
     _thin_quotes_note(snap, notes)
     for b in result["buckets"]:
         if not b["listed"]:
@@ -1182,7 +1356,8 @@ def options_dte_buckets(symbol: str, refresh: bool = Query(False)):
         "oiAsOf": snap["sessionDate"],
         "capturedAt": snap["capturedAt"],
         "quotedShare": option_oi.quoted_share(snap),
-        "live": option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
+        "saved": chain_source.stamp(doc, "scenario" if doc.get("scenario") else "picked") if doc else None,
+        "live": doc is None and option_oi.market_open() and snap["sessionDate"] == us_session.session_date().isoformat(),
         "convention": GEX_CONVENTION,
         "units": "USD of underlying per 1% move; IV as fractions",
         "rate": {"continuous": rate, "source": rate_info.get("source"), "asOf": rate_info.get("as_of")},

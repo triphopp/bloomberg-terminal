@@ -157,7 +157,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                          "STRUCTURE → FLOW: traded value in and out of the ticker per day for the last 5 sessions, split by "
                          "order size (large / medium / small) — Webull's own split, its size lines are not published; "
                          "US stocks and ETFs only"),
-        "options": ("/api/options/{symbol}", {},
+        "options": ("/api/options/{symbol}", {"saved": "auto"},
                     "OPTIONS tab: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
                      "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
@@ -173,10 +173,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                 "DCF tab: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
     },
     "options": {
-        "chain": ("/api/options/{symbol}", {},
+        "chain": ("/api/options/{symbol}", {"saved": "auto"},
                   "OPT workbench: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call "
                   "ratio, ATM IV, every expiry — the expiry picked on screen is in the screen text"),
-        "term": ("/api/options/{symbol}/surface", {},
+        "term": ("/api/options/{symbol}/surface", {"saved": "auto"},
                  "OPT term structure: per expiry (first 10) the ATM IV, 90% put and 110% call IV, skew (put − call, "
                  "vol points) and the ±1 sigma expected move — Yahoo's IV per contract, not the smile panel's CRR/B-76 IV"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
@@ -191,7 +191,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                      "capture), the convention where nothing was signed; flow.signedShare = how much of the gross "
                      "gamma rests on signed flow, flow.conventionNet = the convention's net beside it. Coarse, "
                      "an estimate of dealer books, never a direction"),
-        "iv-min": ("/api/options/{symbol}/iv-minimum", {},
+        "iv-min": ("/api/options/{symbol}/iv-minimum", {"saved": "auto"},
                    "OPT VOL SURFACE → SVI SURFACE · LOWEST IV: one raw SVI fit per expiry (within 180 days) on OTM "
                    "quotes, log(K/F), CRR (B-76 for index) IV of the mid; per expiry the strike where the fitted IV "
                    "is lowest (closed form), that IV, ATM IV, fit RMSE, EXTRAP when the bottom lies outside the "
@@ -468,6 +468,11 @@ def _iv_at(rows: list[dict], m: float, reach: float = 0.0) -> float | None:
     return None
 
 
+def _origin(data: dict) -> dict:
+    """Said first when the figures are not live: the saved session they were read from."""
+    return {k: data[k] for k in ("asOf", "saved") if data.get(k)}
+
+
 def _surface(data: Any, points: int) -> Any:
     """~1,000 contracts of the surface → one row per expiry, as the OPT term panel reads it."""
     if not isinstance(data, dict):
@@ -475,13 +480,14 @@ def _surface(data: Any, points: int) -> Any:
     from datetime import date
 
     spot = data.get("spot") or 0
+    today = date.fromisoformat(data["saved"]["session"]) if data.get("saved") else date.today()
     # Two-sided quotes only: outside US hours Yahoo zeroes bid/ask and leaves placeholder IVs.
     every = [r for r in (data.get("surface") or []) if isinstance(r, dict)]
     rows = [r for r in every if "bid" not in r or ((r.get("bid") or 0) > 0 and (r.get("ask") or 0) > 0)]
     term = []
     for exp in data.get("expirations") or []:
         try:
-            days = (date.fromisoformat(exp) - date.today()).days
+            days = (date.fromisoformat(exp) - today).days
         except (TypeError, ValueError):
             continue
         mine = [r for r in rows if r.get("expiry") == exp]
@@ -501,7 +507,7 @@ def _surface(data: Any, points: int) -> Any:
             "move_1sd_pct": None if move is None or not spot else round(move / spot * 100, 2),
         })
     return {
-        "symbol": data.get("symbol"), "spot": spot, "term": term,
+        "symbol": data.get("symbol"), "spot": spot, "term": term, **_origin(data),
         "unquoted_contracts_dropped": len(every) - len(rows),
         "_note": "ATM = IV at moneyness 0 between the bracketing strikes, mean of call and put; "
                  "90/110 = put IV at -10%, call IV at +10%; move = spot * ATM * sqrt(days/365)",
@@ -673,7 +679,7 @@ def _iv_minimum(data: Any, points: int) -> Any:
         else:
             row["unavailable"] = s.get("reason")
         rows.append(row)
-    return {**{k: data[k] for k in ("symbol", "spot", "ivModel", "sample", "coordinate", "rangePct",
+    return {**_origin(data), **{k: data[k] for k in ("symbol", "spot", "ivModel", "sample", "coordinate", "rangePct",
                                     "lowest", "highest", "fitted", "calendarFlags") if k in data},
             "slices": rows}
 

@@ -19,6 +19,7 @@ import {
   smileWingMetrics,
 } from "../lib/iv-smile";
 import { SD_COUNTS, type SdCount, rangeForSd } from "../lib/options-term";
+import { SAVED_AUTO, asOfDay } from "../lib/saved-chain";
 
 class ChainError extends Error {
   status: number;
@@ -28,8 +29,13 @@ class ChainError extends Error {
   }
 }
 
-async function fetchChain(symbol: string, expiry: string | undefined, signal: AbortSignal) {
-  const params = new URLSearchParams({ symbol });
+async function fetchChain(
+  symbol: string,
+  expiry: string | undefined,
+  saved: string,
+  signal: AbortSignal
+) {
+  const params = new URLSearchParams({ symbol, saved });
   if (expiry) params.set("expiry", expiry);
   const res = await fetch(`/api/options?${params}`, { signal });
   const body = await res.json();
@@ -48,8 +54,8 @@ async function fetchChain(symbol: string, expiry: string | undefined, signal: Ab
   return body as IvSmileChain;
 }
 
-async function fetchAmericanIv(symbol: string, expiry: string, signal: AbortSignal) {
-  const params = new URLSearchParams({ symbol, expiry });
+async function fetchAmericanIv(symbol: string, expiry: string, saved: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ symbol, expiry, saved });
   const res = await fetch(`/api/options/american-iv?${params}`, { signal });
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? `American IV failed (${res.status})`);
@@ -68,11 +74,13 @@ export const isEuropeanOptionSymbol = (symbol: string | null) => !!symbol?.start
  * `refetchMs` re-reads the chains and the CRR IV on that interval (OPT passes it
  * only while the US session is open — `lib/options-live.ts`); the SVI fits follow,
  * being keyed on the chain's `dataUpdatedAt`. Default: no polling.
+ * `saved` = which chain (`lib/saved-chain.ts`): a saved one counts its days from its own date.
  */
 export function useIvSmile(
   symbol: string | null,
   enabled: boolean,
-  refetchMs: number | false = false
+  refetchMs: number | false = false,
+  saved = SAVED_AUTO
 ) {
   const [selection, setSelection] = useState<{ symbol: string; expiry: string } | null>(null);
   const [rangePercent, setRangePercent] = useState(25);
@@ -123,30 +131,37 @@ export function useIvSmile(
   const retry = (attempt: number, error: Error) =>
     !(error instanceof ChainError && error.status < 500) && attempt < 1;
   const discovery = useQuery<IvSmileChain, Error>({
-    queryKey: ["options", "chain", symbol, "default"],
-    queryFn: ({ signal }) => fetchChain(symbol ?? "", undefined, signal),
+    queryKey: ["options", "chain", symbol, "default", saved],
+    queryFn: ({ signal }) => fetchChain(symbol ?? "", undefined, saved, signal),
     enabled: enabled && !!symbol,
     staleTime: 5 * 60_000,
     refetchInterval: refetchMs,
     retry,
   });
   const available = discovery.data?.symbol === symbol ? discovery.data : undefined;
+  const today = asOfDay(available?.asOf);
   const expiry =
     selection?.symbol === symbol &&
     available?.expirations.includes(selection.expiry) &&
-    expiryDays(selection.expiry) >= 0
+    expiryDays(selection.expiry, today) >= 0
       ? selection.expiry
-      : chooseSmileExpiry(available?.expirations ?? []);
+      : chooseSmileExpiry(available?.expirations ?? [], today);
   const tenors: SmileTenor[] = compare
-    ? selectSmileTenors(available?.expirations ?? [], months)
+    ? selectSmileTenors(available?.expirations ?? [], months, today)
     : expiry
-      ? [{ months: [], expiry, days: expiryDays(expiry) }]
+      ? [{ months: [], expiry, days: expiryDays(expiry, today) }]
       : [];
   const chains = useQueries({
     queries: tenors.map((tenor) => ({
-      queryKey: ["options", "chain", symbol, tenor.expiry ?? `missing-${tenor.months.join("-")}`],
+      queryKey: [
+        "options",
+        "chain",
+        symbol,
+        tenor.expiry ?? `missing-${tenor.months.join("-")}`,
+        saved,
+      ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        fetchChain(symbol ?? "", tenor.expiry ?? undefined, signal),
+        fetchChain(symbol ?? "", tenor.expiry ?? undefined, saved, signal),
       enabled: enabled && !!symbol && !!tenor.expiry && tenor.expiry !== available?.expiry,
       staleTime: 5 * 60_000,
       refetchInterval: refetchMs,
@@ -162,9 +177,10 @@ export function useIvSmile(
         "american-iv",
         symbol,
         tenor.expiry ?? `missing-${tenor.months.join("-")}`,
+        saved,
       ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        fetchAmericanIv(symbol ?? "", tenor.expiry ?? "", signal),
+        fetchAmericanIv(symbol ?? "", tenor.expiry ?? "", saved, signal),
       enabled: enabled && wantTree && !!symbol && !!tenor.expiry && (tenor.days ?? 0) > 0,
       staleTime: 5 * 60_000,
       refetchInterval: refetchMs,
@@ -249,6 +265,7 @@ export function useIvSmile(
         symbol,
         slice.expiry ?? `missing-${slice.months.join("-")}`,
         slice.dataVersion,
+        saved,
         slice.rangePercent,
         quotedOnly,
         side,
@@ -333,6 +350,11 @@ export function useIvSmile(
       fitError: fitMode === "raw_svi" ? fits[index].error : null,
     })),
     expirations: available?.expirations ?? [],
+    /** The day the chain is from, YYYY-MM-DD; undefined = today (live). */
+    today,
+    /** Which chain was asked for, and what came back. */
+    savedMode: saved,
+    origin: slices.find((s) => s.data)?.data ?? available,
     loading: enabled && !!symbol && discovery.isPending,
     fetching:
       discovery.isFetching ||

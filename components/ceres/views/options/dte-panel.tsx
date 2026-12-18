@@ -29,6 +29,7 @@ import {
   YAxis,
 } from "recharts";
 import { fmtPriceStd, numberFormat } from "../../lib/number-format";
+import { SAVED_AUTO } from "../../lib/saved-chain";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
 import type { ceresColors } from "../../lib/theme-config";
 import { type TapeGexBy, setTapeGexBy } from "./tape-panel";
@@ -124,12 +125,12 @@ const pct1 = (v: number | null | undefined) =>
 const pp = (v: number | null | undefined) =>
   v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}`;
 
-export function useDteBuckets(symbol: string | null, enabled = true) {
+export function useDteBuckets(symbol: string | null, enabled = true, saved = SAVED_AUTO) {
   return useQuery<DtePayload, Error>({
-    queryKey: ["options", "dte-buckets", symbol],
+    queryKey: ["options", "dte-buckets", symbol, saved],
     queryFn: async ({ signal }) => {
       const res = await fetch(
-        `/api/options/dte-buckets?symbol=${encodeURIComponent(symbol ?? "")}`,
+        `/api/options/dte-buckets?symbol=${encodeURIComponent(symbol ?? "")}&saved=${encodeURIComponent(saved)}`,
         {
           signal,
         }
@@ -148,15 +149,18 @@ export function useDteBuckets(symbol: string | null, enabled = true) {
 
 export function DtePanel({
   symbol,
+  saved,
   colors,
   onOpenTape,
 }: {
   symbol: string;
+  /** A day picked on the page (lib/saved-chain.ts). */
+  saved?: string;
   colors: Colors;
   /** Opens TAPE · HEDGE CHECK (after the group to test by has been stored). */
   onOpenTape?: () => void;
 }) {
-  const q = useDteBuckets(symbol);
+  const q = useDteBuckets(symbol, true, saved);
   const d = q.data;
   const sec = { color: colors.textSecondary };
   const spot = d?.spot ?? null;

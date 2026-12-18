@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
     const url = new URL(
       `${PYTHON_API}/api/options/${encodeURIComponent(symbol.toUpperCase())}/american-iv`
     );
-    for (const key of ["expiry", "steps"]) {
+    for (const key of ["expiry", "steps", "saved"]) {
       const value = searchParams.get(key);
       if (value) url.searchParams.set(key, value);
     }

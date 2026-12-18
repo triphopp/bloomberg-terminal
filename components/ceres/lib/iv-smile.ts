@@ -1,3 +1,5 @@
+import type { ChainOrigin } from "./saved-chain.ts";
+
 /** Current-expiry Yahoo IV quotes. IV is a fraction here, percent in chart rows. */
 export interface IvSmileOption {
   contractSymbol?: string;
@@ -9,7 +11,7 @@ export interface IvSmileOption {
   ask?: number | null;
 }
 
-export interface IvSmileChain {
+export interface IvSmileChain extends Partial<ChainOrigin> {
   symbol: string;
   spot: number;
   expiry: string;

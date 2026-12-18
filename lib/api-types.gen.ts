@@ -7,6 +7,32 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ChainOrigin
+         * @description The part every options answer shares: from which moment its quotes are.
+         */
+        ChainOrigin: {
+            /**
+             * Asof
+             * @description UTC moment of a saved chain's quotes; null = read now
+             */
+            asOf: string | null;
+            quotes: components["schemas"]["ChainQuotes"] | null;
+            saved: components["schemas"]["SavedChainStamp"] | null;
+        };
+        /** ChainQuotes */
+        ChainQuotes: {
+            /**
+             * Nearshare
+             * @description near-the-money contracts with a bid and an ask, 0–1
+             */
+            nearShare: number | null;
+            /**
+             * Thin
+             * @description under half of them: the minutes after the open, or a shut market
+             */
+            thin: boolean;
+        };
         /** GexPhaseDay */
         GexPhaseDay: {
             /** Date */
@@ -229,6 +255,44 @@ export interface components {
              * @description standard error of that mean
              */
             se: number;
+        };
+        /** OptionsLastVerified */
+        OptionsLastVerified: {
+            /** At */
+            at: string;
+            /** Samecode */
+            sameCode: boolean;
+            /** Session */
+            session: string;
+        };
+        /**
+         * OptionsLiveCheck
+         * @description backend/chain_canary.py: has the code that is running been seen to work on Yahoo?
+         */
+        OptionsLiveCheck: {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /** Codehash */
+            codeHash: string;
+            /**
+             * Failed
+             * @default []
+             */
+            failed: string[];
+            lastVerified: components["schemas"]["OptionsLastVerified"] | null;
+            /**
+             * Session
+             * @default null
+             */
+            session: string | null;
+            /**
+             * State
+             * @description verified | failed | pending_live
+             */
+            state: string;
         };
         /**
          * ProviderStatus
@@ -756,6 +820,83 @@ export interface components {
             name: string;
             /** Source */
             source: string;
+        };
+        /**
+         * SavedChainStamp
+         * @description Which saved chain an options answer was made from.
+         */
+        SavedChainStamp: {
+            /**
+             * At
+             * @description when the quotes are from, UTC (the close, when read after it)
+             */
+            at: string;
+            /** Note */
+            note: string;
+            /**
+             * Quotedshare
+             * @description near-the-money contracts with a bid and an ask, 0–1
+             */
+            quotedShare: number | null;
+            /** Readat */
+            readAt: string | null;
+            /**
+             * Reason
+             * @description blank | failed (Yahoo, market shut) | picked | scenario
+             */
+            reason: string;
+            /**
+             * Scenario
+             * @default null
+             */
+            scenario: string | null;
+            /**
+             * Session
+             * @description US session, YYYY-MM-DD
+             */
+            session: string;
+            /**
+             * Slot
+             * @description last | open | mid
+             */
+            slot: string | null;
+        };
+        /** SavedScenario */
+        SavedScenario: {
+            /** At */
+            at: string;
+            /** Name */
+            name: string;
+            /** Why */
+            why: string;
+        };
+        /** SavedSession */
+        SavedSession: {
+            /** At */
+            at: string;
+            /** Expiries */
+            expiries: number;
+            /** Quotedshare */
+            quotedShare: number | null;
+            /** Session */
+            session: string;
+            /** Slots */
+            slots: string[];
+        };
+        /**
+         * SavedSessionsOut
+         * @description GET /api/options/{symbol}/saved-sessions
+         */
+        SavedSessionsOut: {
+            /** Keepsessions */
+            keepSessions: number;
+            liveCheck: components["schemas"]["OptionsLiveCheck"];
+            /** Scenarios */
+            scenarios: components["schemas"]["SavedScenario"][];
+            /** Sessions */
+            sessions: components["schemas"]["SavedSession"][];
+            /** Symbol */
+            symbol: string;
         };
         /** SmeGroup */
         SmeGroup: {

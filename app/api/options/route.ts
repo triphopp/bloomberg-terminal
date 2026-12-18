@@ -14,6 +14,8 @@ export async function GET(req: NextRequest) {
   try {
     const url = new URL(`${PYTHON_API}/api/options/${encodeURIComponent(symbol.toUpperCase())}`);
     if (expiry) url.searchParams.set("expiry", expiry);
+    const saved = searchParams.get("saved");
+    if (saved) url.searchParams.set("saved", saved);
 
     const res = await fetch(url.toString(), {
       signal: AbortSignal.timeout(30_000),

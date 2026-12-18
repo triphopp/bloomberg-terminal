@@ -71,15 +71,16 @@ type Phase = components["schemas"]["GexPhaseOut"];
 /** λ with its error: one slice of a day's bars, or the stock's usual one. */
 type LambdaPart = { lambda: number; se: number } | null;
 
-function useGexCells(symbol: string, maxDte: number, sign: GexSign) {
+function useGexCells(symbol: string, maxDte: number, sign: GexSign, saved: string) {
   return useQuery<GexPayload & { cells?: Cells }, Error>({
-    queryKey: ["options", "gex-cells", symbol, maxDte, sign],
+    queryKey: ["options", "gex-cells", symbol, maxDte, sign, saved],
     queryFn: async ({ signal }) => {
       const qs = new URLSearchParams({
         symbol,
         maxDte: String(maxDte),
         sign,
         cells: "1",
+        saved,
       });
       const res = await fetch(`/api/options/gex?${qs}`, { signal });
       const body = await res.json();
@@ -344,14 +345,17 @@ export function GexPhase({
   symbol,
   maxDte,
   sign,
+  saved,
   colors,
 }: {
   symbol: string;
   maxDte: number;
   sign: GexSign;
+  /** The day of the dealer map; the recorded days beside it are the tape's. */
+  saved: string;
   colors: Colors;
 }) {
-  const map = useGexCells(symbol, maxDte, sign);
+  const map = useGexCells(symbol, maxDte, sign, saved);
   const ph = usePhase(symbol);
   const sec = { color: colors.textSecondary };
   const series = useMemo(
