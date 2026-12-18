@@ -1830,180 +1830,330 @@ def sell_position(body: SellIn):
         2. Reduces the original trade's volume (remaining shares stay open)
     """
     with get_db() as conn:
-        # Find the open position
-        row = conn.execute(
-            "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'",
-            (body.trade_id,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Open position not found")
+        return _sell_lot(conn, body)
 
-        pos = dict(row)
-        total_volume = float(pos["volume"])
-        sell_vol = float(body.sell_volume) if body.sell_volume > 0 else total_volume
-        _guard_trade_dates({**pos, "date_exit": body.sell_date}, only={"date_exit"})
-        period_lock.check_days(conn, pos["account_id"], (body.sell_date,), f"a {pos['symbol']} sale")
 
-        if sell_vol > total_volume:
-            raise HTTPException(status_code=400, detail=f"Sell volume ({sell_vol}) exceeds position volume ({total_volume})")
+def _sell_lot(conn, body: SellIn) -> dict:
+    """One lot's sale inside the caller's transaction (/sell and /sell-lots)."""
+    # Find the open position
+    row = conn.execute(
+        "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'",
+        (body.trade_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Open position not found")
 
-        # The sub-port this lot sits in: a sale is priced off that pool only —
-        # 6065151 and 6065157 hold the same stock as two positions at the broker.
-        pool = pool_of(conn, pos["account_id"], pos.get("note"))
+    pos = dict(row)
+    total_volume = float(pos["volume"])
+    sell_vol = float(body.sell_volume) if body.sell_volume > 0 else total_volume
+    _guard_trade_dates({**pos, "date_exit": body.sell_date}, only={"date_exit"})
+    period_lock.check_days(conn, pos["account_id"], (body.sell_date,), f"a {pos['symbol']} sale")
 
-        # Cost override takes priority; fall back to AVCO across the pool's open lots
-        override_row = conn.execute(
-            "SELECT avg_cost FROM position_cost_overrides WHERE account_id = ? AND symbol = ?",
+    if sell_vol > total_volume:
+        raise HTTPException(status_code=400, detail=f"Sell volume ({sell_vol}) exceeds position volume ({total_volume})")
+
+    # The sub-port this lot sits in: a sale is priced off that pool only —
+    # 6065151 and 6065157 hold the same stock as two positions at the broker.
+    pool = pool_of(conn, pos["account_id"], pos.get("note"))
+
+    # Cost override takes priority; fall back to AVCO across the pool's open lots
+    override_row = conn.execute(
+        "SELECT avg_cost FROM position_cost_overrides WHERE account_id = ? AND symbol = ?",
+        (pos["account_id"], pos["symbol"])
+    ).fetchone()
+    if override_row:
+        avg_cost = float(override_row["avg_cost"])
+    else:
+        all_lots = [l for l in conn.execute(
+            "SELECT price_entry, volume, note FROM trades "
+            "WHERE account_id = ? AND symbol = ? AND win_loss = 'P'",
             (pos["account_id"], pos["symbol"])
-        ).fetchone()
-        if override_row:
-            avg_cost = float(override_row["avg_cost"])
+        ).fetchall() if pool_of(conn, pos["account_id"], l["note"]) == pool]
+        total_vol_all = sum(float(l["volume"]) for l in all_lots)
+        if total_vol_all > 0:
+            avg_cost = sum(float(l["price_entry"]) * float(l["volume"]) for l in all_lots) / total_vol_all
         else:
-            all_lots = [l for l in conn.execute(
-                "SELECT price_entry, volume, note FROM trades "
-                "WHERE account_id = ? AND symbol = ? AND win_loss = 'P'",
-                (pos["account_id"], pos["symbol"])
-            ).fetchall() if pool_of(conn, pos["account_id"], l["note"]) == pool]
-            total_vol_all = sum(float(l["volume"]) for l in all_lots)
-            if total_vol_all > 0:
-                avg_cost = sum(float(l["price_entry"]) * float(l["volume"]) for l in all_lots) / total_vol_all
-            else:
-                avg_cost = float(pos["price_entry"])
+            avg_cost = float(pos["price_entry"])
 
-        entry_price = avg_cost
-        exit_price  = float(body.sell_price)
-        remaining   = round(total_volume - sell_vol, 8)
-        pos_ccy = _position_currency(pos)
-        exit_fx = _capture_thb_rate(pos_ccy, body.sell_date, conn=conn)
-        fee_exit, _ = _fee_for(conn, pos["account_id"], pos_ccy, "SELL",
-                               sell_vol, exit_price, body.commission)
-        fee_exit = fee_exit or 0.0
+    entry_price = avg_cost
+    exit_price  = float(body.sell_price)
+    remaining   = round(total_volume - sell_vol, 8)
+    pos_ccy = _position_currency(pos)
+    exit_fx = _capture_thb_rate(pos_ccy, body.sell_date, conn=conn)
+    fee_exit, _ = _fee_for(conn, pos["account_id"], pos_ccy, "SELL",
+                           sell_vol, exit_price, body.commission)
+    fee_exit = fee_exit or 0.0
 
-        if remaining <= 1e-8:
-            # ── Full sell: close the position ────────────────────────────────
-            pnl = round((exit_price - entry_price) * total_volume, 2)
-            pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
-            pnl_net = round(pnl - fee_exit, 2)
-            wl = "W" if pnl_net >= 0 else "L"
+    if remaining <= 1e-8:
+        # ── Full sell: close the position ────────────────────────────────
+        pnl = round((exit_price - entry_price) * total_volume, 2)
+        pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
+        pnl_net = round(pnl - fee_exit, 2)
+        wl = "W" if pnl_net >= 0 else "L"
 
-            new_vals = {
-                "date_exit": body.sell_date, "price_exit": exit_price,
-                "pnl_amount": pnl_net, "win_loss": wl, "pnl_percent": pnl_pct,
-                "exit_exchange_rate": exit_fx, "fee_exit": fee_exit,
-            }
-            # price_entry follows the AVCO the P&L was computed from, so the
-            # closed row's entry, exit and P&L agree in the trade log.
-            new_vals["price_entry"] = entry_price
-            conn.execute(
-                """UPDATE trades SET date_exit = ?, price_exit = ?,
-                   price_entry = ?,
-                   pnl_amount = ?, win_loss = ?, pnl_percent = ?,
-                   exit_exchange_rate = ?, fee_exit = ?, note = note || ?
-                   WHERE id = ?""",
-                (body.sell_date, exit_price, entry_price, pnl_net, wl, pnl_pct, exit_fx,
-                  fee_exit, f"\n[SOLD {body.sell_date}] @ {exit_price} | P&L: {pnl_net}",
-                  body.trade_id),
-            )
-            _set_exit_wallet(conn, [body.trade_id], pos, body.wallet, body.settlement_label)
-            _write_audit_log(conn, body.trade_id, "SELL_FULL", pos, new_vals,
-                             f"full sell {total_volume} @ {exit_price}, avg_cost={round(avg_cost, 4)}")
-            # Other lots of the same symbol may still be open — keep them on the
-            # same average this sale was priced at.
-            _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
-                                      pool=pool)
-            # The pool above is what is open now; a sale dated before a buy
-            # already in the book is re-priced by date here.
-            replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
-                                        f"sale {body.sell_date}")
-            row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
-                                   "FROM trades WHERE id = ?", (body.trade_id,)).fetchone()
+        new_vals = {
+            "date_exit": body.sell_date, "price_exit": exit_price,
+            "pnl_amount": pnl_net, "win_loss": wl, "pnl_percent": pnl_pct,
+            "exit_exchange_rate": exit_fx, "fee_exit": fee_exit,
+        }
+        # price_entry follows the AVCO the P&L was computed from, so the
+        # closed row's entry, exit and P&L agree in the trade log.
+        new_vals["price_entry"] = entry_price
+        conn.execute(
+            """UPDATE trades SET date_exit = ?, price_exit = ?,
+               price_entry = ?,
+               pnl_amount = ?, win_loss = ?, pnl_percent = ?,
+               exit_exchange_rate = ?, fee_exit = ?, note = note || ?
+               WHERE id = ?""",
+            (body.sell_date, exit_price, entry_price, pnl_net, wl, pnl_pct, exit_fx,
+              fee_exit, f"\n[SOLD {body.sell_date}] @ {exit_price} | P&L: {pnl_net}",
+              body.trade_id),
+        )
+        _set_exit_wallet(conn, [body.trade_id], pos, body.wallet, body.settlement_label)
+        _write_audit_log(conn, body.trade_id, "SELL_FULL", pos, new_vals,
+                         f"full sell {total_volume} @ {exit_price}, avg_cost={round(avg_cost, 4)}")
+        # Other lots of the same symbol may still be open — keep them on the
+        # same average this sale was priced at.
+        _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
+                                  pool=pool)
+        # The pool above is what is open now; a sale dated before a buy
+        # already in the book is re-priced by date here.
+        replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
+                                    f"sale {body.sell_date}")
+        row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
+                               "FROM trades WHERE id = ?", (body.trade_id,)).fetchone()
 
-            return {
-                "replay": replayed,
-                "ok": True,
-                "action": "full_sell",
-                "trade_id": body.trade_id,
-                "avg_cost": round(float(row_now["price_entry"]), 4),
-                "pnl_amount": row_now["pnl_amount"],
-                "pnl_percent": row_now["pnl_percent"],
-                "win_loss": row_now["win_loss"],
-                "fee_exit": fee_exit,
-            }
-        else:
-            # ── Partial sell: split into sold + remaining ────────────────────
-            sold_volume = sell_vol
-            sold_pnl = round((exit_price - entry_price) * sold_volume, 2)
-            sold_pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
-            sold_pnl_net = round(sold_pnl - fee_exit, 2)
-            sold_wl = "W" if sold_pnl_net >= 0 else "L"
+        return {
+            "replay": replayed,
+            "ok": True,
+            "action": "full_sell",
+            "trade_id": body.trade_id,
+            "avg_cost": round(float(row_now["price_entry"]), 4),
+            "pnl_amount": row_now["pnl_amount"],
+            "pnl_percent": row_now["pnl_percent"],
+            "win_loss": row_now["win_loss"],
+            "fee_exit": fee_exit,
+        }
+    else:
+        # ── Partial sell: split into sold + remaining ────────────────────
+        sold_volume = sell_vol
+        sold_pnl = round((exit_price - entry_price) * sold_volume, 2)
+        sold_pnl_pct = round(((exit_price / entry_price) - 1) * 100, 2) if entry_price > 0 else 0
+        sold_pnl_net = round(sold_pnl - fee_exit, 2)
+        sold_wl = "W" if sold_pnl_net >= 0 else "L"
 
-            import uuid as _uuid
-            sold_id = str(_uuid.uuid4())
-            conn.execute(
-                """INSERT INTO trades (id, account_id, symbol, resolved_symbol, market,
-                   sector, date_entry, date_exit,
-                   price_entry, price_exit, volume, pnl_amount, win_loss, pnl_percent,
-                   currency, exchange_rate, exit_exchange_rate, strategy_name, note, fee_exit,
-                   acquisition_type, original_price_entry, transfer_price_entry,
-                   broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
-                   wallet_entry)
-                   SELECT ?, account_id, symbol, resolved_symbol, market,
-                   sector, date_entry, ?,
-                   ?, ?, ?, ?, ?, ?,
-                   currency, exchange_rate, ?, strategy_name, ?, ?,
-                   acquisition_type, original_price_entry, transfer_price_entry,
-                   broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
-                   wallet_entry
-                   FROM trades WHERE id = ?""",
-                (sold_id, body.sell_date, avg_cost, exit_price, sold_volume,
-                  sold_pnl_net, sold_wl, sold_pnl_pct, exit_fx,
-                  # Only the sub-port tag travels: the sold part still belongs
-                  # to its sub-port; the rest of the note stays the user's.
-                  sub_port_segment(pos.get("note")), fee_exit,
-                  body.trade_id),
-            )
+        import uuid as _uuid
+        sold_id = str(_uuid.uuid4())
+        conn.execute(
+            """INSERT INTO trades (id, account_id, symbol, resolved_symbol, market,
+               sector, date_entry, date_exit,
+               price_entry, price_exit, volume, pnl_amount, win_loss, pnl_percent,
+               currency, exchange_rate, exit_exchange_rate, strategy_name, note, fee_exit,
+               acquisition_type, original_price_entry, transfer_price_entry,
+               broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
+               wallet_entry)
+               SELECT ?, account_id, symbol, resolved_symbol, market,
+               sector, date_entry, ?,
+               ?, ?, ?, ?, ?, ?,
+               currency, exchange_rate, ?, strategy_name, ?, ?,
+               acquisition_type, original_price_entry, transfer_price_entry,
+               broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
+               wallet_entry
+               FROM trades WHERE id = ?""",
+            (sold_id, body.sell_date, avg_cost, exit_price, sold_volume,
+              sold_pnl_net, sold_wl, sold_pnl_pct, exit_fx,
+              # Only the sub-port tag travels: the sold part still belongs
+              # to its sub-port; the rest of the note stays the user's.
+              sub_port_segment(pos.get("note")), fee_exit,
+              body.trade_id),
+        )
 
-            _set_exit_wallet(conn, [sold_id], pos, body.wallet, body.settlement_label)
-            # Reduce the remaining open lot. The partial sell is captured in the
-            # audit log (below) — no auto-note appended to keep notes user-owned.
-            conn.execute(
-                "UPDATE trades SET volume = ?, price_entry = ? WHERE id = ?",
-                (remaining, avg_cost, body.trade_id),
-            )
-            # Any sibling lot still open carries the same average from here on.
-            _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
-                                      exclude_id=body.trade_id, pool=pool)
+        _set_exit_wallet(conn, [sold_id], pos, body.wallet, body.settlement_label)
+        # Reduce the remaining open lot. The partial sell is captured in the
+        # audit log (below) — no auto-note appended to keep notes user-owned.
+        conn.execute(
+            "UPDATE trades SET volume = ?, price_entry = ? WHERE id = ?",
+            (remaining, avg_cost, body.trade_id),
+        )
+        # Any sibling lot still open carries the same average from here on.
+        _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
+                                  exclude_id=body.trade_id, pool=pool)
 
-            # Log on BOTH the original lot (volume reduced) and the new sold record
-            _write_audit_log(conn, body.trade_id, "SELL_PARTIAL", pos,
-                             {"volume": remaining, "price_entry": avg_cost},
-                             f"partial sell {sold_volume} @ {exit_price}, avg_cost={round(avg_cost,4)}, remaining={remaining}")
-            sold_snap = {k: pos.get(k) for k in ["symbol", "price_entry", "date_entry"]}
-            _write_audit_log(conn, sold_id, "SELL_PARTIAL_CREATED", sold_snap,
-                             {"volume": sold_volume, "price_entry": avg_cost,
-                               "price_exit": exit_price,
-                               "win_loss": sold_wl, "pnl_amount": sold_pnl_net,
-                               "exit_exchange_rate": exit_fx},
-                             f"created from partial sell of {body.trade_id}")
-            replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
-                                        f"sale {body.sell_date}")
-            row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
-                                   "FROM trades WHERE id = ?", (sold_id,)).fetchone()
+        # Log on BOTH the original lot (volume reduced) and the new sold record
+        _write_audit_log(conn, body.trade_id, "SELL_PARTIAL", pos,
+                         {"volume": remaining, "price_entry": avg_cost},
+                         f"partial sell {sold_volume} @ {exit_price}, avg_cost={round(avg_cost,4)}, remaining={remaining}")
+        sold_snap = {k: pos.get(k) for k in ["symbol", "price_entry", "date_entry"]}
+        _write_audit_log(conn, sold_id, "SELL_PARTIAL_CREATED", sold_snap,
+                         {"volume": sold_volume, "price_entry": avg_cost,
+                           "price_exit": exit_price,
+                           "win_loss": sold_wl, "pnl_amount": sold_pnl_net,
+                           "exit_exchange_rate": exit_fx},
+                         f"created from partial sell of {body.trade_id}")
+        replayed = _replay_position(conn, pos["account_id"], pos["symbol"],
+                                    f"sale {body.sell_date}")
+        row_now = conn.execute("SELECT pnl_amount, pnl_percent, win_loss, price_entry "
+                               "FROM trades WHERE id = ?", (sold_id,)).fetchone()
 
-            return {
-                "ok": True,
-                "replay": replayed,
-                "action": "partial_sell",
-                "avg_cost": round(float(row_now["price_entry"]), 4),
-                "sold_trade_id": sold_id,
-                "remaining_trade_id": body.trade_id,
-                "sold_volume": sold_volume,
-                "remaining_volume": remaining,
-                "pnl_amount": row_now["pnl_amount"],
-                "pnl_percent": row_now["pnl_percent"],
-                "win_loss": row_now["win_loss"],
-                "fee_exit": fee_exit,
-            }
+        return {
+            "ok": True,
+            "replay": replayed,
+            "action": "partial_sell",
+            "avg_cost": round(float(row_now["price_entry"]), 4),
+            "sold_trade_id": sold_id,
+            "remaining_trade_id": body.trade_id,
+            "sold_volume": sold_volume,
+            "remaining_volume": remaining,
+            "pnl_amount": row_now["pnl_amount"],
+            "pnl_percent": row_now["pnl_percent"],
+            "win_loss": row_now["win_loss"],
+            "fee_exit": fee_exit,
+        }
+
+
+class SellLotIn(BaseModel):
+    trade_id: str
+    sell_volume: float = 0               # 0 = the whole lot
+    held_volume: Optional[float] = None  # the lot's volume on the screen the order was typed from
+
+
+class SellLotsIn(BaseModel):
+    lots: list[SellLotIn]
+    sell_price: float
+    sell_date: str
+    commission: Optional[float] = None   # the whole order's fee; None = broker estimate
+    wallet: Optional[str] = None
+    settlement_label: Optional[str] = None
+    # The sell slip this order was read from (ENTRY → ขายจากล็อต): kept as the
+    # sale's evidence, as /trades keeps a buy slip's, and its order number is
+    # refused a second time.
+    slip_sha256: Optional[str] = None
+    # The slip's fee line items; kept only beside a typed `commission`.
+    fee_exit_breakdown: Optional[dict] = None
+
+
+def _exit_fee_details(fee_total: Optional[float], shares: list[Optional[float]],
+                      commission: Optional[float], items: Optional[dict]) -> list[Optional[dict]]:
+    """fee_detail["exit"] for each lot of a slip-read sale, or None where there is nothing to keep.
+
+    One lot: the shape /trades writes ({total, source: "slip", commission, vat, ...}).
+    Several: each lot keeps its own share as `total` and the slip's line items,
+    which are the whole order's, under `order` — they are not split by guess.
+    """
+    order = _with_breakdown({"total": float(commission), "source": "manual"}, items) \
+        if commission is not None and fee_total is not None else None
+    if not order or order.get("source") != "slip":
+        return [None] * len(shares)
+    if len(shares) == 1:
+        return [order]
+    return [{"total": share, "source": "slip", "order": order} for share in shares]
+
+
+@router.post("/sell-lots", status_code=201)
+def sell_lots(body: SellLotsIn):
+    """One sale order filled from one or more open lots — all of it or none.
+
+    Every lot goes through `_sell_lot`, so the numbers are those of `/sell` called
+    once per lot (cost override, sub-port pools, AVCO replay); what differs is
+    that they share one transaction: a lot that is refused leaves no earlier lot
+    sold. A lot that is no longer what the screen showed (`held_volume`) is
+    refused too — that is what stops a retry from selling twice after an answer
+    was lost on the way back.
+    """
+    if not body.lots:
+        raise HTTPException(status_code=400, detail="No lots to sell")
+    if not body.sell_price > 0:
+        raise HTTPException(status_code=400, detail="Sell price must be positive")
+    ids = [l.trade_id for l in body.lots]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="The same lot is listed twice")
+    if any(l.sell_volume < 0 for l in body.lots):
+        raise HTTPException(status_code=400, detail="Sell volume cannot be negative")
+    import slip_evidence
+    sidecar = None
+    order_ref = None
+    if body.slip_sha256:
+        sidecar = slip_evidence.load(body.slip_sha256)
+        if sidecar is None:
+            raise HTTPException(status_code=422, detail="Slip not found on the server — read the slip again")
+        order_ref = slip_evidence.provenance(sidecar).get("broker_order_ref")
+
+    with get_db() as conn:
+        rows = []
+        for lot in body.lots:
+            row = conn.execute(
+                "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'", (lot.trade_id,)
+            ).fetchone()
+            if not row:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A lot in this order is no longer open — nothing was sold; refresh the position")
+            held = float(row["volume"])
+            if lot.held_volume is not None and abs(held - lot.held_volume) > 1e-8:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"A lot holds {held:g}, not {lot.held_volume:g} as shown — "
+                           "nothing was sold; refresh the position")
+            rows.append(dict(row))
+        if len({(r["account_id"], r["symbol"]) for r in rows}) > 1:
+            raise HTTPException(status_code=400, detail="One order sells one symbol of one account")
+        account_id = rows[0]["account_id"]
+        if sidecar:
+            why = slip_evidence.mismatch(conn, sidecar, account_id, _position_currency(rows[0]),
+                                         rows[0]["market"], rows[0]["resolved_symbol"] or rows[0]["symbol"])
+            if why:
+                raise HTTPException(status_code=409, detail=f"{why}. Nothing was sold")
+        dup = slip_evidence.booked(conn, order_ref)
+        if dup:
+            raise HTTPException(status_code=409, detail=(
+                f"{slip_evidence.booked_message(order_ref, dup[0])} — nothing was sold"))
+
+        volumes = [l.sell_volume if l.sell_volume > 0 else float(r["volume"])
+                   for l, r in zip(body.lots, rows)]
+        total = sum(volumes)
+        # One order, one fee: shared by volume, the last lot taking the rounding.
+        fee_total, _ = _fee_for(conn, rows[0]["account_id"], _position_currency(rows[0]), "SELL",
+                                total, body.sell_price, body.commission)
+        shares: list[Optional[float]] = [None] * len(volumes)
+        if fee_total is not None:
+            shares = [round(fee_total * v / total, 6) for v in volumes]
+            shares[-1] = round(fee_total - sum(shares[:-1]), 6)
+
+        results = [
+            _sell_lot(conn, SellIn(
+                trade_id=lot.trade_id, sell_volume=lot.sell_volume, sell_price=body.sell_price,
+                sell_date=body.sell_date, commission=fee, wallet=body.wallet,
+                settlement_label=body.settlement_label,
+            ))
+            for lot, fee in zip(body.lots, shares)
+        ]
+        sold_ids = [r.get("sold_trade_id") or r["trade_id"] for r in results]
+        # The slip's fee lines beside the typed fee: what marks it POSTED, not
+        # ESTIMATED, in the ledger (ledger._fee_basis).
+        for tid, detail in zip(sold_ids, _exit_fee_details(fee_total, shares, body.commission,
+                                                          body.fee_exit_breakdown)):
+            if not detail:
+                continue
+            row = conn.execute("SELECT fee_detail FROM trades WHERE id = ?", (tid,)).fetchone()
+            try:
+                kept = json.loads(row["fee_detail"] or "{}") if row else {}
+            except (TypeError, ValueError):
+                kept = {}
+            conn.execute("UPDATE trades SET fee_detail = ? WHERE id = ?",
+                         (json.dumps({**kept, "exit": detail}), tid))
+        evidence_id = None
+        if sidecar:
+            try:
+                evidence_id = slip_evidence.record(conn, account_id, sold_ids[0],
+                                                   body.slip_sha256, sidecar)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Read back last: a later lot's replay can re-price an earlier one.
+        pnl = sum(float(conn.execute("SELECT pnl_amount FROM trades WHERE id = ?",
+                                     (i,)).fetchone()["pnl_amount"] or 0) for i in sold_ids)
+        return {"ok": True, "action": "sell_lots", "sold_trade_ids": sold_ids,
+                "sold_volume": total, "pnl_amount": round(pnl, 2), "fee_exit": fee_total or 0.0,
+                "evidence_id": evidence_id, "results": results}
 
 
 class SellAllLotsIn(BaseModel):

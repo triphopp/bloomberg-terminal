@@ -2,8 +2,11 @@
 import { apiErrorText } from "@/lib/ledger-correction";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { errorText } from "../../../lib/api";
+import { tradeDay } from "../../../lib/trade-day";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
 import { type Colors, fmt, fmtAmt, fmtPx } from "../helpers";
+import { sellPlan } from "../sell-plan";
 import type { Trade } from "../types";
 import { NumInput } from "../ui/NumInput";
 import { WalletSelect, useInvalidateLedger } from "../ui/ledger-client";
@@ -14,6 +17,18 @@ interface Props {
   allLots?: Trade[]; // all open lots — enables multi-lot full sell
   /** The receiving account a sell slip printed ("DIME! FCD") — ledger routing. */
   settlementLabel?: string | null;
+  /** ENTRY's SELL form (often read off a slip): the order starts from what it
+   *  holds, not the live price / today / the whole position. `sha256` and
+   *  `feeItems` are the slip's — sent with the sale as its evidence while the
+   *  fee is still the one the slip filled. */
+  fromEntry?: {
+    price?: string;
+    date?: string;
+    volume?: string;
+    fee?: string;
+    sha256?: string | null;
+    feeItems?: Record<string, string> | null;
+  };
   colors: Colors;
   onClose: () => void;
   onSold: () => void;
@@ -24,6 +39,7 @@ export function SellModal({
   avgEntry,
   allLots,
   settlementLabel,
+  fromEntry,
   colors,
   onClose,
   onSold,
@@ -34,17 +50,32 @@ export function SellModal({
   const effectiveAvgEntry = avgEntry ?? target.price_entry;
   const positionVolume = allLots ? allLots.reduce((s, l) => s + l.volume, 0) : target.volume;
 
-  const [sellPrice, setSellPrice] = useState(
-    target.current_price != null
-      ? Number.parseFloat(target.current_price.toFixed(4)).toString()
-      : ""
+  const [sellPrice, setSellPrice] = useState(() =>
+    fromEntry?.price
+      ? fromEntry.price
+      : target.current_price != null
+        ? Number.parseFloat(target.current_price.toFixed(4)).toString()
+        : ""
   );
-  const [sellVolume, setSellVolume] = useState(positionVolume.toString());
-  const [sellDate, setSellDate] = useState(new Date().toISOString().slice(0, 10));
-  const [sellPartial, setSellPartial] = useState(false);
+  // A slip for part of the position opens as a partial sale of that amount.
+  const entryVolume = Number.parseFloat(fromEntry?.volume ?? "");
+  const startPartial = entryVolume > 0 && Math.abs(entryVolume - positionVolume) > 1e-9;
+  const [sellVolume, setSellVolume] = useState(
+    startPartial ? String(fromEntry?.volume) : positionVolume.toString()
+  );
+  const [sellDate, setSellDate] = useState(
+    () =>
+      fromEntry?.date || tradeDay({ ...target, currency: target.pos_currency || target.currency })
+  );
+  const [sellPartial, setSellPartial] = useState(startPartial);
   const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
   // Blank = the broker estimate; a typed number (from the confirmation) wins.
-  const [feeInput, setFeeInput] = useState("");
+  const [feeInput, setFeeInput] = useState(fromEntry?.fee ?? "");
+  // The slip's fee lines travel only while the fee is still the slip's.
+  const slipFeeItems =
+    fromEntry?.feeItems && fromEntry.fee && feeInput === fromEntry.fee ? fromEntry.feeItems : null;
+  const slipSha = fromEntry?.sha256 ?? null;
   const [feeEst, setFeeEst] = useState<FeeEstimate | null>(null);
   const soldVolume = sellPartial ? Number.parseFloat(sellVolume) || 0 : positionVolume;
   useEffect(() => {
@@ -86,87 +117,40 @@ export function SellModal({
     feeInput !== "" ? Number.parseFloat(feeInput) || 0 : (feeEst?.total ?? null);
 
   const handleSell = useCallback(async () => {
-    // One order, one fee: each lot's call carries its share by volume. Omitted
-    // when there is no schedule and nothing typed (the backend then charges none).
-    const walletBody = {
-      ...(wallet ? { wallet } : {}),
-      ...(settlementLabel ? { settlement_label: settlementLabel } : {}),
-    };
-    const feeShare = (vol: number) =>
-      totalFee != null && soldVolume > 0
-        ? { commission: Math.round(((totalFee * vol) / soldVolume) * 1e6) / 1e6 }
-        : {};
     if (!sellDate) return;
     const price = Number.parseFloat(sellPrice);
     if (!price || price <= 0) return;
-    if (sellPartial) {
-      const vol = Number.parseFloat(sellVolume);
-      if (!vol || vol <= 0 || vol > positionVolume) return;
-    }
+    const part = sellPartial ? Number.parseFloat(sellVolume) : null;
+    if (part !== null && (!part || part <= 0 || part > positionVolume)) return;
     setLoading(true);
+    setErr("");
     try {
-      const isMultiLot = allLots && allLots.length > 1;
-      if (isMultiLot && (!sellPartial || Number.parseFloat(sellVolume) >= positionVolume)) {
-        // Full sell across all lots: close every lot individually
-        for (const lot of allLots) {
-          const r = await fetch("/api/v2/portfolio/sell", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              trade_id: lot.id,
-              sell_volume: 0,
-              sell_price: price,
-              sell_date: sellDate,
-              ...feeShare(lot.volume),
-              ...walletBody,
-            }),
-          });
-          if (!r.ok) throw new Error(await apiErrorText(r));
-        }
-      } else if (isMultiLot && sellPartial) {
-        // Partial sell across multiple lots: consume lot by lot until the
-        // requested volume is filled (each lot's own volume caps the request).
-        let remaining = Number.parseFloat(sellVolume);
-        for (const lot of allLots) {
-          if (remaining <= 1e-8) break;
-          const consume = Math.min(remaining, lot.volume);
-          const fullyConsumesLot = consume >= lot.volume - 1e-8;
-          const r = await fetch("/api/v2/portfolio/sell", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              trade_id: lot.id,
-              sell_volume: fullyConsumesLot ? 0 : consume,
-              sell_price: price,
-              sell_date: sellDate,
-              ...feeShare(consume),
-              ...walletBody,
-            }),
-          });
-          if (!r.ok) throw new Error(await apiErrorText(r));
-          remaining -= consume;
-        }
-      } else {
-        const vol = sellPartial ? Number.parseFloat(sellVolume) : 0;
-        const r = await fetch("/api/v2/portfolio/sell", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            trade_id: target.id,
-            sell_volume: vol,
-            sell_price: price,
-            sell_date: sellDate,
-            ...feeShare(soldVolume),
-            ...walletBody,
-          }),
-        });
-        if (!r.ok) throw new Error(await apiErrorText(r));
-      }
+      // One order, one request: every lot is sold or none is. The fee is the
+      // whole order's; the server shares it by volume. Omitted when there is no
+      // schedule and nothing typed (the backend then charges none).
+      const r = await fetch("/api/v2/portfolio/sell-lots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lots: sellPlan(allLots?.length ? allLots : [target], part),
+          sell_price: price,
+          sell_date: sellDate,
+          ...(totalFee != null ? { commission: totalFee } : {}),
+          ...(wallet ? { wallet } : {}),
+          ...(settlementLabel ? { settlement_label: settlementLabel } : {}),
+          ...(slipSha ? { slip_sha256: slipSha } : {}),
+          ...(slipFeeItems ? { fee_exit_breakdown: slipFeeItems } : {}),
+        }),
+      });
+      if (!r.ok) throw new Error(await apiErrorText(r));
       invalidateLedger();
       onSold();
       onClose();
     } catch (e) {
-      alert(`Sell failed: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setErr(errorText(e) ?? "Sell failed");
+      // The answer may have been lost after the sale was booked: show what the
+      // book holds now behind the form.
+      invalidateLedger();
     } finally {
       setLoading(false);
     }
@@ -178,10 +162,11 @@ export function SellModal({
     sellVolume,
     sellDate,
     sellPartial,
-    soldVolume,
     totalFee,
     wallet,
     settlementLabel,
+    slipSha,
+    slipFeeItems,
     invalidateLedger,
     onSold,
     onClose,
@@ -410,6 +395,22 @@ export function SellModal({
                 );
               })()}
             </div>
+          </div>
+        )}
+
+        {slipSha && (
+          <div className="text-[9px] font-mono mb-2 text-bb-text-sec">
+            The sell slip is attached as evidence
+            {slipFeeItems ? " · fees from the slip" : ""} — price, date and volume come from RECORD;
+            check before confirming
+          </div>
+        )}
+        {err && (
+          <div
+            role="alert"
+            className="text-[9px] font-mono mb-3 whitespace-pre-line text-bb-down-soft"
+          >
+            Sell failed — {err}
           </div>
         )}
 

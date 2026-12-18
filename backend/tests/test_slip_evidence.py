@@ -123,3 +123,180 @@ def test_manual_trade_is_marked_manual(env):
     r = _save(mod, out, slip_sha256=None)
     t = _one(db, "SELECT entry_source, broker_order_ref FROM trades WHERE id=?", r["id"])
     assert t == {"entry_source": "manual", "broker_order_ref": None}
+
+
+# ── ENTRY → ขายจากล็อต: a sell slip read on ENTRY, booked through /sell-lots ──
+SELL_REF = "STKSMF20260926000000000001"
+
+
+def _sell_slip(ev, out, ref=SELL_REF, tag=b"one"):
+    """The fixture's slip as a SELL with its own order number and image."""
+    sell = json.loads(json.dumps(out))
+    sell["slip"]["fields"]["side"]["value"] = "SELL"
+    sell["slip"]["fields"]["order_ref"]["value"] = ref
+    image = b"RIFF\x00\x00\x00\x00WEBPfake-sell-slip-" + tag
+    sell["image_sha256"] = hashlib.sha256(image).hexdigest()
+    ev.save(image, sell)
+    return sell["image_sha256"]
+
+
+def _sell(mod, lots, sha, **kw):
+    body = dict(lots=[mod.SellLotIn(trade_id=t, sell_volume=v) for t, v in lots],
+                sell_price=950, sell_date="2026-09-28", commission=3.04,
+                fee_exit_breakdown={"commission": "2.84", "vat": "0.20"}, slip_sha256=sha)
+    body.update(kw)
+    return mod.sell_lots(mod.SellLotsIn(**body))
+
+
+def test_a_sell_slip_is_kept_with_the_sale(env):
+    mod, db, ev, out = env
+    lot = _save(mod, out, slip_sha256=None)["id"]
+    entry = json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", lot)["fee_detail"])["entry"]
+    sha = _sell_slip(ev, out)
+    r = _sell(mod, [(lot, 0)], sha)
+    e = _one(db, "SELECT * FROM broker_executions WHERE id=?", r["evidence_id"])
+    assert (e["side"], e["order_ref"], e["trade_id"], e["source_sha256"]) == (
+        "SELL", SELL_REF, r["sold_trade_ids"][0], sha)
+    detail = json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", lot)["fee_detail"])
+    assert detail["exit"] == {"total": 3.04, "source": "slip", "commission": 2.84, "vat": 0.2}
+    assert detail["entry"] == entry                          # the buy's own detail stays
+
+
+def test_the_same_sell_slip_twice_sells_nothing_more(env):
+    mod, db, ev, out = env
+    lot = _save(mod, out, slip_sha256=None)["id"]
+    sha = _sell_slip(ev, out)
+    _sell(mod, [(lot, 1)], sha)
+    before = _one(db, "SELECT volume FROM trades WHERE id=?", lot)["volume"]
+    with pytest.raises(HTTPException) as exc:
+        _sell(mod, [(lot, 0.5)], sha)
+    assert exc.value.status_code == 409 and SELL_REF in exc.value.detail
+    assert _one(db, "SELECT volume FROM trades WHERE id=?", lot)["volume"] == before
+    assert _one(db, "SELECT count(*) n FROM trades")["n"] == 2   # the lot + one sold piece
+
+
+def test_a_sell_over_two_lots_keeps_the_order_fee_whole(env):
+    mod, db, ev, out = env
+    a = _save(mod, out, slip_sha256=None, volume=1.0)["id"]
+    b = _save(mod, out, slip_sha256=None, volume=3.0)["id"]
+    r = _sell(mod, [(a, 0), (b, 0)], _sell_slip(ev, out))
+    details = [json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", t)["fee_detail"])["exit"]
+               for t in r["sold_trade_ids"]]
+    assert [d["total"] for d in details] == [0.76, 2.28]    # shared by volume, as the fee is
+    order = {"total": 3.04, "source": "slip", "commission": 2.84, "vat": 0.2}
+    assert all(d["source"] == "slip" and d["order"] == order for d in details)
+
+
+def test_an_unknown_sell_slip_sells_nothing(env):
+    mod, db, _, out = env
+    lot = _save(mod, out, slip_sha256=None)["id"]
+    with pytest.raises(HTTPException) as exc:
+        _sell(mod, [(lot, 0)], "0" * 64)
+    assert exc.value.status_code == 422
+    assert _one(db, "SELECT win_loss FROM trades WHERE id=?", lot)["win_loss"] == "P"
+
+
+def test_a_sale_without_a_slip_is_unchanged(env):
+    mod, db, _, out = env
+    lot = _save(mod, out, slip_sha256=None)["id"]
+    r = _sell(mod, [(lot, 0)], None, fee_exit_breakdown=None)
+    assert r["evidence_id"] is None
+    detail = json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", lot)["fee_detail"])
+    assert "exit" not in detail
+
+
+# ── a slip lands only in its own broker's account, market and currency ──
+def _account(db, id, name, currency="THB", broker=""):
+    with db.get_db() as conn:
+        conn.execute("INSERT INTO portfolio_accounts (id, name, broker, currency) VALUES (?,?,?,?)",
+                     (id, name, broker, currency))
+
+
+def _refused(call):
+    with pytest.raises(HTTPException) as exc:
+        call()
+    assert exc.value.status_code == 409
+    return exc.value.detail
+
+
+def test_a_dime_slip_is_refused_on_another_brokers_account(env):
+    mod, db, _, out = env
+    _account(db, "finansia", "Finansia", broker="Finansia Securities")
+    why = _refused(lambda: _save(mod, out, account_id="finansia"))
+    assert "Dime" in why and "Finansia" in why
+    assert _one(db, "SELECT count(*) n FROM trades")["n"] == 0
+    assert _one(db, "SELECT count(*) n FROM broker_executions")["n"] == 0
+
+
+def test_a_second_account_at_the_same_broker_is_accepted(env):
+    mod, db, _, out = env
+    _account(db, "longterm", "Long term", "USD", broker="Dime!")
+    assert _save(mod, out, account_id="longterm")["ok"]
+
+
+@pytest.mark.parametrize("kw", [
+    {"market": "TH", "currency": "THB", "resolved_symbol": "COST.BK"},
+    {"market": None, "currency": None, "resolved_symbol": "COST.BK"},
+    {"market": "US", "currency": "USD", "resolved_symbol": "COST.BK"},
+    {"market": "CRYPTO", "currency": "USD", "resolved_symbol": "COST-USD"},
+])
+def test_a_us_slip_is_refused_on_another_market(env, kw):
+    mod, db, _, out = env
+    _refused(lambda: _save(mod, out, **kw))
+    assert _one(db, "SELECT count(*) n FROM trades")["n"] == 0
+
+
+def test_a_thai_trade_typed_by_hand_in_dime_still_saves(env):
+    mod, db, _, out = env
+    r = _save(mod, out, slip_sha256=None, fee_entry_breakdown=None, symbol="BH",
+              resolved_symbol="BH.BK", market="TH", currency="THB")
+    assert r["currency"] == "THB"
+
+
+def test_an_order_is_refused_a_second_time_in_another_account(env):
+    mod, db, _, out = env
+    _account(db, "dime2", "Dime 2", "USD")
+    _save(mod, out)
+    why = _refused(lambda: _save(mod, out, account_id="dime2"))
+    assert REF in why and "account dime" in why
+    _refused(lambda: _save(mod, out, account_id="dime2", slip_sha256=None, broker_order_ref=REF))
+    assert _one(db, "SELECT count(*) n FROM trades")["n"] == 1
+
+
+def test_a_sell_slip_is_refused_on_another_brokers_lot_and_on_a_second_account(env):
+    mod, db, ev, out = env
+    _account(db, "finansia", "Finansia", "USD")
+    _account(db, "dime2", "Dime 2", "USD")
+    sha = _sell_slip(ev, out)
+    ours, theirs, second = (_save(mod, out, slip_sha256=None, account_id=a)["id"]
+                            for a in ("dime", "finansia", "dime2"))
+    _refused(lambda: _sell(mod, [(theirs, 0)], sha))
+    _sell(mod, [(ours, 0)], sha)
+    assert SELL_REF in _refused(lambda: _sell(mod, [(second, 0)], sha))
+    # nor typed again as a whole round trip
+    _refused(lambda: _save(mod, out, slip_sha256=sha))
+    assert _one(db, "SELECT count(*) n FROM trades WHERE win_loss = 'P'")["n"] == 2
+
+
+def test_an_option_slip_follows_the_same_rules(env):
+    mod, db, ev, out = env
+    import option_fills
+    _account(db, "finansia", "Finansia", "USD")
+    _account(db, "dime2", "Dime 2", "USD")
+    slip = json.loads(json.dumps(out))
+    slip["slip"]["fields"]["order_ref"]["value"] = "OPTBLO1"
+    image = b"RIFF\x00\x00\x00\x00WEBPfake-option-slip"
+    sha = slip["image_sha256"] = hashlib.sha256(image).hexdigest()
+    ev.save(image, slip)
+    body = dict(account_id="dime", underlying="COST", expiry="2026-10-16", strike=900, option_type="call",
+                multiplier=100, currency="USD", action="OPEN", side="BUY", quantity=1, price=5.0,
+                trade_date="2026-09-25", broker_order_ref="OPTBLO1", slip_sha256s=[sha])
+    with db.get_db() as conn:
+        with pytest.raises(option_fills.FillError, match="Dime slip"):
+            option_fills.plan(conn, {**body, "account_id": "finansia"})
+        option_fills.book(conn, body)
+        with pytest.raises(option_fills.FillError, match="already in the book"):
+            option_fills.plan(conn, {**body, "account_id": "dime2"})
+        # the number on the slip counts even when the form's was edited
+        with pytest.raises(option_fills.FillError, match="already in the book"):
+            option_fills.plan(conn, {**body, "account_id": "dime2", "broker_order_ref": "OTHER"})
