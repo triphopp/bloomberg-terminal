@@ -19,6 +19,8 @@
 //!   hedgesim — tape hedge-test simulator: days with a set dealer gamma, the FE-OLS / HC1
 //!              estimator on day moment sums, permutation test (analytics/hedge_sim.py)
 //!   symsearch — symbol search over the listing: sorted arrays + binary search (symbol_search.py)
+//!   evstudy — reversal patterns × order flow on SIP bars: events, bar features,
+//!             profiles around events, day-clustered means (analytics/evstudy.py, research)
 //!   sip — SIP prints: NBBO quote-rule signing + session reduce to grid / bars / blocks / sweeps, footprint candles + levels (sip_prints.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
@@ -27,6 +29,7 @@
 use pyo3::prelude::*;
 
 mod acct;
+mod evstudy;
 mod gex;
 mod hedgesim;
 mod hmm;
@@ -76,6 +79,9 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let symsearch_mod = PyModule::new(py, "symsearch")?;
     symsearch::register(&symsearch_mod)?;
     m.add_submodule(&symsearch_mod)?;
+    let evstudy_mod = PyModule::new(py, "evstudy")?;
+    evstudy::register(&evstudy_mod)?;
+    m.add_submodule(&evstudy_mod)?;
     let sip_mod = PyModule::new(py, "sip")?;
     sip::register(&sip_mod)?;
     m.add_submodule(&sip_mod)?;
