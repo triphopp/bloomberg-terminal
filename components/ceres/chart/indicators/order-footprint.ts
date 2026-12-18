@@ -16,6 +16,10 @@
  *
  * A strip at the bottom of the pane carries the per-candle totals at every
  * zoom — DELTA and CUM Δ are the trend of the order flow across the screen.
+ * Each cell sits under its candle (same x); the strip itself stays on the
+ * pane's floor. The chart keeps the auto-scaled candles above it
+ * (`reserveBottom`), and a drag in the pane moves the candles up and down
+ * (`freePriceDrag`) to look at a part the strip covers.
  *
  * Data sources: crypto — Binance klines (totals, every candle) + aggTrades
  * (rows, the most recent candles); US stocks and ETFs — SIP prints via Alpaca
@@ -103,6 +107,38 @@ export function scaleTop(magnitudes: number[], q = 0.95): number {
   // perf-ok: once per data set / zoom step, cached by the overlay
   present.sort((a, b) => a - b);
   return present[Math.min(present.length - 1, Math.floor(q * present.length))];
+}
+
+/** Space between two bars' slots, from the chart's bar spacing. */
+function slotGap(barSpacing: number): number {
+  return barSpacing >= 12 ? Math.min(8, Math.max(2, barSpacing * 0.06)) : barSpacing >= 5 ? 1 : 0;
+}
+
+/** Per-candle totals strip, in the order it is drawn. */
+const SUMMARY_LABELS = ["VOL", "BUY", "SELL", "DELTA", "DELTA %", "CUM Δ", "MIN Δ", "MAX Δ"];
+
+/**
+ * Which totals rows the strip at the bottom of the pane carries, and how tall
+ * each is — from the bar's room and the pane's height only, so the chart can
+ * ask for the strip's height (to keep the candles above it) without drawing.
+ */
+export function summaryStripLayout(
+  barSpacing: number,
+  paneHeight: number
+): { labels: string[]; rowH: number; stripText: boolean; height: number } {
+  const slotW = barSpacing - slotGap(barSpacing);
+  const stripText = slotW >= 44;
+  const rowH = stripText ? 14 : 9;
+  const wanted = !stripText
+    ? ["DELTA", "CUM Δ"]
+    : paneHeight >= 440
+      ? SUMMARY_LABELS
+      : paneHeight >= 260
+        ? ["VOL", "DELTA", "DELTA %", "CUM Δ"]
+        : ["DELTA", "CUM Δ"];
+  const labels = SUMMARY_LABELS.filter((l) => wanted.includes(l));
+  // +3: the strip's ground starts a pixel above the first row and ends two below.
+  return { labels, rowH, stripText, height: labels.length * rowH + 3 };
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -200,7 +236,10 @@ export function createLiveFootprintOverlay(feed: FootprintFeed): CanvasOverlay {
     name: "Order Footprint",
     mode: "full",
     width: 0,
+    freePriceDrag: true,
     subscribe: (repaint) => feed.subscribe(repaint),
+    reserveBottom: (barSpacing, paneHeight) =>
+      feed.data?.candles?.length ? summaryStripLayout(barSpacing, paneHeight).height : 0,
     draw(...args) {
       if (feed.data !== drawnFor) {
         drawnFor = feed.data;
@@ -351,6 +390,9 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
     name: "Order Footprint",
     mode: "full",
     width: 0,
+    freePriceDrag: true,
+    reserveBottom: (barSpacing, paneHeight) =>
+      candles.length ? summaryStripLayout(barSpacing, paneHeight).height : 0,
 
     draw(ctx, chart, mainSeries, _data, isDark, rect) {
       if (!candles.length || !_data.length) return;
@@ -361,8 +403,7 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
       const y = (price: number) => mainSeries.priceToCoordinate(price + basis);
 
       // ── Layout: what a bar has room for ──
-      const gap =
-        barSpacing >= 12 ? Math.min(8, Math.max(2, barSpacing * 0.06)) : barSpacing >= 5 ? 1 : 0;
+      const gap = slotGap(barSpacing);
       const slotW = barSpacing - gap;
       const level: "table" | "delta" | "heat" | "wash" =
         slotW >= 64 ? "table" : slotW >= 30 ? "delta" : slotW >= 7 ? "heat" : "wash";
@@ -518,16 +559,8 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
 
       // ── Summary strip: every candle, every zoom ──
       if (!drawn.length) return;
-      const stripText = slotW >= 44;
-      const rowH = stripText ? 14 : 9;
-      const wanted = !stripText
-        ? ["DELTA", "CUM Δ"]
-        : rect.height >= 440
-          ? ["VOL", "BUY", "SELL", "DELTA", "DELTA %", "CUM Δ", "MIN Δ", "MAX Δ"]
-          : rect.height >= 260
-            ? ["VOL", "DELTA", "DELTA %", "CUM Δ"]
-            : ["DELTA", "CUM Δ"];
-      const summary = SUMMARY.filter((r) => wanted.includes(r.label));
+      const { labels, rowH, stripText } = summaryStripLayout(barSpacing, rect.height);
+      const summary = SUMMARY.filter((r) => labels.includes(r.label));
       const stripTop = rect.height - summary.length * rowH - 2;
       const sumFont = slotW >= 84 ? 10 : 9;
       const cellW = Math.max(1, slotW);

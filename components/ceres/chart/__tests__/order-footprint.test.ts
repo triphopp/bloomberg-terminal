@@ -5,6 +5,7 @@ import {
   type FootprintLevel,
   displayMultiple,
   mergeLevels,
+  summaryStripLayout,
 } from "../indicators/order-footprint.ts";
 
 const lvl = (priceLow: number, buyVol: number, sellVol: number, step = 2): FootprintLevel => ({
@@ -57,4 +58,41 @@ test("imbalance is diagonal: buys against the sells one row below", () => {
   assert.equal(at(52)?.buyImbalance, false);
   // The bottom row has nothing below it to be compared with.
   assert.equal(at(50)?.buyImbalance, false);
+});
+
+test("summary strip: rows follow the bar's room and the pane's height", () => {
+  // Narrow bars: colour only, two short rows.
+  const narrow = summaryStripLayout(20, 800);
+  assert.deepEqual(narrow.labels, ["DELTA", "CUM Δ"]);
+  assert.equal(narrow.height, 2 * 9 + 3);
+  // Wide bars on a tall pane: every row, with text.
+  const wide = summaryStripLayout(130, 800);
+  assert.equal(wide.labels.length, 8);
+  assert.equal(wide.height, 8 * 14 + 3);
+  // Wide bars on a short pane: fewer rows, same order as drawn.
+  assert.deepEqual(summaryStripLayout(130, 300).labels, ["VOL", "DELTA", "DELTA %", "CUM Δ"]);
+});
+
+test("summary strip: the chart reserves exactly what the overlay draws", async () => {
+  const { createFootprintOverlay } = await import("../indicators/order-footprint.ts");
+  const empty = createFootprintOverlay(null);
+  assert.equal(empty.reserveBottom?.(130, 800), 0);
+  const one = createFootprintOverlay({
+    candles: [
+      {
+        openTime: 0,
+        open: 1,
+        high: 2,
+        low: 1,
+        close: 2,
+        volume: 10,
+        totalBuyVol: 6,
+        totalSellVol: 4,
+        levels: [],
+      },
+    ],
+    step: 1,
+  } as unknown as Parameters<typeof createFootprintOverlay>[0]);
+  assert.equal(one.reserveBottom?.(130, 800), summaryStripLayout(130, 800).height);
+  assert.equal(one.freePriceDrag, true);
 });

@@ -72,6 +72,7 @@ import {
 } from "./pane-layout";
 import { PointLabelsPrimitive } from "./point-labels-primitive";
 import { createPriceGridOverlay } from "./price-grid-overlay";
+import { bottomScaleMargin, marginChanged } from "./price-margins";
 import { type BuildInputs, changedBuildInputs } from "./rebuild-guard";
 import {
   fillSeries,
@@ -1056,6 +1057,33 @@ export function ModularChart({
     // with pointermove/wheel/dblclick listeners.
     let overlayUnsubscribe: (() => void) | null = null;
 
+    // ── Bottom margin: event rail + whatever an overlay keeps on the floor ──
+    // The footprint's totals strip stays on the pane's floor; the auto scale is
+    // given that much more bottom margin so the candles end above it. The strip
+    // reports its height after each paint (it follows the zoom and the pane's
+    // height); the margin is applied a frame later, never inside the paint.
+    let stripPx = 0;
+    let stripPaneH = 0;
+    let appliedBottom = hasRail ? RAIL_SCALE_MARGIN : 0.05;
+    let marginFrame = 0;
+    const applyScaleMargins = () => {
+      marginFrame = 0;
+      const next = bottomScaleMargin(hasRail ? RAIL_SCALE_MARGIN : 0.05, stripPx, stripPaneH);
+      if (!marginChanged(appliedBottom, next)) return;
+      appliedBottom = next;
+      try {
+        chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.05, bottom: next } });
+      } catch {
+        /* chart torn down between the paint and this frame */
+      }
+    };
+    const onReserve = (px: number, paneH: number) => {
+      if (px === stripPx && paneH === stripPaneH) return;
+      stripPx = px;
+      stripPaneH = paneH;
+      if (!marginFrame) marginFrame = requestAnimationFrame(applyScaleMargins);
+    };
+
     // The event rail is an overlay like any other, so it inherits pane clipping
     // and the redraw-on-every-invalidation behaviour for free — including the
     // pan/zoom repositioning that a DOM-based rail would have to chase by hand.
@@ -1073,7 +1101,9 @@ export function ModularChart({
       // not the theme flag (chart panels are hardcoded near-black in both themes).
       const surfaceDark = isDarkSurface(container, isDark);
 
-      const primitives = allOverlays.map((o) => new OverlayPrimitive(o, data, surfaceDark));
+      const primitives = allOverlays.map(
+        (o) => new OverlayPrimitive(o, data, surfaceDark, o.reserveBottom ? onReserve : null)
+      );
       for (const p of primitives) {
         candleSeries.attachPrimitive(p);
       }
@@ -1085,9 +1115,7 @@ export function ModularChart({
         const placed = placeEvents(eventMarkersRef.current, bars);
         if (placed.length > 0 !== hasRail) {
           hasRail = placed.length > 0;
-          chart.priceScale("right").applyOptions({
-            scaleMargins: { top: 0.05, bottom: hasRail ? RAIL_SCALE_MARGIN : 0.05 },
-          });
+          applyScaleMargins();
         }
         // Same order as `allOverlays`, grid first: `OverlayPrimitive` fixes its
         // z-order at construction, so swapping a "top" overlay into the slot
@@ -1104,9 +1132,7 @@ export function ModularChart({
         const placed = placeEvents(markers, bars);
         if (placed.length > 0 !== hasRail) {
           hasRail = placed.length > 0;
-          chart.priceScale("right").applyOptions({
-            scaleMargins: { top: 0.05, bottom: hasRail ? RAIL_SCALE_MARGIN : 0.05 },
-          });
+          applyScaleMargins();
         }
         eventRail = createEventRailOverlay(placed);
         primitives[primitives.length - 1].update(eventRail, bars);
@@ -1118,6 +1144,8 @@ export function ModularChart({
         primitives[drawingIdx].update(overlay, dataRef.current);
 
       overlayUnsubscribe = () => {
+        if (marginFrame) cancelAnimationFrame(marginFrame);
+        marginFrame = 0;
         for (const p of primitives) {
           candleSeries.detachPrimitive(p);
         }
@@ -1290,14 +1318,62 @@ export function ModularChart({
       dragStart = null;
       if (Object.keys(dragged).length > 0) setPaneHeights((prev) => ({ ...prev, ...dragged }));
     };
+    // ── Free vertical drag (footprint) ──
+    // The library pans the candles up and down only while the price scale is
+    // not on auto, and decides that on the drag's first move — so the scale
+    // leaves auto on the press, before that move. A press that turns out to be a
+    // click puts auto back. Double-click on the price axis returns to auto too
+    // (the library's own reset).
+    const freeDrag = overlays.some((o) => o.freePriceDrag);
+    let freedAt: { x: number; y: number } | null = null;
+    const inPricePane = (e: PointerEvent) => {
+      const box = container.getBoundingClientRect();
+      const x = e.clientX - box.left;
+      const y = e.clientY - box.top;
+      try {
+        const paneH = chart.panes()[0]?.getHeight() ?? 0;
+        return x >= 0 && y >= 0 && y < paneH && x < box.width - chart.priceScale("right").width();
+      } catch {
+        return false;
+      }
+    };
     const onPointerDown = (e: PointerEvent) => {
       pressAt = { x: e.clientX, y: e.clientY };
       const target = e.target as HTMLElement | null;
       if (builtPanes.length > 0 && target?.style?.cursor === "row-resize") {
         dragStart = readPaneHeights();
       }
+      freedAt = null;
+      if (
+        freeDrag &&
+        e.button === 0 &&
+        !dragStart &&
+        target?.style?.cursor !== "row-resize" &&
+        inPricePane(e)
+      ) {
+        try {
+          const ps = chart.priceScale("right");
+          if (ps.options().autoScale) {
+            ps.applyOptions({ autoScale: false });
+            freedAt = { x: e.clientX, y: e.clientY };
+          }
+        } catch {
+          /* chart torn down */
+        }
+      }
     };
-    const onPointerUp = () => {
+    const onPointerUp = (e: PointerEvent) => {
+      if (freedAt) {
+        const moved = Math.abs(e.clientX - freedAt.x) + Math.abs(e.clientY - freedAt.y);
+        freedAt = null;
+        if (moved < 3) {
+          try {
+            chart.priceScale("right").applyOptions({ autoScale: true });
+          } catch {
+            /* chart torn down */
+          }
+        }
+      }
       if (!dragStart || dragFrame) return;
       // The last move is drawn on lightweight-charts' next frame — read after it.
       dragFrame = requestAnimationFrame(() => {
