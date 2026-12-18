@@ -343,17 +343,6 @@ export function ChartPanel({
           {!paused && (historyQuery.isFetching || quoteQuery.isFetching) && (
             <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.accent }} />
           )}
-          {/* The timeframe buttons still show what the user picked; this says how
-              far the chart has actually loaded after zooming out past it. */}
-          {extended && (
-            <span
-              className="text-[8px] font-mono px-0.5 border"
-              title={`Zoomed out past ${timePeriod.toUpperCase()} — history auto-extended to ${effectivePeriod.toUpperCase()}`}
-              style={{ borderColor: colors.border, color: colors.textSecondary }}
-            >
-              {effectivePeriod.toUpperCase()}·AUTO
-            </span>
-          )}
           {/* Yahoo sent a cut-short daily / weekly series; these bars were
               rebuilt from hourly ones — close = last hourly trade, not the
               official close. */}
@@ -578,6 +567,7 @@ export function ChartPanel({
                 onIntervalChange={(iv) =>
                   changeTf(applyInterval(iv, timePeriod, handPeriodRef.current))
                 }
+                extendedTo={extended ? effectivePeriod : null}
               />
             </div>
             {/* Right-anchored, listed most important first: % and C stay longest,

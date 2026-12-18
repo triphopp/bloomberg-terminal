@@ -313,7 +313,7 @@ components/ceres/
 | `chart/IndicatorPicker.tsx` (Bollinger settings) | `data` prop must be the same immutable bars passed to ModularChart. BB/%B default Manual; Parameters → Fit + Apply opts in. Gear reopens raw persisted inputs; chips show effective n/k and Fit / unavailable status. `useChartIndicators.instantiate` stamps **every** instance with transient `config.entryId` + `config.inputParams` (raw DAYS inputs) — the ⚙ editor reads both. |
 
 | `chart/DetachedChartWindow.tsx` | `DetachedChartWindow` |
-| `chart/TimeframeRow.tsx` | `TimeframeRow`, `TimeframeControls`, `IntervalPicker`, `TimeframeRowProps` |
+| `chart/TimeframeRow.tsx` | `TimeframeRow`, `TimeframeControls` (`extendedTo` = the `5Y·AUTO` tag after the interval, when zooming out loaded past the picked period), `IntervalPicker`, `TimeframeRowProps` |
 | `chart/FooterGauges.tsx` | `FooterGauges` — F&G · VIX · MOVE + % vs prev close, in the app header on MKT, left of the status lights (`inline`; `TerminalHeader` `rightSlot`). VIX/MOVE share the `["volatility"]` query, F&G = `/api/fear-greed` (`previous_close`). VIX/MOVE up = red, F&G up = green; gauges that do not fit wrap out of the 1-line box (whole, never half) |
 | `chart/useAnchoredPanel.ts` | `useAnchoredPanel()` → `{ open, setOpen, toggle, pos, wrapRef, triggerRef }` |
 | `chart/useChartTimeframe.ts` | `useChartTimeframe()`, plus pure `applyPeriod(p, interval, chartType)` / `applyInterval(iv, period)` for components that store the timeframe outside React state |

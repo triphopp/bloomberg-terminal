@@ -113,6 +113,8 @@ export interface TimeframeRowProps {
   chartType?: "area" | "candle";
   onPeriodChange: (p: TimePeriod) => void;
   onIntervalChange: (iv: BarInterval) => void;
+  /** Set when zooming out loaded more history than the picked period shows. */
+  extendedTo?: TimePeriod | null;
   /** Controls sharing the spare width between timeframe and chart actions. */
   middle?: React.ReactNode;
   /** Rendered at the right end of the row (chart-type toggle, window buttons…). */
@@ -130,6 +132,7 @@ export function TimeframeControls({
   chartType = "candle",
   onPeriodChange,
   onIntervalChange,
+  extendedTo,
 }: Omit<TimeframeRowProps, "middle" | "trailing">) {
   return (
     <div className="flex items-center shrink-0">
@@ -166,6 +169,17 @@ export function TimeframeControls({
           timePeriod={timePeriod}
           onChange={onIntervalChange}
         />
+      )}
+      {/* The buttons keep showing what was picked; this says how far the chart
+          has actually loaded. Last in the row, so it moves no button. */}
+      {extendedTo && (
+        <span
+          className="ml-1 shrink-0 whitespace-nowrap font-mono text-[8px]"
+          title={`Zoomed out past ${PERIOD_LABEL[timePeriod]} — history auto-extended to ${PERIOD_LABEL[extendedTo]}`}
+          style={{ color: colors.textSecondary }}
+        >
+          {PERIOD_LABEL[extendedTo]}·AUTO
+        </span>
       )}
     </div>
   );

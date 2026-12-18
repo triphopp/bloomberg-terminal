@@ -3463,17 +3463,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         </div>
       )}
       <div className="ml-auto shrink-0 flex items-center gap-1.5">
-        {/* The period buttons keep showing what the user picked; this says
-            how far the chart has actually loaded after zooming out past it. */}
-        {chartExtended && !comparing && (
-          <span
-            className="px-1 py-0 text-[8px] font-mono border"
-            title={`Zoomed out past ${timePeriod.toUpperCase()} — history auto-extended to ${effectivePeriod.toUpperCase()}`}
-            style={{ borderColor: colors.border, color: colors.textSecondary }}
-          >
-            {effectivePeriod.toUpperCase()}·AUTO
-          </span>
-        )}
         {/* Pop the current symbol into a free-floating window — the panel
               chart stays put, so this is "add a chart", not "move the chart". */}
         <button
@@ -4158,6 +4147,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
             chartType={heatmapChartType}
             onPeriodChange={(p) => handleHeatmapPeriod(p, heatmapChartType)}
             onIntervalChange={(iv) => handleHeatmapInterval(iv)}
+            extendedTo={chartExtended && !comparing ? effectivePeriod : null}
           />
         </div>
         {/* F&G · VIX · MOVE moved to the app header (KeyIndicatorsBar). */}
