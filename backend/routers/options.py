@@ -38,6 +38,7 @@ from analytics.option_payoff import LegPricing, build_payoff
 from db import audit_reason, get_db, occ_symbol
 from portfolio_options import _chain_rows, match_realized
 from greeks import compute_greeks, estimate_moments
+from market_snapshots import v7_quotes
 from providers.base_options import OptionContract
 from providers.yahoo_options import YahooOptionsProvider
 from sources import market_data
@@ -1156,8 +1157,10 @@ IV_SNAPSHOT_TARGET_DTE = 30
 #: is refused at the door rather than filtered downstream.
 #:
 #: The floor sits well under any real equity or ETF 30-day vol (a quiet bond ETF
-#: still prints ~10%); the ceiling is above even a squeezing meme name.
-IV_SANITY_MIN = 0.03
+#: still prints ~10%); the ceiling is above even a squeezing meme name. 3.2 and not
+#: 3.0: 3.13 % (1/32) is a placeholder of Yahoo's (`sd_bands.is_placeholder_iv`), and
+#: 137 rows stored before it was recognised are kept out of the bands by this floor.
+IV_SANITY_MIN = 0.032
 IV_SANITY_MAX = 5.0
 
 
@@ -1313,7 +1316,9 @@ def record_snapshot_now(
             raise HTTPException(status_code=404, detail=f"No usable expiry for {symbol}")
 
         chain = ticker.option_chain(target_expiry)
-        spot = ticker.info.get("regularMarketPrice") or ticker.info.get("currentPrice") or 0
+        # The batched quote, not `.info` (three more requests a symbol) unless it has no row.
+        quote = v7_quotes([symbol]).get(symbol) or ticker.info
+        spot = quote.get("regularMarketPrice") or quote.get("currentPrice") or 0
 
         calls = clean_df(chain.calls)
         puts = clean_df(chain.puts)

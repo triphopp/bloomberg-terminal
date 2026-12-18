@@ -106,6 +106,23 @@ TRADING_DAYS = 252
 
 # ── ATM implied vol ───────────────────────────────────────────────────────────
 
+def is_placeholder_iv(row: dict) -> bool:
+    """Is this contract's IV a number Yahoo's solver stopped at, not a volatility?
+
+    With no bid and no ask there is no price to solve for, and Yahoo publishes the step
+    its halving search ended on: 0.5, 0.25, … 0.0313, 0.0156 — a power of two. 0.0313
+    passed the 3 % sanity floor and was filed as the IV of UNH, NFLX and 57 others
+    (140 rows found 2026-12-17). A row that does not say what its quote was is believed.
+    """
+    iv = float(row.get("impliedVolatility") or 0)
+    if iv <= 0 or "bid" not in row or "ask" not in row:
+        return False
+    if float(row["bid"] or 0) > 0 and float(row["ask"] or 0) > 0:
+        return False
+    step = round(np.log2(iv))
+    return step <= -1 and abs(iv - 2.0 ** step) < 1e-4
+
+
 def atm_iv_pair(
     calls: Sequence[dict],
     puts: Sequence[dict],
@@ -132,6 +149,7 @@ def atm_iv_pair(
             if float(r.get("strike") or 0) > 0
             and abs(float(r["strike"]) - spot) / spot <= band
             and float(r.get("impliedVolatility") or 0) > 0.01
+            and not is_placeholder_iv(r)
         ]
 
     call_ivs = _side(calls)

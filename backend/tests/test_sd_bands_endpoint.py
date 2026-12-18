@@ -306,7 +306,7 @@ def test_cheapness_high_iv_marks_tails_expensive(sd_env):
 
 
 def test_cheapness_low_iv_marks_tails_cheap(sd_env):
-    sd_env["seed"]({d: 0.03 for d in sd_env["dates"][::3]})
+    sd_env["seed"]({d: 0.035 for d in sd_env["dates"][::3]})
     out = _call(sd_env["opt"], mode="cheapness")
     row = out["series"][-1]
     assert row["cells"][0] > 0
