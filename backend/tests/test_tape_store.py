@@ -141,6 +141,20 @@ def test_recorder_pull_and_refusals(monkeypatch):
     assert rec.tick(shut) == 30.0 and rec.state == "closed"
 
 
+def test_a_new_snapshot_never_pushes_out_a_series_under_way(monkeypatch):
+    import option_oi
+
+    stored = {"AAPL": 11, "INTC": 9, "SPY": 9, "ABBV": 1}
+    monkeypatch.setattr(option_oi, "target_symbols", lambda: ["AAPL", "ABBV", "ARM", "INTC", "SPY", "^VIX"])
+    monkeypatch.setattr(tape_store, "days", lambda s: ["d"] * stored.get(s, 0))
+    monkeypatch.setattr(tape_store, "_day_counts", {})
+    monkeypatch.delenv("TAPE_SYMBOLS", raising=False)
+    monkeypatch.setenv("TAPE_MAX_SYMBOLS", "3")
+    assert tape_store.target_symbols() == ["AAPL", "INTC", "SPY"]
+    monkeypatch.setenv("TAPE_SYMBOLS", "arm")
+    assert tape_store.target_symbols() == ["ARM", "AAPL", "INTC"]      # the user's list is never cut
+
+
 # ── the hedging test on a made-up tape ───────────────────────────────────────
 
 def synthetic_day(day: str, b_true: float, net_gex: float, rng):

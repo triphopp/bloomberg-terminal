@@ -7,6 +7,229 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** GexPhaseDay */
+        GexPhaseDay: {
+            /** Date */
+            date: string;
+            distance: components["schemas"]["GexPhaseDistance"] | null;
+            /**
+             * Lambda
+             * @description this day's own λ — mostly noise
+             */
+            lambda: number | null;
+            /**
+             * Lambdanorm
+             * @description λ ÷ σ
+             */
+            lambdaNorm: number | null;
+            /** @description first openMinutes of the session */
+            lambdaOpen: components["schemas"]["GexPhaseLambda"] | null;
+            /** @description Webull-sided prints only */
+            lambdaQuote: components["schemas"]["GexPhaseLambda"] | null;
+            lambdaRest: components["schemas"]["GexPhaseLambda"] | null;
+            /** Lambdase */
+            lambdaSe: number | null;
+            /** @description the λ to read first */
+            lambdaUsual: components["schemas"]["GexPhaseUsual"] | null;
+            /** Noise */
+            noise: number | null;
+            posterior: components["schemas"]["GexPhasePosterior"] | null;
+            /** Readings */
+            readings: components["schemas"]["GexPhaseReading"][];
+            /** Rows */
+            rows: number;
+            /**
+             * Sigma
+             * @description sd of the same bars' returns, bp
+             */
+            sigma: number | null;
+            /** Tozero */
+            toZero: number | null;
+            /** Volume */
+            volume: number;
+            /** Vr */
+            vr: number | null;
+            /** Vrblocks */
+            vrBlocks: number | null;
+            /** X */
+            x: number | null;
+            /** Xflow */
+            xFlow: number | null;
+        };
+        /**
+         * GexPhaseDistance
+         * @description D = 1 + λ·γ with its band.
+         */
+        GexPhaseDistance: {
+            /** Convention */
+            convention: number;
+            /**
+             * Days
+             * @description days with a posterior γ
+             */
+            days: number;
+            /** Daysneeded */
+            daysNeeded: number;
+            gamma: components["schemas"]["GexPhaseGamma"];
+            /**
+             * Gap
+             * @description why not: days (too few) · band (too wide to tell) · null
+             */
+            gap: string | null;
+            /** Hi */
+            hi: number;
+            /** Lo */
+            lo: number;
+            /** Loopgain */
+            loopGain: number;
+            /** Mean */
+            mean: number;
+            /**
+             * Measured
+             * @description false = read no number off this D, see gap
+             */
+            measured: boolean;
+        };
+        /** GexPhaseGamma */
+        GexPhaseGamma: {
+            /** Convention */
+            convention: number;
+            /** Mean */
+            mean: number;
+            /** Q05 */
+            q05: number;
+            /** Q95 */
+            q95: number;
+        };
+        /**
+         * GexPhaseLambda
+         * @description λ over one slice of a day's bars.
+         */
+        GexPhaseLambda: {
+            /**
+             * Lambda
+             * @description bp of return per unit of flow imbalance
+             */
+            lambda: number;
+            /**
+             * N
+             * @description bars used
+             */
+            n: number;
+            /** Se */
+            se: number;
+        };
+        /**
+         * GexPhaseOut
+         * @description GET /api/tape/{symbol}/phase — newest day first.
+         */
+        GexPhaseOut: {
+            /** Asof */
+            asOf: string;
+            /** Barseconds */
+            barSeconds: number;
+            /** Days */
+            days: components["schemas"]["GexPhaseDay"][];
+            /** Daysused */
+            daysUsed: number;
+            /** Legend */
+            legend: {
+                [key: string]: string;
+            };
+            /**
+             * Live
+             * @description today's session is open and its tape still growing
+             */
+            live: boolean;
+            /** Notes */
+            notes: string[];
+            /** Openminutes */
+            openMinutes: number;
+            /** Reading */
+            reading: string;
+            relation: components["schemas"]["GexPhaseRelation"] | null;
+            relationNorm: components["schemas"]["GexPhaseRelation"] | null;
+            /**
+             * Source
+             * @description sip (every print, Alpaca, NBBO quote rule) · webull (the recorder)
+             */
+            source: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** GexPhasePosterior */
+        GexPhasePosterior: {
+            /** Mean */
+            mean: number;
+            /** Plong */
+            pLong: number;
+            /** Sd */
+            sd: number;
+        };
+        /**
+         * GexPhaseReading
+         * @description One GEX reading the tape recorder kept.
+         */
+        GexPhaseReading: {
+            /** At */
+            at: string | null;
+            /** Gross */
+            gross: number | null;
+            /** Net */
+            net: number | null;
+            /** Signedshare */
+            signedShare: number | null;
+            /** Spot */
+            spot: number | null;
+            /** Tozero */
+            toZero: number | null;
+            /**
+             * X
+             * @description net ÷ gross, convention sign
+             */
+            x: number | null;
+            /** Xflow */
+            xFlow: number | null;
+            /** Zerogamma */
+            zeroGamma: number | null;
+        };
+        /** GexPhaseRelation */
+        GexPhaseRelation: {
+            /** Corr */
+            corr: number;
+            /** Days */
+            days: number;
+            /** Intercept */
+            intercept: number;
+            /** Slope */
+            slope: number;
+        };
+        /**
+         * GexPhaseUsual
+         * @description The stock's usual λ for a day, from the days before it.
+         */
+        GexPhaseUsual: {
+            /**
+             * Days
+             * @description earlier days averaged (≥ 3)
+             */
+            days: number;
+            /**
+             * Lambda
+             * @description mean λ/σ of the earlier days × this day's σ
+             */
+            lambda: number;
+            /**
+             * Scaled
+             * @description false = the day has no σ yet, plain mean of the earlier λ
+             */
+            scaled: boolean;
+            /**
+             * Se
+             * @description standard error of that mean
+             */
+            se: number;
+        };
         /**
          * ProviderStatus
          * @description One quote vendor as `sources.registry.status()` reports it.

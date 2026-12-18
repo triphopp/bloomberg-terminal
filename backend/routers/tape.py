@@ -30,6 +30,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 import tape_store
 from analytics import dealer_posterior, gex_phase, hedge_power, tape_flow
+from api_schemas import GexPhaseOut
 from cache import TTLCache
 
 router = APIRouter()
@@ -134,7 +135,7 @@ def tape_dealer_posterior(symbol: str, bar: int = Query(60, ge=5, le=1800),
         sym, bar_s=bar, max_days=days, kind=flow))
 
 
-@router.get("/api/tape/{symbol}/phase")
+@router.get("/api/tape/{symbol}/phase", responses={200: {"model": GexPhaseOut}})
 def tape_phase(symbol: str, bar: int = Query(60, ge=5, le=1800),
                days: int = Query(60, ge=1, le=250),
                flow: str = Query("all", pattern="^(all|quote)$")):

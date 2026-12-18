@@ -310,7 +310,118 @@ class ResearchOut(_Shape):
     pending: list[str] = Field(description="sources being read now — ask again shortly")
 
 
+# ── /api/tape/{symbol}/phase (backend/analytics/gex_phase.py) ───────────────
+
+
+class GexPhaseLambda(_Shape):
+    """λ over one slice of a day's bars."""
+
+    lambda_: float = Field(alias="lambda", description="bp of return per unit of flow imbalance")
+    se: float
+    n: int = Field(description="bars used")
+
+
+class GexPhaseUsual(_Shape):
+    """The stock's usual λ for a day, from the days before it."""
+
+    lambda_: float = Field(alias="lambda", description="mean λ/σ of the earlier days × this day's σ")
+    se: float = Field(description="standard error of that mean")
+    days: int = Field(description="earlier days averaged (≥ 3)")
+    scaled: bool = Field(description="false = the day has no σ yet, plain mean of the earlier λ")
+
+
+class GexPhaseReading(_Shape):
+    """One GEX reading the tape recorder kept."""
+
+    at: str | None
+    spot: float | None
+    net: float | None
+    gross: float | None
+    x: float | None = Field(description="net ÷ gross, convention sign")
+    xFlow: float | None
+    signedShare: float | None
+    zeroGamma: float | None
+    toZero: float | None
+
+
+class GexPhasePosterior(_Shape):
+    mean: float
+    sd: float
+    pLong: float
+
+
+class GexPhaseGamma(_Shape):
+    mean: float
+    q05: float
+    q95: float
+    convention: float
+
+
+class GexPhaseDistance(_Shape):
+    """D = 1 + λ·γ with its band."""
+
+    mean: float
+    lo: float
+    hi: float
+    convention: float
+    loopGain: float
+    gamma: GexPhaseGamma
+    measured: bool = Field(description="false = read no number off this D, see gap")
+    gap: str | None = Field(description="why not: days (too few) · band (too wide to tell) · null")
+    days: int = Field(description="days with a posterior γ")
+    daysNeeded: int
+
+
+class GexPhaseDay(_Shape):
+    date: str
+    rows: int
+    volume: float
+    readings: list[GexPhaseReading]
+    x: float | None
+    xFlow: float | None
+    toZero: float | None
+    lambda_: float | None = Field(alias="lambda", description="this day's own λ — mostly noise")
+    lambdaSe: float | None
+    sigma: float | None = Field(description="sd of the same bars' returns, bp")
+    lambdaUsual: GexPhaseUsual | None = Field(description="the λ to read first")
+    lambdaQuote: GexPhaseLambda | None = Field(description="Webull-sided prints only")
+    lambdaOpen: GexPhaseLambda | None = Field(description="first openMinutes of the session")
+    lambdaRest: GexPhaseLambda | None
+    lambdaNorm: float | None = Field(description="λ ÷ σ")
+    distance: GexPhaseDistance | None
+    vr: float | None
+    vrBlocks: int | None
+    noise: float | None
+    posterior: GexPhasePosterior | None
+
+
+class GexPhaseRelation(_Shape):
+    days: int
+    slope: float
+    intercept: float
+    corr: float
+
+
+class GexPhaseOut(_Shape):
+    """GET /api/tape/{symbol}/phase — newest day first."""
+
+    symbol: str
+    barSeconds: int
+    source: str = Field(description="sip (every print, Alpaca, NBBO quote rule) · webull (the recorder)")
+    daysUsed: int
+    live: bool = Field(description="today's session is open and its tape still growing")
+    openMinutes: int
+    days: list[GexPhaseDay]
+    relation: GexPhaseRelation | None
+    relationNorm: GexPhaseRelation | None
+    notes: list[str]
+    legend: dict[str, str]
+    reading: str
+    asOf: str
+
+
 #: Every model that goes into lib/api-schema.json, in a stable order.
 SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut, ResearchOut,
+    GexPhaseOut,
 ]

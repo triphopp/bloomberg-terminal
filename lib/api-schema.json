@@ -1,6 +1,659 @@
 {
   "components": {
     "schemas": {
+      "GexPhaseDay": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "distance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseDistance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lambda": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "this day's own λ — mostly noise",
+            "title": "Lambda"
+          },
+          "lambdaNorm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "λ ÷ σ",
+            "title": "Lambdanorm"
+          },
+          "lambdaOpen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseLambda"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "first openMinutes of the session"
+          },
+          "lambdaQuote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseLambda"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Webull-sided prints only"
+          },
+          "lambdaRest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseLambda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lambdaSe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lambdase"
+          },
+          "lambdaUsual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseUsual"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the λ to read first"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noise"
+          },
+          "posterior": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhasePosterior"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/GexPhaseReading"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sd of the same bars' returns, bp",
+            "title": "Sigma"
+          },
+          "toZero": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tozero"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          },
+          "vr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vr"
+          },
+          "vrBlocks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vrblocks"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "xFlow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xflow"
+          }
+        },
+        "required": [
+          "date",
+          "rows",
+          "volume",
+          "readings",
+          "x",
+          "xFlow",
+          "toZero",
+          "lambda",
+          "lambdaSe",
+          "sigma",
+          "lambdaUsual",
+          "lambdaQuote",
+          "lambdaOpen",
+          "lambdaRest",
+          "lambdaNorm",
+          "distance",
+          "vr",
+          "vrBlocks",
+          "noise",
+          "posterior"
+        ],
+        "title": "GexPhaseDay",
+        "type": "object"
+      },
+      "GexPhaseDistance": {
+        "additionalProperties": false,
+        "description": "D = 1 + λ·γ with its band.",
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "number"
+          },
+          "days": {
+            "description": "days with a posterior γ",
+            "title": "Days",
+            "type": "integer"
+          },
+          "daysNeeded": {
+            "title": "Daysneeded",
+            "type": "integer"
+          },
+          "gamma": {
+            "$ref": "#/components/schemas/GexPhaseGamma"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why not: days (too few) · band (too wide to tell) · null",
+            "title": "Gap"
+          },
+          "hi": {
+            "title": "Hi",
+            "type": "number"
+          },
+          "lo": {
+            "title": "Lo",
+            "type": "number"
+          },
+          "loopGain": {
+            "title": "Loopgain",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "measured": {
+            "description": "false = read no number off this D, see gap",
+            "title": "Measured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mean",
+          "lo",
+          "hi",
+          "convention",
+          "loopGain",
+          "gamma",
+          "measured",
+          "gap",
+          "days",
+          "daysNeeded"
+        ],
+        "title": "GexPhaseDistance",
+        "type": "object"
+      },
+      "GexPhaseGamma": {
+        "additionalProperties": false,
+        "properties": {
+          "convention": {
+            "title": "Convention",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "q05": {
+            "title": "Q05",
+            "type": "number"
+          },
+          "q95": {
+            "title": "Q95",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean",
+          "q05",
+          "q95",
+          "convention"
+        ],
+        "title": "GexPhaseGamma",
+        "type": "object"
+      },
+      "GexPhaseLambda": {
+        "additionalProperties": false,
+        "description": "λ over one slice of a day's bars.",
+        "properties": {
+          "lambda": {
+            "description": "bp of return per unit of flow imbalance",
+            "title": "Lambda",
+            "type": "number"
+          },
+          "n": {
+            "description": "bars used",
+            "title": "N",
+            "type": "integer"
+          },
+          "se": {
+            "title": "Se",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lambda",
+          "se",
+          "n"
+        ],
+        "title": "GexPhaseLambda",
+        "type": "object"
+      },
+      "GexPhaseOut": {
+        "additionalProperties": false,
+        "description": "GET /api/tape/{symbol}/phase — newest day first.",
+        "properties": {
+          "asOf": {
+            "title": "Asof",
+            "type": "string"
+          },
+          "barSeconds": {
+            "title": "Barseconds",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/GexPhaseDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "daysUsed": {
+            "title": "Daysused",
+            "type": "integer"
+          },
+          "legend": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Legend",
+            "type": "object"
+          },
+          "live": {
+            "description": "today's session is open and its tape still growing",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "openMinutes": {
+            "title": "Openminutes",
+            "type": "integer"
+          },
+          "reading": {
+            "title": "Reading",
+            "type": "string"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseRelation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relationNorm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GexPhaseRelation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "description": "sip (every print, Alpaca, NBBO quote rule) · webull (the recorder)",
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "barSeconds",
+          "source",
+          "daysUsed",
+          "live",
+          "openMinutes",
+          "days",
+          "relation",
+          "relationNorm",
+          "notes",
+          "legend",
+          "reading",
+          "asOf"
+        ],
+        "title": "GexPhaseOut",
+        "type": "object"
+      },
+      "GexPhasePosterior": {
+        "additionalProperties": false,
+        "properties": {
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "pLong": {
+            "title": "Plong",
+            "type": "number"
+          },
+          "sd": {
+            "title": "Sd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean",
+          "sd",
+          "pLong"
+        ],
+        "title": "GexPhasePosterior",
+        "type": "object"
+      },
+      "GexPhaseReading": {
+        "additionalProperties": false,
+        "description": "One GEX reading the tape recorder kept.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "signedShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signedshare"
+          },
+          "spot": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot"
+          },
+          "toZero": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tozero"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "net ÷ gross, convention sign",
+            "title": "X"
+          },
+          "xFlow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xflow"
+          },
+          "zeroGamma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zerogamma"
+          }
+        },
+        "required": [
+          "at",
+          "spot",
+          "net",
+          "gross",
+          "x",
+          "xFlow",
+          "signedShare",
+          "zeroGamma",
+          "toZero"
+        ],
+        "title": "GexPhaseReading",
+        "type": "object"
+      },
+      "GexPhaseRelation": {
+        "additionalProperties": false,
+        "properties": {
+          "corr": {
+            "title": "Corr",
+            "type": "number"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "intercept": {
+            "title": "Intercept",
+            "type": "number"
+          },
+          "slope": {
+            "title": "Slope",
+            "type": "number"
+          }
+        },
+        "required": [
+          "days",
+          "slope",
+          "intercept",
+          "corr"
+        ],
+        "title": "GexPhaseRelation",
+        "type": "object"
+      },
+      "GexPhaseUsual": {
+        "additionalProperties": false,
+        "description": "The stock's usual λ for a day, from the days before it.",
+        "properties": {
+          "days": {
+            "description": "earlier days averaged (≥ 3)",
+            "title": "Days",
+            "type": "integer"
+          },
+          "lambda": {
+            "description": "mean λ/σ of the earlier days × this day's σ",
+            "title": "Lambda",
+            "type": "number"
+          },
+          "scaled": {
+            "description": "false = the day has no σ yet, plain mean of the earlier λ",
+            "title": "Scaled",
+            "type": "boolean"
+          },
+          "se": {
+            "description": "standard error of that mean",
+            "title": "Se",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lambda",
+          "se",
+          "days",
+          "scaled"
+        ],
+        "title": "GexPhaseUsual",
+        "type": "object"
+      },
       "ProviderStatus": {
         "additionalProperties": false,
         "description": "One quote vendor as `sources.registry.status()` reports it.",

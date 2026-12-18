@@ -12,6 +12,11 @@ export interface Distance {
   lo: number;
   hi: number;
   convention: number;
+  /** false = read no number off it: too few days, or a band too wide to tell */
+  measured: boolean;
+  gap: string | null;
+  days: number;
+  daysNeeded: number;
 }
 
 /** Days before the band can be trusted to mean much (the hedge check's 20 a group). */
@@ -38,9 +43,19 @@ export function convFar(d: Distance): boolean {
   return d.convention < 0 || d.convention < d.lo - width || d.convention > d.hi + width;
 }
 
+/** Why D is not shown as a number, in a few Thai words; null when it is. */
+export function notMeasured(d: Distance): string | null {
+  if (d.measured) return null;
+  return d.gap === "days"
+    ? `ยังวัดไม่ได้ (มี ${d.days} วัน ต้อง ≥ ${d.daysNeeded})`
+    : "ยังวัดไม่ได้ (ช่วงกว้างเกินไป)";
+}
+
 /** One to three short Thai lines for the latest day. */
 export function readDistance(d: Distance | null | undefined, days: number): string[] {
   if (!d) return ["ยังไม่มี D — ต้องมี posterior ที่ calibrate แล้ว และ λ ของวันเดียวกัน"];
+  const gap = notMeasured(d);
+  if (gap) return [`D ${gap} — ไม่ได้แปลว่าใกล้หรือไกลจุดระเบิด`];
   const out: string[] = [];
   const side = dSide(d);
   const m = multiplier(d.mean);

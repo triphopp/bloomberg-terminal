@@ -6,9 +6,10 @@
  *   DEALER MAP  dealers' net GEX per (expiry, strike) — `/api/options/gex?cells=1`
  *               (the "spins": colour = side, depth = size; SIGN CONV / FLOW applies)
  *   M           dealers' net gamma ÷ gross per day: convention, flow-signed, posterior
- *   χ           how far price answers flow that day: Kyle λ, variance ratio; λ also on
- *               Webull-sided prints only (QUOTE — the tick rule lifts λ) and split into the
- *               first hour (OPEN) and the rest of the session (REST — compare days on it)
+ *   χ           how far price answers flow: λ USUAL first — mean λ/σ of the earlier days ×
+ *               this day's σ — because one day's own λ is mostly noise (2026-12-17: < 1 % of the
+ *               next hour's price response explained, USUAL ~7 %). The day's own λ is secondary,
+ *               with its QUOTE / OPEN / REST readings; beside them the variance ratio
  *   zero Γ      distance of spot from the zero-gamma level (feedback changes sign — not critical)
  *   D           1 + λ·γ, the linear model's distance to its singularity (λ_eff = λ / D):
  *               γ = hedging that reaches this tape (posterior), band = λ ± 1.96 se × γ 5–95 %
@@ -16,6 +17,7 @@
  * Context for how moves may behave — never a direction or a trade.
  */
 
+import type { components } from "@/lib/api-types.gen";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -32,7 +34,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { readDistance } from "../../lib/gex-phase-read";
+import { dSide, notMeasured, readDistance } from "../../lib/gex-phase-read";
 import { fmtPriceStd } from "../../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
 import type { ceresColors } from "../../lib/theme-config";
@@ -45,7 +47,6 @@ const NEG = "#EF5350";
 const ACCENT = "#FF9800";
 const FLOWC = "#42A5F5";
 const POSTC = "#E0E0E0";
-const RESTC = "#AB47BC"; // hex-ok: chart series colour (λ REST line), no theme slot
 
 /** Legend / value tints in the module colours — one object each, not a style literal per span. */
 const TINT = {
@@ -53,8 +54,10 @@ const TINT = {
   accent: { color: ACCENT },
   flow: { color: FLOWC },
   post: { color: POSTC },
-  rest: { color: RESTC },
 } as const;
+
+/** D is coloured only when its whole band sits on one side of 1. */
+const D_TINT = { damp: TINT.pos, amplify: { color: NEG }, unclear: TINT.post } as const;
 
 interface Cells {
   expiries: string[];
@@ -64,58 +67,9 @@ interface Cells {
   gross: number[][];
 }
 
-/** λ of one slice of a day's rows (quote-only, first hour, rest). */
-type LambdaPart = { lambda: number; se: number; n: number } | null;
-
-interface PhaseDay {
-  date: string;
-  rows: number;
-  x: number | null;
-  xFlow: number | null;
-  toZero: number | null;
-  lambda: number | null;
-  lambdaSe: number | null;
-  vr: number | null;
-  vrBlocks: number | null;
-  noise: number | null;
-  sigma?: number | null;
-  lambdaNorm?: number | null;
-  lambdaQuote?: LambdaPart;
-  lambdaOpen?: LambdaPart;
-  lambdaRest?: LambdaPart;
-  posterior: { mean: number; sd: number; pLong: number } | null;
-  distance?: {
-    mean: number;
-    lo: number;
-    hi: number;
-    convention: number;
-    loopGain: number;
-    gamma: { mean: number; q05: number; q95: number; convention: number };
-  } | null;
-}
-
-type Relation = {
-  days: number;
-  slope: number;
-  intercept: number;
-  corr: number;
-} | null;
-
-interface Phase {
-  symbol: string;
-  barSeconds?: number;
-  daysUsed: number;
-  /** today's session is open and its tape still growing — the backend recomputes every minute */
-  live?: boolean;
-  openMinutes?: number;
-  asOf?: string;
-  days: PhaseDay[];
-  relation: Relation;
-  relationNorm?: Relation;
-  notes: string[];
-  legend: Record<string, string>;
-  reading: string;
-}
+type Phase = components["schemas"]["GexPhaseOut"];
+/** λ with its error: one slice of a day's bars, or the stock's usual one. */
+type LambdaPart = { lambda: number; se: number } | null;
 
 function useGexCells(symbol: string, maxDte: number, sign: GexSign) {
   return useQuery<GexPayload & { cells?: Cells }, Error>({
@@ -281,16 +235,12 @@ const GUIDE: [string, string][] = [
     "−1 คันเร่งล้วน · 0 หักล้างกัน · +1 โช้คล้วน — CONV = กฎหยาบ call/put, flow = จากการซื้อขายออปชันจริง, post = หลังดูเทปหุ้น (เชื่อตัวนี้ที่สุด)",
   ],
   [
-    "λ",
-    "ราคาขยับกี่ bp ถ้า 1 แท่งมีแต่คนซื้อ — ยิ่งสูงราคายิ่งวิ่งง่าย; λ/σ = ตัดความผันผวนของวันออก ใช้เทียบข้ามวัน · ค่าขึ้นกับขนาดแท่ง (แท่งยาว λ สูง) เทียบได้เฉพาะแท่งเดียวกัน · ±ช่วงกว้าง: ค่าวันเดียวเป็นแค่ระดับคร่าว ๆ",
+    "λ USUAL",
+    "ดูตัวนี้ก่อน — ปกติหุ้นตัวนี้ขยับกี่ bp ถ้า 1 แท่งมีแต่คนซื้อ: เฉลี่ยจากวันก่อน ๆ แล้วปรับตามความผันผวนของวันนี้ · ใช้กะว่าคำสั่งใหญ่จะดันราคาแค่ไหน ไม่ใช่ทิศทาง · ค่าขึ้นกับขนาดแท่ง เทียบได้เฉพาะแท่งเดียวกัน",
   ],
   [
-    "QUOTE",
-    "λ จากเฉพาะ print ที่ Webull บอกฝั่งซื้อ/ขาย — λ หลักเดาฝั่งที่เหลือด้วย tick rule (ดูจากราคาขยับ ซึ่งคือการขยับเดียวกับที่วัด) จึงสูงเกินจริง; ยิ่งสองค่าห่างกันยิ่งเชื่อ λ หลักได้น้อย",
-  ],
-  [
-    "OPEN / REST",
-    "λ ชั่วโมงแรกหลังเปิด / ที่เหลือของวัน — หลังเปิดราคากระแทกแรงกว่า 2–4 เท่าเกือบทุกวัน ถ้าเทปขาดช่วงเช้า λ ทั้งวันจะต่ำลงเอง จึงเทียบข้ามวันด้วย REST",
+    "this day alone",
+    "λ ที่วัดจากวันเดียว ส่วนใหญ่เป็น noise — ทดสอบ 2026-12-17 (7 หุ้น 7 วัน): อธิบายการขยับของชั่วโมงถัดไปได้ไม่ถึง 1% ส่วน λ USUAL ได้ราว 7% · ยังไม่พบว่าบอกความผันผวนล่วงหน้าได้ แต่ข้อมูลยังน้อย · QUOTE = เฉพาะ print ที่ Webull บอกฝั่ง (ไม่ต้องเดา) · OPEN / REST = ชั่วโมงแรก / ที่เหลือ หลังเปิดราคากระแทกแรงกว่า 2–4 เท่า",
   ],
   [
     "VR",
@@ -300,7 +250,7 @@ const GUIDE: [string, string][] = [
   ["TO ZERO Γ", "ระยะถึงเส้นที่ dealer สลับจากโช้คเป็นคันเร่ง (ลบ = อยู่ฝั่งคันเร่ง) — แค่เส้นสลับฝั่ง ไม่ใช่จุดอันตราย"],
   [
     "D",
-    "ตัวคูณ: ราคาตอบสนองต่อแรงซื้อขาย × 1/D · 1 = dealer ไม่มีผล · > 1 โช้ค · < 1 คันเร่ง (0.5 = แรงสองเท่า, → 0 แบบจำลองระเบิด) · ช่วง [ ] คร่อม 1 = ยังบอกไม่ได้",
+    "ตัวคูณ: ราคาตอบสนองต่อแรงซื้อขาย × 1/D · 1 = dealer ไม่มีผล · > 1 โช้ค · < 1 คันเร่ง (0.5 = แรงสองเท่า, → 0 แบบจำลองระเบิด) · คิดจาก λ ของวันนั้นวันเดียว จึงแกว่งตาม · ช่วง [ ] คร่อม 1 = ยังบอกไม่ได้ · ยังวัดไม่ได้ = เทปไม่ถึง 5 วัน หรือช่วงกว้างจนแยกไม่ออก จึงไม่โชว์ตัวเลข",
   ],
   [
     "CONV",
@@ -308,7 +258,7 @@ const GUIDE: [string, string][] = [
   ],
   [
     "χ AGAINST M",
-    "ทฤษฎี: วันที่ M ติดลบ λ ควรสูงกว่า → เส้นเอียงลง (slope ลบ) · ดู λ/σ เป็นหลัก · ต้องมี ≥ 20 วันถึงจะเริ่มเชื่อได้",
+    "ทฤษฎี: M ยิ่งติดลบ ราคายิ่งตอบสนองแรง → เส้นเอียงลง (slope ลบ) แรงสุดตอน D ใกล้ 0 ไม่ใช่ตอน M = 0 (M = 0 แค่ไม่มีแรงป้อนกลับ) · เป็นหลักฐานอ่อน เพราะ λ นับ hedge ที่ลงเทปนี้เป็นแรงซื้อขายไปแล้ว · ดู λ/σ เป็นหลัก · ต้องมี ≥ 20 วันถึงจะเริ่มเชื่อได้",
   ],
   [
     "ข้อจำกัด",
@@ -412,15 +362,17 @@ export function GexPhase({
         xFlow: d.xFlow,
         post: d.posterior?.mean ?? null,
         lambda: d.lambda,
-        lambdaNorm: d.lambdaNorm ?? null,
+        usual: d.lambdaUsual?.lambda ?? null,
         lambdaQuote: d.lambdaQuote?.lambda ?? null,
         lambdaOpen: d.lambdaOpen?.lambda ?? null,
         lambdaRest: d.lambdaRest?.lambda ?? null,
         vr: d.vr,
         toZero: d.toZero,
-        d: d.distance?.mean ?? null,
-        dBand: d.distance ? ([d.distance.lo, d.distance.hi] as [number, number]) : null,
+        // a D that is not a measurement is left off the chart, its reason in the tooltip
+        d: d.distance?.measured ? d.distance.mean : null,
+        dBand: d.distance?.measured ? ([d.distance.lo, d.distance.hi] as [number, number]) : null,
         dConv: d.distance?.convention ?? null,
+        dGap: d.distance ? notMeasured(d.distance) : null,
       })),
     [ph.data]
   );
@@ -504,24 +456,20 @@ export function GexPhase({
                 <span style={sec}> post </span>
                 {sgn(last.posterior?.mean)}
               </span>
-              <span title={ph.data.legend.chi}>
-                <span style={sec}>χ λ </span>
-                {last.lambda == null ? "—" : last.lambda.toFixed(2)}
-                <span style={sec}>
-                  {" "}
-                  ±{last.lambdaSe == null ? "—" : last.lambdaSe.toFixed(2)} bp · λ/σ{" "}
-                </span>
-                {last.lambdaNorm == null ? "—" : last.lambdaNorm.toFixed(2)}
-                <span style={sec}> · VR </span>
-                {last.vr == null ? "—" : last.vr.toFixed(2)}
+              <span title={ph.data.legend.usual}>
+                <span style={sec}>λ USUAL </span>
+                {last.lambdaUsual ? (
+                  <>
+                    <span style={TINT.accent}>{lam(last.lambdaUsual)}</span>
+                    <span style={sec}> bp · {last.lambdaUsual.days} days</span>
+                  </>
+                ) : (
+                  <span style={sec}>needs 3 earlier days</span>
+                )}
               </span>
               <span title={ph.data.legend.chi}>
-                <span style={sec}>λ QUOTE </span>
-                {lam(last.lambdaQuote)}
-                <span style={sec}> · OPEN {ph.data.openMinutes ?? 60}M </span>
-                {lam(last.lambdaOpen)}
-                <span style={sec}> · REST </span>
-                <span style={TINT.rest}>{lam(last.lambdaRest)}</span>
+                <span style={sec}>VR </span>
+                {last.vr == null ? "—" : last.vr.toFixed(2)}
               </span>
               <span title={ph.data.legend.T}>
                 <span style={sec}>T </span>
@@ -533,9 +481,11 @@ export function GexPhase({
               </span>
               <span title={ph.data.legend.D}>
                 <span style={sec}>D </span>
-                {last.distance ? (
+                {last.distance && !last.distance.measured ? (
+                  <span style={sec}>{notMeasured(last.distance)}</span>
+                ) : last.distance ? (
                   <>
-                    <span style={{ color: last.distance.mean >= 1 ? POS : NEG }}>
+                    <span style={D_TINT[dSide(last.distance)]}>
                       {last.distance.mean.toFixed(3)}
                     </span>
                     <span style={sec}>
@@ -547,6 +497,15 @@ export function GexPhase({
                 ) : (
                   "—"
                 )}
+              </span>
+              <span className="basis-full" style={sec} title={ph.data.legend.chi}>
+                this day alone (mostly noise) · λ{" "}
+                {last.lambda == null || last.lambdaSe == null
+                  ? "—"
+                  : lam({ lambda: last.lambda, se: last.lambdaSe })}{" "}
+                · λ/σ {last.lambdaNorm == null ? "—" : last.lambdaNorm.toFixed(2)} · QUOTE{" "}
+                {lam(last.lambdaQuote)} · OPEN {ph.data.openMinutes}M {lam(last.lambdaOpen)} · REST{" "}
+                {lam(last.lambdaRest)}
               </span>
             </div>
           )}
@@ -591,10 +550,9 @@ export function GexPhase({
 
           {/* χ over time */}
           <div className="px-2 pt-1" style={sec}>
-            χ · <span style={TINT.accent}>λ</span> bp per unit of flow ·{" "}
-            <span style={TINT.post}>λ QUOTE</span> (dashed) · <span style={TINT.rest}>λ REST</span>{" "}
-            (after the first hour — compare days on it) · <span style={TINT.flow}>VR</span> 5-bar
-            variance ratio (1 = neither runs nor reverses)
+            χ · <span style={TINT.accent}>λ USUAL</span> bp per unit of flow, from the days before ·
+            grey dots = each day&apos;s own λ (mostly noise) · <span style={TINT.flow}>VR</span>{" "}
+            5-bar variance ratio (1 = neither runs nor reverses)
           </div>
           <div style={{ height: 110 }} role="img" aria-label="Price susceptibility by day">
             <ResponsiveContainer width="100%" height="100%">
@@ -613,7 +571,8 @@ export function GexPhase({
                         colors={colors}
                         lines={[
                           p.date,
-                          `λ ${p.lambda == null ? "—" : p.lambda.toFixed(2)} bp`,
+                          `λ USUAL ${p.usual == null ? "—" : p.usual.toFixed(2)} bp`,
+                          `this day's λ ${p.lambda == null ? "—" : p.lambda.toFixed(2)}`,
                           `λ QUOTE ${p.lambdaQuote == null ? "—" : p.lambdaQuote.toFixed(2)}`,
                           `λ OPEN ${p.lambdaOpen == null ? "—" : p.lambdaOpen.toFixed(2)} · REST ${p.lambdaRest == null ? "—" : p.lambdaRest.toFixed(2)}`,
                           `VR ${p.vr == null ? "—" : p.vr.toFixed(2)}`,
@@ -626,24 +585,15 @@ export function GexPhase({
                 <Line
                   yAxisId="l"
                   dataKey="lambda"
+                  stroke="none"
+                  dot={{ r: 2, fill: colors.textSecondary, stroke: "none" }}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="l"
+                  dataKey="usual"
                   stroke={ACCENT}
-                  dot
-                  isAnimationActive={false}
-                  connectNulls
-                />
-                <Line
-                  yAxisId="l"
-                  dataKey="lambdaQuote"
-                  stroke={POSTC}
-                  strokeDasharray="3 3"
-                  dot={false}
-                  isAnimationActive={false}
-                  connectNulls
-                />
-                <Line
-                  yAxisId="l"
-                  dataKey="lambdaRest"
-                  stroke={RESTC}
+                  strokeWidth={2}
                   dot
                   isAnimationActive={false}
                   connectNulls
@@ -695,7 +645,7 @@ export function GexPhase({
                           colors={colors}
                           lines={[
                             p.date,
-                            `D ${p.d == null ? "—" : p.d.toFixed(4)}`,
+                            `D ${p.d == null ? (p.dGap ?? "—") : p.d.toFixed(4)}`,
                             `band ${p.dBand ? `${p.dBand[0].toFixed(3)} – ${p.dBand[1].toFixed(3)}` : "—"}`,
                             `CONV ${p.dConv == null ? "—" : p.dConv.toFixed(2)}`,
                           ]}
@@ -717,13 +667,16 @@ export function GexPhase({
             </div>
           ) : (
             <div className="px-2 pb-1" style={sec}>
-              No D yet — needs a calibrated posterior and λ on the same day.
+              {last?.distance
+                ? `D ${notMeasured(last.distance)}`
+                : "No D yet — needs a calibrated posterior and λ on the same day."}
             </div>
           )}
 
           {/* χ against M */}
           <div className="px-2 pt-1" style={sec}>
-            χ AGAINST M · one dot a day · theory: χ highest near M = 0, higher on the short side
+            χ AGAINST M · one dot a day · theory: χ rises as M turns negative, highest where D nears
+            0 (M = 0 is only no feedback)
             {ph.data.relation
               ? ` · λ slope ${ph.data.relation.slope.toFixed(2)} (corr ${ph.data.relation.corr.toFixed(2)}, ${ph.data.relation.days} days)`
               : ""}
