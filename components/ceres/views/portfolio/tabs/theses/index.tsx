@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { BookOpen, FlaskConical, Loader2, MoreHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type WriteMethod, apiSend, errorText } from "../../../../lib/api";
 import type { Colors } from "../../helpers";
 import { fmtAmt, fmtQty, pnlColor } from "../../helpers";
 import { ConfirmDeleteModal } from "../../modals/ConfirmDeleteModal";
@@ -282,12 +283,25 @@ export function ThesesTab({
     }
   };
 
+  /** A write to this thesis. False = refused: the banner says why, and the form
+   *  that sent it keeps what was typed. */
+  const write = async (path: string, method: WriteMethod, body?: unknown): Promise<boolean> => {
+    try {
+      await apiSend(`${API}/${path}`, method, body);
+      return true;
+    } catch (e) {
+      setBanner(`ไม่สำเร็จ — ${errorText(e)}`);
+      return false;
+    }
+  };
+
   const remove = async () => {
     if (!selectedId) return;
     // Soft delete: it disappears from the rail but stays restorable and the
     // history survives, so a mis-click is not a lost record.
-    await fetch(`${API}/${selectedId}`, { method: "DELETE" });
+    const ok = await write(selectedId, "DELETE");
     setConfirmDelete(false);
+    if (!ok) return;
     setSelectedId(null);
     setDetail(null);
     await loadList();
@@ -313,22 +327,19 @@ export function ThesesTab({
   };
 
   const addNote = async (note: string, occurredAt: string) => {
-    if (!selectedId) return;
-    await fetch(`${API}/${selectedId}/events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event_type: "NOTE",
-        note,
-        occurred_at: occurredAt ? `${occurredAt}T00:00:00` : undefined,
-      }),
+    if (!selectedId) return false;
+    const ok = await write(`${selectedId}/events`, "POST", {
+      event_type: "NOTE",
+      note,
+      occurred_at: occurredAt ? `${occurredAt}T00:00:00` : undefined,
     });
     loadDetail(selectedId);
+    return ok;
   };
 
   const deleteNote = async (id: string) => {
     if (!selectedId) return;
-    await fetch(`${API}/${selectedId}/events/${id}`, { method: "DELETE" });
+    await write(`${selectedId}/events/${id}`, "DELETE");
     loadDetail(selectedId);
   };
 
@@ -342,48 +353,32 @@ export function ThesesTab({
   };
 
   const createNote = async (d: NoteDraft) => {
-    if (!selectedId) return;
-    const r = await fetch(`${API}/${selectedId}/notes`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind: d.kind,
-        title: d.title.trim(),
-        body: d.body,
-        impact: d.impact || null,
-        likelihood: d.likelihood === "" ? null : Number(d.likelihood),
-        severity: d.severity === "" ? null : Number(d.severity),
-        status: d.status,
-        watch_date: d.watch_date || null,
-        pinned: d.pinned,
-      }),
+    if (!selectedId) return false;
+    const ok = await write(`${selectedId}/notes`, "POST", {
+      kind: d.kind,
+      title: d.title.trim(),
+      body: d.body,
+      impact: d.impact || null,
+      likelihood: d.likelihood === "" ? null : Number(d.likelihood),
+      severity: d.severity === "" ? null : Number(d.severity),
+      status: d.status,
+      watch_date: d.watch_date || null,
+      pinned: d.pinned,
     });
-    if (!r.ok) {
-      const e = await r.json().catch(() => ({}));
-      setBanner(typeof e.detail === "string" ? e.detail : "Could not add the note");
-      return;
-    }
-    await afterNoteWrite();
+    if (ok) await afterNoteWrite();
+    return ok;
   };
 
   const patchNote = async (id: string, patch: Record<string, unknown>) => {
-    if (!selectedId) return;
-    const r = await fetch(`${API}/${selectedId}/notes/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (!r.ok) {
-      const e = await r.json().catch(() => ({}));
-      setBanner(typeof e.detail === "string" ? e.detail : "Could not save the note");
-      return;
-    }
-    await afterNoteWrite();
+    if (!selectedId) return false;
+    const ok = await write(`${selectedId}/notes/${id}`, "PATCH", patch);
+    if (ok) await afterNoteWrite();
+    return ok;
   };
 
   const removeNote = async (id: string) => {
     if (!selectedId) return;
-    await fetch(`${API}/${selectedId}/notes/${id}`, { method: "DELETE" });
+    await write(`${selectedId}/notes/${id}`, "DELETE");
     await afterNoteWrite();
   };
 
@@ -799,10 +794,9 @@ export function ThesesTab({
                           <button
                             type="button"
                             onClick={async () => {
-                              await fetch(`${API}/${selectedId}/links/${l.trade_id}`, {
-                                method: "DELETE",
-                              });
-                              if (selectedId) loadDetail(selectedId);
+                              if (!selectedId) return;
+                              await write(`${selectedId}/links/${l.trade_id}`, "DELETE");
+                              loadDetail(selectedId);
                             }}
                             className="text-[7px]"
                             style={{ color: "#f87171" }}

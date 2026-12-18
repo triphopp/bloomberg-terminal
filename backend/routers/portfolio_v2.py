@@ -6,6 +6,7 @@ import overnight_quotes
 import io
 import json
 import logging
+import math
 import re
 import sqlite3
 import threading
@@ -556,9 +557,10 @@ class CashIn(BaseModel):
     # calculation reads; `income` is display-only (the Excel import's gross).
     income: Optional[float] = None
     investment: float = 0
-    exchange_rate: float = 1
+    exchange_rate: Optional[float] = None   # blank = 1 on a new row, as stored on an edit
     note: str = ""
     wallet: Optional[str] = None   # ledger v2: THB wallet it lands in (blank = default)
+    request_id: Optional[str] = None   # see _request_id
 
 
 CASH_FLOW_TYPES = ("DEPOSIT", "WITHDRAW")
@@ -576,14 +578,14 @@ def _cash_values(body: "CashIn") -> tuple[str, float, float]:
         # A row with no money in it is never intended — it is what a client
         # sending fields this server does not know looks like after they are
         # dropped. Refuse it rather than post a silent zero.
-        if income == 0 and investment == 0:
+        if (income == 0 and investment == 0) or not (math.isfinite(income) and math.isfinite(investment)):
             raise HTTPException(status_code=400, detail="cash entry has no amount")
         return "CASH", income, investment
     ftype = body.flow_type.upper()
     if ftype not in CASH_FLOW_TYPES:
         raise HTTPException(status_code=400, detail=f"flow_type must be one of {CASH_FLOW_TYPES}")
     amount = float(body.amount or 0)
-    if amount <= 0:
+    if not (math.isfinite(amount) and amount > 0):
         raise HTTPException(status_code=400, detail="amount must be positive")
     signed = amount if ftype == "DEPOSIT" else -amount
     income = amount if body.income is None else float(body.income)
@@ -608,6 +610,7 @@ class CashTransferIn(BaseModel):
     date: str
     amount: float
     note: str = ""
+    request_id: Optional[str] = None   # see _request_id
 
 
 class CashReconcileIn(BaseModel):
@@ -637,6 +640,7 @@ class DividendIn(BaseModel):
     # saw the warning and confirmed).
     force: bool = False
     wallet: Optional[str] = None   # ledger v2: wallet the dividend is paid into
+    request_id: Optional[str] = None   # see _request_id
 
 
 # ── Symbol Resolver (plans/port-redesign.md Step 1) ──────────────────────────
@@ -2263,58 +2267,136 @@ def _require_account(conn, account_id: str) -> None:
     if not conn.execute(
         "SELECT 1 FROM portfolio_accounts WHERE id = ?", (account_id,)
     ).fetchone():
-        raise HTTPException(status_code=404, detail="Account not found")
+        raise HTTPException(status_code=404, detail=f"Account not found: {account_id!r}")
+
+
+# The Next.js proxy gives up on a slow answer while the write may still commit
+# here, and the form then shows an error over a row that exists: pressing SAVE
+# again booked it twice (2026-12-18). So the form names its entry once, when it
+# opens, and sends that name with every press; the name is the row's id. No
+# column, no table — a peer on older code sees an ordinary row.
+
+def _request_id(value: Optional[str]) -> Optional[str]:
+    """The id a form gave its entry, as a row id; None when it gave none."""
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="request_id must be a UUID")
+
+
+def _same_request(stored, sent: dict) -> None:
+    """The row already booked under this id says what was sent — or 409: the
+    first press was saved, and other numbers must not be dropped in silence."""
+    def plain(v):
+        return float(v) if isinstance(v, (int, float)) else (v or "")
+    if any(plain(stored[k]) != plain(v) for k, v in sent.items()):
+        raise HTTPException(status_code=409, detail={
+            "code": "request_id_used",
+            "message": "รายการนี้บันทึกไปแล้วด้วยตัวเลขชุดก่อน — ปิดฟอร์มแล้วแก้ที่รายการเดิมในตาราง"})
+
+
+def _entry_day(value: Optional[str], field: str = "date") -> str:
+    """`value` when it is a calendar day written YYYY-MM-DD, else 422. Every
+    total by date compares these as text, so "18/12/2026" sorts as year 18."""
+    text = value or ""
+    try:
+        ok = datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d") == text
+    except ValueError:
+        ok = False
+    if not ok:
+        raise HTTPException(status_code=422, detail=f"{field} must be a date written YYYY-MM-DD, got {text!r}")
+    return text
+
+
+def _same_book(conn, old_account: str, new_account: str) -> None:
+    """An edit never moves a row between the personal book and a fund's.
+    (book_guard reads the request only: it cannot see where the row was.)"""
+    funds = account_scope.fund_account_ids(conn)
+    if funds.get(old_account) != funds.get(new_account):
+        raise HTTPException(status_code=409, detail={
+            "code": "cross_book",
+            "message": "A fund's entry and a personal one are never moved into each other."})
+
+
+def _moved_wallet(conn, row, account_id: str, currency: str, symbol: Optional[str],
+                  given: Optional[str]) -> Optional[str]:
+    """The wallet of an edited row: the one it has, unless another was typed or
+    the row now settles in another account or currency."""
+    moved = row["account_id"] != account_id or (row["currency"] or "THB").upper() != currency.upper()
+    if not given and not moved:
+        return row["wallet"]
+    return ledger.entry_wallet(conn, account_id, currency, symbol, given)
 
 
 @router.post("/cash", status_code=201)
 def add_cash(body: CashIn):
     entry_type, income, investment = _cash_values(body)
-    entry_id = str(uuid.uuid4())
+    day = _entry_day(body.date)
+    request_id = _request_id(body.request_id)
+    entry_id = request_id or str(uuid.uuid4())
     with get_db() as conn:
         _require_account(conn, body.account_id)
         # cash_ledger amounts are THB (ledger_backfill posts them as THB)
         wallet = ledger.entry_wallet(conn, body.account_id, "THB", None, body.wallet)
-        conn.execute("""
+        # DO NOTHING rather than look first: two presses at one moment both see no row.
+        new = conn.execute("""
             INSERT INTO cash_ledger (id, account_id, date, income, investment,
                                      exchange_rate, note, entry_type, wallet)
-            VALUES (?,?,?,?,?,?,?,?,?)
-        """, (entry_id, body.account_id, body.date, income, investment,
-              body.exchange_rate, body.note, entry_type, wallet))
-    return {"ok": True, "id": entry_id, "entry_type": entry_type, "investment": investment}
+            VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
+        """, (entry_id, body.account_id, day, income, investment,
+              1 if body.exchange_rate is None else body.exchange_rate,
+              body.note, entry_type, wallet)).rowcount
+        if not new:
+            _same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (entry_id,)).fetchone(),
+                          {"account_id": body.account_id, "date": day, "income": income,
+                           "investment": investment, "note": body.note, "entry_type": entry_type})
+    return {"ok": True, "id": entry_id, "entry_type": entry_type, "investment": investment,
+            "replayed": not new}
 
 
 @router.post("/cash/transfer", status_code=201)
 def transfer_cash(body: CashTransferIn):
     if body.from_account_id == body.to_account_id:
         raise HTTPException(status_code=400, detail="from/to account must differ")
-    if body.amount <= 0:
+    if not (math.isfinite(body.amount) and body.amount > 0):
         raise HTTPException(status_code=400, detail="amount must be positive")
-    link_id = str(uuid.uuid4())
-    out_id, in_id = str(uuid.uuid4()), str(uuid.uuid4())
+    day = _entry_day(body.date)
+    link_id = _request_id(body.request_id) or str(uuid.uuid4())
+    # Both legs are named from the link, so a second press finds both of them.
+    legs = [
+        (str(uuid.uuid5(uuid.UUID(link_id), "out")), body.from_account_id, -body.amount,
+         body.note or f"Transfer -> {body.to_account_id}"),
+        (str(uuid.uuid5(uuid.UUID(link_id), "in")), body.to_account_id, body.amount,
+         body.note or f"Transfer <- {body.from_account_id}"),
+    ]
+    new = 0
     with get_db() as conn:
-        conn.execute(
-            """INSERT INTO cash_ledger (id, account_id, date, income, investment,
-               exchange_rate, note, entry_type, linked_id)
-               VALUES (?,?,?,0,?,1,?,'TRANSFER',?)""",
-            (out_id, body.from_account_id, body.date, -body.amount,
-             body.note or f"Transfer -> {body.to_account_id}", link_id),
-        )
-        conn.execute(
-            """INSERT INTO cash_ledger (id, account_id, date, income, investment,
-               exchange_rate, note, entry_type, linked_id)
-               VALUES (?,?,?,0,?,1,?,'TRANSFER',?)""",
-            (in_id, body.to_account_id, body.date, body.amount,
-             body.note or f"Transfer <- {body.from_account_id}", link_id),
-        )
-    return {"ok": True, "linked_id": link_id, "ids": [out_id, in_id]}
+        for _, account_id, _, _ in legs:
+            _require_account(conn, account_id)
+        for leg_id, account_id, investment, note in legs:
+            wrote = conn.execute(
+                """INSERT INTO cash_ledger (id, account_id, date, income, investment,
+                   exchange_rate, note, entry_type, linked_id)
+                   VALUES (?,?,?,0,?,1,?,'TRANSFER',?) ON CONFLICT(id) DO NOTHING""",
+                (leg_id, account_id, day, investment, note, link_id),
+            ).rowcount
+            new += wrote
+            if not wrote:
+                _same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (leg_id,)).fetchone(),
+                              {"account_id": account_id, "date": day, "investment": investment, "note": note})
+    return {"ok": True, "linked_id": link_id, "ids": [leg[0] for leg in legs], "replayed": not new}
 
 
 @router.put("/cash/{entry_id}")
 def update_cash(entry_id: str, body: CashIn):
     entry_type, income, investment = _cash_values(body)
+    day = _entry_day(body.date)
     with get_db() as conn:
         row = conn.execute(
-            "SELECT entry_type FROM cash_ledger WHERE id = ?", (entry_id,)
+            "SELECT entry_type, account_id, wallet, exchange_rate, 'THB' AS currency "
+            "FROM cash_ledger WHERE id = ?", (entry_id,)
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Cash entry not found")
@@ -2323,13 +2405,26 @@ def update_cash(entry_id: str, body: CashIn):
         if row["entry_type"] == "TRANSFER":
             raise HTTPException(status_code=409, detail="Transfer legs cannot be edited; delete and re-enter")
         _require_account(conn, body.account_id)
+        _same_book(conn, row["account_id"], body.account_id)
+        _not_fund_capital(conn, entry_id)
+        wallet = _moved_wallet(conn, row, body.account_id, "THB", None, body.wallet)
         conn.execute("""
             UPDATE cash_ledger SET account_id=?, date=?, income=?, investment=?,
-                exchange_rate=?, note=?, entry_type=?
+                exchange_rate=?, note=?, entry_type=?, wallet=?
             WHERE id = ?
-        """, (body.account_id, body.date, income, investment,
-              body.exchange_rate, body.note, entry_type, entry_id))
+        """, (body.account_id, day, income, investment,
+              row["exchange_rate"] if body.exchange_rate is None else body.exchange_rate,
+              body.note, entry_type, wallet, entry_id))
     return {"ok": True, "entry_type": entry_type, "investment": investment}
+
+
+def _not_fund_capital(conn, entry_id: str) -> None:
+    """A fund's deposit issued units against this row: the FUND view reverses it."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fund_contributions'").fetchone() \
+            and conn.execute("SELECT 1 FROM fund_contributions WHERE cash_ledger_id = ?", (entry_id,)).fetchone():
+        raise HTTPException(status_code=409, detail={
+            "code": "fund_capital",
+            "message": "This row is a member's deposit in a fund — reverse it in the FUND view."})
 
 
 @router.delete("/cash/{entry_id}")
@@ -2340,6 +2435,7 @@ def delete_cash(entry_id: str):
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Cash entry not found")
+        _not_fund_capital(conn, entry_id)
         if row["entry_type"] == "TRANSFER" and row["linked_id"]:
             conn.execute("DELETE FROM cash_ledger WHERE linked_id = ?", (row["linked_id"],))
         else:
@@ -2369,12 +2465,12 @@ def reconcile_cash(body: CashReconcileIn):
     category = body.category.strip().upper()
     if category not in CASH_ADJUSTMENT_CATEGORIES:
         raise HTTPException(status_code=422, detail="Unknown cash adjustment category")
+    if not math.isfinite(body.actual_balance):
+        raise HTTPException(status_code=400, detail="actual_balance must be a number")
     ccy = report_currency(body.currency)
+    date = _entry_day((body.date or datetime.now().strftime("%Y-%m-%d"))[:10])
     with get_db() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM portfolio_accounts WHERE id = ?", (body.account_id,)
-        ).fetchone():
-            raise HTTPException(status_code=404, detail="Account not found")
+        _require_account(conn, body.account_id)
     # Current cash INCLUDING earlier adjustments, so a second reconcile stacks
     # on the first instead of double-counting it.
     summary = get_summary(base_currency=ccy, account_id=body.account_id)
@@ -2389,7 +2485,6 @@ def reconcile_cash(body: CashReconcileIn):
         return {"ok": True, "id": None, "amount": 0.0, "cash_before": current,
                 "cash_after": current, "currency": ccy}
     entry_id = str(uuid.uuid4())
-    date = (body.date or datetime.now().strftime("%Y-%m-%d"))[:10]
     with get_db() as conn, audit_reason(conn, body.note or "cash reconcile"):
         conn.execute(
             """INSERT INTO cash_adjustments
@@ -2544,46 +2639,74 @@ def check_dividend(body: DividendIn):
     return _run_dividend_check(body, currency)
 
 
+def _dividend_days(body: DividendIn) -> None:
+    """Either date may be blank; one that is given is a calendar day."""
+    for field in ("ex_date", "pay_date"):
+        if getattr(body, field):
+            _entry_day(getattr(body, field), field)
+
+
+_DIVIDEND_FIELDS = ("account_id", "asset", "ex_date", "pay_date", "amount_per_unit", "total_received",
+                    "reinvested_amount", "reinvest_asset", "reinvest_price", "reinvest_units")
+
+
 @router.post("/dividends", status_code=201)
 def add_dividend(body: DividendIn):
-    div_id = str(uuid.uuid4())
+    _dividend_days(body)
+    request_id = _request_id(body.request_id)
+    div_id = request_id or str(uuid.uuid4())
+    sent = {k: getattr(body, k) for k in _DIVIDEND_FIELDS}
+
+    def replayed(conn) -> Optional[dict]:
+        row = conn.execute("SELECT * FROM dividends WHERE id = ?", (div_id,)).fetchone()
+        if row is None:
+            return None
+        _same_request(row, {**sent, "currency": currency})
+        return {"ok": True, "id": div_id, "currency": currency, "check": {"issues": []}, "replayed": True}
+
     with get_db() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM portfolio_accounts WHERE id = ?", (body.account_id,)
-        ).fetchone():
-            raise HTTPException(status_code=404, detail="Unknown account")
+        _require_account(conn, body.account_id)
         currency = _dividend_currency(conn, body)
+        # Before the check: it would call the row already booked a duplicate.
+        if request_id and (done := replayed(conn)):
+            return done
     check = _guard_dividend(body, currency)
     with get_db() as conn:
         wallet = ledger.entry_wallet(conn, body.account_id, currency or "THB", body.asset, body.wallet)
-        conn.execute("""
+        new = conn.execute("""
             INSERT INTO dividends (id, account_id, asset, ex_date, pay_date,
                 amount_per_unit, total_received, reinvested_amount,
                 reinvest_asset, reinvest_price, reinvest_units, currency, wallet)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-        """, (div_id, body.account_id, body.asset, body.ex_date, body.pay_date,
-              body.amount_per_unit, body.total_received, body.reinvested_amount,
-              body.reinvest_asset, body.reinvest_price, body.reinvest_units, currency, wallet))
-    return {"ok": True, "id": div_id, "currency": currency, "check": check}
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
+        """, (div_id, *sent.values(), currency, wallet)).rowcount
+        if not new:
+            return replayed(conn)
+    return {"ok": True, "id": div_id, "currency": currency, "check": check, "replayed": False}
 
 
 @router.put("/dividends/{div_id}")
 def update_dividend(div_id: str, body: DividendIn):
+    _dividend_days(body)
     with get_db() as conn:
-        if not conn.execute("SELECT 1 FROM dividends WHERE id = ?", (div_id,)).fetchone():
+        row = conn.execute("SELECT account_id, currency, wallet FROM dividends WHERE id = ?",
+                           (div_id,)).fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="Dividend entry not found")
+        _require_account(conn, body.account_id)
+        _same_book(conn, row["account_id"], body.account_id)
         currency = _dividend_currency(conn, body)
     check = _guard_dividend(body, currency, div_id)
     with get_db() as conn:
+        wallet = _moved_wallet(conn, row, body.account_id, currency or "THB", body.asset, body.wallet)
         cur = conn.execute("""
             UPDATE dividends SET account_id=?, asset=?, ex_date=?, pay_date=?,
                 amount_per_unit=?, total_received=?, reinvested_amount=?,
-                reinvest_asset=?, reinvest_price=?, reinvest_units=?, currency=?
+                reinvest_asset=?, reinvest_price=?, reinvest_units=?, currency=?, wallet=?
             WHERE id = ?
         """, (body.account_id, body.asset, body.ex_date, body.pay_date,
               body.amount_per_unit, body.total_received, body.reinvested_amount,
               body.reinvest_asset, body.reinvest_price, body.reinvest_units,
-              currency, div_id))
+              currency, wallet, div_id))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Dividend entry not found")
     return {"ok": True, "currency": currency, "check": check}

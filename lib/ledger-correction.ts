@@ -75,8 +75,11 @@ export function apiErrorMessage(status: number, bodyText: string): string {
     return bodyText || `HTTP ${status}`;
   }
   const detail = body?.detail ?? body?.error;
+  // `{ code, message }`, or `{ code, detail }` as book_guard.py writes it.
+  const inner = (detail ?? {}) as { message?: unknown; detail?: unknown };
+  const sentence = [detail, inner.message, inner.detail].find((t) => typeof t === "string" && t);
   const text =
-    typeof detail === "string" ? detail : detail != null ? JSON.stringify(detail) : bodyText;
+    typeof sentence === "string" ? sentence : detail != null ? JSON.stringify(detail) : bodyText;
   if (body?.code === PERIOD_LOCKED) {
     return `แก้ไม่ได้ — งวดนี้ปิดบัญชีกับ statement ของโบรกแล้ว ต้อง reopen งวดก่อน
 ${text}`;

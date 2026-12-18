@@ -1,6 +1,7 @@
 "use client";
 import { Pin, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { localDay } from "../../../../lib/trade-day";
 import type { Colors } from "../../helpers";
 import {
   NOTE_IMPACT_COLOR,
@@ -56,7 +57,7 @@ const draftFromNote = (n: ThesisNote): NoteDraft => ({
 
 const IMPACTS: NoteImpact[] = ["bull", "bear", "mixed"];
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 /** Likelihood × severity, 1–25. Not shown when either half is missing: a score
  *  built from one guessed factor reads as precision the note does not have. */
@@ -266,8 +267,9 @@ export function ThesisNotes({
   focusId,
 }: {
   notes: ThesisNote[];
-  onCreate: (d: NoteDraft) => Promise<void>;
-  onPatch: (id: string, patch: Record<string, unknown>) => Promise<void>;
+  /** False = not saved: the form stays open with what was typed. */
+  onCreate: (d: NoteDraft) => Promise<boolean>;
+  onPatch: (id: string, patch: Record<string, unknown>) => Promise<boolean>;
   onDelete: (id: string) => Promise<void>;
   colors: Colors;
   /** The note a calendar date or alert led here for: shown even when resolved,
@@ -316,7 +318,7 @@ export function ThesisNotes({
     setBusy(true);
     try {
       if (editingId) {
-        await onPatch(editingId, {
+        const ok = await onPatch(editingId, {
           kind: draft.kind,
           title: draft.title.trim(),
           body: draft.body,
@@ -328,9 +330,8 @@ export function ThesisNotes({
           watch_date: draft.watch_date,
           pinned: draft.pinned,
         });
-        setEditingId(null);
-      } else {
-        await onCreate(draft);
+        if (ok) setEditingId(null);
+      } else if (await onCreate(draft)) {
         setAdding(false);
       }
     } finally {
@@ -457,7 +458,7 @@ function NoteCard({
   focused?: boolean;
   colors: Colors;
   onEdit: () => void;
-  onPatch: (id: string, patch: Record<string, unknown>) => Promise<void>;
+  onPatch: (id: string, patch: Record<string, unknown>) => Promise<boolean>;
   onDelete: (id: string) => Promise<void>;
 }) {
   const kindColor = NOTE_KIND_COLOR[note.kind] ?? "#888";

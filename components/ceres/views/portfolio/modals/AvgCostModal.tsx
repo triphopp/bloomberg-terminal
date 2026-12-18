@@ -1,6 +1,7 @@
 "use client";
 import { X } from "lucide-react";
 import { useState } from "react";
+import { apiSend, errorText } from "../../../lib/api";
 import { type Colors, fmt } from "../helpers";
 
 interface Props {
@@ -59,12 +60,16 @@ export function AvgCostModal({
 
   const handleClear = async () => {
     setSaving(true);
+    setErr("");
     try {
-      await fetch(`/api/v2/portfolio/cost-overrides/${accountId}/${symbol}`, { method: "DELETE" });
+      await apiSend(
+        `/api/v2/portfolio/cost-overrides/${accountId}/${encodeURIComponent(symbol)}`,
+        "DELETE"
+      );
       onSaved();
       onClose();
-    } catch {
-      /* ignore */
+    } catch (e) {
+      setErr(errorText(e) ?? "Clear failed");
     } finally {
       setSaving(false);
     }

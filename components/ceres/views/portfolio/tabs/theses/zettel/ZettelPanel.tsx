@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiGet, errorText } from "../../../../../lib/api";
+import { apiGet, apiSend, errorText } from "../../../../../lib/api";
 import type { Colors } from "../../../helpers";
 import { renderMarkdown } from "../markdown";
 import {
@@ -168,11 +168,15 @@ export function ZettelPanel({
   };
 
   const resolve = async (edgeId: string, resolution: string, supersededId?: string) => {
-    await fetch(`${API}/edges/${edgeId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resolution, superseded_id: supersededId ?? null }),
-    });
+    try {
+      await apiSend(`${API}/edges/${edgeId}`, "PATCH", {
+        resolution,
+        superseded_id: supersededId ?? null,
+      });
+    } catch (e) {
+      setBanner(`ไม่สำเร็จ — ${errorText(e)}`);
+      return;
+    }
     await load();
   };
 

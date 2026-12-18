@@ -1,7 +1,9 @@
 "use client";
+import { apiErrorText } from "@/lib/ledger-correction";
 import { Clock, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
+import { errorText } from "../../../lib/api";
 import type { Colors } from "../helpers";
 import { fmt, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
@@ -502,27 +504,28 @@ export function OptionsTab({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    await fetch(`/api/options/positions/${id}`, { method: "DELETE" });
+  const [writeErr, setWriteErr] = useState("");
+  /** A write from this page: what was refused is said, and the lots are read again. */
+  const write = async (url: string, method: "POST" | "DELETE") => {
+    setWriteErr("");
+    try {
+      const r = await fetch(url, { method });
+      if (!r.ok) throw new Error(await apiErrorText(r));
+    } catch (e) {
+      setWriteErr(errorText(e) ?? "ทำรายการไม่สำเร็จ");
+    }
     load();
   };
+
+  const handleDelete = (id: string) => write(`/api/options/positions/${id}`, "DELETE");
 
   const handleSeedDemo = async () => {
     setSeeding(true);
-    try {
-      await fetch("/api/options/positions/seed-demo", { method: "POST" });
-      load();
-    } catch {
-      /* ignore */
-    } finally {
-      setSeeding(false);
-    }
+    await write("/api/options/positions/seed-demo", "POST");
+    setSeeding(false);
   };
 
-  const handleClearDemo = async () => {
-    await fetch("/api/options/positions/demo/clear", { method: "DELETE" });
-    load();
-  };
+  const handleClearDemo = () => write("/api/options/positions/demo/clear", "DELETE");
 
   const calls = lots.filter((p) => p.option_type === "call");
   const puts = lots.filter((p) => p.option_type === "put");
@@ -614,6 +617,12 @@ export function OptionsTab({
           </button>
         </div>
       </div>
+
+      {writeErr && (
+        <div role="alert" className="text-[9px] px-2 py-1 text-bb-down-soft">
+          ไม่สำเร็จ — {writeErr}
+        </div>
+      )}
 
       {view === "trades" && <OptionTradeLog accountId={accountId} colors={colors} />}
 

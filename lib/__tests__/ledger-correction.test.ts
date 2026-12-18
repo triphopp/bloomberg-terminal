@@ -61,6 +61,10 @@ test("a refused write shows the backend's sentence, not its JSON", () => {
     "entry date is a Sunday"
   );
   assert.equal(apiErrorMessage(422, JSON.stringify({ detail: [{ msg: "x" }] })), '[{"msg":"x"}]');
+  assert.equal(
+    apiErrorMessage(409, JSON.stringify({ detail: { code: "wrong_book", detail: "use PORT" } })),
+    "use PORT"
+  );
   assert.equal(apiErrorMessage(500, "Internal Server Error"), "Internal Server Error");
   assert.equal(apiErrorMessage(503, ""), "HTTP 503");
 });
