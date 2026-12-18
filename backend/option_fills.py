@@ -160,14 +160,20 @@ def plan(conn, body: dict) -> dict:
         raise FillError(f"unknown account {f['account_id']}")
     import period_lock
     period_lock.check_days(conn, f["account_id"], (f["trade_date"],), "an option fill")
-    ref = f["broker_order_ref"]
-    if ref:
-        clash = conn.execute("SELECT trade_id FROM option_trades WHERE account_id=? AND broker_order_ref=?",
-                             (f["account_id"], ref)).fetchone() or \
-            conn.execute("SELECT id FROM trades WHERE account_id=? AND broker_order_ref=?",
-                         (f["account_id"], ref)).fetchone()
-        if clash:
-            raise FillError(f"order {ref} is already booked")
+    import slip_evidence
+    refs = {f["broker_order_ref"]}
+    for sha in f.get("slip_sha256s") or []:
+        sidecar = slip_evidence.load(sha)
+        if sidecar is None or not sidecar.get("slip"):
+            continue                                         # no reading on disk — nothing to compare
+        why = slip_evidence.mismatch(conn, sidecar, f["account_id"], f["currency"])
+        if why:
+            raise FillError(why)
+        refs.add(slip_evidence.provenance(sidecar)["broker_order_ref"])   # the slip's own, if the form's was edited
+    for ref in sorted(r for r in refs if r):
+        dup = slip_evidence.booked(conn, ref)
+        if dup:
+            raise FillError(slip_evidence.booked_message(ref, dup[0]))
 
     contract = conn.execute("SELECT contract_id, multiplier, currency FROM option_contracts WHERE occ_symbol=?",
                             (f["occ_symbol"],)).fetchone()

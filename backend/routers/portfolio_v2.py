@@ -1021,12 +1021,9 @@ def create_trade(body: TradeIn):
                                               "date_entry": body.date_entry,
                                               "date_exit": body.date_exit,
                                               "executed_at": executed_at})
-        dup = slip_evidence.booked(conn, body.account_id, order_ref)
+        dup = slip_evidence.booked(conn, order_ref)
         if dup:
-            d = dup[0]
-            raise HTTPException(status_code=409, detail=(
-                f"Order {order_ref} is already in the book: {d['symbol']} {d['date_entry']} "
-                f"× {d['volume']} (trade {d['id'][:8]})"))
+            raise HTTPException(status_code=409, detail=slip_evidence.booked_message(order_ref, dup[0]))
         # Deterministic resolver evidence wins. Explicit currency supports the
         # confirmed manual-override path; account currency is only the last fallback.
         inferred = infer_instrument_currency(
@@ -1038,6 +1035,11 @@ def create_trade(body: TradeIn):
             or normalize_currency(acc["currency"], "THB")
             or "THB"
         )
+        if sidecar:
+            why = slip_evidence.mismatch(conn, sidecar, body.account_id, currency, body.market,
+                                         body.resolved_symbol or body.symbol)
+            if why:
+                raise HTTPException(status_code=409, detail=why)
         entry_fx = _capture_thb_rate(
             currency, body.date_entry, body.exchange_rate, conn=conn
         )

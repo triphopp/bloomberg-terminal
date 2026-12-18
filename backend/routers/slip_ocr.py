@@ -18,8 +18,6 @@ from db import get_db
 router = APIRouter(prefix="/api/v2/portfolio/slip")
 
 MAX_BYTES = 12 * 1024 * 1024
-# slip broker → portfolio_accounts.id the ENTRY form preselects
-ACCOUNT_HINT = {"DIME": "dime"}
 # How a broker's name is printed on a Thai bank slip, by the Latin name the
 # account carries. Any name containing one of BROKER_WORDS is a broker even
 # when no account matches it.
@@ -83,7 +81,7 @@ def read_slip(file: UploadFile | None = File(None), files: list[UploadFile] = Fi
     except (ImportError, RuntimeError, TimeoutError, OSError) as exc:
         raise HTTPException(status_code=503, detail=f"OCR engine unavailable: {exc}") from exc
     if out.get("form"):
-        out["form"]["account_hint"] = ACCOUNT_HINT.get(out.get("broker") or "")
+        out["form"]["account_hint"] = slip_evidence.BROKER_ACCOUNT.get(out.get("broker") or "")
     if out.get("slip"):
         # Each screenshot is stored under its own hash; every sidecar carries
         # the whole reading, so any one of them cites the order.
