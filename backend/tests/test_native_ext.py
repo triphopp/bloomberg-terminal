@@ -126,6 +126,27 @@ def test_report_names_every_kernel_on_numpy_or_stale(monkeypatch, tmp_path):
     assert {k["kernel"]: k for k in rep["kernels"]}["iv"]["rebuild_needed"] is True
 
 
+def test_build_status_covers_every_kernel_in_the_checkout(monkeypatch, tmp_path):
+    src = write_sources(tmp_path / "src", {"lib.rs": b"x", "iv.rs": b"iv\n", "gex.rs": b"gex\n"})
+    built = {k: native_ext.kernel_hash(k, src) for k in ("iv", "gex")}
+    use(monkeypatch, per_kernel_crate(built, iv=2, gex=1), src)
+    assert native_ext.build_status() == "rust"
+
+    (src / "sip.rs").write_bytes(b"sip\n")                # a pull added a kernel; iv is still current
+    assert native_ext.load("iv", 2)[1] == "rust"
+    status = native_ext.build_status()
+    assert "build has no sip" in status and "older source" not in status
+
+    (src / "gex.rs").write_bytes(b"gex edited\n")
+    status = native_ext.build_status()
+    assert "build has no sip" in status and "older source: gex" in status and "iv" not in status.split("(")[0]
+
+    use(monkeypatch, fake_crate("0" * 16, iv=2, gex=1, sip=1), src)       # before per-kernel hashes
+    assert "older source" in native_ext.build_status()
+    use(monkeypatch, None, src)
+    assert native_ext.build_status().startswith("not installed")
+
+
 def test_the_installed_build_stamps_each_kernel_as_python_hashes_it():
     import pytest
     try:
