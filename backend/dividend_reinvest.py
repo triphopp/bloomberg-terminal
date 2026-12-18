@@ -338,7 +338,7 @@ def build(conn, scope: Optional[str], *, today: Optional[date] = None, fetch: bo
         "years": year_rows,
         "pending": sorted(s for s in pending if s),
         "rules": {
-            "reinvest": "buys tagged REINVEST in ENTRY (whole lot)",
+            "reinvest": "buys tagged REINVEST in RECORD (whole lot)",
             "cash": "0% — the gain vs cash is the total gain",
             "benchmark": "price index, its own dividends not included",
         },

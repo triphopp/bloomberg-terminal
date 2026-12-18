@@ -202,7 +202,7 @@ export function SlipBox({
               style={{ color: colors.accent }}
               onClick={onOpenEntry}
             >
-              → บันทึกที่ ENTRY
+              → RECORD
             </button>
           )}
         </div>

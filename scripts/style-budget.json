@@ -145,7 +145,7 @@
     "components/ceres/views/portfolio/tabs/AuditTab.tsx": 8,
     "components/ceres/views/portfolio/tabs/CashTab.tsx": 72,
     "components/ceres/views/portfolio/tabs/ImportTab.tsx": 35,
-    "components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx": 59,
+    "components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx": 53,
     "components/ceres/views/portfolio/tabs/OptionsTab.tsx": 15,
     "components/ceres/views/portfolio/tabs/RiskTab.tsx": 181,
     "components/ceres/views/portfolio/tabs/TradeLogTab.tsx": 7,
@@ -207,7 +207,7 @@
     "components/ceres/views/portfolio/ui/RiskDetailBlocks.tsx": 7,
     "components/ceres/views/portfolio/ui/RiskSummaryCard.tsx": 20,
     "components/ceres/views/portfolio/ui/SlipReader.tsx": 10,
-    "components/ceres/views/portfolio/ui/SummaryBar.tsx": 8,
+    "components/ceres/views/portfolio/ui/SummaryBar.tsx": 6,
     "components/ceres/views/portfolio/ui/TradeGuardCard.tsx": 24,
     "components/ceres/views/portfolio/ui/VarValidationCard.tsx": 5,
     "components/ceres/views/portfolio/ui/WhatIfSimPanel.tsx": 10,
@@ -235,5 +235,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 5610
+  "styleTotal": 5584
 }

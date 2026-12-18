@@ -10,14 +10,11 @@ export function SummaryBar({
   currency,
   colors,
   accountId,
-  onToggleCurrency,
 }: {
   summary: Summary | null;
   currency: "THB" | "USD";
   colors: Colors;
   accountId?: string;
-  /** Same flip as the "Y" key — the only way to do it without a keyboard. */
-  onToggleCurrency?: () => void;
 }) {
   const [editCash, setEditCash] = useState(false);
   const ledgerQ = useLedgerAccounts();
@@ -66,54 +63,26 @@ export function SummaryBar({
     ? "Not yet reconciled for every account — commissions, taxes and interest never entered are invisible to it. "
     : "";
   const cashTitle = `Idle cash = invested capital + realized P&L (equities and options) + dividends − open cost basis${adjText}. Recomputed on every trade. ${estText}Click to edit to the broker balance.`;
-  const economicPnlTitle =
-    "Economic realized P&L = (entry cost + native P&L) × exit FX − entry cost × entry FX. Uses stored trade FX when available, otherwise dated market FX estimate. Includes principal FX attribution; broker-style realized P&L excludes it.";
+  const pnlTitle =
+    economicPnl == null
+      ? undefined
+      : `Economic P&L ${economicPnl < 0 ? "-" : ""}${sym}${fmtAmt(Math.abs(economicPnl))} = (entry cost + native P&L) × exit FX − entry cost × entry FX. Uses stored trade FX when available, otherwise dated market FX estimate. Includes principal FX attribution; broker-style realized P&L (shown) excludes it.`;
+  // The ledger is folded into CASH: one cash figure on the bar, and a dot that
+  // says whether the reconciled wallets agree with the broker (amounts in the title).
+  const showLedger = ledgerAccs.length > 0 && Number.isFinite(ledgerCash);
+  const ledgerLine = showLedger
+    ? `\n\nLedger wallets (reconciled${accountId === "all" ? `, only ${ledgerAccs.map((a) => a.name).join(", ")}` : ""}): ${ledgerCash < 0 ? "-" : ""}${sym}${fmtAmt(Math.abs(ledgerCash))}, USD at ${rate.toFixed(2)}\n${ledgerTitle}`
+    : "";
 
   return (
     // Inline: sits on the account row, which owns the padding and border.
     <div className="flex flex-wrap items-center gap-x-3 py-1 text-[10px] font-mono">
-      {/* Currency + FX in one chip, first on the bar because it frames every
-          number after it. The lit symbol is the display currency (every figure
-          on the page carries the same ฿/$), the dim one is where a click — or
-          Y — takes you. Replaces the separate "FX: …" label and the orange
-          "Y VIEW IN USD" button, which said the same thing in two places. */}
-      <button
-        type="button"
-        onClick={onToggleCurrency}
-        title={`Showing ${currency} · 1 USD = ฿${summary.thb_per_usd.toFixed(2)} — click or press Y for ${currency === "THB" ? "USD" : "THB"}`}
-        className="flex items-center gap-1 hover:opacity-80"
-      >
-        <span className="font-bold text-xs">
-          <span style={{ color: currency === "THB" ? colors.accent : colors.textSecondary }}>
-            ฿
-          </span>
-          <span style={{ color: colors.textSecondary, opacity: 0.5 }}>/</span>
-          <span style={{ color: currency === "USD" ? colors.accent : colors.textSecondary }}>
-            $
-          </span>
-        </span>
-        <span style={{ color: colors.text }}>{summary.thb_per_usd.toFixed(2)}</span>
-      </button>
-      <div>
-        <span style={{ color: colors.textSecondary }}>P&L </span>
+      <div title={pnlTitle}>
+        <span className="text-bb-text-sec">P&L </span>
         <span className="font-bold text-xs" style={{ color: pnlColor(totalPnl) }}>
           {sym}
           {fmtAmt(Math.abs(totalPnl))} {totalPnl >= 0 ? "▲" : "▼"}
         </span>
-        {economicPnl != null && (
-          <span
-            className="ml-1.5 text-[8px]"
-            style={{ color: colors.textSecondary }}
-            title={economicPnlTitle}
-          >
-            econ{" "}
-            <span style={{ color: pnlColor(economicPnl) }}>
-              {economicPnl < 0 ? "-" : ""}
-              {sym}
-              {fmtAmt(Math.abs(economicPnl))}
-            </span>
-          </span>
-        )}
       </div>
       <div>
         <span style={{ color: colors.textSecondary }}>WIN </span>
@@ -145,7 +114,7 @@ export function SummaryBar({
       )}
       <button
         type="button"
-        title={cashTitle}
+        title={cashTitle + ledgerLine}
         onClick={() => setEditCash(true)}
         className="flex items-center hover:opacity-80"
       >
@@ -155,32 +124,10 @@ export function SummaryBar({
           {sym}
           {fmtAmt(Math.abs(cash))}
         </span>
+        {showLedger && (
+          <span className={`ml-1 ${ledgerAgreed ? "text-green-400" : "text-yellow-400"}`}>●</span>
+        )}
       </button>
-      {ledgerAccs.length > 0 && Number.isFinite(ledgerCash) && (
-        <span
-          className="flex items-center"
-          title={`Ledger wallets (reconciled, native currency)\n${ledgerTitle}\nUSD valued at ${rate.toFixed(2)}${
-            accountId === "all"
-              ? `\nOnly ${ledgerAccs.map((a) => a.name).join(", ")} — other accounts are not on the ledger yet`
-              : ""
-          }`}
-        >
-          <span style={{ color: colors.textSecondary }}>
-            LEDGER
-            {accountId === "all"
-              ? `(${ledgerAccs.map((a) => a.name.toUpperCase()).join("+")})`
-              : ""}{" "}
-          </span>
-          <span className="font-bold text-xs" style={{ color: colors.text }}>
-            {ledgerCash < 0 ? "-" : ""}
-            {sym}
-            {fmtAmt(Math.abs(ledgerCash))}
-          </span>
-          <span className="ml-1" style={{ color: ledgerAgreed ? "#4ade80" : "#facc15" }}>
-            ●
-          </span>
-        </span>
-      )}
       {editCash && (
         <CashReconcileModal
           summary={summary}
@@ -191,5 +138,38 @@ export function SummaryBar({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Display currency + FX in one small chip (2026-12-19: moved off the front of the
+ * summary bar to sit by REFRESH). The lit symbol is the display currency, the dim
+ * one is where a click — or Y — takes you.
+ */
+export function CurrencyToggle({
+  currency,
+  thbPerUsd,
+  onToggle,
+}: {
+  currency: "THB" | "USD";
+  thbPerUsd: number | null | undefined;
+  onToggle: () => void;
+}) {
+  const lit = (on: boolean) => (on ? "text-bb-accent" : "text-bb-text-dim");
+  return (
+    <button
+      aria-pressed={currency === "USD"}
+      type="button"
+      onClick={onToggle}
+      title={`Showing ${currency}${thbPerUsd ? ` · 1 USD = ฿${thbPerUsd.toFixed(2)}` : ""} — click or press Y for ${currency === "THB" ? "USD" : "THB"}`}
+      className="flex items-center gap-1 text-[9px] font-mono hover:opacity-80"
+    >
+      <span className="font-bold">
+        <span className={lit(currency === "THB")}>฿</span>
+        <span className="text-bb-text-dim">/</span>
+        <span className={lit(currency === "USD")}>$</span>
+      </span>
+      {thbPerUsd ? <span className="text-bb-text-sec">{thbPerUsd.toFixed(2)}</span> : null}
+    </button>
   );
 }

@@ -19,7 +19,9 @@ export const ALL_COLS = [
   "STRATEGY",
 ] as const;
 export type ColName = (typeof ALL_COLS)[number];
-export const DEFAULT_COLS: ColName[] = [
+/** The positions table, in order — one set on every machine (the COLS picker and
+ *  DENSE went 2026-12-19). TARGET and STRATEGY are defined but not shown. */
+export const POSITION_COLS: ColName[] = [
   "SYMBOL",
   "SECTOR",
   "ENTRY",
@@ -30,14 +32,8 @@ export const DEFAULT_COLS: ColName[] = [
   "DAY P&L",
   "UNREAL",
   "% RTN",
+  "S/L",
 ];
-export const DENSE_COLS: ColName[] = ["SYMBOL", "ENTRY", "CURRENT", "% PORT", "UNREAL", "% RTN"];
-
-// ── Persisted column selection atom ─────────────────────────────────────────
-export const portfolioColsAtom = atomWithStorage<ColName[]>(
-  "bloomberg_portfolio_cols",
-  DEFAULT_COLS
-);
 
 // ── Group colors (for OpenPositionsTab) ─────────────────────────────────────
 

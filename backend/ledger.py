@@ -427,7 +427,7 @@ def post_trade(conn, *, account_id: str, side: str, symbol: str, qty, price, tra
         raise LedgerError("LEDGER_BAD_FEE_BASIS", "fee_basis must be ESTIMATED or POSTED")
     if mode(conn, account_id) == "SHADOW":
         raise LedgerError("LEDGER_SHADOW_TRADE",
-                          f"{account_id} is in SHADOW mode — enter trades in ENTRY; the ledger follows it")
+                          f"{account_id} is in SHADOW mode — enter trades in RECORD; the ledger follows it")
     b = _base(conn, account_id, currency, wallet, trade_date)
     cash = trade_cash(side, q, p, b["currency"], multiplier=multiplier, fee=fee, vat=vat, tax=tax)
     return _insert(conn, {
