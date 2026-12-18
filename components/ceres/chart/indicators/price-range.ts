@@ -4,7 +4,8 @@
  * Two clicks on the price pane: the first is where the move starts, the second
  * where it ends. The box between them reads the change in price, the change in
  * percent (against the FIRST click's price — click order, not left to right, so
- * measuring a drop from a high reads negative), and the bars in between.
+ * measuring a drop from a high reads negative), the bars in between and the
+ * calendar time they span.
  *
  * Nothing is saved: a measurement is a question asked of the chart, not a
  * drawing. It stays on screen — through pans, zooms and clicks on the chart —
@@ -28,6 +29,71 @@ export interface PriceRangeMeasure {
   pct: number | null;
   /** signed bar count from start to end */
   bars: number;
+  /** calendar time between the two bars, unsigned; null when a point is not loaded */
+  elapsed: PriceRangeElapsed | null;
+}
+
+export interface PriceRangeElapsed {
+  seconds: number;
+  /** daily / weekly bars carry a date and no clock, so only whole days mean anything */
+  wholeDays: boolean;
+  /** a point sits in the future, where no bar says what time it is */
+  approx: boolean;
+}
+
+const DAY = 86_400;
+
+/** Bar time in seconds: UNIX seconds on intraday bars, a "YYYY-MM-DD" date otherwise. */
+function barSeconds(t: string | number): number {
+  return typeof t === "number" ? t : Date.parse(`${t.slice(0, 10)}T00:00:00Z`) / 1000;
+}
+
+/**
+ * Time at a bar position. Right of the last bar there is no time to read, so the
+ * n future bars are taken to last as long as the n most recent ones did — that
+ * carries weekends and nights along, which n × the interval would not.
+ */
+function secondsAt(data: OhlcvBar[], pos: number): number {
+  const last = data.length - 1;
+  const ahead = pos - last;
+  if (ahead <= 0) return barSeconds(data[pos].time);
+  const back = Math.min(ahead, last);
+  if (back === 0) return Number.NaN;
+  const end = barSeconds(data[last].time);
+  return end + ((end - barSeconds(data[last - back].time)) * ahead) / back;
+}
+
+function elapsedBetween(data: OhlcvBar[], ia: number, ib: number): PriceRangeElapsed | null {
+  if (ia < 0 || ib < 0) return null;
+  const seconds = Math.abs(secondsAt(data, ib) - secondsAt(data, ia));
+  if (!Number.isFinite(seconds)) return null;
+  return {
+    seconds,
+    wholeDays: typeof data[0].time === "string",
+    approx: Math.max(ia, ib) > data.length - 1,
+  };
+}
+
+/** "76d (2.5mo)" · "400d (1.1y)" on daily bars, "2d 4h" · "3h 25m" on intraday ones. */
+export function elapsedLabel(e: PriceRangeElapsed): string {
+  const mark = e.approx ? "≈" : "";
+  if (e.wholeDays || e.seconds >= 60 * DAY) {
+    const days = Math.round(e.seconds / DAY);
+    const long =
+      days >= 365
+        ? ` (${(days / 365.25).toFixed(1)}y)`
+        : days >= 60
+          ? ` (${(days / 30.44).toFixed(1)}mo)`
+          : "";
+    return `${mark}${days}d${long}`;
+  }
+  const minutes = Math.round(e.seconds / 60);
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60);
+  const min = minutes % 60;
+  // Two largest units: minutes say nothing once days are counted.
+  const parts = d > 0 ? [d && `${d}d`, h && `${h}h`] : [h && `${h}h`, min && `${min}m`];
+  return `${mark}${parts.filter(Boolean).join(" ") || "0m"}`;
 }
 
 function indexOfTime(data: OhlcvBar[], t: string | number): number {
@@ -53,16 +119,25 @@ export function measurePriceRange(
   const pct = start.price !== 0 ? (change / start.price) * 100 : null;
   const ia = barPosition(data, start);
   const ib = barPosition(data, end);
-  return { change, pct, bars: ia < 0 || ib < 0 ? 0 : ib - ia };
+  return {
+    change,
+    pct,
+    bars: ia < 0 || ib < 0 ? 0 : ib - ia,
+    elapsed: elapsedBetween(data, ia, ib),
+  };
 }
 
-/** Two label lines: "+1.23 (+4.56%)" and "23 bars". */
+/** Two label lines: "+1.23 (+4.56%)" and "23 bars · 33d". */
 export function priceRangeLabel(m: PriceRangeMeasure): [string, string] {
   const sign = m.change > 0 ? "+" : m.change < 0 ? "−" : "";
   const pct =
     m.pct == null ? "—" : `${m.pct > 0 ? "+" : m.pct < 0 ? "−" : ""}${Math.abs(m.pct).toFixed(2)}%`;
   const n = Math.abs(m.bars);
-  return [`${sign}${fmtPriceStd(Math.abs(m.change))} (${pct})`, `${n} bar${n === 1 ? "" : "s"}`];
+  const time = m.elapsed ? ` · ${elapsedLabel(m.elapsed)}` : "";
+  return [
+    `${sign}${fmtPriceStd(Math.abs(m.change))} (${pct})`,
+    `${n} bar${n === 1 ? "" : "s"}${time}`,
+  ];
 }
 
 /**

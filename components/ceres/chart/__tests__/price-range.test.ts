@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createPriceRangeOverlay,
+  elapsedLabel,
   measurePriceRange,
   priceRangeLabel,
 } from "../indicators/price-range.ts";
@@ -25,7 +26,7 @@ test("rise: change, % against the first click, bars", () => {
   assert.equal(m.change, 12.5);
   assert.equal(m.pct, 12.5);
   assert.equal(m.bars, 5);
-  assert.deepEqual(priceRangeLabel(m), ["+12.50 (+12.50%)", "5 bars"]);
+  assert.deepEqual(priceRangeLabel(m), ["+12.50 (+12.50%)", "5 bars · 5d"]);
 });
 
 test("click order, not left to right: measuring back from a high reads negative", () => {
@@ -37,7 +38,7 @@ test("click order, not left to right: measuring back from a high reads negative"
   assert.equal(m.change, -50);
   assert.equal(m.pct, -25);
   assert.equal(m.bars, -5);
-  assert.deepEqual(priceRangeLabel(m), ["−50.00 (−25.00%)", "5 bars"]);
+  assert.deepEqual(priceRangeLabel(m), ["−50.00 (−25.00%)", "5 bars · 5d"]);
 });
 
 test("future point counts its offset; zero start price has no %", () => {
@@ -48,7 +49,7 @@ test("future point counts its offset; zero start price has no %", () => {
   );
   assert.equal(m.bars, 4);
   assert.equal(m.pct, null);
-  assert.equal(priceRangeLabel(m)[1], "4 bars");
+  assert.equal(priceRangeLabel(m)[1], "4 bars · ≈4d");
   assert.match(priceRangeLabel(m)[0], /\(—\)$/);
 });
 
@@ -58,8 +59,43 @@ test("one bar is singular; price below 1 keeps 4 dp", () => {
     { time: "2026-01-02", price: 0.5123 },
     data
   );
-  assert.equal(priceRangeLabel(m)[1], "1 bar");
+  assert.equal(priceRangeLabel(m)[1], "1 bar · 1d");
   assert.match(priceRangeLabel(m)[0], /^\+0\.0123 /);
+});
+
+test("time is the calendar's, weekends included; future bars repeat the recent pace", () => {
+  // Thu Fri | Mon Tue
+  const week = ["2026-01-08", "2026-01-09", "2026-01-12", "2026-01-13"].map((time) => ({
+    ...data[0],
+    time,
+  }));
+  const at = (time: string, futureBars?: number) => ({ time, price: 100, futureBars });
+  const label = (a: ReturnType<typeof at>, b: ReturnType<typeof at>) =>
+    priceRangeLabel(measurePriceRange(a, b, week))[1];
+  assert.equal(label(at("2026-01-09"), at("2026-01-12")), "1 bar · 3d");
+  assert.equal(label(at("2026-01-13"), at("2026-01-13", 2)), "2 bars · ≈4d");
+  // a point whose bar is not loaded has no time
+  assert.equal(label(at("2025-12-01"), at("2026-01-12")), "0 bars");
+});
+
+test("intraday bars read in hours and minutes", () => {
+  const t0 = 1_767_000_000;
+  const bars = [0, 5, 10, 205, 3120].map((m) => ({ ...data[0], time: t0 + m * 60 }));
+  const label = (i: number, j: number) =>
+    priceRangeLabel(
+      measurePriceRange({ time: bars[i].time, price: 1 }, { time: bars[j].time, price: 1 }, bars)
+    )[1];
+  assert.equal(label(0, 0), "0 bars · 0m");
+  assert.equal(label(0, 1), "1 bar · 5m");
+  assert.equal(label(3, 0), "3 bars · 3h 25m");
+  assert.equal(label(0, 4), "4 bars · 2d 4h");
+});
+
+test("long spans add months, then years", () => {
+  const days = (n: number) => elapsedLabel({ seconds: n * 86_400, wholeDays: true, approx: false });
+  assert.equal(days(59), "59d");
+  assert.equal(days(76), "76d (2.5mo)");
+  assert.equal(days(400), "400d (1.1y)");
 });
 
 test("overlay paints with only a start, with a preview, and finished", () => {
@@ -96,7 +132,7 @@ test("overlay paints with only a start, with a preview, and finished", () => {
   draw(createPriceRangeOverlay(start, null));
   assert.equal(texts.length, 0);
   draw(createPriceRangeOverlay(start, null, { current: { time: "2026-01-04", price: 110 } }));
-  assert.deepEqual(texts.splice(0), ["+10.00 (+10.00%)", "2 bars"]);
+  assert.deepEqual(texts.splice(0), ["+10.00 (+10.00%)", "2 bars · 2d"]);
   draw(createPriceRangeOverlay(start, { time: "2026-01-06", price: 90 }));
-  assert.deepEqual(texts.splice(0), ["−10.00 (−10.00%)", "4 bars"]);
+  assert.deepEqual(texts.splice(0), ["−10.00 (−10.00%)", "4 bars · 4d"]);
 });

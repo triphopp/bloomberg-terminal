@@ -33,7 +33,7 @@ function RulerIcon() {
   );
 }
 
-/** Price Range / measure: click a start and an end, read Δprice, Δ% and bars. */
+/** Price Range / measure: click a start and an end, read Δprice, Δ%, bars and time. */
 export function PriceRangeControls({
   armed,
   pending,
@@ -59,7 +59,7 @@ export function PriceRangeControls({
             : "Click where the move starts on the price pane — click here to cancel"
           : shown
             ? "Clear the measurement (or click the chart / Esc)"
-            : "Price Range: click two points to measure the change in price, % and bars. Not saved"
+            : "Price Range: click two points to measure the change in price, %, bars and time. Not saved"
       }
       aria-label="Measure price range"
       aria-pressed={armed}
