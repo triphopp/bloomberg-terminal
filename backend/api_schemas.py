@@ -222,7 +222,95 @@ class RatesCurveOut(_Shape):
     asOf: str
 
 
+# ── /api/news/research (backend/research_feed.py) ───────────────────────────
+
+
+class SpfPair(_Shape):
+    prev: float | None = Field(description="the previous survey's figure; null = not asked then")
+    new: float | None
+
+
+class SpfRow(_Shape):
+    group: str = Field(description='"Quarterly data", "Annual data (…)"')
+    label: str = Field(description='"2026:Q4"')
+    values: list[SpfPair] = Field(description="one per entry of the table's columns")
+
+
+class SpfTable(_Shape):
+    title: str
+    columns: list[str]
+    rows: list[SpfRow]
+
+
+class SpfSurvey(_Shape):
+    period: str = Field(description='"2026 Q4"')
+    released: str | None
+    url: str
+    headlines: list[str] = Field(description="the release's own section headings")
+    tables: list[SpfTable]
+
+
+class SpfPart(_Shape):
+    error: str | None
+    pulled: str | None
+    survey: SpfSurvey | None
+
+
+class SmeRow(_Shape):
+    label: str
+    median: float = Field(description="%")
+    p25: float | None
+    p75: float | None
+    prev: float | None = Field(description="median of the survey before; null = not asked then")
+    n: int | None = Field(description="respondents who answered")
+
+
+class SmeGroup(_Shape):
+    title: str
+    rows: list[SmeRow]
+
+
+class SmeSurvey(_Shape):
+    period: str = Field(description='"October 2026"')
+    prev_period: str | None
+    released: str | None = Field(description="the day the questions went out")
+    url: str
+    data_url: str
+    groups: list[SmeGroup]
+
+
+class SmePart(_Shape):
+    error: str | None
+    pulled: str | None
+    survey: SmeSurvey | None
+
+
+class ResearchHeadline(_Shape):
+    title: str
+    outlet: str
+    url: str
+    published_at: str
+
+
+class ResearchNews(_Shape):
+    id: str = Field(description="bofa · pulse · jpm · gs")
+    label: str
+    note: str
+    error: str | None
+    pulled: str | None
+    items: list[ResearchHeadline]
+
+
+class ResearchOut(_Shape):
+    """GET /api/news/research — two Fed surveys with numbers, four sources as headlines."""
+
+    spf: SpfPart
+    sme: SmePart
+    news: list[ResearchNews]
+    pending: list[str] = Field(description="sources being read now — ask again shortly")
+
+
 #: Every model that goes into lib/api-schema.json, in a stable order.
 SCHEMAS: list[type[BaseModel]] = [
-    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
+    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut, ResearchOut,
 ]

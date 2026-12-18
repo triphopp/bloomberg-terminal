@@ -1,5 +1,6 @@
 "use client";
 
+import type { components } from "@/lib/api-types.gen";
 import {
   keepPreviousData,
   useMutation,
@@ -75,6 +76,38 @@ export function useNewsFeed(topics: string[]) {
   });
   const refresh = useCallback(() => {
     fresh.arm();
+    return query.refetch();
+  }, [fresh, query.refetch]);
+  return { ...query, refresh };
+}
+
+/** A cold start reads two workbooks and five pages: ~10 s. Past this many looks, wait for the next poll. */
+const RESEARCH_FOLLOW_UPS = 12;
+
+/** RESEARCH tab. The backend answers with what it holds and names the sources it
+ *  is still reading (`pending`); ask again while there are any. */
+export function useResearch() {
+  const fresh = useFreshFlag();
+  const followUps = useRef(0);
+  const query = useQuery<components["schemas"]["ResearchOut"]>({
+    queryKey: ["news-research"],
+    staleTime: FIVE_MIN,
+    refetchInterval: (q) =>
+      q.state.data?.pending.length && followUps.current <= RESEARCH_FOLLOW_UPS
+        ? 2000
+        : 6 * FIVE_MIN,
+    queryFn: async ({ signal }) => {
+      const data = await apiGet<components["schemas"]["ResearchOut"]>(
+        `/api/news/research${fresh.take() ? "?fresh=1" : ""}`,
+        signal
+      );
+      followUps.current = data.pending.length ? followUps.current + 1 : 0;
+      return data;
+    },
+  });
+  const refresh = useCallback(() => {
+    fresh.arm();
+    followUps.current = 0;
     return query.refetch();
   }, [fresh, query.refetch]);
   return { ...query, refresh };

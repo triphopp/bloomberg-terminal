@@ -225,6 +225,127 @@
         "title": "RatesCurveOut",
         "type": "object"
       },
+      "ResearchHeadline": {
+        "additionalProperties": false,
+        "properties": {
+          "outlet": {
+            "title": "Outlet",
+            "type": "string"
+          },
+          "published_at": {
+            "title": "Published At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "outlet",
+          "url",
+          "published_at"
+        ],
+        "title": "ResearchHeadline",
+        "type": "object"
+      },
+      "ResearchNews": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "description": "bofa · pulse · jpm · gs",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchHeadline"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "note",
+          "error",
+          "pulled",
+          "items"
+        ],
+        "title": "ResearchNews",
+        "type": "object"
+      },
+      "ResearchOut": {
+        "additionalProperties": false,
+        "description": "GET /api/news/research — two Fed surveys with numbers, four sources as headlines.",
+        "properties": {
+          "news": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchNews"
+            },
+            "title": "News",
+            "type": "array"
+          },
+          "pending": {
+            "description": "sources being read now — ask again shortly",
+            "items": {
+              "type": "string"
+            },
+            "title": "Pending",
+            "type": "array"
+          },
+          "sme": {
+            "$ref": "#/components/schemas/SmePart"
+          },
+          "spf": {
+            "$ref": "#/components/schemas/SpfPart"
+          }
+        },
+        "required": [
+          "spf",
+          "sme",
+          "news",
+          "pending"
+        ],
+        "title": "ResearchOut",
+        "type": "object"
+      },
       "RsCounts": {
         "additionalProperties": false,
         "properties": {
@@ -1332,6 +1453,387 @@
           "as_of"
         ],
         "title": "RsUniverse",
+        "type": "object"
+      },
+      "SmeGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SmeRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "rows"
+        ],
+        "title": "SmeGroup",
+        "type": "object"
+      },
+      "SmePart": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          },
+          "survey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmeSurvey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "pulled",
+          "survey"
+        ],
+        "title": "SmePart",
+        "type": "object"
+      },
+      "SmeRow": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "median": {
+            "description": "%",
+            "title": "Median",
+            "type": "number"
+          },
+          "n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "respondents who answered",
+            "title": "N"
+          },
+          "p25": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P25"
+          },
+          "p75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P75"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "median of the survey before; null = not asked then",
+            "title": "Prev"
+          }
+        },
+        "required": [
+          "label",
+          "median",
+          "p25",
+          "p75",
+          "prev",
+          "n"
+        ],
+        "title": "SmeRow",
+        "type": "object"
+      },
+      "SmeSurvey": {
+        "additionalProperties": false,
+        "properties": {
+          "data_url": {
+            "title": "Data Url",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SmeGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "period": {
+            "description": "\"October 2026\"",
+            "title": "Period",
+            "type": "string"
+          },
+          "prev_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Period"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day the questions went out",
+            "title": "Released"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "prev_period",
+          "released",
+          "url",
+          "data_url",
+          "groups"
+        ],
+        "title": "SmeSurvey",
+        "type": "object"
+      },
+      "SpfPair": {
+        "additionalProperties": false,
+        "properties": {
+          "new": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the previous survey's figure; null = not asked then",
+            "title": "Prev"
+          }
+        },
+        "required": [
+          "prev",
+          "new"
+        ],
+        "title": "SpfPair",
+        "type": "object"
+      },
+      "SpfPart": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          },
+          "survey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpfSurvey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "pulled",
+          "survey"
+        ],
+        "title": "SpfPart",
+        "type": "object"
+      },
+      "SpfRow": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "\"Quarterly data\", \"Annual data (…)\"",
+            "title": "Group",
+            "type": "string"
+          },
+          "label": {
+            "description": "\"2026:Q4\"",
+            "title": "Label",
+            "type": "string"
+          },
+          "values": {
+            "description": "one per entry of the table's columns",
+            "items": {
+              "$ref": "#/components/schemas/SpfPair"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group",
+          "label",
+          "values"
+        ],
+        "title": "SpfRow",
+        "type": "object"
+      },
+      "SpfSurvey": {
+        "additionalProperties": false,
+        "properties": {
+          "headlines": {
+            "description": "the release's own section headings",
+            "items": {
+              "type": "string"
+            },
+            "title": "Headlines",
+            "type": "array"
+          },
+          "period": {
+            "description": "\"2026 Q4\"",
+            "title": "Period",
+            "type": "string"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/SpfTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "released",
+          "url",
+          "headlines",
+          "tables"
+        ],
+        "title": "SpfSurvey",
+        "type": "object"
+      },
+      "SpfTable": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SpfRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "columns",
+          "rows"
+        ],
+        "title": "SpfTable",
         "type": "object"
       }
     }

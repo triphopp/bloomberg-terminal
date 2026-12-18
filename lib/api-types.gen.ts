@@ -125,6 +125,50 @@ export interface components {
              */
             usError: string | null;
         };
+        /** ResearchHeadline */
+        ResearchHeadline: {
+            /** Outlet */
+            outlet: string;
+            /** Published At */
+            published_at: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** ResearchNews */
+        ResearchNews: {
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * @description bofa · pulse · jpm · gs
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["ResearchHeadline"][];
+            /** Label */
+            label: string;
+            /** Note */
+            note: string;
+            /** Pulled */
+            pulled: string | null;
+        };
+        /**
+         * ResearchOut
+         * @description GET /api/news/research — two Fed surveys with numbers, four sources as headlines.
+         */
+        ResearchOut: {
+            /** News */
+            news: components["schemas"]["ResearchNews"][];
+            /**
+             * Pending
+             * @description sources being read now — ask again shortly
+             */
+            pending: string[];
+            sme: components["schemas"]["SmePart"];
+            spf: components["schemas"]["SpfPart"];
+        };
         /** RsCounts */
         RsCounts: {
             /** Downloaded */
@@ -489,6 +533,130 @@ export interface components {
             name: string;
             /** Source */
             source: string;
+        };
+        /** SmeGroup */
+        SmeGroup: {
+            /** Rows */
+            rows: components["schemas"]["SmeRow"][];
+            /** Title */
+            title: string;
+        };
+        /** SmePart */
+        SmePart: {
+            /** Error */
+            error: string | null;
+            /** Pulled */
+            pulled: string | null;
+            survey: components["schemas"]["SmeSurvey"] | null;
+        };
+        /** SmeRow */
+        SmeRow: {
+            /** Label */
+            label: string;
+            /**
+             * Median
+             * @description %
+             */
+            median: number;
+            /**
+             * N
+             * @description respondents who answered
+             */
+            n: number | null;
+            /** P25 */
+            p25: number | null;
+            /** P75 */
+            p75: number | null;
+            /**
+             * Prev
+             * @description median of the survey before; null = not asked then
+             */
+            prev: number | null;
+        };
+        /** SmeSurvey */
+        SmeSurvey: {
+            /** Data Url */
+            data_url: string;
+            /** Groups */
+            groups: components["schemas"]["SmeGroup"][];
+            /**
+             * Period
+             * @description "October 2026"
+             */
+            period: string;
+            /** Prev Period */
+            prev_period: string | null;
+            /**
+             * Released
+             * @description the day the questions went out
+             */
+            released: string | null;
+            /** Url */
+            url: string;
+        };
+        /** SpfPair */
+        SpfPair: {
+            /** New */
+            new: number | null;
+            /**
+             * Prev
+             * @description the previous survey's figure; null = not asked then
+             */
+            prev: number | null;
+        };
+        /** SpfPart */
+        SpfPart: {
+            /** Error */
+            error: string | null;
+            /** Pulled */
+            pulled: string | null;
+            survey: components["schemas"]["SpfSurvey"] | null;
+        };
+        /** SpfRow */
+        SpfRow: {
+            /**
+             * Group
+             * @description "Quarterly data", "Annual data (…)"
+             */
+            group: string;
+            /**
+             * Label
+             * @description "2026:Q4"
+             */
+            label: string;
+            /**
+             * Values
+             * @description one per entry of the table's columns
+             */
+            values: components["schemas"]["SpfPair"][];
+        };
+        /** SpfSurvey */
+        SpfSurvey: {
+            /**
+             * Headlines
+             * @description the release's own section headings
+             */
+            headlines: string[];
+            /**
+             * Period
+             * @description "2026 Q4"
+             */
+            period: string;
+            /** Released */
+            released: string | null;
+            /** Tables */
+            tables: components["schemas"]["SpfTable"][];
+            /** Url */
+            url: string;
+        };
+        /** SpfTable */
+        SpfTable: {
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: components["schemas"]["SpfRow"][];
+            /** Title */
+            title: string;
         };
     };
     responses: never;

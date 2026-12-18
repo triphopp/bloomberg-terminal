@@ -265,6 +265,13 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                         "ROTATION tab of the right column: headlines of each US GICS sector beside its ROT quadrant, headline tone counted (POS/NEG/NEU word list, not meaning) and whether tone CONFIRMS or DIVERGES from the quadrant"),
         "rotation_th": ("/api/news/rotation", {"market": "TH", "kind": "industry"},
                         "ROTATION tab, Thai market: headlines naming the largest members of each SET industry group, tone and its read against the group's ROT quadrant"),
+        "research": ("/api/news/research", {},
+                     "RESEARCH tab: survey medians against the survey before — sme = NY Fed Survey of Market "
+                     "Expectations (fed funds path by meeting, PCE, GDP, unemployment, recession odds; %, p25/p75 = "
+                     "middle half; published weeks after it was taken), spf = Philadelphia Fed Survey of Professional "
+                     "Forecasters (quarterly) — and headlines about the BofA Fund Manager Survey, Bloomberg Markets "
+                     "Pulse, JPMorgan's Treasury client survey (stories that mention it) and Goldman Sachs Insights. "
+                     "The headlines are secondary: the reports themselves are not read here. Opinions, not a signal"),
         "data": ("/api/v2/series", {},
                  "DATA tab: published series recorded here day by day (e.g. DRAM spot prices): last value, date, source"),
     },
@@ -664,7 +671,38 @@ def _iv_minimum(data: Any, points: int) -> Any:
             "slices": rows}
 
 
+def _research(data: Any, points: int) -> Any:
+    """Survey tables as label → figures (no list for `shrink` to cut: a median without its
+    neighbours misleads), and the newest few headlines of each source."""
+    if not isinstance(data, dict) or "news" not in data:
+        return data
+    spf, sme = data["spf"].get("survey"), data["sme"].get("survey")
+    out: dict[str, Any] = {"pending": data.get("pending") or None}
+    if sme:
+        out["ny_fed_sme"] = {
+            **{k: sme.get(k) for k in ("period", "prev_period", "released", "url")},
+            "unit": "%; [median, previous survey's median, p25, p75]",
+            **{g["title"]: {r["label"]: str([r["median"], r["prev"], r["p25"], r["p75"]]) for r in g["rows"]}
+               for g in sme["groups"]},
+        }
+    if spf:
+        out["philly_fed_spf"] = {
+            **{k: spf.get(k) for k in ("period", "released", "url")},
+            "changes": " | ".join(spf["headlines"]), "unit": "new (previous survey)",
+            **{t["title"]: {f"{r['group']} {r['label']}": ", ".join(
+                f"{c} {v['new']} ({v['prev']})" for c, v in zip(t["columns"], r["values"])) for r in t["rows"]}
+               for t in spf["tables"]},
+        }
+    for n in data["news"]:
+        out[n["id"]] = {"source": n["label"], "note": n["note"], "error": n["error"],
+                        "total": len(n["items"]),
+                        "newest": {f"{a['published_at'][:10]} {a['outlet']} #{i + 1}": f"{a['title']} <{a['url']}>"
+                                   for i, a in enumerate(n["items"][:6])}}
+    return out
+
+
 _SHAPES: dict[tuple[str, str], Shape] = {
+    ("news", "research"): _research,
     ("options", "iv-min"): _iv_minimum,
     ("market", "rotation_us"): _rotation,
     ("market", "rotation_th"): _rotation,
