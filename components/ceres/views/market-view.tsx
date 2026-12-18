@@ -86,16 +86,12 @@ import {
 } from "../chart";
 import type { BarInterval, IndicatorRegistryEntry, OhlcvBar, TimePeriod } from "../chart";
 import { ChartSplitArea } from "../chart/ChartSplitArea";
+import { ChartToolFolders } from "../chart/ChartToolFolders";
 import { CompareChart } from "../chart/CompareChart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
-import { OIProfileControls } from "../chart/OIProfileControls";
-import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
-import { OrderFlowToggles } from "../chart/OrderFlowToggles";
-import { PriceRangeControls } from "../chart/PriceRangeControls";
-import { RegressionControls } from "../chart/RegressionControls";
-import { TrendLineControls } from "../chart/TrendLineControls";
+import { useOptionLevels } from "../chart/OptionLevels";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { oiStripRoom } from "../chart/oi-profile-overlay";
@@ -3260,6 +3256,31 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     </FitRow>
   );
 
+  const compareButton = (
+    <button
+      type="button"
+      className="flex items-center gap-0.5 px-1 text-[8px] font-normal"
+      style={{ color: comparing ? colors.accent : colors.textSecondary }}
+      title="Compare 2–10 symbols as candles on one % scale"
+      aria-label="Compare symbols"
+      onClick={(event) => {
+        // Start from the chart on screen: only the others are left to type.
+        setCompareInput(
+          comparing ? compareSymbols.join(", ") : selectedSymbol ? `${selectedSymbol}, ` : ""
+        );
+        setCompareError("");
+        const rect = event.currentTarget.getBoundingClientRect();
+        setComparePos({
+          left: Math.min(rect.left, window.innerWidth - 296),
+          top: rect.bottom + 2,
+        });
+        setCompareEditorOpen((open) => !open);
+      }}
+    >
+      <GitCompareArrows className="h-3 w-3" /> COMPARE
+    </button>
+  );
+
   const chartTools = (
     <>
       {(heatmapChartType === "candle" || comparing) && (
@@ -3289,101 +3310,72 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               chipsTarget={indicatorLegendEl}
             />
           )}
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              className="flex items-center gap-0.5 px-1 text-[8px] font-normal"
-              style={{ color: comparing ? colors.accent : colors.textSecondary }}
-              title="Compare 2–10 symbols as candles on one % scale"
-              aria-label="Compare symbols"
-              onClick={(event) => {
-                // Start from the chart on screen: only the others are left to type.
-                setCompareInput(
-                  comparing
-                    ? compareSymbols.join(", ")
-                    : selectedSymbol
-                      ? `${selectedSymbol}, `
-                      : ""
-                );
-                setCompareError("");
-                const rect = event.currentTarget.getBoundingClientRect();
-                setComparePos({
-                  left: Math.min(rect.left, window.innerWidth - 296),
-                  top: rect.bottom + 2,
-                });
-                setCompareEditorOpen((open) => !open);
-              }}
-            >
-              <GitCompareArrows className="h-3 w-3" /> COMPARE
-            </button>
-            {compareEditorOpen &&
-              comparePos &&
-              createPortal(
-                <form
-                  className="fixed z-50 w-72 border p-2 shadow-xl font-mono"
-                  style={{
-                    background: "#0b0b0b",
-                    borderColor: colors.border,
-                    left: comparePos.left,
-                    top: comparePos.top,
-                  }}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const symbols = [
-                      ...new Set(
-                        compareInput
-                          .toUpperCase()
-                          .split(/[\s,]+/)
-                          .filter(Boolean)
-                      ),
-                    ];
-                    if (
-                      symbols.length < 2 ||
-                      symbols.length > 10 ||
-                      symbols.some((s) => !/^[A-Z0-9^.=_-]+$/.test(s))
-                    ) {
-                      setCompareError("Enter 2–10 valid symbols, separated by commas.");
-                      return;
-                    }
-                    setCompareSymbols(symbols);
-                    setScalingUnit("NATIVE");
-                    setCompareEditorOpen(false);
-                  }}
-                >
-                  <div className="text-[9px] mb-1" style={{ color: colors.textSecondary }}>
-                    COMPARE SYMBOLS · 2–10
-                  </div>
-                  <input
-                    // biome-ignore lint/a11y/noAutofocus: the box opened to be typed into
-                    autoFocus
-                    value={compareInput}
-                    onChange={(event) => setCompareInput(event.target.value)}
-                    placeholder="AAPL, MSFT, BTC-USD"
-                    className="w-full border px-1 py-1 text-[10px] outline-none"
-                    style={{ background: "#000", borderColor: colors.border, color: colors.text }}
-                  />
-                  {compareError && (
-                    <div className="text-[9px] mt-1 text-red-400">{compareError}</div>
-                  )}
-                  <div className="flex justify-between gap-2 mt-2 text-[9px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCompareSymbols([]);
-                        setCompareEditorOpen(false);
-                      }}
-                      style={{ color: colors.textSecondary }}
-                    >
-                      CLEAR
-                    </button>
-                    <button type="submit" style={{ color: colors.accent }}>
-                      APPLY ↵
-                    </button>
-                  </div>
-                </form>,
-                document.body
-              )}
-          </div>
+          {comparing && compareButton}
+          {compareEditorOpen &&
+            comparePos &&
+            createPortal(
+              <form
+                className="fixed z-50 w-72 border p-2 shadow-xl font-mono"
+                style={{
+                  background: "#0b0b0b",
+                  borderColor: colors.border,
+                  left: comparePos.left,
+                  top: comparePos.top,
+                }}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const symbols = [
+                    ...new Set(
+                      compareInput
+                        .toUpperCase()
+                        .split(/[\s,]+/)
+                        .filter(Boolean)
+                    ),
+                  ];
+                  if (
+                    symbols.length < 2 ||
+                    symbols.length > 10 ||
+                    symbols.some((s) => !/^[A-Z0-9^.=_-]+$/.test(s))
+                  ) {
+                    setCompareError("Enter 2–10 valid symbols, separated by commas.");
+                    return;
+                  }
+                  setCompareSymbols(symbols);
+                  setScalingUnit("NATIVE");
+                  setCompareEditorOpen(false);
+                }}
+              >
+                <div className="text-[9px] mb-1" style={{ color: colors.textSecondary }}>
+                  COMPARE SYMBOLS · 2–10
+                </div>
+                <input
+                  // biome-ignore lint/a11y/noAutofocus: the box opened to be typed into
+                  autoFocus
+                  value={compareInput}
+                  onChange={(event) => setCompareInput(event.target.value)}
+                  placeholder="AAPL, MSFT, BTC-USD"
+                  className="w-full border px-1 py-1 text-[10px] outline-none"
+                  style={{ background: "#000", borderColor: colors.border, color: colors.text }}
+                />
+                {compareError && <div className="text-[9px] mt-1 text-red-400">{compareError}</div>}
+                <div className="flex justify-between gap-2 mt-2 text-[9px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareSymbols([]);
+                      setCompareEditorOpen(false);
+                    }}
+                    style={{ color: colors.textSecondary }}
+                  >
+                    CLEAR
+                  </button>
+                  <button type="submit" style={{ color: colors.accent }}>
+                    APPLY ↵
+                  </button>
+                </div>
+              </form>,
+              document.body
+            )}
           {!comparing && (
             <>
               {scalingUnit !== "NATIVE" && (
@@ -3398,143 +3390,73 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   {scalingUnit} ×
                 </button>
               )}
-              <OptionLevelsButton
-                state={optionLevels}
-                symbol={selectedSymbol}
-                border={colors.border}
-                muted={colors.textSecondary}
-              />
-              {(() => {
-                // Volume Profile needs traded volume, and several things reachable
-                // from this view report none: calculated indices (^VIX, ^OVX — a
-                // formula over option prices, nothing actually trades), yields
-                // (^TNX) and FX (=X). Cash indices like ^GSPC/^DJI DO carry volume
-                // (Yahoo sums the constituents), so this can't key off "is an index".
-                // Show the button greyed out with a reason rather than unmounting
-                // it, which reads as "the indicator vanished".
-                const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
-                return (
-                  <button
-                    type="button"
-                    className="text-[8px] px-1 py-0 font-normal border"
-                    style={{
-                      borderColor: heatmapShowVP && hasVolume ? colors.accent : colors.border,
-                      color: !hasVolume
-                        ? colors.border
-                        : heatmapShowVP
-                          ? colors.accent
-                          : colors.textSecondary,
-                      background: heatmapShowVP && hasVolume ? `${colors.accent}15` : "transparent",
-                      cursor: hasVolume ? "pointer" : "not-allowed",
-                    }}
-                    disabled={!hasVolume}
-                    title={
-                      hasVolume
-                        ? "Volume Profile"
-                        : "Volume Profile — this symbol reports no volume (calculated indices like VIX, plus yields and FX, quote a level with nothing trading behind it)"
-                    }
-                    onClick={toggleHeatmapVP}
-                  >
-                    VP
-                  </button>
-                );
-              })()}
-              {mktOIEligible && (
-                <OIProfileControls
-                  shown={mktShowOI}
-                  maxDte={mktOIMaxDte}
-                  onToggle={toggleMktOI}
-                  onMaxDte={setMktOIMaxDte}
-                  border={colors.border}
-                  muted={colors.textSecondary}
-                />
-              )}
-              {(() => {
-                const hasVolume = heatmapOhlcv.some((d) => (d.volume ?? 0) > 0);
-                return (
-                  <button
-                    type="button"
-                    className="text-[8px] px-1 py-0 font-normal border"
-                    style={{
-                      borderColor: heatmapShowVolumeEvents && hasVolume ? "#26a69a" : colors.border,
-                      color: !hasVolume
-                        ? colors.border
-                        : heatmapShowVolumeEvents
-                          ? "#26a69a"
-                          : colors.textSecondary,
-                      background:
-                        heatmapShowVolumeEvents && hasVolume ? "#26a69a15" : "transparent",
-                      cursor: hasVolume ? "pointer" : "not-allowed",
-                    }}
-                    disabled={!hasVolume}
-                    title={
-                      hasVolume
-                        ? "Volume Events — classify each bar's participation against its result (climax / absorption / vacuum / breakout / no-demand / dry-up) as chips on the bars plus a list below"
-                        : "Volume Events — this symbol reports no volume, so there is nothing to classify"
-                    }
-                    onClick={toggleHeatmapVolumeEvents}
-                  >
-                    VEVT
-                  </button>
-                );
-              })()}
-              <RegressionControls
-                channels={mktRegressionChannels}
-                activeId={mktActiveRegressionId}
-                armed={mktRegressionArmed}
-                pending={mktRegressionPending}
-                options={mktRegressionOpts}
-                onToggle={toggleMktRegression}
-                onSelect={selectMktRegression}
-                onRemove={removeMktRegression}
-                onModeChange={setMktRegressionMode}
-                border={colors.border}
-                muted={colors.textSecondary}
-              />
-              <TrendLineControls
-                count={mktTrendLines.length}
-                armed={mktTrendArmed}
-                pending={mktTrendPending}
-                onToggle={toggleMktTrendLine}
-                border={colors.border}
-                muted={colors.textSecondary}
-              />
-              <PriceRangeControls
-                armed={mktRangeArmed}
-                pending={mktRangePending}
-                shown={mktRangeShown}
-                onToggle={toggleMktPriceRange}
-                border={colors.border}
-                muted={colors.textSecondary}
-              />
-              {heatmapSupportsEvents && (
-                <button
-                  type="button"
-                  className="text-[8px] px-1 py-0 font-normal border"
-                  style={{
-                    borderColor: heatmapShowPE ? "#ba68c8" : colors.border,
-                    color: heatmapShowPE ? "#ba68c8" : colors.textSecondary,
-                    background: heatmapShowPE ? "#ba68c815" : "transparent",
-                  }}
-                  onClick={toggleHeatmapPE}
-                  title="Toggle Trailing P/E history pane"
-                >
-                  P/E{heatmapShowPE && heatmapPeLoading ? "…" : ""}
-                </button>
-              )}
-              <OrderFlowToggles
+              <ChartToolFolders
                 colors={colors}
-                footprintSource={footprintSource}
-                showFootprint={showFootprint}
-                toggleFootprint={toggleFootprint}
-                footprintLoading={footprintLoading}
-                footprintError={footprintError}
-                footprintStream={footprintStream}
-                darkFlowEligible={darkFlowEligible}
-                showDarkFlow={showDarkFlow}
-                toggleDarkFlow={toggleDarkFlow}
-                darkFlowLoading={darkFlowLoading}
-                darkFlowError={darkFlowError}
+                symbol={selectedSymbol}
+                volume={{
+                  available: heatmapOhlcv.some((d) => (d.volume ?? 0) > 0),
+                  showProfile: heatmapShowVP,
+                  toggleProfile: toggleHeatmapVP,
+                  showEvents: heatmapShowVolumeEvents,
+                  toggleEvents: toggleHeatmapVolumeEvents,
+                }}
+                flow={{
+                  footprintSource,
+                  showFootprint,
+                  toggleFootprint,
+                  footprintLoading,
+                  footprintError,
+                  footprintStream,
+                  darkFlowEligible,
+                  showDarkFlow,
+                  toggleDarkFlow,
+                  darkFlowLoading,
+                  darkFlowError,
+                }}
+                levels={optionLevels}
+                oi={
+                  mktOIEligible
+                    ? {
+                        shown: mktShowOI,
+                        maxDte: mktOIMaxDte,
+                        onToggle: toggleMktOI,
+                        onMaxDte: setMktOIMaxDte,
+                      }
+                    : null
+                }
+                regression={{
+                  channels: mktRegressionChannels,
+                  activeId: mktActiveRegressionId,
+                  armed: mktRegressionArmed,
+                  pending: mktRegressionPending,
+                  options: mktRegressionOpts,
+                  onToggle: toggleMktRegression,
+                  onSelect: selectMktRegression,
+                  onRemove: removeMktRegression,
+                  onModeChange: setMktRegressionMode,
+                }}
+                trend={{
+                  count: mktTrendLines.length,
+                  armed: mktTrendArmed,
+                  pending: mktTrendPending,
+                  onToggle: toggleMktTrendLine,
+                }}
+                range={{
+                  armed: mktRangeArmed,
+                  pending: mktRangePending,
+                  shown: mktRangeShown,
+                  onToggle: toggleMktPriceRange,
+                }}
+                valuation={
+                  heatmapSupportsEvents
+                    ? {
+                        shown: heatmapShowPE,
+                        loading: heatmapPeLoading,
+                        toggle: toggleHeatmapPE,
+                      }
+                    : null
+                }
+                compare={{ button: compareButton, editorOpen: compareEditorOpen }}
               />
             </>
           )}
