@@ -511,6 +511,7 @@ PERIOD_TO_YF: dict[str, str] = {
     "ytd": "ytd",
     "1y":  "1y",
     "5y":  "5y",
+    "10y": "10y",
     "max": "max",
 }
 
@@ -523,6 +524,7 @@ HISTORY_PERIOD_MAP: dict[str, tuple[str, str]] = {
     "ytd": ("ytd", "1d"),
     "1y":  ("1y",  "1d"),
     "5y":  ("5y",  "1wk"),
+    "10y": ("10y", "1wk"),
     "max": ("max", "1wk"),
 }
 

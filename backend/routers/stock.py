@@ -830,7 +830,7 @@ def _history_args(symbol: str, period: str, interval: str):
     ttl = (
         60 if yf_interval in ("5m", "15m")
         else 300 if is_intraday
-        else MAX_HISTORY_CACHE_TTL if period in ("max", "5y")
+        else MAX_HISTORY_CACHE_TTL if period in ("max", "10y", "5y")
         else STOCK_CACHE_TTL
     )
 

@@ -1842,6 +1842,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     viewportKey: chartViewportKey,
     extended: chartExtended,
     warmup: chartWarmup,
+    historyComplete: chartHistoryComplete,
   } = useAutoExtendRange({
     symbol: selectedSymbol,
     period: timePeriod,
@@ -3852,6 +3853,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 futureRoomBars={mktDrawingFutureRoom}
                 crosshairCursor={mktDrawingArmed}
                 onLogicalRange={onChartLogicalRange}
+                historyComplete={chartHistoryComplete}
                 viewportKey={chartViewportKey}
                 fitFromIndex={scaledFitFrom}
                 // Split: the main chart is one pane of several — fit like them.

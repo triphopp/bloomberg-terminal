@@ -29,7 +29,7 @@ export interface OhlcvBar {
 
 // ── Timeframe Types ──────────────────────────────────────────────────────────
 
-export type TimePeriod = "1d" | "5d" | "1m" | "3m" | "ytd" | "1y" | "5y" | "max";
+export type TimePeriod = "1d" | "5d" | "1m" | "3m" | "ytd" | "1y" | "5y" | "10y" | "max";
 export type BarInterval = "1m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "1d" | "1wk";
 
 /** Which period ranges are valid for each interval */
@@ -41,8 +41,8 @@ export const INTERVAL_VALID_RANGES: Record<BarInterval, TimePeriod[]> = {
   "1h": ["1d", "5d", "1m", "3m"],
   "2h": ["5d", "1m", "3m", "1y"],
   "4h": ["5d", "1m", "3m", "1y"],
-  "1d": ["1m", "3m", "ytd", "1y", "5y", "max"],
-  "1wk": ["1y", "5y", "max"],
+  "1d": ["1m", "3m", "ytd", "1y", "5y", "10y", "max"],
+  "1wk": ["1y", "5y", "10y", "max"],
 };
 
 /** Sensible default range when user picks a new interval */

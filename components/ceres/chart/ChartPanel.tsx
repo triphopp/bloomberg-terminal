@@ -129,15 +129,16 @@ export function ChartPanel({
   // before the hook that decides which window it fetches.
   const [dataState, setDataState] = useState({ barCount: 0, isLoading: false });
   const prefetchHistory = usePrefetchStockHistory();
-  const { effectivePeriod, onLogicalRange, viewportKey, extended, warmup } = useAutoExtendRange({
-    symbol: activeSymbol,
-    period: timePeriod,
-    interval: barInterval,
-    barCount: dataState.barCount,
-    isLoading: dataState.isLoading,
-    enabled: !paused,
-    onPrefetch: (p) => prefetchHistory(activeSymbol, p, barInterval),
-  });
+  const { effectivePeriod, onLogicalRange, viewportKey, extended, warmup, historyComplete } =
+    useAutoExtendRange({
+      symbol: activeSymbol,
+      period: timePeriod,
+      interval: barInterval,
+      barCount: dataState.barCount,
+      isLoading: dataState.isLoading,
+      enabled: !paused,
+      onPrefetch: (p) => prefetchHistory(activeSymbol, p, barInterval),
+    });
   const historyQuery = useStockHistory(activeSymbol, effectivePeriod, barInterval);
 
   const {
@@ -569,6 +570,7 @@ export function ChartPanel({
                       futureRoomBars={drawingFutureRoom}
                       crosshairCursor={drawingArmed}
                       onLogicalRange={onLogicalRange}
+                      historyComplete={historyComplete}
                       viewportKey={viewportKey}
                       fitFromIndex={displayFrom}
                       fitPanes

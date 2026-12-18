@@ -37,7 +37,7 @@ import {
 } from "lightweight-charts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { chartPaneHeightsAtom, chartRsiScaleAtom } from "../atoms";
-import type { LogicalRange, TimeRange } from "../chartkit";
+import { type LogicalRange, type TimeRange, clampToHistoryStart } from "../chartkit";
 import {
   applyVisibleRange,
   captureVisibleRange,
@@ -198,6 +198,14 @@ export interface ModularChartProps {
    */
   onLogicalRange?: (range: LogicalRange) => void;
   /**
+   * No wider history window will be loaded by itself (`atMaxHistory` of
+   * `useAutoExtendRange`). From then on the viewport stops at the oldest bar —
+   * a zoom out ends with every bar on screen instead of opening blank space on
+   * the left (`chartkit/history-edge.ts`). Leave false while zooming out past
+   * the oldest bar is still how more history is asked for. Read through a ref.
+   */
+  historyComplete?: boolean;
+  /**
    * Identity of what is being charted, from the viewer's point of view —
    * typically symbol + the timeframe they picked.
    *
@@ -308,6 +316,7 @@ export function ModularChart({
   onPointerMove,
   futureRoomBars = 0,
   onLogicalRange,
+  historyComplete = false,
   viewportKey,
   fitFromIndex = 0,
   fitPanes = false,
@@ -348,6 +357,10 @@ export function ModularChart({
   pointerMoveRef.current = onPointerMove;
   const logicalRangeRef = useRef(onLogicalRange);
   logicalRangeRef.current = onLogicalRange;
+  const historyCompleteRef = useRef(historyComplete);
+  historyCompleteRef.current = historyComplete;
+  /** Re-reads the viewport against the oldest bar — set by the build effect. */
+  const clampEdgeRef = useRef<(() => void) | null>(null);
   const viewportKeyRef = useRef(viewportKey);
   viewportKeyRef.current = viewportKey;
   const futureRoomRef = useRef(futureRoomBars);
@@ -613,6 +626,13 @@ export function ModularChart({
         // and the wheel simply stops responding. Lower so the user can keep
         // zooming out — which is also what asks for the next history window.
         minBarSpacing: 0.05,
+        // The wheel zooms around the newest bar, not around the cursor. The
+        // library's default keeps the bar under the cursor in place, so every
+        // zoom out pushed the newest bar left and opened blank future on the
+        // right — MU on 1Y·AUTO ended with a third of the plot empty to
+        // Sep 2027 (2026-12-11). Only the wheel / pinch zoom reads this; a drag
+        // still pans into the future (drawings need that room).
+        rightBarStaysOnScroll: true,
         tickMarkFormatter,
       },
     });
@@ -1161,6 +1181,28 @@ export function ModularChart({
     // only the caller knows what "more history" means for its data source).
     // Filtered to user input: the fitContent() above lands on the oldest bar
     // and would otherwise read as a zoom-out and pull the next window unasked.
+    // Once no more history will load, the oldest bar is the left edge: a zoom
+    // out stops with every bar on screen, a pan stops at the first bar.
+    let clamping = false;
+    const edgeHandler = (range: LogicalRange | null) => {
+      if (clamping || !range || !historyCompleteRef.current) return;
+      const ts = chart.timeScale();
+      const next = clampToHistoryStart(
+        range,
+        appliedDataRef.current?.length ?? 0,
+        Math.max(ts.options().rightOffset, futureRoomRef.current)
+      );
+      if (!next) return;
+      clamping = true;
+      try {
+        ts.setVisibleLogicalRange(next);
+      } finally {
+        clamping = false;
+      }
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(edgeHandler);
+    clampEdgeRef.current = () => edgeHandler(chart.timeScale().getVisibleLogicalRange());
+
     const unwatchRange = watchLogicalRange(
       chart,
       (range) => logicalRangeRef.current?.(range),
@@ -1283,6 +1325,8 @@ export function ModularChart({
       updateEventRailRef.current = null;
       updateDrawingRef.current = null;
       unwatchRange();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(edgeHandler);
+      clampEdgeRef.current = null;
       overlayUnsubscribe?.();
       chart.unsubscribeClick(clickHandler);
       chart.unsubscribeCrosshairMove(moveHandler);
@@ -1415,6 +1459,14 @@ export function ModularChart({
       drawnViewportKeyRef.current = viewportKey;
     }
   }, [data, viewportKey, fitView]);
+
+  // The last history window landed while the view was zoomed out past it (or
+  // the chart just learnt no more is coming): close the blank space now, not at
+  // the next wheel tick. Runs after the refill above has put the bars in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `data` is the trigger; the bars are read through a ref
+  useEffect(() => {
+    clampEdgeRef.current?.();
+  }, [historyComplete, data]);
 
   /**
    * Which sub-pane sits under a viewport y. Pane 0 is the price pane; the rest
