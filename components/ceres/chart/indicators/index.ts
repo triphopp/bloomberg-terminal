@@ -78,6 +78,7 @@ export type { AtrRegimeConfig, AtrRegimePoint } from "./atr";
 export { createBollingerB } from "./bollinger-b.ts";
 export { createBollingerWidth } from "./bollinger-width.ts";
 export { createVWAP } from "./vwap.ts";
+export { createVolumeHeat, createVolumeHeatOverlay, VOLUME_HEAT_ID } from "./volume-heat.ts";
 export { createVolume } from "./volume.ts";
 export { createRVOL, RVOL_BASELINES, RVOL_MODES, RVOL_SCALES } from "./rvol.ts";
 export { createRealizedVol } from "./realized-vol.ts";
@@ -167,6 +168,7 @@ import {
 import { SD_ZONE_PARAMS, createSdZones } from "./sd-zones.ts";
 import { createSMA } from "./sma.ts";
 import { createStochastic } from "./stochastic.ts";
+import { VOLUME_HEAT_ID, VOLUME_HEAT_PARAMS, createVolumeHeat } from "./volume-heat.ts";
 import { createVolume } from "./volume.ts";
 import { createVWAP } from "./vwap.ts";
 import { ZIGZAG_LABELS, ZIGZAG_LIVE, ZIGZAG_SOURCES, createZigZag } from "./zigzag.ts";
@@ -592,6 +594,19 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
     // through setHeight() before the first layout; now that the requested
     // height is drawn exactly, this keeps the same thin strip (2026-12-02).
     preferredPaneHeight: SUB_PANE_MIN,
+  },
+  {
+    id: VOLUME_HEAT_ID,
+    name: "Volume Heat",
+    category: "volume",
+    type: "overlay",
+    description:
+      "Thermal backdrop: volume that builds up and cools — how active, never which direction",
+    defaultParams: VOLUME_HEAT_PARAMS,
+    // Only the cooling is a duration: `baseline` counts sessions on intraday
+    // bars (lib/volume-stats.ts), `window` is the length of the colour scale.
+    timeScalableParams: ["halfLife"],
+    factory: createVolumeHeat,
   },
   {
     id: "vwap",

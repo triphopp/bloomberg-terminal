@@ -43,6 +43,7 @@ const COMPUTE_FILES = [
   join(LIB, "volume-stats.ts"),
   join(LIB, "volume-events.ts"),
   join(LIB, "bb-volume.ts"),
+  join(LIB, "volume-heat.ts"),
 ];
 
 const RULES: { id: string; re: RegExp; fix: string }[] = [

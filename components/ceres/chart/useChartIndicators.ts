@@ -39,11 +39,13 @@ import type { ChartClickContext, ChartHoverPoint } from "./ModularChart";
 import { createBbVolumeOverlay } from "./bb-volume-overlay";
 import {
   INDICATOR_REGISTRY,
+  VOLUME_HEAT_ID,
   createCompositeVPOverlay,
   createIchimokuCloudOverlay,
   createSdTrapsOverlay,
   createSdZonesOverlay,
   createSessionVPOverlay,
+  createVolumeHeatOverlay,
 } from "./indicators";
 import { createFootprintOverlay } from "./indicators/order-footprint";
 import { createPriceRangeOverlay } from "./indicators/price-range";
@@ -633,6 +635,12 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     [visibleIndicators]
   );
 
+  // Volume Heat: same split — settings in the picker entry, colours an overlay.
+  const volumeHeatConfig = useMemo(
+    () => visibleIndicators.find((ind) => ind.id === VOLUME_HEAT_ID)?.config ?? null,
+    [visibleIndicators]
+  );
+
   // S/D zones: the picker entry carries the settings, the boxes are an overlay.
   const sdZonesConfig = useMemo(
     () => visibleIndicators.find((ind) => ind.id === "sdz")?.config ?? null,
@@ -653,6 +661,8 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
 
   const overlays: CanvasOverlay[] = useMemo(() => {
     const result: CanvasOverlay[] = [];
+    // The backdrop of the pane: under every other overlay.
+    if (volumeHeatConfig) result.push(createVolumeHeatOverlay(volumeHeatConfig));
     for (const c of ichimokuConfigs) result.push(createIchimokuCloudOverlay(c));
     // First, so VP strips, channels and chips all paint over it.
     if (bbVolumeConfig && chartType === "candle") {
@@ -685,6 +695,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     }
     return result;
   }, [
+    volumeHeatConfig,
     ichimokuConfigs,
     bbVolumeConfig,
     sdZonesConfig,
