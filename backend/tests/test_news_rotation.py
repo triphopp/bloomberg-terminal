@@ -206,3 +206,20 @@ def test_members_endpoint(monkeypatch):
     assert d["rollup"]["weighted_net"] == round((17 * -1 + 15 * 1) / 32, 3)
     miss = nr.rotation_member_news(market="TH", group="zzz", top=10, headlines=1, fresh=0, wait=None)
     assert miss["members"] == [] and "FINCIAL (Financials)" in miss["error"]
+
+
+def test_the_background_list_of_groups_downloads_no_prices(monkeypatch):
+    """The recorder needs names only; the table behind them is ~200 Yahoo calls."""
+    from routers import news_rotation, rotation
+
+    def no_prices(*_a, **_k):
+        raise AssertionError("prices downloaded for a list of names")
+    monkeypatch.setattr(rotation, "_download_closes", no_prices)
+    monkeypatch.setattr(rotation, "rotation_table", no_prices)
+    groups = news_rotation.background_groups()
+    us = {g["id"] for m, g in groups if m == "US"}
+    th = [g for m, g in groups if m == "TH"]
+    assert us == {s for _, s in rotation.SECTORS} | {s for _, s in rotation.THEMES}
+    assert len(th) == 8 and {g["kind"] for g in th} == {"industry"}
+    for market, g in groups:     # all a pull reads from a group
+        assert news_rotation._matcher(market, g) and news_rotation._queries(market, g)

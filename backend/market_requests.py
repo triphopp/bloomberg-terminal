@@ -16,6 +16,8 @@ from email.utils import parsedate_to_datetime
 from typing import Callable, Any
 
 from fastapi import HTTPException
+
+import call_origin
 from sources.errors import is_rate_limit
 
 
@@ -93,7 +95,7 @@ class MarketRequests:
                     max_workers={'gamma': 4, 'pm-build': 3, 'quote-build': 4}.get(provider, self.workers),
                     thread_name_prefix=f'market-{provider}',
                 )
-            future = self._pools[provider].submit(self._run, provider, loader)
+            future = self._pools[provider].submit(call_origin.carry(self._run), provider, loader)
             self._inflight[identity] = future
             future.add_done_callback(lambda f: self._complete(identity, provider, f))
             self._stats['submitted'] += 1

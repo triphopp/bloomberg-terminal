@@ -39,6 +39,7 @@ from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Query
 
+import call_origin
 import news_archive
 import sector_membership as sm
 import tone_models
@@ -211,9 +212,29 @@ def _job(key: str, market: str, row: dict) -> Future:
     with _lock:
         fut = _inflight.get(key)
         if fut is None:
-            fut = _pool.submit(_pull, key, market, row)
+            fut = _pool.submit(call_origin.carry(_pull), key, market, row)
             _inflight[key] = fut
         return fut
+
+
+def background_groups() -> list[tuple[str, dict]]:
+    """(market, group) of the groups the news archive follows: the default ROT tables.
+
+    Names only. Reading them off the table re-downloaded its prices every round, market
+    open or shut — 198 Yahoo calls per 15 minutes, the largest caller in the app
+    (measured 2026-12-17).
+    """
+    return [(market, g) for market, kinds in (("US", ("sector", "theme")), ("TH", ("industry",)))
+            for g in rotation.group_list(market) if g["kind"] in kinds]
+
+
+def background_pull(market: str, row: dict) -> None:
+    """Pull one group now, unless a pull of it is still fresh."""
+    key = f"{market}|{row['id']}"
+    with _lock:
+        entry = _store.get(key)
+    if entry is None or time.time() >= entry["retry_at"]:
+        _job(key, market, row).result(timeout=120)
 
 
 def _tone(items: list[dict]) -> dict:

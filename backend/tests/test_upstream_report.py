@@ -30,6 +30,21 @@ def test_report_names_the_dominant_target(tmp_path, capsys):
     assert "OK → DEGRADED" in out
 
 
+def test_report_names_who_called(tmp_path, capsys):
+    who = "routers/fx.py:fx_overview"
+    log = tmp_path / "upstream.jsonl"
+    _write(log, [
+        {"ts": time.time(), "time": "t", "event": "summary", "window_s": 600, "sources": {
+            "Yahoo": {"calls": 80, "fails": 0, "retries": 0, "top_callers": {who: 60}},
+            "FRED": {"calls": 5, "fails": 0, "retries": 0}}},          # an older summary
+    ])
+    ur.main(["--log", str(log), "--hours", "1"])
+    out = capsys.readouterr().out
+    assert "WHO CALLED Yahoo" in out and "WHO CALLED FRED" not in out
+    line = next(x for x in out.splitlines() if who in x)
+    assert line.split()[:2] == ["60", "75%"]
+
+
 def test_report_empty_and_filters(tmp_path, capsys):
     log = tmp_path / "upstream.jsonl"
     ur.main(["--log", str(log)])

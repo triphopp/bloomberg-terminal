@@ -32,6 +32,7 @@ from urllib.parse import quote_plus, urlencode
 import yfinance as yf  # yf.Ticker(...).news fallback
 from fastapi import APIRouter, Query
 
+import call_origin
 import news_archive
 import yahoo_search
 import tone_models
@@ -615,7 +616,7 @@ def _source_job(key: str, symbol: str, company: str, source: str, per_source: in
             pool = _source_pools[source] = ThreadPoolExecutor(
                 max_workers=_SOURCE_WORKERS.get(source, 4), thread_name_prefix=f"wl-{source}",
             )
-        fut = _inflight[key] = pool.submit(_pull_source, key, symbol, company, source, per_source)
+        fut = _inflight[key] = pool.submit(call_origin.carry(_pull_source), key, symbol, company, source, per_source)
 
     def forget(done: Future, key: str = key) -> None:
         with _inflight_lock:

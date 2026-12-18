@@ -14,8 +14,9 @@ Requests beyond the cap wait their turn instead of opening another socket.
 
     YAHOO_MAX_CONCURRENT   default 6
 
-Also here, the other app-wide yfinance patch: a memory front for its timezone
-cache (`install_tz_memo`).
+Also here, the other app-wide yfinance patches: a memory front for its timezone
+cache (`install_tz_memo`), and `yf.download`'s threads keep the origin of the code
+that called it, for the upstream log (`install_download_origin`).
 
 Imported for its side effect in main.py, before any router.
 """
@@ -80,6 +81,35 @@ def install() -> bool:
 
 
 INSTALLED = install()
+
+
+def install_download_origin() -> bool:
+    """`yf.download(threads=…)` fetches each ticker in a new thread, where the stack no
+    longer says who asked. Idempotent; False if yfinance's internals moved (the calls
+    are then logged without an origin)."""
+    try:
+        import multitasking
+        from yfinance import multi
+        threaded = multi._download_one_threaded
+        one = threaded.__wrapped__
+    except Exception as exc:  # pragma: no cover - yfinance internals renamed
+        print(f"[yahoo_gate] download origin not installed: {exc}")
+        return False
+    if getattr(threaded, "_keeps_origin", False):
+        return True
+
+    import call_origin
+
+    def with_origin(*args, **kwargs):
+        return multitasking.task(call_origin.carry(one))(*args, **kwargs)
+
+    with_origin._keeps_origin = True  # type: ignore[attr-defined]
+    with_origin.__wrapped__ = one  # type: ignore[attr-defined]
+    multi._download_one_threaded = with_origin
+    return True
+
+
+DOWNLOAD_ORIGIN_INSTALLED = install_download_origin()
 
 
 # ── Timezone memo ─────────────────────────────────────────────────────────────

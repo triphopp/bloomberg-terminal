@@ -89,6 +89,18 @@ def _th_groups() -> list[dict]:
     return out
 
 
+def group_list(market: str) -> list[dict]:
+    """The table's groups by name alone — {id, name, kind} — with no price behind them.
+
+    For callers that only need to know which groups exist: the table itself downloads
+    nine months of closes for ~200 symbols.
+    """
+    if market.upper() == "TH":
+        return [{"id": g["id"], "name": g["name"], "kind": g["kind"]} for g in _th_groups()]
+    return [{"id": s, "name": n, "kind": kind}
+            for kind, rows in (("theme", THEMES), ("sector", SECTORS)) for n, s in rows]
+
+
 def _th_index(closes: pd.DataFrame, group: dict) -> Optional[pd.Series]:
     caps = {sm.th_yahoo(m["symbol"]): m["cap"] for m in group["basket"]}
     return sm.cap_weighted_index(closes, caps)

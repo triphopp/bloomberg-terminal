@@ -29,7 +29,10 @@ per line, rotated to `.1` at 5 MB. Events:
     network  DNS failing across sources     sources  (and network_ok when it clears)
     stale    serving an older dataset       key label source age_s
     fresh    stale dataset replaced         key
-    summary  every 10 min, per source       sources: {name: {calls, fails, retries, status}}
+    summary  every 10 min, per source       sources: {name: {calls, fails, retries, status,
+                                            top_targets, top_callers}}
+                                            top_callers = which of our code sent them
+                                            (call_origin.py)
 
 Read it with `python backend/scripts/upstream_report.py` (see CLAUDE.md).
 """
@@ -44,6 +47,8 @@ from collections import deque
 from pathlib import Path
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
+
+import call_origin
 
 #: A failure older than this no longer affects the status.
 WINDOW_S = 600
@@ -153,6 +158,7 @@ class _Source:
     # 20k: a 2k cap flattened every busy Yahoo summary to exactly "2000 calls"
     calls: deque = field(default_factory=lambda: deque(maxlen=20000))  # ts
     targets: deque = field(default_factory=lambda: deque(maxlen=20000))  # (ts, target)
+    callers: deque = field(default_factory=lambda: deque(maxlen=20000))  # (ts, origin)
     retries: deque = field(default_factory=lambda: deque(maxlen=500))  # ts
     retry_log: deque = field(default_factory=lambda: deque(maxlen=20))
     status: str = "OK"
@@ -218,18 +224,21 @@ def record(source: str | None, kind: str | None, now: float | None = None,
     if not source:
         return
     now = time.time() if now is None else now
+    caller = call_origin.current()
     try:
-        _record(source, kind, now, target, elapsed)
+        _record(source, kind, now, target, elapsed, caller)
     finally:
         _after_record(now)
 
 
-def _record(source, kind, now, target, elapsed) -> None:
+def _record(source, kind, now, target, elapsed, caller=None) -> None:
     with _lock:
         s = _sources.setdefault(source, _Source(source))
         s.calls.append(now)
         if target:
             s.targets.append((now, target))
+        if caller:
+            s.callers.append((now, caller))
         if kind is None:
             s.last_ok = now
             s.consecutive = 0
@@ -282,7 +291,8 @@ def _after_record(now: float) -> None:
                     "fails": sum(1 for t, _ in s.fails if now - t <= SUMMARY_EVERY_S),
                     "retries": sum(1 for t in s.retries if now - t <= SUMMARY_EVERY_S),
                     "status": _source_status(s, now),
-                    "top_targets": _top_targets(s, now, SUMMARY_EVERY_S, 8),
+                    "top_targets": _busiest(s.targets, now, SUMMARY_EVERY_S, 8),
+                    "top_callers": _busiest(s.callers, now, SUMMARY_EVERY_S, 15),
                 }
                 for s in _sources.values()
             }
@@ -292,10 +302,10 @@ def _after_record(now: float) -> None:
         _event("summary", now, window_s=SUMMARY_EVERY_S, sources=snap)
 
 
-def _top_targets(s: "_Source", now: float, window: float, n: int) -> dict[str, int]:
-    """Busiest targets in the window — who is spending the call volume."""
+def _busiest(log: deque, now: float, window: float, n: int) -> dict[str, int]:
+    """Busiest targets (or callers) in the window — what is spending the call volume."""
     counts: dict[str, int] = {}
-    for t, tgt in s.targets:
+    for t, tgt in log:
         if now - t <= window:
             counts[tgt] = counts.get(tgt, 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: -kv[1])[:n])
@@ -349,7 +359,8 @@ def snapshot(now: float | None = None) -> dict:
                 "failures_window": len(recent),
                 "failure_kinds": kinds,
                 "calls_per_min": sum(1 for t in s.calls if now - t <= 60),
-                "top_targets_10m": _top_targets(s, now, SUMMARY_EVERY_S, 15),
+                "top_targets_10m": _busiest(s.targets, now, SUMMARY_EVERY_S, 15),
+                "top_callers_10m": _busiest(s.callers, now, SUMMARY_EVERY_S, 15),
                 "retries_window": sum(1 for t in s.retries if now - t <= WINDOW_S),
                 "recent_retries": [
                     {**r, "ago_s": round(now - r["ts"])} for r in list(s.retry_log)[-8:]

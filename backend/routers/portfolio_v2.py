@@ -26,6 +26,7 @@ from sources import market_data
 from cache import TTLCache
 from db import audit_reason, get_db
 import ledger
+import market_snapshots
 import period_lock
 import perf_core
 import trade_dates
@@ -3140,10 +3141,12 @@ def put_allocation_targets(body: list[AllocationTargetIn]):
 
 
 # ── Pre-/Post-Market Session Quotes ──────────────────────────────────────────
-# Pre-market prices are NOT in fast_info; they live in the full `.info` dict
-# (preMarketPrice / postMarketPrice / marketState). `.info` is heavier than the
-# batch fast_info used by /open-positions, so this is a SEPARATE endpoint the
-# frontend fetches in the background — it never blocks the positions table.
+# Pre-market prices are NOT in fast_info; they are in the batched v7 quote
+# (preMarketPrice / postMarketPrice / marketState), one request for the whole book,
+# shared with every other list for 30 s. Until 2026-12-17 each position asked
+# `.info` by itself, two requests a symbol; that is now only the fallback for a
+# symbol the batch does not answer. Still a SEPARATE endpoint the frontend fetches
+# in the background, so a slow fallback never blocks the positions table.
 
 _premarket_cache: TTLCache = TTLCache(ttl=30, maxsize=300)
 
@@ -3191,6 +3194,11 @@ def _fetch_session_quote(yf_sym: str) -> dict:
         raw = market_data.get_info(yf_sym).raw or {}
     except Exception:
         return _session_last_good_get(yf_sym) or {}
+    return _session_quote_from(yf_sym, raw)
+
+
+def _session_quote_from(yf_sym: str, raw: dict) -> dict:
+    """The session quote in a Yahoo payload (`.info` or a v7 row)."""
     if not raw:
         return _session_last_good_get(yf_sym) or {}
     # Yahoo keeps serving the LAST session's extended-hours quote long after it
@@ -3258,7 +3266,13 @@ def get_premarket(account_id: Optional[str] = Query(None)):
 
     result: dict[str, dict] = {}
     to_fetch: dict[str, str] = {}
+    rows_v7 = market_snapshots.v7_quotes(sym_map.values())
     for bare, yf_sym in sym_map.items():
+        row = rows_v7.get(yf_sym.upper())
+        if row is not None and row.get("marketState") is not None:
+            # Not put in _premarket_cache: the batch keeps its own 30 s.
+            result[bare] = _session_quote_from(yf_sym, row)
+            continue
         cached = _premarket_cache.get(yf_sym)
         if cached is not None:
             result[bare] = cached

@@ -10,6 +10,7 @@ import threading
 import time
 from types import SimpleNamespace
 import math
+import re
 from numbers import Real
 import pandas as pd
 from fastapi import HTTPException
@@ -57,6 +58,21 @@ _v7_inflight: dict[str, threading.Event] = {}
 _v7_lock = threading.Lock()  # guards the two dicts only — never held across I/O
 
 
+_USD_PAIR = re.compile(r"(?:USD)?([A-Z]{3})=X")
+
+
+def _other_name(symbol: str) -> str | None:
+    """`JPY=X` ↔ `USDJPY=X`: one pair, two names.
+
+    Yahoo picks either for its answer whatever was asked, differently from one minute to
+    the next. Read as "no such symbol", one renamed pair cost ~5 single requests a minute
+    for the five minutes a miss is kept (2026-12-17: 48 calls per /api/fx, not 1)."""
+    m = _USD_PAIR.fullmatch(symbol)
+    if m is None or m[1] == "USD":
+        return None
+    return f"{m[1]}=X" if symbol.startswith("USD") else f"USD{symbol}"
+
+
 def _v7_fetch(chunk: list[str]) -> list[dict]:
     """The one network call — yfinance's session carries the cookie/crumb and
     yahoo_gate records it in the upstream log. Tests stub this."""
@@ -84,6 +100,8 @@ def _v7_load(chunk: list[str]) -> None:
     with _v7_lock:
         for s in chunk:
             row = got.get(s)
+            if row is None and (twin := got.get(_other_name(s) or "")) is not None:
+                row = {**twin, "symbol": s}
             ttl = _V7_TTL if (row is not None or not ok) else _V7_MISS_TTL
             _v7_cache[s] = (now + ttl, row)
             ev = _v7_inflight.pop(s, None)
