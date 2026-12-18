@@ -42,6 +42,7 @@ from fastapi import APIRouter, Query
 import news_archive
 import sector_membership as sm
 import tone_models
+from feed_gate import HostResting
 from routers import news_watchlist, rotation
 from routers.news_watchlist import _rss_items, _src_yahoo_ticker
 
@@ -162,6 +163,8 @@ def _pull(key: str, market: str, row: dict) -> None:
     for label, fetch in _queries(market, row):
         try:
             items.extend(fetch())
+        except HostResting as exc:  # no request was made: not a failed pull
+            errors.append(f"{label}: {exc}")
         except Exception as exc:  # one dead source must not drop the other
             errors.append(f"{label}: {exc}")
             news_archive.record_pull(origin="rotation", symbol=row["id"], market=market,

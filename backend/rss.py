@@ -1,4 +1,12 @@
-"""RSS / Atom fetch with a timeout, over one pooled `requests.Session`.
+"""RSS / Atom fetch with a timeout.
+
+Two engines, one rule (2026-12-17). The headline path asks **ceres-stream** (Rust,
+`backend/native/ceres_stream/src/feeds.rs`, the sidecar that also carries live
+quotes): it holds the connections, decides when a host may be asked — for every
+process on this machine — and reads the XML. When it does not answer, or the host is
+not in `feed_hosts.json`, the request goes out from here over one pooled
+`requests.Session`, under the same rule (`feed_gate.py`). `FEED_ENGINE=python` in the
+environment turns the sidecar off; `engine_status()` says which one answered.
 
 `feedparser.parse(url)` fetches through urllib with no timeout at all, and
 nothing in the backend sets `socket.setdefaulttimeout` — one feed that stops
@@ -20,12 +28,18 @@ from __future__ import annotations
 
 import datetime
 import html
+import os
+import threading
+import time
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
 import feedparser
 import requests
 from requests.adapters import HTTPAdapter
+
+import feed_gate
+import upstream_health
 
 #: (connect, read) seconds. A healthy feed answers in < 2.5 s (measured 2026-09-30).
 FEED_TIMEOUT = (4, 8)
@@ -49,12 +63,153 @@ def fetch_feed(url: str, *, headers: dict | None = None,
     return feedparser.parse(res.content)
 
 
-def fetch_items(url: str, *, headers: dict | None = None, limit: int | None = None,
-                timeout: tuple[float, float] = FEED_TIMEOUT) -> tuple[str, list[dict]]:
-    """GET `url` → (feed title, items). Raises on network errors and non-2xx answers."""
-    res = _SESSION.get(url, headers=headers, timeout=timeout)
+def fetch_items(url: str, *, headers: dict | None = None,
+                limit: int | None = None) -> tuple[str, list[dict]]:
+    """GET `url` → (feed title, items). Raises on network errors and non-2xx answers,
+    and `feed_gate.HostResting` (no request made) while the host refuses us."""
+    got = _ask_sidecar(url, headers, limit, parse=True)
+    if got is None:
+        got = _get_here(url, headers)
+    if isinstance(got, bytes):
+        return parse_items(got, limit)
+    return _clean_text(got["title"]), [_finish(raw) for raw in got["items"]]
+
+
+def fetch_bytes(url: str, *, headers: dict | None = None) -> bytes:
+    """GET `url` → the body, under the same rule as `fetch_items`."""
+    got = _ask_sidecar(url, headers, None, parse=False)
+    return _get_here(url, headers) if got is None else got
+
+
+def _get_here(url: str, headers: dict | None) -> bytes:
+    res = feed_gate.get(_SESSION, url, headers=headers, timeout=FEED_TIMEOUT)
     res.raise_for_status()
-    return parse_items(res.content, limit)
+    return res.content
+
+
+# ── The Rust engine ───────────────────────────────────────────────────────────
+
+#: After a failed call the sidecar is left alone this long (not built, restarting,
+#: or an older build without /api/feed).
+_SIDECAR_RETRY_S = 30.0
+#: Its queue (30 s) + its own limit on one request (20 s), and a little.
+_SIDECAR_TIMEOUT = (1.0, 55.0)
+
+_sidecar = requests.Session()
+_sidecar.trust_env = False  # loopback: never through a proxy
+_sidecar.mount("http://", HTTPAdapter(pool_connections=1, pool_maxsize=32))
+_engine_lock = threading.Lock()
+_engine = {"down_until": 0.0, "reason": None, "rust": 0, "python": 0}
+
+
+def sidecar_url() -> str | None:
+    """Where ceres-stream listens, or None when it is switched off. The launcher sets
+    STREAM_API_URL for the backend as for the frontend (`off` = not running)."""
+    if os.getenv("FEED_ENGINE", "auto").strip().lower() == "python":
+        return None
+    base = (os.getenv("STREAM_API_URL") or "http://127.0.0.1:9319").strip().rstrip("/")
+    if base.lower() == "off":
+        return None
+    return base.replace("://localhost", "://127.0.0.1")  # no IPv6 try first on Windows
+
+
+def _sidecar_down(reason: str) -> None:
+    with _engine_lock:
+        _engine["down_until"] = time.time() + _SIDECAR_RETRY_S
+        if _engine["reason"] is None:  # once, not at every retry
+            print(f"[feeds] ceres-stream: {reason} — fetching from Python")
+        _engine["reason"] = reason
+
+
+def _ask_sidecar(url: str, headers: dict | None, limit: int | None, *, parse: bool):
+    """The sidecar's answer: {"title", "items"} or the bytes. None = it did not take
+    the request, fetch it here. Raises what a fetch from here would raise."""
+    base = sidecar_url()
+    if base is None or time.time() < _engine["down_until"]:
+        return _count("python")
+    if (requests.utils.urlparse(url).hostname or "").lower() not in feed_gate.POLICY["hosts"]:
+        return _count("python")
+    ask = {"url": url, "limit": limit, "parse": parse,
+           "headers": {k: v for k, v in (headers or {}).items() if k.lower() in ("user-agent", "accept")}}
+    try:
+        res = _sidecar.post(f"{base}/api/feed", json=ask, timeout=_SIDECAR_TIMEOUT)
+        if res.status_code != 200:
+            _sidecar_down(f"HTTP {res.status_code}")  # 404 = a build without feeds
+            return _count("python")
+        body = None if res.headers.get("x-upstream-status") else res.json()
+    except (requests.RequestException, ValueError) as exc:
+        _sidecar_down(type(exc).__name__)
+        return _count("python")
+    _count("rust")
+    with _engine_lock:
+        _engine["reason"] = None
+
+    # `upstream_health` sees only calls made from this process: report this one.
+    source, target = upstream_health.source_of(url), upstream_health.target_of(url)
+    if body is None:
+        upstream_health.record(source, None, target=target)
+        return res.content
+    if body.get("resting"):
+        raise feed_gate.HostResting(requests.utils.urlparse(url).hostname, body["until"])
+    error = body.get("error")
+    if error == "busy":
+        raise feed_gate.HostBusy("no turn at the host")
+    if error:
+        kind = error if error in ("timeout", "dns") else "connection"
+        upstream_health.record(source, kind, target=target, elapsed=body.get("elapsed"))
+        raise {"timeout": requests.ReadTimeout}.get(error, requests.ConnectionError)(error)
+    status = body["status"]
+    kind = upstream_health.classify_status(status)
+    upstream_health.record(source, kind, target=target, elapsed=body.get("elapsed") if kind else None)
+    if "items" not in body:
+        answer = requests.Response()
+        answer.status_code = status
+        raise requests.HTTPError(f"HTTP {status}", response=answer)
+    return body
+
+
+def _count(engine: str) -> None:
+    with _engine_lock:
+        _engine[engine] += 1
+
+
+def engine_status() -> dict:
+    """Which engine fetches feeds now, and what each host is doing."""
+    base, now = sidecar_url(), time.time()
+    with _engine_lock:
+        seen = dict(_engine)
+    hosts, up = None, False
+    if base:
+        try:
+            res = _sidecar.get(f"{base}/api/feed/status", timeout=(0.5, 2))
+            up = res.status_code == 200
+            hosts = res.json()["hosts"] if up else None
+        except (requests.RequestException, ValueError, KeyError):
+            pass
+    return {"engine": "rust" if up else "python", "sidecar": base,
+            "calls": {"rust": seen["rust"], "python": seen["python"]},
+            "reason": None if up else seen["reason"] or ("off" if base is None else "not answering"),
+            "retry_in_s": max(0, round(seen["down_until"] - now)),
+            "hosts": hosts, "python_hosts": feed_gate.status()}
+
+
+def _clean_text(raw: str) -> str:
+    return html.unescape(raw).strip()
+
+
+def _finish(raw: dict) -> dict:
+    """The sidecar's item → what `_item` returns. HTML entities and dates are read here,
+    by the same functions, so the two engines cannot disagree on them."""
+    cats = ((value if term else html.unescape(value)).strip() for term, value in raw["categories"])
+    return {
+        "title": _clean_text(raw["title"]),
+        "link": raw["link"],
+        "summary": _clean_text(raw["summary"]) or _clean_text(raw["content"]),
+        "published": to_iso(raw["published"]) or to_iso(raw["updated"]),
+        "thumbnail": raw["thumbnail"],
+        "video_id": raw["video_id"],
+        "categories": [c for c in cats if c],
+    }
 
 
 # ── Fast item parser ──────────────────────────────────────────────────────────

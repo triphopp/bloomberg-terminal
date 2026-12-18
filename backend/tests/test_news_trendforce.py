@@ -1,6 +1,8 @@
 """NEWS WATCHLIST source `trendforce`: one pull of the latest posts for every symbol."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from routers import news_watchlist as nw
@@ -20,27 +22,15 @@ POSTS = [
 ]
 
 
-class FakeResponse:
-    def __init__(self, posts):
-        self._posts = posts
-
-    def raise_for_status(self):
-        pass
-
-    def json(self):
-        return self._posts
-
-
 @pytest.fixture
 def calls(monkeypatch):
     seen = []
 
-    class Session:
-        def get(self, url, params=None, timeout=None):
-            seen.append(params)
-            return FakeResponse(POSTS)
+    def fetch_bytes(url):
+        seen.append(url)
+        return json.dumps(POSTS).encode()
 
-    monkeypatch.setattr(nw, "rss_session", Session())
+    monkeypatch.setattr(nw, "fetch_bytes", fetch_bytes)
     monkeypatch.setattr(nw, "_tf_latest", {"ts": 0.0, "items": [], "failed_until": 0.0, "error": None})
     return seen
 
@@ -62,7 +52,7 @@ def test_one_pull_serves_every_symbol_and_keeps_what_names_it(calls):
     assert [i["url"] for i in hynix] == ["https://www.trendforce.com/news/b"]
     assert apple == []
     assert len(calls) == 1
-    assert "search" not in calls[0]          # the site's firewall refuses search= (403)
+    assert "search=" not in calls[0]         # the site's firewall refuses search= (403)
 
 
 def test_limit(calls):
@@ -88,12 +78,11 @@ def test_failure_is_negative_cached_for_every_symbol(monkeypatch):
     import requests
     seen = []
 
-    class Down:
-        def get(self, url, params=None, timeout=None):
-            seen.append(1)
-            raise requests.ConnectionError("down")
+    def down(url):
+        seen.append(1)
+        raise requests.ConnectionError("down")
 
-    monkeypatch.setattr(nw, "rss_session", Down())
+    monkeypatch.setattr(nw, "fetch_bytes", down)
     monkeypatch.setattr(nw, "_tf_latest", {"ts": 0.0, "items": [], "failed_until": 0.0, "error": None})
     for sym, co in (("MU", "Micron Technology, Inc."), ("NVDA", "NVIDIA Corporation"), ("INTC", "Intel")):
         with pytest.raises(requests.ConnectionError):

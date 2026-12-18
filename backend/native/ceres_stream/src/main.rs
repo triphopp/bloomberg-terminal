@@ -9,6 +9,10 @@
 //!   POST /api/stream/interest {session, symbols, focus?, mounted?} → {ok, symbols}; 404 unknown
 //!   GET  /api/stream/status
 //!
+//! and the news-feed fetcher (`feeds.rs`, twin `backend/feed_gate.py` + `rss.py`):
+//!
+//!   POST /api/feed · GET /api/feed/status
+//!
 //! Binds loopback only and answers only Host = 127.0.0.1 / localhost / [::1]
 //! (the Next proxy calls it server-side; a browser page never should).
 //!
@@ -16,8 +20,11 @@
 //!                [--yahoo-url ws://…]                tests only: a local fake of Yahoo's socket
 //!   ceres-stream --decode    stdin frames → stdout `[sym, price, change, change_pct, ts]` | null
 //!                            (the decode twin check, tests/test_stream_sidecar_contract.py)
+//!   ceres-stream --feed-gate the same for the feed gate (tests/test_feed_engine.py)
+//!                [--feed-test-host 127.0.0.1:<port>]  tests only: a local fake news site
 
 mod decode;
+mod feeds;
 mod hub;
 mod sessions;
 
@@ -243,25 +250,32 @@ fn arg(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
 
-async fn decode_stdin() {
+async fn map_stdin(convert: fn(&str) -> Value) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
     while let Ok(Some(line)) = lines.next_line().await {
-        let v = match decode::decode(line.as_bytes()) {
-            Some((s, t)) => json!([s, t.price, t.change, t.change_pct, t.ts]),
-            None => Value::Null,
-        };
-        let _ = out.write_all(format!("{v}\n").as_bytes()).await;
+        let _ = out.write_all(format!("{}\n", convert(&line)).as_bytes()).await;
     }
     let _ = out.flush().await;
+}
+
+fn decode_line(line: &str) -> Value {
+    match decode::decode(line.as_bytes()) {
+        Some((s, t)) => json!([s, t.price, t.change, t.change_pct, t.ts]),
+        None => Value::Null,
+    }
 }
 
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--decode") {
-        decode_stdin().await;
+        map_stdin(decode_line).await;
+        return;
+    }
+    if args.iter().any(|a| a == "--feed-gate") {
+        map_stdin(feeds::gate_line).await;
         return;
     }
     if args.iter().any(|a| a == "--version") {
@@ -285,12 +299,18 @@ async fn main() {
     let sessions = Arc::new(Registry::new(refs, 30.0, 1000, Arc::new(move || start.elapsed().as_secs_f64())));
     let app = App { hub, sessions };
 
+    let news = Router::new()
+        .route("/api/feed", post(feeds::feed))
+        .route("/api/feed/status", get(feeds::status))
+        .with_state(feeds::Feeds::new(arg(&args, "--feed-test-host")));
+
     let router = Router::new()
         .route("/api/stream/quotes", get(quotes))
         .route("/api/stream/interest", post(interest))
         .route("/api/stream/status", get(status))
-        .layer(middleware::from_fn(local_host_only))
-        .with_state(app);
+        .with_state(app)
+        .merge(news)
+        .layer(middleware::from_fn(local_host_only));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {

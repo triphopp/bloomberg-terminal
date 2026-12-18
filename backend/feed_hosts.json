@@ -1,0 +1,29 @@
+{
+  "_comment": "One table for both feed engines: ceres-stream (src/feeds.rs, compiled in) and its Python twin (feed_gate.py). hosts = the only hosts the Rust engine fetches; inflight = requests one host sees at once from the whole app. Rebuild ceres-stream after a change.",
+  "default_inflight": 4,
+  "queue_s": 30,
+  "trip": 5,
+  "rest_s": 1800,
+  "rest_429_s": 60,
+  "rest_429_max_s": 600,
+  "retry_after_max_s": 3600,
+  "hosts": {
+    "news.google.com": 4,
+    "feeds.finance.yahoo.com": 6,
+    "www.bing.com": 4,
+    "seekingalpha.com": 6,
+    "www.nasdaq.com": 2,
+    "www.sec.gov": 4,
+    "www.trendforce.com": 2,
+    "search.cnbc.com": 2,
+    "feeds.content.dowjones.io": 2,
+    "www.semafor.com": 2,
+    "feeds.bloomberg.com": 2,
+    "www.bloomberg.com": 2,
+    "www.ft.com": 2,
+    "rss.nytimes.com": 2,
+    "www.scmp.com": 2,
+    "investinglive.com": 2,
+    "www.federalreserve.gov": 2
+  }
+}

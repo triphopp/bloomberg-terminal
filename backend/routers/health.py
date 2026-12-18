@@ -20,6 +20,14 @@ def get_upstream():
     return snap
 
 
+@router.get("/feeds")
+def get_feeds():
+    """Which engine fetches news feeds (Rust sidecar or Python), and per host: calls,
+    how many at once, and when one that refuses us may be asked again."""
+    import rss
+    return rss.engine_status()
+
+
 @router.get("/latency")
 async def get_latency():
     """Where slow requests spent their time (thread queue / DB / handler).
