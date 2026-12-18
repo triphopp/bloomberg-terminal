@@ -262,6 +262,7 @@ export function FundView() {
         )}
         {page === "deposits" && detail && (
           <DepositsPage
+            key={detail.id}
             colors={colors}
             fund={detail}
             members={membersQ.data?.members ?? []}

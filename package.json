@@ -29,7 +29,7 @@
     "bench:chart": "node components/ceres/chart/__tests__/tick.bench.ts",
     "test:session": "node --test components/ceres/lib/__tests__/*.test.ts components/ceres/core/__tests__/*.test.ts",
     "test:ask": "node --test components/ceres/ask/__tests__/*.test.ts lib/__tests__/ask-proxy.test.ts lib/__tests__/storage-handoff.test.ts",
-    "test:views": "node --test components/ceres/views/news/__tests__/*.test.ts components/ceres/views/stock/market-state/__tests__/*.test.ts components/ceres/views/portfolio/__tests__/*.test.ts components/ceres/views/calendar/__tests__/*.test.ts",
+    "test:views": "node --test components/ceres/views/news/__tests__/*.test.ts components/ceres/views/stock/market-state/__tests__/*.test.ts components/ceres/views/portfolio/__tests__/*.test.ts components/ceres/views/calendar/__tests__/*.test.ts components/ceres/views/fund/__tests__/*.test.ts",
     "icons": "node scripts/gen-icons.mjs",
     "analyze": "ANALYZE=true next build",
     "analyze:server": "ANALYZE=true next build --experimental-build-mode=compile",

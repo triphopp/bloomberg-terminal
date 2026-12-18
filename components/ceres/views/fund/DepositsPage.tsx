@@ -2,22 +2,17 @@
 
 // DEPOSITS — money a member puts into the fund. A deposit is turned into units
 // at the fund's value per unit just before the money arrived; the server does
-// the sums and PREVIEW shows them before anything is kept. Rows are never
+// the sums and PREVIEW shows them before anything is kept; SAVE sends exactly
+// the request that was previewed (deposit-form.ts). Rows are never
 // edited: a mistake is reversed, and the reversal is a row of its own.
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { type Colors, fmtAmt, fmtPx, fmtQty } from "../portfolio/helpers";
 import { NumInput } from "../portfolio/ui/NumInput";
-import { type AttachedSlip, SlipBox } from "./SlipBox";
-import {
-  type Contribution,
-  type ContributionIn,
-  type FundDetail,
-  type FundMember,
-  fundApi,
-  num,
-} from "./api";
+import { SlipBox } from "./SlipBox";
+import { type Contribution, type FundDetail, type FundMember, fundApi, num } from "./api";
+import { type DepositFields, depositReducer, depositRequest, emptyDeposit } from "./deposit-form";
 
 const today = () => {
   const d = new Date();
@@ -51,24 +46,13 @@ export function DepositsPage({
   /** A broker order slip was dropped on the slip box → the fund's ENTRY page. */
   onOpenEntry?: () => void;
 }) {
-  const [memberId, setMemberId] = useState("");
-  const [accountId, setAccountId] = useState("");
-  const [date, setDate] = useState(today);
-  const [amount, setAmount] = useState("");
-  const [fx, setFx] = useState("");
-  const [evidence, setEvidence] = useState("");
-  const [note, setNote] = useState("");
-  const [manual, setManual] = useState(false);
-  const [unitPrice, setUnitPrice] = useState("");
-  const [reason, setReason] = useState("");
-  const [preview, setPreview] = useState<Contribution | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  // The transfer slip the deposit is made with (optional): its fields as the
-  // user left them go with the deposit.
-  const [slip, setSlip] = useState<AttachedSlip | null>(null);
+  const [{ fields, phase }, dispatch] = useReducer(depositReducer, undefined, () =>
+    emptyDeposit(today())
+  );
   const [reversing, setReversing] = useState<string | null>(null);
   const [reverseReason, setReverseReason] = useState("");
+  const [reverseBusy, setReverseBusy] = useState(false);
+  const [reverseErr, setReverseErr] = useState("");
 
   const listQ = useQuery({
     queryKey: ["fund", fund.id, "contributions"],
@@ -76,74 +60,65 @@ export function DepositsPage({
     staleTime: 30_000,
   });
 
-  const member = memberId || members[0]?.id || "";
-  const account = fund.accounts.find((a) => a.id === (accountId || fund.accounts[0]?.id));
+  const { date, amount, fx, evidence, note, manual, unitPrice, reason, slip } = fields;
+  const member = fields.memberId || members[0]?.id || "";
+  const account = fund.accounts.find((a) => a.id === (fields.accountId || fund.accounts[0]?.id));
   const needsFx = !!account && account.currency !== "THB";
   const memberName = (id: string) => members.find((m) => m.id === id)?.name ?? id;
 
-  const body = (): ContributionIn => ({
-    member_id: member,
-    account_id: account?.id ?? "",
-    date,
-    amount,
-    currency: account?.currency,
-    ...(needsFx ? { fx_rate: fx } : {}),
-    ...(manual ? { unit_price: unitPrice, price_reason: reason } : {}),
-    evidence_ref: evidence,
-    note,
-    ...(slip ? { slip: { sha256: slip.sha256, bank: slip.bank, ...slip.fields } } : {}),
-  });
-  const ready = !!member && !!account && !!date && Number(amount) > 0;
+  const request = depositRequest(fields, member, account);
+  const saving = phase.status === "saving";
+  const busy = saving || phase.status === "previewing" || reverseBusy;
+  const preview = phase.status === "previewed" || saving ? phase.preview : null;
+  const err = (phase.status === "editing" && phase.error) || reverseErr;
 
-  // Any change to the form makes the shown preview a preview of something else.
-  const edit =
-    <T,>(set: (v: T) => void) =>
-    (v: T) => {
-      set(v);
-      setPreview(null);
-      setErr("");
-    };
+  const edit = (change: Partial<DepositFields>) => {
+    setReverseErr("");
+    dispatch({ type: "edit", fields: change });
+  };
 
-  const run = async (write: boolean) => {
-    setBusy(true);
-    setErr("");
+  const runPreview = async () => {
+    if (!request) return;
+    setReverseErr("");
+    dispatch({ type: "preview", request });
     try {
-      if (write) {
-        await fundApi.contribute(fund.id, body());
-        setAmount("");
-        setEvidence("");
-        setNote("");
-        setUnitPrice("");
-        setReason("");
-        setManual(false);
-        setPreview(null);
-        setSlip(null);
-        listQ.refetch();
-        onChanged();
-      } else {
-        setPreview(await fundApi.preview(fund.id, body()));
-      }
+      const answer = await fundApi.preview(fund.id, request);
+      dispatch({ type: "previewOk", request, preview: answer });
     } catch (e) {
-      setPreview(null);
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
+      dispatch({ type: "refused", request, error: (e as Error).message });
     }
   };
 
+  const save = async () => {
+    if (phase.status !== "previewed") return;
+    const sent = phase.request;
+    setReverseErr("");
+    dispatch({ type: "save" });
+    try {
+      await fundApi.contribute(fund.id, sent);
+    } catch (e) {
+      dispatch({ type: "refused", request: sent, error: (e as Error).message });
+      return;
+    }
+    dispatch({ type: "saveOk", request: sent });
+    listQ.refetch();
+    onChanged();
+  };
+
   const reverse = async (id: string) => {
-    setBusy(true);
-    setErr("");
+    setReverseBusy(true);
+    setReverseErr("");
     try {
       await fundApi.reverse(fund.id, id, reverseReason);
       setReversing(null);
       setReverseReason("");
+      dispatch({ type: "fundChanged" });
       listQ.refetch();
       onChanged();
     } catch (e) {
-      setErr((e as Error).message);
+      setReverseErr((e as Error).message);
     } finally {
-      setBusy(false);
+      setReverseBusy(false);
     }
   };
 
@@ -173,160 +148,156 @@ export function DepositsPage({
       <div className="text-[10px] font-bold mb-1" style={{ color: colors.accent }}>
         รับเงินเข้า
       </div>
-      <SlipBox
-        colors={colors}
-        fundId={fund.id}
-        slip={slip}
-        onOpenEntry={onOpenEntry}
-        onChange={(next, filled) => {
-          setSlip(next);
-          setPreview(null);
-          setErr("");
-          // A freshly read slip fills the form; the user still checks it.
-          if (filled) {
-            if (filled.amount) setAmount(filled.amount);
-            if (filled.date) setDate(filled.date);
-            if (filled.ref) setEvidence(filled.ref);
-          }
-        }}
-      />
-      <div className="flex flex-wrap items-end gap-2">
-        <label className={label}>
-          <span style={dim}>สมาชิก</span>
-          <select
-            value={member}
-            onChange={(e) => edit(setMemberId)(e.target.value)}
-            className={input}
-            style={{ borderColor: colors.border }}
-          >
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={label}>
-          <span style={dim}>เข้าบัญชี</span>
-          <select
-            value={account?.id ?? ""}
-            onChange={(e) => edit(setAccountId)(e.target.value)}
-            className={input}
-            style={{ borderColor: colors.border }}
-          >
-            {fund.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} ({a.currency})
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={label}>
-          <span style={dim}>วันที่เงินเข้า</span>
-          <input
-            type="date"
-            value={date}
-            max={today()}
-            onChange={(e) => edit(setDate)(e.target.value)}
-            className={input}
-            style={box}
-          />
-        </label>
-        <div className={label}>
-          <span style={dim}>จำนวน ({account?.currency})</span>
-          <NumInput
-            value={amount}
-            onChange={(e) => edit(setAmount)(e.target.value)}
-            className={`${input} w-36 text-right`}
-            style={box}
-          />
-        </div>
-        {needsFx && (
+      {/* Locked while a save is on its way: it clears the form when it lands. */}
+      <fieldset disabled={saving} className="contents">
+        <SlipBox
+          colors={colors}
+          fundId={fund.id}
+          slip={slip}
+          onOpenEntry={onOpenEntry}
+          onChange={(next, filled) => {
+            setReverseErr("");
+            dispatch({ type: "slip", slip: next, filled });
+          }}
+        />
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={label}>
+            <span style={dim}>สมาชิก</span>
+            <select
+              value={member}
+              onChange={(e) => edit({ memberId: e.target.value })}
+              className={input}
+              style={{ borderColor: colors.border }}
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
+            <span style={dim}>เข้าบัญชี</span>
+            <select
+              value={account?.id ?? ""}
+              onChange={(e) => edit({ accountId: e.target.value })}
+              className={input}
+              style={{ borderColor: colors.border }}
+            >
+              {fund.accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.currency})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
+            <span style={dim}>วันที่เงินเข้า</span>
+            <input
+              type="date"
+              value={date}
+              max={today()}
+              onChange={(e) => edit({ date: e.target.value })}
+              className={input}
+              style={box}
+            />
+          </label>
           <div className={label}>
-            <span style={dim}>บาทต่อ 1 {account?.currency} ของวันนั้น</span>
+            <span style={dim}>จำนวน ({account?.currency})</span>
             <NumInput
-              value={fx}
-              onChange={(e) => edit(setFx)(e.target.value)}
-              className={`${input} w-24 text-right`}
+              value={amount}
+              onChange={(e) => edit({ amount: e.target.value })}
+              className={`${input} w-36 text-right`}
               style={box}
             />
           </div>
-        )}
-        <label className={label}>
-          <span style={dim}>หลักฐาน (เลขสลิป / ไฟล์)</span>
-          <input
-            value={evidence}
-            onChange={(e) => edit(setEvidence)(e.target.value)}
-            className={`${input} w-44`}
-            style={box}
-          />
-        </label>
-        <label className={label}>
-          <span style={dim}>หมายเหตุ</span>
-          <input
-            value={note}
-            onChange={(e) => edit(setNote)(e.target.value)}
-            className={`${input} w-44`}
-            style={box}
-          />
-        </label>
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-end gap-2">
-        <button
-          type="button"
-          aria-pressed={manual}
-          onClick={() => edit(setManual)(!manual)}
-          className="px-2 py-1 text-[10px] border"
-          style={{
-            borderColor: manual ? colors.accentWarn : colors.border,
-            color: manual ? colors.accentWarn : colors.textSecondary,
-          }}
-        >
-          กรอกราคาต่อหน่วยเอง
-        </button>
-        {manual && (
-          <>
+          {needsFx && (
             <div className={label}>
-              <span style={dim}>ราคาต่อหน่วย ({fund.base_currency})</span>
+              <span style={dim}>บาทต่อ 1 {account?.currency} ของวันนั้น</span>
               <NumInput
-                value={unitPrice}
-                onChange={(e) => edit(setUnitPrice)(e.target.value)}
-                className={`${input} w-28 text-right`}
+                value={fx}
+                onChange={(e) => edit({ fx: e.target.value })}
+                className={`${input} w-24 text-right`}
                 style={box}
               />
             </div>
-            <label className={label}>
-              <span style={dim}>เหตุผล (ต้องมี)</span>
-              <input
-                value={reason}
-                onChange={(e) => edit(setReason)(e.target.value)}
-                className={`${input} w-72`}
-                style={box}
-              />
-            </label>
-          </>
-        )}
-        <button
-          type="button"
-          disabled={busy || !ready}
-          onClick={() => run(false)}
-          className="px-3 py-1 text-[10px] font-bold border disabled:opacity-40"
-          style={{ borderColor: colors.border, color: colors.text }}
-        >
-          PREVIEW
-        </button>
-        <button
-          type="button"
-          disabled={busy || !preview}
-          onClick={() => run(true)}
-          title={preview ? undefined : "กด PREVIEW ก่อน เพื่อดูราคาต่อหน่วยและหน่วยที่จะได้"}
-          className="px-3 py-1 text-[10px] font-bold border disabled:opacity-40"
-          style={{ borderColor: colors.accent, color: colors.accent }}
-        >
-          บันทึกเงินเข้า
-        </button>
-      </div>
+          )}
+          <label className={label}>
+            <span style={dim}>หลักฐาน (เลขสลิป / ไฟล์)</span>
+            <input
+              value={evidence}
+              onChange={(e) => edit({ evidence: e.target.value })}
+              className={`${input} w-44`}
+              style={box}
+            />
+          </label>
+          <label className={label}>
+            <span style={dim}>หมายเหตุ</span>
+            <input
+              value={note}
+              onChange={(e) => edit({ note: e.target.value })}
+              className={`${input} w-44`}
+              style={box}
+            />
+          </label>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <button
+            type="button"
+            aria-pressed={manual}
+            onClick={() => edit({ manual: !manual })}
+            className="px-2 py-1 text-[10px] border"
+            style={{
+              borderColor: manual ? colors.accentWarn : colors.border,
+              color: manual ? colors.accentWarn : colors.textSecondary,
+            }}
+          >
+            กรอกราคาต่อหน่วยเอง
+          </button>
+          {manual && (
+            <>
+              <div className={label}>
+                <span style={dim}>ราคาต่อหน่วย ({fund.base_currency})</span>
+                <NumInput
+                  value={unitPrice}
+                  onChange={(e) => edit({ unitPrice: e.target.value })}
+                  className={`${input} w-28 text-right`}
+                  style={box}
+                />
+              </div>
+              <label className={label}>
+                <span style={dim}>เหตุผล (ต้องมี)</span>
+                <input
+                  value={reason}
+                  onChange={(e) => edit({ reason: e.target.value })}
+                  className={`${input} w-72`}
+                  style={box}
+                />
+              </label>
+            </>
+          )}
+          <button
+            type="button"
+            disabled={busy || !request}
+            onClick={runPreview}
+            className="px-3 py-1 text-[10px] font-bold border disabled:opacity-40"
+            style={{ borderColor: colors.border, color: colors.text }}
+          >
+            PREVIEW
+          </button>
+          <button
+            type="button"
+            disabled={busy || !preview}
+            onClick={save}
+            title={preview ? undefined : "กด PREVIEW ก่อน เพื่อดูราคาต่อหน่วยและหน่วยที่จะได้"}
+            className="px-3 py-1 text-[10px] font-bold border disabled:opacity-40"
+            style={{ borderColor: colors.accent, color: colors.accent }}
+          >
+            บันทึกเงินเข้า
+          </button>
+        </div>
+      </fieldset>
 
       {preview && (
         <div
@@ -461,7 +432,7 @@ export function DepositsPage({
                           onClick={() => {
                             setReversing(r.id);
                             setReverseReason("");
-                            setErr("");
+                            setReverseErr("");
                           }}
                           className="px-2 py-1 text-[10px] border"
                           style={{ borderColor: colors.border, color: colors.textSecondary }}
