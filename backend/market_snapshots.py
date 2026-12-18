@@ -244,9 +244,22 @@ def _perp_quote(symbol: str, lite: bool):
     return {k: data.get(k) for k in LITE_QUOTE_KEYS} if lite else data
 
 
+def _series_quote(symbol: str, lite: bool):
+    """A government-bond yield (`UST:7Y`, `JGB:10Y`) — FRED / MOF, rate_series."""
+    import rate_series
+    data = rate_series.quote(symbol)
+    for key in (*LITE_QUOTE_KEYS, *OVERNIGHT_KEYS):
+        data.setdefault(key, None)
+    return {k: data.get(k) for k in LITE_QUOTE_KEYS} if lite else data
+
+
 def _load_quote(symbol: str, lite: bool = False):
     if symbol.endswith(".PERP"):
         return _perp_quote(symbol, lite)
+    if ":" in symbol:
+        import rate_series
+        if rate_series.is_series_symbol(symbol):
+            return _series_quote(symbol, lite)
     try:
 
         # ── Prefer ticker.info for accurate price & change data ──────────
@@ -426,6 +439,10 @@ def history_future(symbol: str, period: str, interval: str, *, ttl: int = 300,
     def load():
         if symbol.endswith(".PERP"):
             return _perp_history(symbol, period, interval)
+        if ":" in symbol:
+            import rate_series
+            if rate_series.is_series_symbol(symbol):
+                return rate_series.history_frame(symbol, period, interval)
         frame = market_data.get_ticker(symbol).history(
             period=period, interval=interval, auto_adjust=auto_adjust, timeout=12,
             raise_errors=True,

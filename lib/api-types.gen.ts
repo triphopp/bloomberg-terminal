@@ -38,6 +38,93 @@ export interface components {
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
         };
+        /**
+         * RateRow
+         * @description One tenor of a government bond curve on the MARKET MONITOR board.
+         */
+        RateRow: {
+            /**
+             * Asof
+             * @description date of the value
+             */
+            asOf: string;
+            /**
+             * Changebp
+             * @description bp vs the previous observation
+             */
+            changeBp: number | null;
+            /**
+             * Chartnote
+             * @description what that chart draws, in words
+             */
+            chartNote: string | null;
+            /**
+             * Chartsymbol
+             * @description what the chart opens: a Yahoo yield index (^TNX, intraday) or a daily series of this row's own source (UST:7Y, JGB:10Y — rate_series.py); null when none
+             */
+            chartSymbol: string | null;
+            /**
+             * Country
+             * @description US · JP
+             */
+            country: string;
+            /**
+             * Id
+             * @description "US 10Y" — the row key (hide / select), never shown
+             */
+            id: string;
+            /**
+             * Label
+             * @description what the row shows: "10Y Note", "3M Bill", "30Y Bond", "10Y JGB"
+             */
+            label: string;
+            /**
+             * Source
+             * @description where the value is read: "FRED DGS10", "MOF"
+             */
+            source: string;
+            /** Sparkline1 */
+            sparkline1: number[];
+            /**
+             * Tenor
+             * @description "10Y"
+             */
+            tenor: string;
+            /**
+             * Value
+             * @description yield, %
+             */
+            value: number;
+            /**
+             * Ytdbp
+             * @description bp vs the first observation of the year
+             */
+            ytdBp: number;
+        };
+        /**
+         * RatesCurveOut
+         * @description GET /api/rates/curve — US Treasury (FRED) + JGB (MOF) curves as board rows.
+         */
+        RatesCurveOut: {
+            /** Asof */
+            asOf: string;
+            /** Jp */
+            jp: components["schemas"]["RateRow"][];
+            /**
+             * Jpsource
+             * @description mof · fred (OECD monthly 10Y, when MOF is down)
+             */
+            jpSource: string;
+            /** Jpstale */
+            jpStale: boolean;
+            /** Us */
+            us: components["schemas"]["RateRow"][];
+            /**
+             * Userror
+             * @description set when FRED_API_KEY is missing
+             */
+            usError: string | null;
+        };
         /** RsCounts */
         RsCounts: {
             /** Downloaded */

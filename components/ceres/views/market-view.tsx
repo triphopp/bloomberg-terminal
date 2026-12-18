@@ -100,7 +100,12 @@ import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { scaleBars, usdPriceSymbol } from "../chart/price-scaling";
 import { MAIN_PANE_ID, findLeaf, isSplitGesture } from "../chart/split-layout";
 import { periodStartIndex, useAutoExtendRange } from "../chart/useAutoExtendRange";
-import { arrowPeriods, arrowShortcutAllowed, stepIn } from "../chart/useChartTimeframe";
+import {
+  applyInterval,
+  arrowPeriods,
+  arrowShortcutAllowed,
+  stepIn,
+} from "../chart/useChartTimeframe";
 import { useSdBands } from "../chart/useSdBands";
 import { COT_KEY_BY_RATE_ID, CotChip } from "../core/cot-chip";
 import {
@@ -155,6 +160,7 @@ import {
   visibleRows,
 } from "../lib/tick-board";
 import { TICK_HEAD, TICK_NOTE, TICK_REGION, TICK_SUBGROUP, TICK_TABLE } from "../lib/tick-grammar";
+import { chartIntervalFor, fmtYieldChangeBp, isYieldSymbol } from "../lib/yield-series";
 import type { MarketItem } from "../types";
 import { CheckChip } from "./check-panel";
 import { FrequentSearchList, MostActiveList, RsRankList } from "./discover-lists";
@@ -219,8 +225,8 @@ type TickSection = TickSectionId;
 const TICK_SECTIONS: TickSection[] = [...BUILTIN_TICK_SECTIONS];
 
 const BUILTIN_LABEL: Record<BuiltinTickSection, string> = {
-  ratesUS: "RATES · US",
-  ratesJP: "RATES · JP",
+  ratesUS: "US TREASURY YIELD",
+  ratesJP: "JGB YIELD",
   americas: "AMERICAS",
   emea: "EMEA",
   asiaPacific: "ASIA PACIFIC",
@@ -345,15 +351,12 @@ function fmtFxPrice(id: string, n: number | null | undefined): string {
   return (id.toUpperCase().includes("JPY") ? FX_3DP : FX_5DP).format(n);
 }
 
-/** The 4 UST tenors that have a yfinance series — see `_UST_CHART` in rates.py. */
-const RATE_CHART_SYMBOLS = new Set(["^IRX", "^FVX", "^TNX", "^TYX"]);
-
 /** Chart-panel quote formatting. Rates and FX now reach this panel from the
  *  MARKET MONITOR board, and neither is denominated in dollars: a 10Y yield is
  *  `4.745%`, EUR/USD is `1.15274`, and only equities/indices get a "$". */
 function fmtQuote(symbol: string, n: number | null | undefined): string {
   if (n == null) return "—";
-  if (RATE_CHART_SYMBOLS.has(symbol)) return `${n.toFixed(3)}%`;
+  if (isYieldSymbol(symbol)) return `${n.toFixed(3)}%`;
   if (symbol.toUpperCase().endsWith("=X")) return fmtFxPrice(symbol, n);
   return `$${fmtPrice(n)}`;
 }
@@ -875,6 +878,25 @@ function TickNotice({
   );
 }
 
+/** The header's move: %chg, or bp for a yield (a % of a yield means nothing),
+ *  where up is red as on the board — a rising yield is a falling bond. */
+function quoteMove(
+  symbol: string | null,
+  quote:
+    | { regularMarketChange?: number | null; regularMarketChangePercent?: number | null }
+    | undefined
+): { text: string; color: string } {
+  if (isYieldSymbol(symbol)) {
+    const up = (quote?.regularMarketChange ?? 0) > 0;
+    return {
+      text: `${up ? "▲" : "▼"}${fmtYieldChangeBp(quote?.regularMarketChange)}`,
+      color: up ? DOWN : UP,
+    };
+  }
+  const pct = quote?.regularMarketChangePercent ?? 0;
+  return { text: `${pct >= 0 ? "▲" : "▼"}${fmtPct(pct)}`, color: pct >= 0 ? UP : DOWN };
+}
+
 /** Yield row: value is a percentage and moves are basis points, not %chg.
  *  Colour follows MACRO's convention — yield up = red (bond price down). */
 const RateRow = memo(function RateRow({
@@ -899,14 +921,10 @@ const RateRow = memo(function RateRow({
       className="cursor-pointer hover:bg-[#111]"
       style={rowStyle(isSelected)}
       onClick={(e) => onSelect(row, e)}
-      title={
-        chartable
-          ? `${row.id} — as of ${row.asOf}`
-          : `${row.id} — as of ${row.asOf} · no intraday series for this tenor`
-      }
+      title={`${row.label} — ${row.source}, as of ${row.asOf}\nchart: ${row.chartNote ?? "none (source down)"}`}
     >
       <NameCell
-        label={row.tenor}
+        label={row.label}
         color={chartable ? colors.accent : colors.textSecondary}
         isSelected={isSelected}
         cot={cot}
@@ -1896,6 +1914,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     [chartData]
   );
 
+  const headerMove = quoteMove(selectedSymbol, quote);
   const quoteFields = useMemo(
     () =>
       quote
@@ -2060,14 +2079,16 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const splitTfRef = useRef({ timePeriod, barInterval });
   splitTfRef.current = { timePeriod, barInterval };
   const openBeside = useCallback(
-    (symbol: string, label?: string) =>
-      requestSplit({
-        symbol,
-        label,
-        timePeriod: splitTfRef.current.timePeriod as TimePeriod,
-        barInterval: splitTfRef.current.barInterval as BarInterval,
-        nonce: Date.now(),
-      }),
+    (symbol: string, label?: string) => {
+      // A daily yield series (UST:7Y) has no intraday bars: the pane opens on daily.
+      const tf = splitTfRef.current;
+      const iv = chartIntervalFor(symbol, tf.barInterval as BarInterval);
+      const legal =
+        iv === tf.barInterval
+          ? { timePeriod: tf.timePeriod as TimePeriod, barInterval: iv }
+          : applyInterval(iv, tf.timePeriod as TimePeriod);
+      requestSplit({ symbol, label, ...legal, nonce: Date.now() });
+    },
     [requestSplit]
   );
 
@@ -2091,10 +2112,11 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         if (row.chartSymbol) openBeside(row.chartSymbol, row.id);
         return;
       }
-      // Only 4 UST tenors have a yfinance series (^IRX/^FVX/^TNX/^TYX). For the
-      // rest, highlight the row but leave BOTH the chart and its label alone —
-      // relabelling the header to "US 7Y" while it still draws the previously
-      // selected symbol would caption someone else's prices as a 7Y yield.
+      // Every row charts: a Yahoo yield index (5Y/10Y/30Y, intraday) or the
+      // row's own daily series (UST:7Y, JGB:10Y — backend/rate_series.py). Only
+      // a row with no chart (JGB from the OECD fallback) leaves BOTH the chart
+      // and its label alone — captioning another symbol's prices as this yield
+      // would be worse than not moving.
       setSelectedTickId(row.id);
       if (row.chartSymbol) {
         setSelectedSymbol(row.chartSymbol);
@@ -2104,6 +2126,13 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     },
     [setCompareSymbols, openBeside]
   );
+
+  // A daily yield series (UST:7Y) has no intraday bars: however it got on the
+  // chart (a RATES row, search, the symbol restored on reload), the chart moves
+  // to daily, and an intraday pick while it is shown moves back.
+  useEffect(() => {
+    if (chartIntervalFor(selectedSymbol, barInterval) !== barInterval) handleHeatmapInterval("1d");
+  }, [selectedSymbol, barInterval, handleHeatmapInterval]);
 
   const handleFxSelect = useCallback(
     (pair: FxPair, e?: React.MouseEvent) => {
@@ -2797,7 +2826,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                     return (
                       <Fragment key={id}>
                         {header(BUILTIN_LABEL[builtin], rows.length, note, sectionControls)}
-                        {tickEdit && editRows(all.map((r) => ({ id: r.id, name: r.tenor })))}
+                        {tickEdit && editRows(all.map((r) => ({ id: r.id, name: r.label })))}
                         {!tickEdit && !collapsed && (
                           <TickNotice
                             colors={colors}
@@ -3145,12 +3174,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   <>
                     <span
                       className="text-xs font-bold font-mono whitespace-nowrap shrink-0"
-                      style={{
-                        color: (quote.regularMarketChangePercent ?? 0) >= 0 ? "#00FF00" : "#FF0000",
-                      }}
+                      style={{ color: headerMove.color }}
                     >
-                      {(quote.regularMarketChangePercent ?? 0) >= 0 ? "▲" : "▼"}
-                      {fmtPct(quote.regularMarketChangePercent ?? 0)}
+                      {headerMove.text}
                     </span>
                     {/* Session, then the pre/after-hours price — right beside the
                       close it moves from. It sat after CHECK and was squeezed to

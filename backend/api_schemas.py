@@ -188,7 +188,41 @@ class RsStatusOut(_Shape):
     last_check: str | None
 
 
+# ── /api/rates/curve (backend/routers/rates.py) ─────────────────────────────
+
+
+class RateRow(_Shape):
+    """One tenor of a government bond curve on the MARKET MONITOR board."""
+
+    id: str = Field(description='"US 10Y" — the row key (hide / select), never shown')
+    country: str = Field(description="US · JP")
+    tenor: str = Field(description='"10Y"')
+    label: str = Field(description='what the row shows: "10Y Note", "3M Bill", "30Y Bond", "10Y JGB"')
+    source: str = Field(description='where the value is read: "FRED DGS10", "MOF"')
+    value: float = Field(description="yield, %")
+    changeBp: float | None = Field(description="bp vs the previous observation")
+    ytdBp: float = Field(description="bp vs the first observation of the year")
+    sparkline1: list[float]
+    chartSymbol: str | None = Field(
+        description="what the chart opens: a Yahoo yield index (^TNX, intraday) or a daily "
+        "series of this row's own source (UST:7Y, JGB:10Y — rate_series.py); null when none"
+    )
+    chartNote: str | None = Field(description="what that chart draws, in words")
+    asOf: str = Field(description="date of the value")
+
+
+class RatesCurveOut(_Shape):
+    """GET /api/rates/curve — US Treasury (FRED) + JGB (MOF) curves as board rows."""
+
+    us: list[RateRow]
+    jp: list[RateRow]
+    usError: str | None = Field(description="set when FRED_API_KEY is missing")
+    jpSource: str = Field(description="mof · fred (OECD monthly 10Y, when MOF is down)")
+    jpStale: bool
+    asOf: str
+
+
 #: Every model that goes into lib/api-schema.json, in a stable order.
 SCHEMAS: list[type[BaseModel]] = [
-    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut,
+    ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
 ]

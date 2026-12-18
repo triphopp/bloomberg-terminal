@@ -9,7 +9,8 @@ Deliberately separate from `global_yields.py`:
 
 Sources (verified 2026-08-01):
   US — FRED daily constant-maturity, 11 tenors 1M…30Y. yfinance only exposes
-       4 points (^IRX/^FVX/^TNX/^TYX), so those are used for `chartSymbol` only.
+       4 points (^IRX/^FVX/^TNX/^TYX); 5Y/10Y/30Y chart those (intraday), every
+       other row charts its own daily series (`UST:7Y`, `JGB:10Y` — rate_series.py).
   JP — MOF CSV, 15 tenors 1Y…40Y. Neither FRED (OECD monthly 10Y only) nor
        yfinance (no JGB yield series at all — only ETFs and JGB VIX) can cover
        the curve, so MOF is the single free daily source.
@@ -24,6 +25,7 @@ from datetime import datetime, timedelta
 import requests
 from fastapi import APIRouter
 
+from api_schemas import RatesCurveOut
 from cache import TTLCache
 from config import FRED_API_KEY
 from routers.global_yields import _fred_fetch
@@ -49,14 +51,34 @@ _UST: list[tuple[str, str]] = [
     ("30Y", "DGS30"),
 ]
 
-# Tenors that have a yfinance series the chart panel can actually draw.
-# ^IRX is the 13-week discount rate — close enough to 3M for charting only.
+# Tenors whose chart is a Yahoo series (CBOE yield indices, intraday). They
+# track the FRED constant-maturity yield to a few bp. Every other tenor — and
+# 3M, whose Yahoo `^IRX` is a discount rate, a different measure from DGS3MO —
+# charts its own daily series (`UST:7Y`, `rate_series.py`), so the chart draws
+# the number the row shows.
 _UST_CHART: dict[str, str] = {
-    "3M": "^IRX",
     "5Y": "^FVX",
     "10Y": "^TNX",
     "30Y": "^TYX",
 }
+
+
+def ust_kind(tenor: str) -> str:
+    """Bill (≤ 1Y) · Note (2–10Y) · Bond (20Y+) — what the Treasury calls each."""
+    n = int(tenor[:-1])
+    if tenor.endswith("M") or n <= 1:
+        return "Bill"
+    return "Note" if n <= 10 else "Bond"
+
+
+def _chart(country: str, tenor: str) -> tuple[str, str]:
+    """→ (chartSymbol, what the chart draws) for one row."""
+    if country == "US":
+        yahoo = _UST_CHART.get(tenor)
+        if yahoo:
+            return yahoo, f"Yahoo {yahoo} (CBOE {tenor} yield index) · intraday"
+        return f"UST:{tenor}", f"FRED {dict(_UST)[tenor]} · daily close"
+    return f"JGB:{tenor}", f"MOF JGB {tenor} · daily close"
 
 # ── JP: MOF CSV ───────────────────────────────────────────────────────────────
 # NOTE the /english/ path — the Japanese path 404s with a 20 KB HTML page that
@@ -74,7 +96,8 @@ _JP_FRED_10Y = "IRLTLT01JPM156N"
 
 # ── Row builder ───────────────────────────────────────────────────────────────
 
-def _row(country: str, tenor: str, series: list[tuple[str, float]]) -> dict | None:
+def _row(country: str, tenor: str, series: list[tuple[str, float]], *,
+         source: str | None = None, chartable: bool = True) -> dict | None:
     """Build one tick row from an ascending [(date, value)] series.
 
     `value` is a percentage; `changeBp`/`ytdBp` are basis points, because a
@@ -97,15 +120,19 @@ def _row(country: str, tenor: str, series: list[tuple[str, float]]) -> dict | No
         # Series has no observation this year yet — fall back to the oldest we have
         ytd_base = series[0][1]
 
+    chart_symbol, chart_note = _chart(country, tenor) if chartable else (None, None)
     return {
         "id": f"{country} {tenor}",
         "country": country,
         "tenor": tenor,
+        "label": f"{tenor} {ust_kind(tenor)}" if country == "US" else f"{tenor} JGB",
+        "source": source or (f"FRED {dict(_UST)[tenor]}" if country == "US" else "MOF"),
         "value": round(last_val, 4),
         "changeBp": round((last_val - prev_val) * 100, 1) if prev_val is not None else None,
         "ytdBp": round((last_val - ytd_base) * 100, 1),
         "sparkline1": [v for _, v in series[-30:]],
-        "chartSymbol": _UST_CHART.get(tenor) if country == "US" else None,
+        "chartSymbol": chart_symbol,
+        "chartNote": chart_note,
         "asOf": last_date,
     }
 
@@ -213,38 +240,47 @@ def _fetch_jp_fred_fallback() -> list[dict]:
     if not FRED_API_KEY:
         return []
     obs = _fred_fetch(_JP_FRED_10Y, limit=40, obs_start=_window_start())
-    row = _row("JP", "10Y", [(o["date"], o["value"]) for o in obs])
+    # MOF is down, and the chart's JGB:10Y reads MOF — no chart for this row.
+    row = _row("JP", "10Y", [(o["date"], o["value"]) for o in obs],
+               source=f"FRED {_JP_FRED_10Y} (OECD monthly)", chartable=False)
     return [row] if row else []
+
+
+def jgb_by_tenor(start: str | None = None) -> dict[str, list[tuple[str, float]]]:
+    """MOF JGB yields → {tenor: [(iso_date, value)] ascending} from `start` (all
+    history when None). Raises when the month file cannot be read; the history
+    file is optional. Shared with `rate_series` (the chart's `JGB:10Y`)."""
+    # The month file is the only one carrying the newest business day: the
+    # history file lagged it by a full month when this was verified.
+    cur_tenors, cur_hist = _parse_mof_csv(
+        _get_mof(_JGB_CURRENT, "jgb:current", 3600)
+    )
+    try:
+        _, all_hist = _parse_mof_csv(
+            _get_mof(_JGB_HISTORY, "jgb:history", 24 * 3600)
+        )
+    except Exception as exc:
+        print(f"[rates] MOF history unavailable, month file only: {exc}")
+        all_hist = []
+
+    merged: dict[str, dict[str, float]] = {
+        d: v for d, v in all_hist if start is None or d >= start
+    }
+    merged.update({d: v for d, v in cur_hist})  # month file wins on overlap
+
+    by_tenor: dict[str, list[tuple[str, float]]] = {t: [] for t in cur_tenors}
+    for d in sorted(merged):
+        for tenor, val in merged[d].items():
+            if tenor in by_tenor:
+                by_tenor[tenor].append((d, val))
+    return by_tenor
 
 
 def _fetch_jp() -> tuple[list[dict], str, bool]:
     """→ (rows, source, stale). Never raises — falls back to FRED, then empty."""
     try:
-        # The month file is the only one carrying the newest business day: the
-        # history file lagged it by a full month when this was verified.
-        cur_tenors, cur_hist = _parse_mof_csv(
-            _get_mof(_JGB_CURRENT, "jgb:current", 3600)
-        )
-        try:
-            _, all_hist = _parse_mof_csv(
-                _get_mof(_JGB_HISTORY, "jgb:history", 24 * 3600)
-            )
-        except Exception as exc:
-            print(f"[rates] MOF history unavailable, month file only: {exc}")
-            all_hist = []
-
-        start = _window_start()
-        merged: dict[str, dict[str, float]] = {
-            d: v for d, v in all_hist if d >= start
-        }
-        merged.update({d: v for d, v in cur_hist})  # month file wins on overlap
-
-        by_tenor: dict[str, list[tuple[str, float]]] = {t: [] for t in cur_tenors}
-        for d in sorted(merged):
-            for tenor, val in merged[d].items():
-                if tenor in by_tenor:
-                    by_tenor[tenor].append((d, val))
-
+        by_tenor = jgb_by_tenor(_window_start())
+        cur_tenors = list(by_tenor)
         rows = []
         for tenor in cur_tenors:
             row = _row("JP", tenor, by_tenor.get(tenor, []))
@@ -260,7 +296,7 @@ def _fetch_jp() -> tuple[list[dict], str, bool]:
 
 # ── Endpoint ──────────────────────────────────────────────────────────────────
 
-@router.get("/api/rates/curve")
+@router.get("/api/rates/curve", responses={200: {"model": RatesCurveOut}})
 def rates_curve():
     """Full US Treasury + JGB curves as flat tick rows for the MARKET MONITOR board."""
     def build() -> dict:

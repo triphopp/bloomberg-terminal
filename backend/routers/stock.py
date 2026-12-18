@@ -17,6 +17,7 @@ from cache import TTLCache
 from config import STOCK_CACHE_TTL, MAX_HISTORY_CACHE_TTL, PERIOD_TO_YF, HISTORY_PERIOD_MAP, VALID_INTERVALS
 from earnings_deadlines import set_filing_deadline
 import history_fallback
+import rate_series
 import upstream_health
 from market_session import is_today_at, local_date_of
 from market_snapshots import get_quote, get_history, history_future
@@ -903,6 +904,12 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
     if cached is not None:
         return cached
 
+    # A government-bond yield (`UST:7Y`, rate_series.py) is published once a
+    # day: any bar under a day is answered with daily bars, said in `interval`.
+    is_series = ":" in symbol and rate_series.is_series_symbol(symbol)
+    if is_series and is_intraday:
+        yf_interval, interval, resample_rule, is_intraday = "1d", "1d", None, False
+
     import re as _re
     def _fetch_hist(sym: str):
         try:
@@ -940,7 +947,7 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
         # Yahoo sometimes sends a daily / weekly series cut to a bar or two
         # while the hourly one is whole (^SET.BK, 2026-12-10) — rebuild it.
         resampled_from = None
-        if yf_interval in ("1d", "1wk"):
+        if yf_interval in ("1d", "1wk") and not is_series:
             hist, resampled_from = _fill_short_history(yf_symbol, hist, yf_period, yf_interval)
 
         # ── Resample 1h -> 2h or 4h ──────────────────────────────────────────
@@ -1156,7 +1163,9 @@ def _dated_values(series, field: str) -> list[dict]:
 @router.get("/api/stock/dividends/{symbol}")
 def stock_dividends(symbol: str):
     """Dividend history + splits, plus the next declared ex-dividend date."""
-    if symbol.upper().endswith(".PERP"):  # a Polymarket perp pays funding, never a dividend
+    # A Polymarket perp pays funding and a yield series (UST:7Y) is a rate —
+    # neither ever pays a dividend, and neither is a Yahoo symbol to ask.
+    if symbol.upper().endswith(".PERP") or rate_series.is_series_symbol(symbol):
         return {"dividends": [], "splits": [], "upcomingDividends": []}
     cache_key = f"divs:{symbol.upper()}"
     cached = _stock_cache.get(cache_key, ttl=_DETAIL_TTL)

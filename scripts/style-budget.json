@@ -107,7 +107,7 @@
     "components/ceres/views/fund/index.tsx": 7,
     "components/ceres/views/heatmap-view.tsx": 20,
     "components/ceres/views/iv-smile-panel.tsx": 28,
-    "components/ceres/views/market-view.tsx": 101,
+    "components/ceres/views/market-view.tsx": 99,
     "components/ceres/views/news/constants.ts": 53,
     "components/ceres/views/news/data-tab.tsx": 1,
     "components/ceres/views/news/news-pulse-grid.tsx": 1,
