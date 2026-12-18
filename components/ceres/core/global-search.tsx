@@ -34,6 +34,7 @@ import {
   stockSearchSymbolAtom,
   tickerEnabledAtom,
 } from "../atoms";
+import { systemStatusOpenAtom } from "../atoms/system-status";
 import { usePerpSymbols } from "../hooks/usePerps";
 import { apiGet, errorText } from "../lib/api";
 import { resolveSymbol } from "../lib/resolve-symbol";
@@ -454,6 +455,7 @@ export function GlobalSearch() {
   const setTickerEnabled = useSetAtom(tickerEnabledAtom);
   const setShowYTD = useSetAtom(showYTDAtom);
   const setIsDarkMode = useSetAtom(isDarkModeAtom);
+  const setStatusOpen = useSetAtom(systemStatusOpenAtom);
   const queryClient = useQueryClient();
   const colors = isDarkMode ? ceresColors.dark : ceresColors.light;
 
@@ -519,6 +521,7 @@ export function GlobalSearch() {
       // biome-ignore lint/suspicious/noExplicitAny: "options" is a valid view atom value
       setCurrentView("options" as any);
     },
+    openStatus: () => setStatusOpen(true),
     invalidate: (ks) => {
       for (const k of ks) queryClient.invalidateQueries({ queryKey: [k] });
     },

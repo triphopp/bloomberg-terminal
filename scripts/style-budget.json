@@ -76,9 +76,7 @@
     "components/ceres/layout/guard-ribbon.tsx": 9,
     "components/ceres/layout/margin-ribbon.tsx": 3,
     "components/ceres/layout/native-ribbon.tsx": 4,
-    "components/ceres/layout/provider-switch.tsx": 2,
     "components/ceres/layout/sync-conflicts.tsx": 4,
-    "components/ceres/layout/sync-status.tsx": 7,
     "components/ceres/layout/tail-risk-ribbon.tsx": 19,
     "components/ceres/layout/terminal-header.tsx": 2,
     "components/ceres/lib/iv-minimum.ts": 15,
@@ -235,5 +233,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 5575
+  "styleTotal": 5546
 }

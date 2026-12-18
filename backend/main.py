@@ -105,6 +105,7 @@ import margin_scheduler
 import calendar_scheduler
 import research_figures
 import webull_scheduler
+import system_status
 import iv_scheduler
 import chain_store
 import option_oi
@@ -207,6 +208,9 @@ dividend_auto.start_background_scan()
 
 # ── WEBULL: token / entitlement about to end → alert feed (backend/webull_scheduler.py) ──
 webull_scheduler.start_background_scan()
+
+# ── STATUS: quote feed / cloud sync in trouble → this log + ceres.exe (backend/system_status.py) ──
+system_status.start_background_scan()
 
 # ── ATM IV snapshots: daily recorder (no-ops once the day is covered) ─────────
 # The provider exposes no IV history, so a day nobody records is a permanent hole

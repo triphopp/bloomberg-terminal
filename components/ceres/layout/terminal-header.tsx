@@ -7,8 +7,6 @@ import type React from "react";
 import { askBusyAtom, askDrawerShownAtom } from "../ask";
 import { mktHeaderSlotAtom } from "../atoms/header-slot";
 import { ceresColors } from "../lib/theme-config";
-import { ProviderSwitch } from "./provider-switch";
-import { SyncStatus } from "./sync-status";
 import { handleViewLinkClick } from "./view-navigation";
 
 export interface NavItem {
@@ -28,8 +26,6 @@ type TerminalHeaderProps = {
   onSearchClick: () => void;
   onHelpClick: () => void;
   onAskClick: () => void;
-  showYTD: boolean;
-  onYTDToggle: () => void;
   centerSlot?: React.ReactNode;
   /** Just left of the status controls; gives way when the row is tight. */
   rightSlot?: React.ReactNode;
@@ -44,8 +40,6 @@ export function TerminalHeader({
   onSearchClick,
   onHelpClick,
   onAskClick,
-  showYTD,
-  onYTDToggle,
   centerSlot,
   rightSlot,
   onSettingsClick,
@@ -199,28 +193,6 @@ export function TerminalHeader({
       {/* RIGHT — status controls, always visible */}
       <div className="flex items-center justify-end">
         {rightSlot}
-        {/* Quote provider switch + health */}
-        <ProviderSwitch isDarkMode={isDarkMode} />
-
-        {/* Portfolio cloud-sync status (hidden when sync disabled) */}
-        <SyncStatus isDarkMode={isDarkMode} />
-
-        {/* %YTD / %DAILY toggle — collapsed to a status light like the
-            provider/sync chips; hover to read the mode, click (or "Y") to
-            flip it. */}
-        <button
-          type="button"
-          onClick={onYTDToggle}
-          className="flex items-center justify-center px-2 h-full transition-opacity hover:opacity-100"
-          style={{ borderLeft: sep, opacity: 0.85 }}
-          title={`Showing ${showYTD ? "%YTD" : "%Daily"} — click to switch (Y)`}
-        >
-          <span
-            className="inline-block rounded-full"
-            style={{ width: 6, height: 6, background: showYTD ? colors.positive : colors.accent }}
-          />
-        </button>
-
         {/* Esc:back — sub-views only, clickable when onBack provided */}
         {currentView !== "market" &&
           (onBack ? (

@@ -196,6 +196,7 @@ Audit CLI: `python scripts/accounting_audit.py --api-url http://localhost:9317 -
   - per-group pull cached 10 min in memory (failed → last good kept, retry 2 min); `wait` like watchlist news → `pending`; the column sends `wait=4`, re-asks every 3 s while `pending > 0`
 
 ## News feed engine (`backend/rss.py`, 2026-12-17)
+- `GET /api/health/status` (backend only, 2026-12-19) — `{ready, ids, message, conflicts, problems:[{id,text,since}], checked_at}`: what is wrong with the quote feed or cloud sync now, from memory (`backend/system_status.py`; ids `feed_down` · `sync_offline` · `sync_diverged` · `sync_conflicts`). Read by `ceres.exe` every 30 s with a plain string search: `message` stays ASCII without quotes, under 256 characters. Every start and end is also a `STATUS PROBLEM` / `STATUS OK` line in the backend log. `ready:false` = not looked twice yet
 - `GET /api/health/feeds` — `engine` (`rust` = the sidecar answers `/api/feed` · `python`), `sidecar`, `calls` {rust, python} of this process, `reason` when not Rust, `hosts` (sidecar: calls, refused, failed, skipped_resting, busy, inflight, max_inflight, refusals, rest_until, last_status per host), `python_hosts` (the twin's). No outbound call
 - Sidecar (9319, loopback, called by `rss.py` only): `POST /api/feed` · `GET /api/feed/status` — wire in `backend/native/ceres_stream/README.md`
 
@@ -1151,7 +1152,7 @@ Controls the live-quote registry (manual switch + auto-failover, capability-scop
 - `POST /api/providers/auto-failover` — body `{enabled}` — toggle failover to next healthy
 
 **Next.js proxy:** `app/api/providers/{route,active/route,auto-failover/route}.ts`
-**Frontend:** `layout/provider-switch.tsx` (header chip), `hooks/useProviders.ts`, `hooks/useLiveQuery.ts` (cadence seam)
+**Frontend:** `layout/system-status.tsx` (command `STATUS`; a header light until 2026-12-19), `hooks/useProviders.ts`, `hooks/useLiveQuery.ts` (cadence seam)
 **Providers:** `YFQuoteProvider` only (Stooq fallback removed 2026-09-24 — it timed out on every call and was never able to fill a gap). Add via `registry.register()` in `sources/__init__.py`.
 
 ---

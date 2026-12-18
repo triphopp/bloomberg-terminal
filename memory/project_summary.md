@@ -157,6 +157,7 @@ SYNC_ENABLED / SYNC_DIR (no quotes) / SYNC_DEVICE_ID / SYNC_FOLDER_NAME / SYNC_A
 OPLOG_ENABLED (true = op-log sync, turns the snapshot merge off) / OPLOG_DEVICE_ID (else `.oplog_device_<db>` beside the DB) / OPLOG_INTERVAL (s, default 15)
 SYNC_PUSH_INTERVAL (60) / SYNC_PULL_INTERVAL (20) / SYNC_PUSH_DEBOUNCE (2)
 MCP_AGENT_NAME / MCP_TRANSPORT / MCP_HOST / MCP_PORT — MCP server
+SYSTEM_STATUS_INTERVAL — s between looks at the quote feed + cloud sync (default 60, 0 = off; `system_status.py` → backend log + `ceres.exe` tray balloon)
 BT_BACKEND_RELOAD / BT_SUPERVISOR — set by the launcher (dev status + restart)
 ```
 
@@ -190,7 +191,7 @@ Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo
 | Router file | Prefix | Source |
 |-------------|--------|--------|
 | `dev.py` | `/api/dev/{status,restart}` — dev-only stale-backend check | `dev_status.py` mtimes + launcher supervisor |
-| `health.py` | `/api/health/upstream` — live upstream state (no outbound call) · `/api/health/latency` — per-route p50/p95, thread-queue and DB waits (2026-09-30) | `upstream_health.py`, `request_latency.py` |
+| `health.py` | `/api/health/status` — quote feed / cloud sync problems for the launcher (2026-12-19) · `/api/health/upstream` — live upstream state (no outbound call) · `/api/health/latency` — per-route p50/p95, thread-queue and DB waits (2026-09-30) | `upstream_health.py`, `request_latency.py` |
 | `changes.py` | `/api/changes` — per-table version numbers for the frontend change feed (asked by the 15 s heartbeat; a bumped number refetches that table's queries). Triggers on the tables in `change_feed.WATCHED` (today `chart_drawings`) bump `table_versions` (2026-09-28) | `change_feed.py` + SQLite |
 | `market.py` | `/api/market-data`, `/api/volatility` (20 vol indices incl. MOVE), `/api/tick-custom?symbols=` (rows the user added to the MARKET MONITOR board, 2026-10-07), `/api/heatmap*` (no UI consumer since GMOV removal) | yfinance |
 | `stock.py` | `/api/stock/*` — quote, history, financials, earnings (+ `Ticker.calendar`, SET filing deadlines via `earnings_deadlines.py`) | yfinance |
@@ -284,7 +285,7 @@ Prompts: `fundamental_analysis` · `review_thesis` · `triage_conflicts` · `inv
 Re-count before quoting a number: `grep -c "@mcp.tool" backend/mcp_server.py` · `grep -c "include_router" backend/main.py` · `grep -cE '^\s*"name": "' backend/routers/news_ai.py` · `find app/api -name route.ts | wc -l`.
 
 ### Quote Provider Registry (live-quote path)
-`market_data` singleton = `FailoverSource` facade. Quote path (`download_quotes`/`get_fast_info`/`download`/`get_history`) → `ProviderRegistry` (manual switch + auto-failover, capability-scoped, gap-fill merge per symbol). Only `YFQuoteProvider` is registered (Stooq removed 2026-09-24). Add a vendor: implement `QuoteProvider` + `registry.register()` in `sources/__init__.py`. FE seam: `useLiveQuery` + header `ProviderSwitch`. Roadmap: `plans/scaling/`.
+`market_data` singleton = `FailoverSource` facade. Quote path (`download_quotes`/`get_fast_info`/`download`/`get_history`) → `ProviderRegistry` (manual switch + auto-failover, capability-scoped, gap-fill merge per symbol). Only `YFQuoteProvider` is registered (Stooq removed 2026-09-24). Add a vendor: implement `QuoteProvider` + `registry.register()` in `sources/__init__.py`. FE seam: `useLiveQuery` + command `STATUS` (`layout/system-status.tsx`). Roadmap: `plans/scaling/`.
 
 ---
 
@@ -605,7 +606,7 @@ sync_oplog          (op_id PK, device, seq, hlc, table_name, row_key, kind upser
 sync_row_head       (table_name, row_key, op_id, hlc, device) PK(table_name,row_key)  -- the op each row currently stands on
 sync_peer_seq       (device PK, last_seq)  -- how far each peer's ops have been applied
 sync_oplog_meta     (key PK, value)  -- key/value state of the op-log layer
-sync_conflicts      (id PK, table_name, row_key, kept_op, kept_device, kept_row, other_op, other_device, other_row, …)  -- header chip → REVIEW
+sync_conflicts      (id PK, table_name, row_key, kept_op, kept_device, kept_row, other_op, other_device, other_row, …)  -- command STATUS → REVIEW
 table_versions      (table_name PK, seq)  -- change feed (backend/change_feed.py): triggers bump seq; GET /api/changes
 ```
 Holdings computed via **average-cost method** in `db.compute_holdings()`.
