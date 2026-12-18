@@ -20,6 +20,14 @@ def get_upstream():
     return snap
 
 
+@router.get("/status")
+def get_status():
+    """What is wrong with the quote feed or the cloud sync right now, from memory
+    (system_status.py scans behind it). `ceres.exe` polls this for its tray balloon."""
+    import system_status
+    return system_status.monitor.snapshot()
+
+
 @router.get("/feeds")
 def get_feeds():
     """Which engine fetches news feeds (Rust sidecar or Python), and per host: calls,

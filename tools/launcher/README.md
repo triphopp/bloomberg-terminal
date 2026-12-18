@@ -30,6 +30,13 @@ ative\ceres_stream	argetelease\ceres-stream.exe --port 9319`, 2026-12-08)
   place, so the running server keeps writing to the live file.
 - Polls `http://127.0.0.1:9317/health` once a second; on the first `200` it
   shows a tray balloon and opens `http://ceres.localhost:9318`.
+- **Says when the quote feed or the cloud sync has a problem** (2026-12-19; they
+  were lights in the app header): reads `/api/health/status` every 30 s — a
+  warning balloon when a problem starts or more sync conflicts appear, one when
+  all is well again, the line in the tip and the menu meanwhile. The backend
+  looks every 60 s and counts a problem after two looks. It also writes each
+  start and end to its own log (`STATUS PROBLEM` / `STATUS OK`), so without a
+  launcher the log is where to read it.
 - If a port is **already being served**, it attaches to that server instead of
   spawning a child that would only die with `EADDRINUSE`.
 - **Self-heals:** if a server exits, the launcher waits 5s and starts it again,
@@ -51,6 +58,7 @@ ative\ceres_stream	argetelease\ceres-stream.exe --port 9319`, 2026-12-08)
 | Open Terminal | opens `http://ceres.localhost:9318` (also: double-click the icon) |
 | Backend API docs | opens `http://localhost:9317/docs` |
 | Quotes: … | (grey, info) where live quotes come from — `ceres-stream (:9319)`, or the backend and why |
+| Feed and sync: … | (grey, info) the current problem, or none — details and controls: command `STATUS` in the terminal |
 | Update symbol list now | the backend reads the search box's list (Thai / US / Japanese shares + ETFs) from Yahoo again, ~2 min, search keeps working; a balloon gives the result. It does so weekly by itself — this is for a new listing that cannot wait |
 | Restart servers | kills all children (sidecar included) and starts them again — after building `ceres-stream`, this picks it up |
 | Open logs folder | opens `logs\` |
@@ -172,8 +180,9 @@ a coding bug:
 A backend older than this feature has no `/api/dev/status`; the strip says so
 ("started before this check existed") — use tray → **Restart servers** once.
 
-A rebuilt exe cannot be copied over the running one: `ceres.exe --stop`,
-copy, start it again (servers are down for ~20s).
+A rebuilt exe cannot be written over the running one: `ceres.exe --stop`,
+build, start it again (servers are down for ~20s). Or move the running exe to
+`logs\` first and build — Windows allows the move — and quit + start later.
 
 ## Starting it automatically
 

@@ -155,17 +155,27 @@ static NOTIFYICONDATAW g_nid;
 static BOOL    g_healthy      = FALSE;
 /* GetTickCount when "Update symbol list now" was asked for, 0 = not waiting. */
 static DWORD   g_symbolsSince = 0;
+/* What the backend says is wrong (GET /api/health/status): the ids already
+ * announced, the line for the tip and the menu, how many sync conflicts. */
+static wchar_t g_statusIds[128];
+static wchar_t g_statusText[256];
+static int     g_statusConflicts = 0;
 
 /* ───────────────────────────── helpers ─────────────────────────────────── */
 
-static void notify(const wchar_t *title, const wchar_t *text)
+static void notifyAs(DWORD icon, const wchar_t *title, const wchar_t *text)
 {
     NOTIFYICONDATAW n = g_nid;
     n.uFlags = NIF_INFO;
-    n.dwInfoFlags = NIIF_INFO;
+    n.dwInfoFlags = icon;
     wcsncpy(n.szInfoTitle, title, ARRAYSIZE(n.szInfoTitle) - 1);
     wcsncpy(n.szInfo, text, ARRAYSIZE(n.szInfo) - 1);
     Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+static void notify(const wchar_t *title, const wchar_t *text)
+{
+    notifyAs(NIIF_INFO, title, text);
 }
 
 static void setTip(const wchar_t *text)
@@ -490,6 +500,60 @@ static int symbolsResult(wchar_t *text, int cap)
         return 1;
     }
     return strstr(body, "\"last_error\":null") ? 0 : 2;
+}
+
+/* ── quote feed + cloud sync (backend/system_status.py) ─────────────────── */
+
+#define STATUS_TICKS 30   /* health timer is 1 s */
+
+static void tipRunning(void)
+{
+    if (g_statusIds[0]) {
+        wchar_t tip[ARRAYSIZE(g_nid.szTip)];
+        _snwprintf(tip, ARRAYSIZE(tip), APP_NAME L" - %s", g_statusText);
+        tip[ARRAYSIZE(tip) - 1] = 0;
+        setTip(tip);
+    } else {
+        setTip(g_reload ? APP_NAME L" - running (backend auto-reload)"
+                        : APP_NAME L" - running");
+    }
+}
+
+/* A balloon when a problem starts, when there are more conflicts than before,
+ * and when all is well again. The header of the app no longer shows any of it.
+ * No answer, or a backend that has not looked twice yet (it was just
+ * restarted), changes nothing: neither is news. */
+static void checkStatus(void)
+{
+    static char body[4096];
+    wchar_t ids[ARRAYSIZE(g_statusIds)], text[ARRAYSIZE(g_statusText)];
+    if (!backendRequest(L"GET", L"/api/health/status", body, sizeof(body), 2000)) return;
+    if (!strstr(body, "\"ready\":true")) return;
+    if (!jsonText(body, "ids", ids, ARRAYSIZE(ids)) ||
+        !jsonText(body, "message", text, ARRAYSIZE(text))) return;
+    const char *c = strstr(body, "\"conflicts\":");
+    int conflicts = c ? atoi(c + strlen("\"conflicts\":")) : 0;
+
+    BOOL fresh = conflicts > g_statusConflicts;
+    wchar_t list[ARRAYSIZE(ids)], *next = NULL;
+    wcscpy(list, ids);
+    for (wchar_t *id = wcstok(list, L",", &next); id; id = wcstok(NULL, L",", &next))
+        if (!wcsstr(g_statusIds, id)) fresh = TRUE;   /* no id is part of another */
+    BOOL over = g_statusIds[0] && !ids[0];
+    BOOL changed = wcscmp(text, g_statusText) != 0;
+
+    wcscpy(g_statusIds, ids);
+    wcscpy(g_statusText, text);
+    g_statusConflicts = conflicts;
+    if (changed) tipRunning();
+    if (fresh) {
+        wchar_t msg[256];
+        _snwprintf(msg, ARRAYSIZE(msg), L"%s\nDetails: type STATUS in the search box.", text);
+        msg[ARRAYSIZE(msg) - 1] = 0;
+        notifyAs(NIIF_WARNING, APP_NAME, msg);
+    } else if (over) {
+        notify(APP_NAME, L"Quote feed and cloud sync are working again.");
+    }
 }
 
 static void openFrontend(void)
@@ -874,6 +938,8 @@ static void showMenu(void)
     else
         wcscpy(quotes, L"Quotes: backend (ceres-stream down, see logs\\stream.log)");
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, quotes);
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0,
+                g_statusIds[0] ? g_statusText : L"Feed and sync: no problem reported");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING | (g_healthy && !g_symbolsSince ? 0 : MF_GRAYED), IDM_SYMBOLS,
                 g_symbolsSince ? L"Updating symbol list..." : L"Update symbol list now (~2 min)");
@@ -1018,14 +1084,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
 
+            static int statusTicks = 0;
+            if (g_healthy && ++statusTicks >= STATUS_TICKS) { statusTicks = 0; checkStatus(); }
+
             if (!g_healthy && !g_gaveUp) {
                 g_healthTicks++;
                 if (checkHealth()) {
                     g_healthy = TRUE;
                     /* A stack that came back up earns its restart budget back. */
                     g_backendRestarts = g_frontendRestarts = g_streamRestarts = 0;
-                    setTip(g_reload ? APP_NAME L" - running (backend auto-reload)"
-                                    : APP_NAME L" - running");
+                    tipRunning();
                     notify(APP_NAME,
                            (g_backendExternal || g_frontendExternal)
                            ? L"Running. Attached to a server that was already up."

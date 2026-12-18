@@ -41,6 +41,7 @@ Keyboard equivalents: `1` MKT · `2` NEWS · `3`/`b` BOND · `4`/`p` PORT · `5`
 | `YTD ON` | Show YTD % column in market table |
 | `YTD OFF` | Show Daily % column in market table |
 | `AREA` · `CANDLE` | Draw the chart as an area line or as candles (MKT and the stock page share the setting); leaves a comparison, and AREA also leaves `X_scaling`. MKT has no button for it since 2026-12-19 |
+| `STATUS` | Open SYSTEM STATUS: quote provider (state, switch, auto-failover) and cloud sync (state, sync now, conflicts to review) |
 | `compare(AAPL, MSFT, BTC-USD)` | Open MKT comparison chart, 2–10 distinct symbols; each series starts at 0% on the first common date |
 | `btc_scaling` | Express the MKT candle chart in BTC units using historical BTC/USD closes |
 | `usd_scaling` | Express the MKT candle chart in USD; on USD-quoted assets this equals the normal chart |

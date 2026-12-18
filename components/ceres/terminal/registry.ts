@@ -273,6 +273,15 @@ const SETTINGS: CommandDef[] = [
       return { kind: "action" };
     },
   },
+  {
+    name: "STATUS",
+    group: "setting",
+    description: "Quote provider and cloud sync: state, switch, sync now, conflicts",
+    handler: (_, ctx) => {
+      ctx.openStatus();
+      return { kind: "action" };
+    },
+  },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────

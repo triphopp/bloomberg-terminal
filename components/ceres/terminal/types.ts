@@ -77,6 +77,8 @@ export interface TerminalCtx {
   openHeatmap: (market?: string, metric?: string) => void;
   /** Open the OPT view; an omitted symbol keeps the one it had. */
   openOptions: (symbol?: string) => void;
+  /** Open the SYSTEM STATUS window (quote provider, cloud sync). */
+  openStatus: () => void;
   invalidate: (keys: string[]) => void;
   close: () => void;
 }

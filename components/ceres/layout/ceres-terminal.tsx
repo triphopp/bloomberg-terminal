@@ -56,6 +56,7 @@ import { renderMode } from "../lib/render-mode";
 import { ceresColors } from "../lib/theme-config";
 import type { MarketItem } from "../types";
 import { ErrorBoundary } from "./error-boundary";
+import { SystemStatus } from "./system-status";
 
 import { viewLoaders } from "./view-loaders";
 
@@ -409,8 +410,6 @@ function CeresTerminal() {
           onSearchClick={() => setIsGlobalSearchOpen(true)}
           onHelpClick={handleHelpClick}
           onAskClick={handleAsk}
-          showYTD={showYTD}
-          onYTDToggle={() => setShowYTD((v) => !v)}
           centerSlot={
             VIEW_SUBTITLES[currentView] ? (
               <span
@@ -541,6 +540,9 @@ function CeresTerminal() {
       {isMobile && (
         <MobileNav currentView={currentView} navItems={navItems} colors={headerColors} />
       )}
+      <ErrorBoundary name="STATUS" variant="corner">
+        <SystemStatus isDarkMode={isDarkMode} />
+      </ErrorBoundary>
       <ErrorBoundary name="CHART WINDOWS" variant="corner">
         <ChartWindowLayer />
       </ErrorBoundary>
