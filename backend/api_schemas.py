@@ -491,7 +491,128 @@ class SavedSessionsOut(_Shape):
     liveCheck: OptionsLiveCheck
 
 
+# ── Order flow: footprint (crypto + US SIP) and DARK (US SIP) ───────────────
+
+class FootprintLevel(_Shape):
+    """One row of a candle: [priceLow, priceHigh) on the response's grid."""
+
+    priceLow: float
+    priceHigh: float
+    buyVol: float
+    sellVol: float
+    offVol: float | None = Field(description="US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto")
+
+
+class FootprintCandle(_Shape):
+    openTime: int = Field(description="ms; crypto = UTC, US = exchange wall clock read as UTC (the chart's own stamp)")
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    trades: int | None
+    levels: list[FootprintLevel] = Field(description="empty when the candle's rows are not read")
+    totalBuyVol: float
+    totalSellVol: float
+    coverage: float | None = Field(description="share of the volume the rows hold (US: the signed share); null without rows")
+    minDelta: float | None
+    maxDelta: float | None
+    offVol: float | None = Field(description="US: off-exchange volume of the candle; null for crypto")
+    sweepBuyVol: float | None = Field(description="US: intermarket-sweep volume, buyer side; null for crypto")
+    sweepSellVol: float | None = Field(description="US: intermarket-sweep volume, seller side; null for crypto")
+
+
+class OrderflowProgress(_Shape):
+    day: str
+    pages: int
+    prints: int
+
+
+class OrderflowDayError(_Shape):
+    day: str
+    error: str | None
+
+
+class FootprintOut(_Shape):
+    """GET /api/crypto/footprint/{symbol} (Binance) and GET /api/orderflow/{symbol}/footprint (US, SIP)."""
+
+    symbol: str
+    interval: str
+    step: float
+    pending: int = Field(description="candles (crypto) / sessions (US) still being read")
+    candles: list[FootprintCandle]
+    source: str
+    signing: str = Field(description="how each print's side was decided")
+    plan: str | None = Field(description="US: basic (15 min behind) | plus (real-time); null for crypto")
+    delayedMinutes: int
+    live: bool = Field(description="US: the websocket is extending today's session (sip_stream.py); false for crypto")
+    through: int | None = Field(description="US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto")
+    progress: list[OrderflowProgress]
+    errors: list[OrderflowDayError]
+    days: list[str] = Field(description="US: sessions held, oldest first; empty for crypto")
+
+
+class DarkLevel(_Shape):
+    price: float
+    priceLow: float
+    priceHigh: float
+    offVol: float
+    share: float | None = Field(description="of all off-exchange volume in the window")
+    buyVol: float
+    sellVol: float
+    days: list[str]
+
+
+class DarkPrint(_Shape):
+    time: int = Field(description="ms, exchange wall clock read as UTC")
+    price: float
+    size: float
+    notional: float
+    side: int = Field(description="+1 buy, −1 sell, 0 unsigned")
+    off: bool
+
+
+class DarkSweep(_Shape):
+    time: int
+    side: int
+    size: float
+    notional: float
+    priceLow: float
+    priceHigh: float
+    prints: int
+
+
+class DarkDay(_Shape):
+    day: str
+    volume: float
+    off: float
+    offShare: float | None
+    complete: bool
+
+
+class DarkFlowOut(_Shape):
+    """GET /api/orderflow/{symbol}/dark — context for where size traded, never a signal."""
+
+    symbol: str
+    step: float
+    levels: list[DarkLevel]
+    blocks: list[DarkPrint]
+    sweeps: list[DarkSweep]
+    days: list[DarkDay]
+    blockMin: float
+    sweepMin: float
+    source: str
+    signing: str
+    plan: str
+    delayedMinutes: int
+    live: bool = Field(description="US: the websocket is extending today's session (sip_stream.py); false for crypto")
+    through: int | None = Field(description="US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto")
+    pending: int
+    progress: list[OrderflowProgress]
+    errors: list[OrderflowDayError]
+
+
 SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut, ResearchOut,
-    GexPhaseOut, ChainOrigin, SavedSessionsOut,
+    GexPhaseOut, ChainOrigin, SavedSessionsOut, FootprintOut, DarkFlowOut,
 ]

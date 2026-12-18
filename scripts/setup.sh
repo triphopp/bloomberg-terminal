@@ -365,6 +365,8 @@ KEYS=(
   "BOT_STATS_TOKEN|optional|Bank of Thailand statistics|https://apportal.bot.or.th/"
   "BOT_API_TOKEN|optional|Bank of Thailand bond auctions|https://apportal.bot.or.th/"
   "BINANCE_API_KEY|optional|crypto order footprint (read-only key)|https://www.binance.com/en/my/settings/api-management"
+  "ALPACA_API_KEY_ID|optional|US stock trades / quotes from the SIP (order flow, dark-pool prints)|https://app.alpaca.markets → Paper → API Keys"
+  "ALPACA_API_SECRET_KEY|optional|pairs with ALPACA_API_KEY_ID|https://app.alpaca.markets → Paper → API Keys"
 )
 
 warn_required() {

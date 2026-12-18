@@ -348,6 +348,8 @@ app.include_router(prebuy_check_router.router, tags=["Pre-buy CHECK"])
 app.include_router(rs_rating_router.router, tags=["RS Rating"])
 from routers import volume_profile as volume_profile_router  # noqa: E402
 app.include_router(volume_profile_router.router, tags=["Volume profile"])
+from routers import orderflow as orderflow_router  # noqa: E402
+app.include_router(orderflow_router.router, tags=["Order flow (SIP)"])
 
 
 # ── Sync gate ─────────────────────────────────────────────────────────────────

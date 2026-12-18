@@ -126,7 +126,7 @@ export {
 } from "./sd-zones.ts";
 export type { SdZone, SdZoneKind, SdPattern, SdTrap, SdScan } from "./sd-zones";
 export type { ZigZagPivot, ZigZagResult } from "./zigzag";
-export { createFootprintOverlay } from "./order-footprint.ts";
+export { createFootprintOverlay, createLiveFootprintOverlay } from "./order-footprint.ts";
 export type { FootprintData, FootprintCandle, FootprintLevel } from "./order-footprint";
 
 import type { IndicatorRegistryEntry } from "../types";

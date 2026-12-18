@@ -499,6 +499,28 @@ export interface CanvasOverlay {
    * only, so a tick never repaints a bar.
    */
   barBorders?(data: OhlcvBar[]): ReadonlyMap<number, string> | null;
+  /**
+   * For an overlay whose own data moves (the live footprint): called when it is
+   * put on a chart, with the function that repaints it; returns the way to stop.
+   * The overlay object stays the same one — a new object in `overlays` rebuilds
+   * the whole chart (rebuild-guard.ts).
+   */
+  subscribe?(repaint: () => void): () => void;
+  /**
+   * Pixels this overlay covers along the bottom of the price pane (a strip of
+   * totals that stays on the floor, such as the footprint's). The chart widens
+   * the price scale's bottom margin by that much, so the auto-scaled candles
+   * sit above the strip instead of under it. Asked on every paint — keep it
+   * cheap; 0 = nothing covered.
+   */
+  reserveBottom?(barSpacing: number, paneHeight: number): number;
+  /**
+   * While this overlay is on, a press-and-drag in the price pane moves the
+   * candles up and down as well as along time (the price scale leaves auto for
+   * the drag; double-click the price axis to go back). A click without a drag
+   * leaves the scale as it was.
+   */
+  freePriceDrag?: boolean;
   /** Called each frame / range-change to draw on the overlay canvas */
   draw(
     ctx: CanvasRenderingContext2D,

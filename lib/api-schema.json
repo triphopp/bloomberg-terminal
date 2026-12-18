@@ -74,6 +74,616 @@
         "title": "ChainQuotes",
         "type": "object"
       },
+      "DarkDay": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "off": {
+            "title": "Off",
+            "type": "number"
+          },
+          "offShare": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offshare"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "volume",
+          "off",
+          "offShare",
+          "complete"
+        ],
+        "title": "DarkDay",
+        "type": "object"
+      },
+      "DarkFlowOut": {
+        "additionalProperties": false,
+        "description": "GET /api/orderflow/{symbol}/dark — context for where size traded, never a signal.",
+        "properties": {
+          "blockMin": {
+            "title": "Blockmin",
+            "type": "number"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/DarkPrint"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DarkDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "delayedMinutes": {
+            "title": "Delayedminutes",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowDayError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/DarkLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "live": {
+            "description": "US: the websocket is extending today's session (sip_stream.py); false for crypto",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
+          "progress": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowProgress"
+            },
+            "title": "Progress",
+            "type": "array"
+          },
+          "signing": {
+            "title": "Signing",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "number"
+          },
+          "sweepMin": {
+            "title": "Sweepmin",
+            "type": "number"
+          },
+          "sweeps": {
+            "items": {
+              "$ref": "#/components/schemas/DarkSweep"
+            },
+            "title": "Sweeps",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto",
+            "title": "Through"
+          }
+        },
+        "required": [
+          "symbol",
+          "step",
+          "levels",
+          "blocks",
+          "sweeps",
+          "days",
+          "blockMin",
+          "sweepMin",
+          "source",
+          "signing",
+          "plan",
+          "delayedMinutes",
+          "live",
+          "through",
+          "pending",
+          "progress",
+          "errors"
+        ],
+        "title": "DarkFlowOut",
+        "type": "object"
+      },
+      "DarkLevel": {
+        "additionalProperties": false,
+        "properties": {
+          "buyVol": {
+            "title": "Buyvol",
+            "type": "number"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "offVol": {
+            "title": "Offvol",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "priceHigh": {
+            "title": "Pricehigh",
+            "type": "number"
+          },
+          "priceLow": {
+            "title": "Pricelow",
+            "type": "number"
+          },
+          "sellVol": {
+            "title": "Sellvol",
+            "type": "number"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of all off-exchange volume in the window",
+            "title": "Share"
+          }
+        },
+        "required": [
+          "price",
+          "priceLow",
+          "priceHigh",
+          "offVol",
+          "share",
+          "buyVol",
+          "sellVol",
+          "days"
+        ],
+        "title": "DarkLevel",
+        "type": "object"
+      },
+      "DarkPrint": {
+        "additionalProperties": false,
+        "properties": {
+          "notional": {
+            "title": "Notional",
+            "type": "number"
+          },
+          "off": {
+            "title": "Off",
+            "type": "boolean"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "side": {
+            "description": "+1 buy, −1 sell, 0 unsigned",
+            "title": "Side",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "number"
+          },
+          "time": {
+            "description": "ms, exchange wall clock read as UTC",
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "price",
+          "size",
+          "notional",
+          "side",
+          "off"
+        ],
+        "title": "DarkPrint",
+        "type": "object"
+      },
+      "DarkSweep": {
+        "additionalProperties": false,
+        "properties": {
+          "notional": {
+            "title": "Notional",
+            "type": "number"
+          },
+          "priceHigh": {
+            "title": "Pricehigh",
+            "type": "number"
+          },
+          "priceLow": {
+            "title": "Pricelow",
+            "type": "number"
+          },
+          "prints": {
+            "title": "Prints",
+            "type": "integer"
+          },
+          "side": {
+            "title": "Side",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "number"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "side",
+          "size",
+          "notional",
+          "priceLow",
+          "priceHigh",
+          "prints"
+        ],
+        "title": "DarkSweep",
+        "type": "object"
+      },
+      "FootprintCandle": {
+        "additionalProperties": false,
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "share of the volume the rows hold (US: the signed share); null without rows",
+            "title": "Coverage"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "levels": {
+            "description": "empty when the candle's rows are not read",
+            "items": {
+              "$ref": "#/components/schemas/FootprintLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "maxDelta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxdelta"
+          },
+          "minDelta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mindelta"
+          },
+          "offVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: off-exchange volume of the candle; null for crypto",
+            "title": "Offvol"
+          },
+          "open": {
+            "title": "Open",
+            "type": "number"
+          },
+          "openTime": {
+            "description": "ms; crypto = UTC, US = exchange wall clock read as UTC (the chart's own stamp)",
+            "title": "Opentime",
+            "type": "integer"
+          },
+          "sweepBuyVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: intermarket-sweep volume, buyer side; null for crypto",
+            "title": "Sweepbuyvol"
+          },
+          "sweepSellVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: intermarket-sweep volume, seller side; null for crypto",
+            "title": "Sweepsellvol"
+          },
+          "totalBuyVol": {
+            "title": "Totalbuyvol",
+            "type": "number"
+          },
+          "totalSellVol": {
+            "title": "Totalsellvol",
+            "type": "number"
+          },
+          "trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trades"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "openTime",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "trades",
+          "levels",
+          "totalBuyVol",
+          "totalSellVol",
+          "coverage",
+          "minDelta",
+          "maxDelta",
+          "offVol",
+          "sweepBuyVol",
+          "sweepSellVol"
+        ],
+        "title": "FootprintCandle",
+        "type": "object"
+      },
+      "FootprintLevel": {
+        "additionalProperties": false,
+        "description": "One row of a candle: [priceLow, priceHigh) on the response's grid.",
+        "properties": {
+          "buyVol": {
+            "title": "Buyvol",
+            "type": "number"
+          },
+          "offVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto",
+            "title": "Offvol"
+          },
+          "priceHigh": {
+            "title": "Pricehigh",
+            "type": "number"
+          },
+          "priceLow": {
+            "title": "Pricelow",
+            "type": "number"
+          },
+          "sellVol": {
+            "title": "Sellvol",
+            "type": "number"
+          }
+        },
+        "required": [
+          "priceLow",
+          "priceHigh",
+          "buyVol",
+          "sellVol",
+          "offVol"
+        ],
+        "title": "FootprintLevel",
+        "type": "object"
+      },
+      "FootprintOut": {
+        "additionalProperties": false,
+        "description": "GET /api/crypto/footprint/{symbol} (Binance) and GET /api/orderflow/{symbol}/footprint (US, SIP).",
+        "properties": {
+          "candles": {
+            "items": {
+              "$ref": "#/components/schemas/FootprintCandle"
+            },
+            "title": "Candles",
+            "type": "array"
+          },
+          "days": {
+            "description": "US: sessions held, oldest first; empty for crypto",
+            "items": {
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "delayedMinutes": {
+            "title": "Delayedminutes",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowDayError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "live": {
+            "description": "US: the websocket is extending today's session (sip_stream.py); false for crypto",
+            "title": "Live",
+            "type": "boolean"
+          },
+          "pending": {
+            "description": "candles (crypto) / sessions (US) still being read",
+            "title": "Pending",
+            "type": "integer"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: basic (15 min behind) | plus (real-time); null for crypto",
+            "title": "Plan"
+          },
+          "progress": {
+            "items": {
+              "$ref": "#/components/schemas/OrderflowProgress"
+            },
+            "title": "Progress",
+            "type": "array"
+          },
+          "signing": {
+            "description": "how each print's side was decided",
+            "title": "Signing",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto",
+            "title": "Through"
+          }
+        },
+        "required": [
+          "symbol",
+          "interval",
+          "step",
+          "pending",
+          "candles",
+          "source",
+          "signing",
+          "plan",
+          "delayedMinutes",
+          "live",
+          "through",
+          "progress",
+          "errors",
+          "days"
+        ],
+        "title": "FootprintOut",
+        "type": "object"
+      },
       "GexPhaseDay": {
         "additionalProperties": false,
         "properties": {
@@ -813,6 +1423,56 @@
           "lastVerified"
         ],
         "title": "OptionsLiveCheck",
+        "type": "object"
+      },
+      "OrderflowDayError": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "day",
+          "error"
+        ],
+        "title": "OrderflowDayError",
+        "type": "object"
+      },
+      "OrderflowProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "prints": {
+            "title": "Prints",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "pages",
+          "prints"
+        ],
+        "title": "OrderflowProgress",
         "type": "object"
       },
       "ProviderStatus": {

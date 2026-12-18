@@ -65,3 +65,34 @@ def test_model_rejects_a_field_it_does_not_know():
         api_schemas.ProvidersOut.model_validate(
             {"active": "x", "providers": [], "surprise": 1}
         )
+
+
+def test_orderflow_answers_match_their_models(monkeypatch, tmp_path):
+    # The US footprint and DARK answers, built from a synthetic session (no Alpaca call).
+    import sip_prints
+    from routers import orderflow
+
+    from tests.test_sip_prints import _rows, _session
+
+    sess, _, _ = _session(*_rows())
+    monkeypatch.setattr(orderflow.alpaca_client, "configured", lambda: True)
+    monkeypatch.setattr(orderflow.sip_prints, "sessions", lambda sym, days, live=False: ([sess], {"pending": 0, "progress": [], "errors": []}))
+    monkeypatch.setattr(orderflow.sip_prints, "recent_sessions", lambda n, now=None: [sess.day])
+    app = FastAPI()
+    app.include_router(orderflow.router)
+    c = TestClient(app)
+    api_schemas.FootprintOut.model_validate(c.get("/api/orderflow/TEST/footprint?interval=5m").json())
+    api_schemas.DarkFlowOut.model_validate(c.get("/api/orderflow/TEST/dark?block=200000&sweep=50000").json())
+    assert sip_prints.FORMAT >= 1
+
+
+def test_footprint_and_dark_routes_document_their_models():
+    from routers import footprint, orderflow
+
+    def model_of(router, path):
+        route = next(r for r in router.routes if r.path == path)
+        return route.responses[200]["model"]
+
+    assert model_of(footprint.router, "/api/crypto/footprint/{symbol}") is api_schemas.FootprintOut
+    assert model_of(orderflow.router, "/api/orderflow/{symbol}/footprint") is api_schemas.FootprintOut
+    assert model_of(orderflow.router, "/api/orderflow/{symbol}/dark") is api_schemas.DarkFlowOut

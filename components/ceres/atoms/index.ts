@@ -347,6 +347,10 @@ export const chartShowFootprintAtom = atomWithStorage<boolean>(
     getOnInit: true,
   }
 );
+/** DARK on the chart: off-exchange levels, block prints, sweeps of a US stock (chart/indicators/dark-flow.ts). */
+export const chartShowDarkFlowAtom = atomWithStorage<boolean>("chart:dark-flow", false, undefined, {
+  getOnInit: true,
+});
 export const chartShowPEAtom = atomWithStorage<boolean>("chart:show-pe", false, undefined, {
   getOnInit: true,
 });

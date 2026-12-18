@@ -38,14 +38,34 @@ import type {
 } from "lightweight-charts";
 import type { CanvasOverlay, OhlcvBar } from "./types";
 
+/** Told, after each paint, how much of the pane's floor an overlay covers (`reserveBottom`). */
+export type ReserveListener = (px: number, paneHeight: number) => void;
+
+// Fields are written out, not declared in the constructor's parameters: Node's type
+// stripping (the tests) does not take parameter properties.
 class OverlayPaneRenderer implements IPrimitivePaneRenderer {
+  private readonly _overlay: CanvasOverlay;
+  private readonly _data: OhlcvBar[];
+  private readonly _isDark: boolean;
+  private readonly _chart: IChartApi | null;
+  private readonly _series: ISeriesApi<SeriesType> | null;
+  private readonly _onReserve: ReserveListener | null;
+
   constructor(
-    private readonly _overlay: CanvasOverlay,
-    private readonly _data: OhlcvBar[],
-    private readonly _isDark: boolean,
-    private readonly _chart: IChartApi | null,
-    private readonly _series: ISeriesApi<SeriesType> | null
-  ) {}
+    overlay: CanvasOverlay,
+    data: OhlcvBar[],
+    isDark: boolean,
+    chart: IChartApi | null,
+    series: ISeriesApi<SeriesType> | null,
+    onReserve: ReserveListener | null
+  ) {
+    this._overlay = overlay;
+    this._data = data;
+    this._isDark = isDark;
+    this._chart = chart;
+    this._series = series;
+    this._onReserve = onReserve;
+  }
 
   draw(target: CanvasRenderingTarget2D): void {
     const chart = this._chart;
@@ -71,12 +91,21 @@ class OverlayPaneRenderer implements IPrimitivePaneRenderer {
         height: paneH,
       });
       ctx.restore();
+
+      const reserve = this._overlay.reserveBottom;
+      if (reserve && this._onReserve) {
+        this._onReserve(reserve(chart.timeScale().options().barSpacing, paneH), paneH);
+      }
     });
   }
 }
 
 class OverlayPaneView implements IPrimitivePaneView {
-  constructor(private readonly _primitive: OverlayPrimitive) {}
+  private readonly _primitive: OverlayPrimitive;
+
+  constructor(primitive: OverlayPrimitive) {
+    this._primitive = primitive;
+  }
 
   /**
    * Above the series by default, matching the old canvas z-index that beat the
@@ -94,16 +123,26 @@ class OverlayPaneView implements IPrimitivePaneView {
 export class OverlayPrimitive implements ISeriesPrimitive<Time> {
   /** Read by the pane view; fixed for the primitive's lifetime. */
   readonly zOrder: PrimitivePaneViewZOrder;
+  private _overlay: CanvasOverlay;
+  private _data: OhlcvBar[];
+  private readonly _isDark: boolean;
   private _chart: IChartApi | null = null;
   private _series: ISeriesApi<SeriesType> | null = null;
   private readonly _paneViews: IPrimitivePaneView[];
+  private _unsubscribe: (() => void) | null = null;
+  private readonly _onReserve: ReserveListener | null;
 
   constructor(
-    private _overlay: CanvasOverlay,
-    private _data: OhlcvBar[],
-    private readonly _isDark: boolean
+    overlay: CanvasOverlay,
+    data: OhlcvBar[],
+    isDark: boolean,
+    onReserve: ReserveListener | null = null
   ) {
-    this.zOrder = _overlay.zOrder ?? "top";
+    this._overlay = overlay;
+    this._data = data;
+    this._isDark = isDark;
+    this._onReserve = onReserve;
+    this.zOrder = overlay.zOrder ?? "top";
     this._paneViews = [new OverlayPaneView(this)];
   }
 
@@ -117,19 +156,33 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
    * positions are bar indices, which every new bar invalidates.
    */
   update(overlay: CanvasOverlay, data: OhlcvBar[]): void {
+    const swapped = overlay !== this._overlay;
     this._overlay = overlay;
     this._data = data;
-    // Cheapest public "invalidate": a no-op options write marks the series
-    // dirty, and primitives are redrawn on every internal invalidation.
+    if (swapped && this._series) this._listen();
+    this._repaint();
+  }
+
+  /** Cheapest public "invalidate": a no-op options write marks the series
+   * dirty, and primitives are redrawn on every internal invalidation. */
+  private _repaint(): void {
     this._series?.applyOptions({});
+  }
+
+  private _listen(): void {
+    this._unsubscribe?.();
+    this._unsubscribe = this._overlay.subscribe?.(() => this._repaint()) ?? null;
   }
 
   attached(param: SeriesAttachedParameter<Time>): void {
     this._chart = param.chart as IChartApi;
     this._series = param.series as ISeriesApi<SeriesType>;
+    this._listen();
   }
 
   detached(): void {
+    this._unsubscribe?.();
+    this._unsubscribe = null;
     this._chart = null;
     this._series = null;
   }
@@ -145,7 +198,8 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       this._data,
       this._isDark,
       this._chart,
-      this._series
+      this._series,
+      this._onReserve
     );
   }
 }

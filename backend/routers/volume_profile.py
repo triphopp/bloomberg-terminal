@@ -1,7 +1,8 @@
 """
 GET /api/volume-profile/{symbol}?day=YYYY-MM-DD — one session's volume profile
 (MKT → STRUCTURE → DEPTH → VOL BY PRICE · DAY): POC, 70% value area, VWAP and
-the volume per price bin, from Yahoo's 1-minute bars (day_profile.py).
+the volume per price bin — from every SIP print (sip_prints.py, Alpaca) when the
+session is held and finished, else from Yahoo's 1-minute bars (day_profile.py).
 
 Yahoo keeps 1-minute bars for the last few sessions, regular hours only here;
 `days` lists those that came back, newest last. The day defaults to the latest.
@@ -14,10 +15,36 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
+import re
+
+import alpaca_client
 import day_profile
+import sip_prints
 from market_snapshots import get_history
 
+_US = re.compile(r"^[A-Z]{1,5}(-[A-Z])?$")
+
 router = APIRouter(prefix="/api/volume-profile", tags=["volume-profile"])
+
+
+def _sip_profile(sym: str, day: str) -> dict | None:
+    """The session from every SIP print (sip_prints.py) when one is held and finished
+    — or still trading on a real-time plan. Otherwise None, and Yahoo's bars are used;
+    asking starts the pull in the background, so the next read may have it."""
+    if sym.endswith(".PERP") or not _US.match(sym) or not alpaca_client.configured():
+        return None
+    try:
+        held, _ = sip_prints.sessions(sym, [date.fromisoformat(day)])
+    except Exception:  # noqa: BLE001 — Yahoo's profile is always there to fall back on
+        return None
+    if not held or not (held[-1].complete or alpaca_client.realtime()):
+        return None
+    prof = sip_prints.profile(held[-1])
+    if prof is None:
+        return None
+    off = prof.get("offShare")
+    note = f"; {off * 100:.0f}% off-exchange" if off is not None else ""
+    return {"source": f"SIP prints via Alpaca — every print, every venue{note}", **prof}
 
 
 @router.get("/{symbol}")
@@ -37,6 +64,9 @@ def get_volume_profile(symbol: str, day: str | None = Query(None, description="Y
     chosen = day or days[-1]
     if chosen not in by_day:
         raise HTTPException(404, f"No 1-minute bars for {sym} on {chosen} — Yahoo keeps the last few sessions: {', '.join(days)}")
+    sip = _sip_profile(sym, chosen)
+    if sip is not None:
+        return {"symbol": sym, "day": chosen, "days": days, "latest": chosen == days[-1], **sip}
     profile = day_profile.build(by_day[chosen])
     if profile is None:
         raise HTTPException(404, f"No volume for {sym} on {chosen}")

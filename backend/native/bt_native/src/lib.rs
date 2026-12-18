@@ -19,6 +19,7 @@
 //!   hedgesim — tape hedge-test simulator: days with a set dealer gamma, the FE-OLS / HC1
 //!              estimator on day moment sums, permutation test (analytics/hedge_sim.py)
 //!   symsearch — symbol search over the listing: sorted arrays + binary search (symbol_search.py)
+//!   sip — SIP prints: NBBO quote-rule signing + session reduce to grid / bars / blocks / sweeps, footprint candles + levels (sip_prints.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -31,6 +32,7 @@ mod hedgesim;
 mod hmm;
 mod iv;
 mod paths;
+mod sip;
 mod svi;
 mod symsearch;
 mod tape;
@@ -74,5 +76,8 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let symsearch_mod = PyModule::new(py, "symsearch")?;
     symsearch::register(&symsearch_mod)?;
     m.add_submodule(&symsearch_mod)?;
+    let sip_mod = PyModule::new(py, "sip")?;
+    sip::register(&sip_mod)?;
+    m.add_submodule(&sip_mod)?;
     Ok(())
 }

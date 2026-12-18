@@ -24,6 +24,7 @@ import {
   chartOISdAtom,
   chartOIStyleAtom,
   chartRegressionOptsAtom,
+  chartShowDarkFlowAtom,
   chartShowFootprintAtom,
   chartShowOIProfileAtom,
   chartShowPEAtom,
@@ -33,10 +34,12 @@ import {
   chartValuationModeAtom,
   chartWindowUnitAtom,
 } from "../atoms";
+import { useDarkFlowData } from "../hooks/useDarkFlowData";
 import { useFootprintData } from "../hooks/useFootprintData";
 import type { ValuationData } from "../lib/valuation";
 import type { ChartClickContext, ChartHoverPoint } from "./ModularChart";
 import { createBbVolumeOverlay } from "./bb-volume-overlay";
+import { type FootprintSource, US_FOOTPRINT_INTERVALS, isUsEquitySymbol } from "./footprint-source";
 import {
   INDICATOR_REGISTRY,
   VOLUME_HEAT_ID,
@@ -47,7 +50,8 @@ import {
   createSessionVPOverlay,
   createVolumeHeatOverlay,
 } from "./indicators";
-import { createFootprintOverlay } from "./indicators/order-footprint";
+import { createDarkFlowOverlay } from "./indicators/dark-flow";
+import { createLiveFootprintOverlay } from "./indicators/order-footprint";
 import { createPriceRangeOverlay } from "./indicators/price-range";
 import {
   DEFAULT_REGRESSION_OPTIONS,
@@ -209,6 +213,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const [hiddenIds, setHiddenIds] = useAtom(chartHiddenIndicatorsAtom);
   const [showVolumeProfile, setShowVolumeProfile] = useAtom(chartShowVolumeProfileAtom);
   const [showFootprint, setShowFootprint] = useAtom(chartShowFootprintAtom);
+  const [showDarkFlow, setShowDarkFlow] = useAtom(chartShowDarkFlowAtom);
   const [showOIProfile, setShowOIProfile] = useAtom(chartShowOIProfileAtom);
   const [oiMaxDte, setOIMaxDte] = useAtom(chartOIMaxDteAtom);
   const [oiLines] = useAtom(chartOILinesAtom);
@@ -385,8 +390,28 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const supportsEvents = !!symbol && !isCryptoSymbol && !isFxSymbol;
 
   // ── Footprint data fetching ──
-  const fpEnabled = showFootprint && isCryptoSymbol && chartType === "candle";
-  const footprintQuery = useFootprintData(fpEnabled ? symbol : null, barInterval, fpEnabled);
+  // Crypto from Binance; US stocks / ETFs from SIP prints (regular session, whole-minute bars).
+  const footprintSource: FootprintSource | null = isCryptoSymbol
+    ? "crypto"
+    : isUsEquitySymbol(symbol) && US_FOOTPRINT_INTERVALS.has(barInterval)
+      ? "us"
+      : null;
+  const fpEnabled = showFootprint && footprintSource != null && chartType === "candle";
+  const {
+    query: footprintQuery,
+    feed: footprintFeed,
+    stream: footprintStream,
+  } = useFootprintData(
+    fpEnabled ? symbol : null,
+    barInterval,
+    fpEnabled,
+    footprintSource ?? "crypto"
+  );
+
+  // ── DARK: off-exchange levels + block / sweep markers (US stocks, intraday) ──
+  const darkFlowEligible = isUsEquitySymbol(symbol) && US_FOOTPRINT_INTERVALS.has(barInterval);
+  const darkEnabled = showDarkFlow && darkFlowEligible;
+  const darkQuery = useDarkFlowData(darkEnabled ? symbol : null, darkEnabled);
 
   // ── OI strip: open interest per strike (options-listed symbols) ──
   // One snapshot per US session (backend option_oi.py); while the session is
@@ -602,7 +627,8 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     setRuntimeConfig({});
     setShowVolumeProfile(false);
     setShowFootprint(false);
-  }, [setSpecs, setShowVolumeProfile, setShowFootprint]);
+    setShowDarkFlow(false);
+  }, [setSpecs, setShowVolumeProfile, setShowFootprint, setShowDarkFlow]);
 
   const updateIndicatorConfig = useCallback(
     // biome-ignore lint/suspicious/noExplicitAny: config values are indicator-specific, intentionally untyped
@@ -682,9 +708,9 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       );
     }
     if (showVolumeProfile) result.push(createCompositeVPOverlay(vpConfig, intradayData));
-    if (showFootprint && footprintQuery.data) {
-      result.push(createFootprintOverlay(footprintQuery.data));
-    }
+    // The feed, never its data: new prints repaint this overlay in place.
+    if (fpEnabled) result.push(createLiveFootprintOverlay(footprintFeed));
+    if (darkEnabled && darkQuery.data) result.push(createDarkFlowOverlay(darkQuery.data));
     // The other half of S/D zones: trap candles + labels, over the candles.
     const sdTraps = sdZonesConfig ? createSdTrapsOverlay(sdZonesConfig) : null;
     if (sdTraps) result.push(sdTraps);
@@ -703,8 +729,10 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     showVolumeProfile,
     intradayData,
     vpConfig,
-    showFootprint,
-    footprintQuery.data,
+    fpEnabled,
+    footprintFeed,
+    darkEnabled,
+    darkQuery.data,
     oiEnabled,
     oiProfile,
     oiStatus,
@@ -779,6 +807,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     [setShowVolumeProfile]
   );
   const toggleFootprint = useCallback(() => setShowFootprint((v) => !v), [setShowFootprint]);
+  const toggleDarkFlow = useCallback(() => setShowDarkFlow((v) => !v), [setShowDarkFlow]);
   const toggleOIProfile = useCallback(() => setShowOIProfile((v) => !v), [setShowOIProfile]);
   const toggleVolumeEvents = useCallback(
     () => setShowVolumeEvents((v) => !v),
@@ -1156,7 +1185,18 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     showFootprint,
     toggleFootprint,
     isCryptoSymbol,
-    footprintLoading: footprintQuery.isLoading,
+    /** Where FP reads from for this symbol and interval; null = FP not offered. */
+    footprintSource,
+    footprintLoading: footprintQuery.isLoading || !!footprintQuery.data?.pending,
+    footprintError: footprintQuery.error ? String((footprintQuery.error as Error).message) : null,
+    /** US: the event stream's last word — `live` = prints arrive as they happen. */
+    footprintStream,
+    // DARK — off-exchange levels, blocks, sweeps (dark-flow.ts)
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading: darkQuery.isLoading || !!darkQuery.data?.pending,
+    darkFlowError: darkQuery.error ? String((darkQuery.error as Error).message) : null,
     // Indicator CRUD
     addIndicator,
     replaceIndicator,

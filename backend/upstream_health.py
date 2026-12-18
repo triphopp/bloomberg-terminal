@@ -87,6 +87,7 @@ SOURCES: dict[str, str] = {
     "search.brave.com": "Brave Search",
     "ssga.com": "State Street",
     "openfigi.com": "OpenFIGI",
+    "alpaca.markets": "Alpaca",
 }
 
 #: Hosts that are not vendors — local services must never raise a data alert.

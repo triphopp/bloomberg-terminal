@@ -17,51 +17,29 @@
  * A strip at the bottom of the pane carries the per-candle totals at every
  * zoom — DELTA and CUM Δ are the trend of the order flow across the screen.
  *
- * Data source: Binance klines (totals, every candle) + aggTrades (rows, the
- * most recent candles). Crypto only.
+ * Data sources: crypto — Binance klines (totals, every candle) + aggTrades
+ * (rows, the most recent candles); US stocks and ETFs — SIP prints via Alpaca
+ * (backend sip_prints.py), every candle exact, regular session, stamped on the
+ * exchange wall clock like the chart's bars, 15 min behind on the free plan.
+ *
+ * The chart is given `createLiveFootprintOverlay(feed)`: one overlay object that
+ * reads the feed, so new prints repaint it instead of rebuilding the chart.
  */
 
 import type { Time } from "lightweight-charts";
+import type { components } from "../../../../lib/api-types.gen.ts";
+import type { FootprintFeed } from "../footprint-feed";
 import type { CanvasOverlay, OhlcvBar } from "../types";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export interface FootprintLevel {
-  priceLow: number;
-  priceHigh: number;
-  buyVol: number;
-  sellVol: number;
-}
-
-export interface FootprintCandle {
-  openTime: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-  trades?: number;
-  /** Empty when the candle is outside the detail window or not read yet. */
-  levels: FootprintLevel[];
-  /** Exact, from the kline — not the sum of `levels`. */
-  totalBuyVol: number;
-  totalSellVol: number;
-  /** Share of the candle's volume the levels hold; null when it has no levels. */
-  coverage?: number | null;
-  /** Lowest / highest running delta inside the candle; null when coverage is partial. */
-  minDelta?: number | null;
-  maxDelta?: number | null;
-}
-
-export interface FootprintData {
-  symbol: string;
-  interval: string;
-  /** Price grid of `levels`: every level is [k*step, (k+1)*step). */
-  step?: number;
-  /** Candles whose levels the backend has still to read. */
-  pending?: number;
-  candles: FootprintCandle[];
-}
+// The response shapes are generated from backend/api_schemas.py (FootprintOut) —
+// one model for Binance (/api/crypto/footprint) and the SIP (/api/orderflow/…/footprint).
+// Change them there, then dump_api_schema.py + npm run gen:api-types.
+type Schemas = components["schemas"];
+export type FootprintLevel = Schemas["FootprintLevel"];
+export type FootprintCandle = Schemas["FootprintCandle"];
+export type FootprintData = Schemas["FootprintOut"];
 
 // ── Row maths (pure — chart/__tests__/order-footprint.test.ts) ───────────────
 
@@ -212,6 +190,26 @@ interface SummaryRow {
 }
 
 // ── Overlay Factory ─────────────────────────────────────────────────────────
+
+/** The footprint of a feed that keeps moving: same object for the life of the feed. */
+export function createLiveFootprintOverlay(feed: FootprintFeed): CanvasOverlay {
+  let drawnFor: FootprintData | null = null;
+  let inner = createFootprintOverlay(null);
+  return {
+    id: "order-footprint",
+    name: "Order Footprint",
+    mode: "full",
+    width: 0,
+    subscribe: (repaint) => feed.subscribe(repaint),
+    draw(...args) {
+      if (feed.data !== drawnFor) {
+        drawnFor = feed.data;
+        inner = createFootprintOverlay(drawnFor);
+      }
+      inner.draw(...args);
+    },
+  };
+}
 
 export function createFootprintOverlay(footprintData?: FootprintData | null): CanvasOverlay {
   const candles = footprintData?.candles ?? [];

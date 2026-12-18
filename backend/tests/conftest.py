@@ -71,3 +71,13 @@ def _no_real_persisted_cache(tmp_path, monkeypatch):
     real copy read back would answer a test instead of its stub."""
     import cache
     monkeypatch.setattr(cache, "PERSIST_DIR", tmp_path / "persisted-cache")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_alpaca(monkeypatch):
+    """No test pulls SIP prints from Alpaca with this machine's keys: `source=auto`
+    (tape tests) and the order-flow routes then mean the Webull recorder / 424.
+    A test that needs the keys monkeypatches `alpaca_client.configured` itself."""
+    import config
+    monkeypatch.setattr(config, "ALPACA_API_KEY_ID", "")
+    monkeypatch.setattr(config, "ALPACA_API_SECRET_KEY", "")

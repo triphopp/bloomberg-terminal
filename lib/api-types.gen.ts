@@ -33,6 +33,249 @@ export interface components {
              */
             thin: boolean;
         };
+        /** DarkDay */
+        DarkDay: {
+            /** Complete */
+            complete: boolean;
+            /** Day */
+            day: string;
+            /** Off */
+            off: number;
+            /** Offshare */
+            offShare: number | null;
+            /** Volume */
+            volume: number;
+        };
+        /**
+         * DarkFlowOut
+         * @description GET /api/orderflow/{symbol}/dark — context for where size traded, never a signal.
+         */
+        DarkFlowOut: {
+            /** Blockmin */
+            blockMin: number;
+            /** Blocks */
+            blocks: components["schemas"]["DarkPrint"][];
+            /** Days */
+            days: components["schemas"]["DarkDay"][];
+            /** Delayedminutes */
+            delayedMinutes: number;
+            /** Errors */
+            errors: components["schemas"]["OrderflowDayError"][];
+            /** Levels */
+            levels: components["schemas"]["DarkLevel"][];
+            /**
+             * Live
+             * @description US: the websocket is extending today's session (sip_stream.py); false for crypto
+             */
+            live: boolean;
+            /** Pending */
+            pending: number;
+            /** Plan */
+            plan: string;
+            /** Progress */
+            progress: components["schemas"]["OrderflowProgress"][];
+            /** Signing */
+            signing: string;
+            /** Source */
+            source: string;
+            /** Step */
+            step: number;
+            /** Sweepmin */
+            sweepMin: number;
+            /** Sweeps */
+            sweeps: components["schemas"]["DarkSweep"][];
+            /** Symbol */
+            symbol: string;
+            /**
+             * Through
+             * @description US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto
+             */
+            through: number | null;
+        };
+        /** DarkLevel */
+        DarkLevel: {
+            /** Buyvol */
+            buyVol: number;
+            /** Days */
+            days: string[];
+            /** Offvol */
+            offVol: number;
+            /** Price */
+            price: number;
+            /** Pricehigh */
+            priceHigh: number;
+            /** Pricelow */
+            priceLow: number;
+            /** Sellvol */
+            sellVol: number;
+            /**
+             * Share
+             * @description of all off-exchange volume in the window
+             */
+            share: number | null;
+        };
+        /** DarkPrint */
+        DarkPrint: {
+            /** Notional */
+            notional: number;
+            /** Off */
+            off: boolean;
+            /** Price */
+            price: number;
+            /**
+             * Side
+             * @description +1 buy, −1 sell, 0 unsigned
+             */
+            side: number;
+            /** Size */
+            size: number;
+            /**
+             * Time
+             * @description ms, exchange wall clock read as UTC
+             */
+            time: number;
+        };
+        /** DarkSweep */
+        DarkSweep: {
+            /** Notional */
+            notional: number;
+            /** Pricehigh */
+            priceHigh: number;
+            /** Pricelow */
+            priceLow: number;
+            /** Prints */
+            prints: number;
+            /** Side */
+            side: number;
+            /** Size */
+            size: number;
+            /** Time */
+            time: number;
+        };
+        /** FootprintCandle */
+        FootprintCandle: {
+            /** Close */
+            close: number;
+            /**
+             * Coverage
+             * @description share of the volume the rows hold (US: the signed share); null without rows
+             */
+            coverage: number | null;
+            /** High */
+            high: number;
+            /**
+             * Levels
+             * @description empty when the candle's rows are not read
+             */
+            levels: components["schemas"]["FootprintLevel"][];
+            /** Low */
+            low: number;
+            /** Maxdelta */
+            maxDelta: number | null;
+            /** Mindelta */
+            minDelta: number | null;
+            /**
+             * Offvol
+             * @description US: off-exchange volume of the candle; null for crypto
+             */
+            offVol: number | null;
+            /** Open */
+            open: number;
+            /**
+             * Opentime
+             * @description ms; crypto = UTC, US = exchange wall clock read as UTC (the chart's own stamp)
+             */
+            openTime: number;
+            /**
+             * Sweepbuyvol
+             * @description US: intermarket-sweep volume, buyer side; null for crypto
+             */
+            sweepBuyVol: number | null;
+            /**
+             * Sweepsellvol
+             * @description US: intermarket-sweep volume, seller side; null for crypto
+             */
+            sweepSellVol: number | null;
+            /** Totalbuyvol */
+            totalBuyVol: number;
+            /** Totalsellvol */
+            totalSellVol: number;
+            /** Trades */
+            trades: number | null;
+            /** Volume */
+            volume: number;
+        };
+        /**
+         * FootprintLevel
+         * @description One row of a candle: [priceLow, priceHigh) on the response's grid.
+         */
+        FootprintLevel: {
+            /** Buyvol */
+            buyVol: number;
+            /**
+             * Offvol
+             * @description US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto
+             */
+            offVol: number | null;
+            /** Pricehigh */
+            priceHigh: number;
+            /** Pricelow */
+            priceLow: number;
+            /** Sellvol */
+            sellVol: number;
+        };
+        /**
+         * FootprintOut
+         * @description GET /api/crypto/footprint/{symbol} (Binance) and GET /api/orderflow/{symbol}/footprint (US, SIP).
+         */
+        FootprintOut: {
+            /** Candles */
+            candles: components["schemas"]["FootprintCandle"][];
+            /**
+             * Days
+             * @description US: sessions held, oldest first; empty for crypto
+             */
+            days: string[];
+            /** Delayedminutes */
+            delayedMinutes: number;
+            /** Errors */
+            errors: components["schemas"]["OrderflowDayError"][];
+            /** Interval */
+            interval: string;
+            /**
+             * Live
+             * @description US: the websocket is extending today's session (sip_stream.py); false for crypto
+             */
+            live: boolean;
+            /**
+             * Pending
+             * @description candles (crypto) / sessions (US) still being read
+             */
+            pending: number;
+            /**
+             * Plan
+             * @description US: basic (15 min behind) | plus (real-time); null for crypto
+             */
+            plan: string | null;
+            /** Progress */
+            progress: components["schemas"]["OrderflowProgress"][];
+            /**
+             * Signing
+             * @description how each print's side was decided
+             */
+            signing: string;
+            /** Source */
+            source: string;
+            /** Step */
+            step: number;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Through
+             * @description US: how far the data reaches, ms on the exchange wall clock read as UTC; null for crypto
+             */
+            through: number | null;
+        };
         /** GexPhaseDay */
         GexPhaseDay: {
             /** Date */
@@ -293,6 +536,22 @@ export interface components {
              * @description verified | failed | pending_live
              */
             state: string;
+        };
+        /** OrderflowDayError */
+        OrderflowDayError: {
+            /** Day */
+            day: string;
+            /** Error */
+            error: string | null;
+        };
+        /** OrderflowProgress */
+        OrderflowProgress: {
+            /** Day */
+            day: string;
+            /** Pages */
+            pages: number;
+            /** Prints */
+            prints: number;
         };
         /**
          * ProviderStatus

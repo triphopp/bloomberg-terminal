@@ -29,6 +29,7 @@ import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
 import { OIProfileControls } from "./OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "./OptionLevels";
+import { OrderFlowToggles } from "./OrderFlowToggles";
 import { PriceRangeControls } from "./PriceRangeControls";
 import { RegressionControls } from "./RegressionControls";
 import { TimeframeControls } from "./TimeframeRow";
@@ -199,8 +200,15 @@ export function ChartPanel({
     setAllIndicatorsHidden,
     showFootprint,
     toggleFootprint,
-    isCryptoSymbol,
+    footprintSource,
     footprintLoading,
+    footprintError,
+    footprintStream,
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading,
+    darkFlowError,
     updateIndicatorConfig,
   } = useChartIndicators({ symbol: activeSymbol, barInterval, chartType: "candle" });
 
@@ -509,20 +517,20 @@ export function ChartPanel({
                 P/E{showPE && peLoading ? "…" : ""}
               </button>
             )}
-            {isCryptoSymbol && (
-              <button
-                type="button"
-                className="text-[8px] px-1 py-0 font-bold border"
-                style={{
-                  borderColor: showFootprint ? "#ff9800" : colors.border,
-                  color: showFootprint ? "#ff9800" : colors.textSecondary,
-                  background: showFootprint ? "#ff980015" : "transparent",
-                }}
-                onClick={toggleFootprint}
-              >
-                FP{footprintLoading ? "…" : ""}
-              </button>
-            )}
+            <OrderFlowToggles
+              colors={colors}
+              footprintSource={footprintSource}
+              showFootprint={showFootprint}
+              toggleFootprint={toggleFootprint}
+              footprintLoading={footprintLoading}
+              footprintError={footprintError}
+              footprintStream={footprintStream}
+              darkFlowEligible={darkFlowEligible}
+              showDarkFlow={showDarkFlow}
+              toggleDarkFlow={toggleDarkFlow}
+              darkFlowLoading={darkFlowLoading}
+              darkFlowError={darkFlowError}
+            />
           </div>
 
           {/* ── Chart ── */}

@@ -92,6 +92,7 @@ import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
 import { OIProfileControls } from "../chart/OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
+import { OrderFlowToggles } from "../chart/OrderFlowToggles";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { RegressionControls } from "../chart/RegressionControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
@@ -1783,8 +1784,15 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     setValuationMode: setHeatmapValuationMode,
     showFootprint,
     toggleFootprint,
-    isCryptoSymbol,
+    footprintSource,
     footprintLoading,
+    footprintError,
+    footprintStream,
+    showDarkFlow,
+    toggleDarkFlow,
+    darkFlowEligible,
+    darkFlowLoading,
+    darkFlowError,
     updateIndicatorConfig: updateHeatmapIndicatorConfig,
   } = useChartIndicators({ symbol: selectedSymbol, barInterval, chartType: heatmapChartType });
 
@@ -3677,20 +3685,20 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                     P/E{heatmapShowPE && heatmapPeLoading ? "…" : ""}
                   </button>
                 )}
-                {isCryptoSymbol && (
-                  <button
-                    type="button"
-                    className="text-[8px] px-1 py-0 font-normal border"
-                    style={{
-                      borderColor: showFootprint ? "#ff9800" : colors.border,
-                      color: showFootprint ? "#ff9800" : colors.textSecondary,
-                      background: showFootprint ? "#ff980015" : "transparent",
-                    }}
-                    onClick={toggleFootprint}
-                  >
-                    FP{footprintLoading ? "…" : ""}
-                  </button>
-                )}
+                <OrderFlowToggles
+                  colors={colors}
+                  footprintSource={footprintSource}
+                  showFootprint={showFootprint}
+                  toggleFootprint={toggleFootprint}
+                  footprintLoading={footprintLoading}
+                  footprintError={footprintError}
+                  footprintStream={footprintStream}
+                  darkFlowEligible={darkFlowEligible}
+                  showDarkFlow={showDarkFlow}
+                  toggleDarkFlow={toggleDarkFlow}
+                  darkFlowLoading={darkFlowLoading}
+                  darkFlowError={darkFlowError}
+                />
               </>
             )}
           </div>

@@ -408,6 +408,29 @@ WEBULL_STREAM_HOST = os.getenv("WEBULL_STREAM_HOST", "").strip()
 WEBULL_SUBSCRIPTION_ENDS = os.getenv("WEBULL_SUBSCRIPTION_ENDS", "").strip()
 BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "")
 
+# Alpaca (Trading API, paper account) — US stock trades / quotes from the SIP, all venues
+# incl. off-exchange (FINRA TRF / ADF) prints, for order-flow research and a US footprint.
+# The Basic (free) data plan gives SIP history except the latest 15 minutes; real-time SIP
+# needs Algo Trader Plus. Keys: alpaca.markets → Paper dashboard → API Keys. Two hosts:
+# trading (account, orders) and market data — the same keys work on both.
+ALPACA_API_KEY_ID = os.getenv("ALPACA_API_KEY_ID", "").strip()
+ALPACA_API_SECRET_KEY = os.getenv("ALPACA_API_SECRET_KEY", "").strip()
+ALPACA_TRADING_URL = (os.getenv("ALPACA_TRADING_URL", "").strip().rstrip("/")
+                      or "https://paper-api.alpaca.markets/v2")
+ALPACA_DATA_URL = (os.getenv("ALPACA_DATA_URL", "").strip().rstrip("/")
+                   or "https://data.alpaca.markets")
+# basic = free (SIP history except the latest 15 min) · plus = Algo Trader Plus (real-time SIP)
+ALPACA_DATA_PLAN = (os.getenv("ALPACA_DATA_PLAN", "").strip().lower() or "basic")
+# The live order-flow feed (sip_stream.py): auto = by the plan (basic → delayed_sip, every venue
+# 15 min behind; plus → sip, real time) · delayed_sip · sip · off = REST only.
+ALPACA_STREAM_FEED = (os.getenv("ALPACA_STREAM_FEED", "").strip().lower() or "auto")
+ALPACA_STREAM_URL = (os.getenv("ALPACA_STREAM_URL", "").strip().rstrip("/")
+                     or "wss://stream.data.alpaca.markets")
+# Shared budget of this process; the account allows 200 (basic) / 10,000 (plus) a minute.
+ALPACA_CALLS_PER_MIN = int(os.getenv("ALPACA_CALLS_PER_MIN", "") or (180 if ALPACA_DATA_PLAN != "plus" else 2000))
+# Sessions of signed prints kept per symbol in backend/cache/sip_prints/ (older ones are deleted).
+SIP_KEEP_DAYS = int(os.getenv("SIP_KEEP_DAYS", "") or 30)
+
 BOT_API_TOKEN   = os.getenv("BOT_API_TOKEN", "")     # Bond Auction
 BOT_IR_TOKEN    = os.getenv("BOT_IR_TOKEN",  "")     # Interest Rates
 BOT_FX_TOKEN    = os.getenv("BOT_FX_TOKEN",  "")     # Exchange Rates
