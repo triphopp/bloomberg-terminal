@@ -21,19 +21,15 @@ import { usePrefetchStockHistory, useStockHistory, useStockQuote } from "../hook
 import { apiGet } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 import { ceresColors } from "../lib/theme-config";
+import { ChartToolFolders } from "./ChartToolFolders";
 import { EventDetailPopover } from "./EventDetailPopover";
 import { FearGreedPane } from "./FearGreedPane";
 import { FitRow } from "./FitRow";
 import { IndicatorLegend } from "./IndicatorLegend";
 import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
-import { OIProfileControls } from "./OIProfileControls";
-import { OptionLevelsButton, useOptionLevels } from "./OptionLevels";
-import { OrderFlowToggles } from "./OrderFlowToggles";
-import { PriceRangeControls } from "./PriceRangeControls";
-import { RegressionControls } from "./RegressionControls";
+import { useOptionLevels } from "./OptionLevels";
 import { TimeframeControls } from "./TimeframeRow";
-import { TrendLineControls } from "./TrendLineControls";
 import { ValuationStrip } from "./ValuationStrip";
 import { VolumeEventPanel } from "./VolumeEventPanel";
 import { oiStripRoom } from "./oi-profile-overlay";
@@ -347,17 +343,6 @@ export function ChartPanel({
           {!paused && (historyQuery.isFetching || quoteQuery.isFetching) && (
             <Loader2 className="h-2.5 w-2.5 animate-spin" style={{ color: colors.accent }} />
           )}
-          {/* The timeframe buttons still show what the user picked; this says how
-              far the chart has actually loaded after zooming out past it. */}
-          {extended && (
-            <span
-              className="text-[8px] font-mono px-0.5 border"
-              title={`Zoomed out past ${timePeriod.toUpperCase()} — history auto-extended to ${effectivePeriod.toUpperCase()}`}
-              style={{ borderColor: colors.border, color: colors.textSecondary }}
-            >
-              {effectivePeriod.toUpperCase()}·AUTO
-            </span>
-          )}
           {/* Yahoo sent a cut-short daily / weekly series; these bars were
               rebuilt from hourly ones — close = last hourly trade, not the
               official close. */}
@@ -408,128 +393,66 @@ export function ChartPanel({
               onToggleHidden={toggleIndicatorHidden}
               onSetAllHidden={setAllIndicatorsHidden}
             />
-            {!ownLines && (
-              <OptionLevelsButton
-                state={optionLevels}
-                symbol={symbol}
-                border={colors.border}
-                muted={colors.textSecondary}
-                bold
-              />
-            )}
-            <button
-              type="button"
-              className="text-[8px] px-1 py-0 font-bold border"
-              disabled={!hasVolume}
-              title={
-                hasVolume
-                  ? "Volume Profile"
-                  : "Volume Profile — this symbol reports no volume (calculated indices like VIX, plus yields and FX, quote a level with nothing trading behind it)"
-              }
-              style={{
-                borderColor: showVolumeProfile && hasVolume ? colors.accent : colors.border,
-                color: !hasVolume
-                  ? colors.border
-                  : showVolumeProfile
-                    ? colors.accent
-                    : colors.textSecondary,
-                background: showVolumeProfile && hasVolume ? `${colors.accent}15` : "transparent",
-                cursor: hasVolume ? "pointer" : "not-allowed",
-              }}
-              onClick={toggleVolumeProfile}
-            >
-              VP
-            </button>
-            {oiEligible && (
-              <OIProfileControls
-                shown={showOIProfile}
-                maxDte={oiMaxDte}
-                onToggle={toggleOIProfile}
-                onMaxDte={setOIMaxDte}
-                border={colors.border}
-                muted={colors.textSecondary}
-              />
-            )}
-            <button
-              type="button"
-              className="text-[8px] px-1 py-0 font-bold border"
-              disabled={!hasVolume}
-              title={
-                hasVolume
-                  ? "Volume Events — classify each bar's participation against its result (climax / absorption / vacuum / breakout / no-demand / dry-up) as chips on the bars plus a list below"
-                  : "Volume Events — this symbol reports no volume, so there is nothing to classify"
-              }
-              style={{
-                borderColor: showVolumeEvents && hasVolume ? "#26a69a" : colors.border,
-                color: !hasVolume
-                  ? colors.border
-                  : showVolumeEvents
-                    ? "#26a69a"
-                    : colors.textSecondary,
-                background: showVolumeEvents && hasVolume ? "#26a69a15" : "transparent",
-                cursor: hasVolume ? "pointer" : "not-allowed",
-              }}
-              onClick={toggleVolumeEvents}
-            >
-              VEVT
-            </button>
-            <RegressionControls
-              channels={regressionChannels}
-              activeId={activeRegressionId}
-              armed={regressionArmed}
-              pending={regressionPending}
-              options={regressionOpts}
-              onToggle={toggleRegression}
-              onSelect={selectRegression}
-              onRemove={removeRegression}
-              onModeChange={setRegressionMode}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            <TrendLineControls
-              count={trendLines.length}
-              armed={trendArmed}
-              pending={trendPending}
-              onToggle={toggleTrendLine}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            <PriceRangeControls
-              armed={rangeArmed}
-              pending={rangePending}
-              shown={rangeShown}
-              onToggle={togglePriceRange}
-              border={colors.border}
-              muted={colors.textSecondary}
-            />
-            {supportsEvents && (
-              <button
-                type="button"
-                className="text-[8px] px-1 py-0 font-bold border"
-                title="Toggle Trailing P/E history pane"
-                style={{
-                  borderColor: showPE ? "#ba68c8" : colors.border,
-                  color: showPE ? "#ba68c8" : colors.textSecondary,
-                  background: showPE ? "#ba68c815" : "transparent",
-                }}
-                onClick={togglePE}
-              >
-                P/E{showPE && peLoading ? "…" : ""}
-              </button>
-            )}
-            <OrderFlowToggles
+            <ChartToolFolders
               colors={colors}
-              footprintSource={footprintSource}
-              showFootprint={showFootprint}
-              toggleFootprint={toggleFootprint}
-              footprintLoading={footprintLoading}
-              footprintError={footprintError}
-              footprintStream={footprintStream}
-              darkFlowEligible={darkFlowEligible}
-              showDarkFlow={showDarkFlow}
-              toggleDarkFlow={toggleDarkFlow}
-              darkFlowLoading={darkFlowLoading}
-              darkFlowError={darkFlowError}
+              symbol={symbol}
+              volume={{
+                available: hasVolume,
+                showProfile: showVolumeProfile,
+                toggleProfile: toggleVolumeProfile,
+                showEvents: showVolumeEvents,
+                toggleEvents: toggleVolumeEvents,
+              }}
+              flow={{
+                footprintSource,
+                showFootprint,
+                toggleFootprint,
+                footprintLoading,
+                footprintError,
+                footprintStream,
+                darkFlowEligible,
+                showDarkFlow,
+                toggleDarkFlow,
+                darkFlowLoading,
+                darkFlowError,
+              }}
+              levels={ownLines ? null : optionLevels}
+              oi={
+                oiEligible
+                  ? {
+                      shown: showOIProfile,
+                      maxDte: oiMaxDte,
+                      onToggle: toggleOIProfile,
+                      onMaxDte: setOIMaxDte,
+                    }
+                  : null
+              }
+              regression={{
+                channels: regressionChannels,
+                activeId: activeRegressionId,
+                armed: regressionArmed,
+                pending: regressionPending,
+                options: regressionOpts,
+                onToggle: toggleRegression,
+                onSelect: selectRegression,
+                onRemove: removeRegression,
+                onModeChange: setRegressionMode,
+              }}
+              trend={{
+                count: trendLines.length,
+                armed: trendArmed,
+                pending: trendPending,
+                onToggle: toggleTrendLine,
+              }}
+              range={{
+                armed: rangeArmed,
+                pending: rangePending,
+                shown: rangeShown,
+                onToggle: togglePriceRange,
+              }}
+              valuation={
+                supportsEvents ? { shown: showPE, loading: peLoading, toggle: togglePE } : null
+              }
             />
           </div>
 
@@ -644,6 +567,7 @@ export function ChartPanel({
                 onIntervalChange={(iv) =>
                   changeTf(applyInterval(iv, timePeriod, handPeriodRef.current))
                 }
+                extendedTo={extended ? effectivePeriod : null}
               />
             </div>
             {/* Right-anchored, listed most important first: % and C stay longest,

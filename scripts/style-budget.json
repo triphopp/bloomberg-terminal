@@ -16,7 +16,7 @@
     "components/ceres/ask/ask-settings.tsx": 7,
     "components/ceres/ask/images.ts": 1,
     "components/ceres/atoms/index.ts": 2,
-    "components/ceres/chart/ChartPanel.tsx": 8,
+    "components/ceres/chart/ChartPanel.tsx": 2,
     "components/ceres/chart/ChartSplitArea.tsx": 3,
     "components/ceres/chart/ChartWindowLayer.tsx": 1,
     "components/ceres/chart/CompareChart.tsx": 12,
@@ -107,7 +107,7 @@
     "components/ceres/views/fund/index.tsx": 7,
     "components/ceres/views/heatmap-view.tsx": 20,
     "components/ceres/views/iv-smile-panel.tsx": 23,
-    "components/ceres/views/market-view.tsx": 94,
+    "components/ceres/views/market-view.tsx": 88,
     "components/ceres/views/news/constants.ts": 53,
     "components/ceres/views/news/data-tab.tsx": 1,
     "components/ceres/views/news/news-pulse-grid.tsx": 1,
@@ -235,5 +235,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 5579
+  "styleTotal": 5575
 }
