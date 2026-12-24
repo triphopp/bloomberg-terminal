@@ -4358,7 +4358,7 @@ def get_option_pnl_attribution(
     return option_pnl_attribution(account_id, days)
 
 
-@router.get("/rotation")
+@router.get("/rotation", responses={200: {"model": api_schemas.RotationOut}})
 def get_portfolio_rotation(
     account_id: Optional[str] = Query(None),
     base_currency: Optional[str] = Query("USD"),
@@ -4372,8 +4372,13 @@ def get_portfolio_rotation(
     base=legacy (default) keeps Thai legacy lots apart in `base` so they do not
     set the scale of the mix; base=none buckets them like any other lot.
     `options` = weekly option activity (premium, realized, delta notional).
+    `placements` = every symbol traded and its row; `placed: false` + `open` is
+    what the chart asks the user about (portfolio_themes.py).
     """
     import portfolio_rotation as pr
+    import portfolio_themes
+
+    placed = portfolio_themes.load()
 
     base = report_currency(base_currency)
     where, params = [], []
@@ -4395,28 +4400,32 @@ def get_portfolio_rotation(
             return trade_value_in_report(t, amount, base, when="entry", conn=conn)
 
         if group == "theme":
-            key_of, order = pr.theme_of, pr.THEME_ORDER
+            key_of = lambda t: pr.theme_of(t, placed)  # noqa: E731
+            order = [*portfolio_themes.theme_names(placed), portfolio_themes.UNPLACED]
         elif group == "sector":
-            key_of, order = pr.sector_of, None
+            key_of, order = (lambda t: pr.sector_of(t, placed)), None
         else:
             key_of, order = (lambda t: names.get(t.get("account_id"), t.get("account_id") or "?")), None
         out = pr.build_rotation(trades, key_of, cost_of, order=order,
-                                is_base=pr.is_legacy if base_mode == "legacy" else None)
+                                is_base=(lambda t: pr.is_legacy(t, placed)) if base_mode == "legacy" else None)
 
         # Options bucket by their underlying: its theme, the sector its stock
         # lots carry, or the account.
-        sector_of = {}
+        clean = portfolio_themes.clean_symbol
+        row_of: dict[str, str] = {}
+        open_symbols: set[str] = set()
         for t in sorted(trades, key=lambda t: str(t.get("date_entry") or "")):
-            if (t.get("sector") or "").strip() or str(t.get("symbol") or "").upper() in pr.EXPOSURE_SECTOR:
-                sector_of[str(t.get("symbol") or "").upper()] = pr.sector_of(t)
+            sym = clean(t.get("symbol"))
+            if group != "sector" or sym not in row_of or key_of(t) != "UNKNOWN":
+                row_of[sym] = key_of(t)
+            if not t.get("date_exit") and t.get("win_loss") not in ("W", "L"):
+                open_symbols.add(sym)
 
         def opt_key(row: dict) -> str:
-            u = str(row.get("underlying") or "").upper()
-            if group == "theme":
-                return pr.theme_of({"symbol": u, "market": "US"})
-            if group == "sector":
-                return sector_of.get(u, "UNKNOWN")
-            return names.get(row.get("account_id"), row.get("account_id") or "?")
+            if group == "account":
+                return names.get(row.get("account_id"), row.get("account_id") or "?")
+            u = clean(row.get("underlying"))
+            return row_of.setdefault(u, key_of({"symbol": u}))
 
         o_sql, o_params = account_scope.where(account_id, "t.account_id")
         o_rows = [dict(r) for r in conn.execute(
@@ -4457,10 +4466,13 @@ def get_portfolio_rotation(
             events.append(ev)
         out["options"] = pr.option_lane(out["weeks"], events)
     out.update({"base_currency": base, "group": group, "basis": "open_lot_entry_cost",
-                "base_mode": base_mode})
+                "base_mode": base_mode, "views": {},
+                "placements": [] if group == "account" else pr.placements(row_of, open_symbols, group, placed),
+                "choices": [] if group == "account" else pr.choices(group, placed)})
     if group == "theme":
-        out["taxonomy"] = {k: list(v) for k, v in pr.THEMES.items()}
-        out["views"] = pr.THEME_VIEWS
+        out["views"] = {portfolio_themes.BASE_THEME: portfolio_themes.BASE_VIEW,
+                        portfolio_themes.UNPLACED: portfolio_themes.UNPLACED_VIEW,
+                        **{t["name"]: t["view"] for t in placed["themes"]}}
     return out
 
 

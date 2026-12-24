@@ -109,6 +109,13 @@ def _no_real_alpaca(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_rotation_themes(tmp_path, monkeypatch):
+    """No test reads or writes the user's own theme list (portfolio_themes.py)."""
+    import portfolio_themes
+    monkeypatch.setattr(portfolio_themes, "LOCAL_ROOT", tmp_path / "rotation-themes")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_gex_log(tmp_path, monkeypatch):
     """No test reads or files a GEX reading in this machine's cache (gex_log.py)."""
     import gex_log

@@ -2260,6 +2260,201 @@ export interface components {
             /** Symbols */
             symbols: string[];
         };
+        /** RotationFlows */
+        RotationFlows: {
+            /** In */
+            in: number[];
+            /** Out */
+            out: number[];
+            /**
+             * Switch
+             * @description moved between rows, not in or out of the book
+             */
+            switch: number[];
+        };
+        /** RotationMarker */
+        RotationMarker: {
+            /** Date */
+            date: string;
+            /** From */
+            from: number;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "cut";
+            /** Label */
+            label: string;
+            /** Pct */
+            pct: number;
+            /** To */
+            to: number;
+        };
+        /** RotationOptions */
+        RotationOptions: {
+            /** Closes */
+            closes: number[];
+            /**
+             * Delta Known
+             * @description opens of the week whose greeks were captured
+             */
+            delta_known: number[];
+            /** Delta Notional */
+            delta_notional: number[];
+            /** Keys */
+            keys: string[][];
+            /** Opens */
+            opens: number[];
+            /** Outside */
+            outside: number;
+            /** Premium Paid */
+            premium_paid: number[];
+            /** Premium Received */
+            premium_received: number[];
+            /** Realized */
+            realized: number[];
+            /** Underlyings */
+            underlyings: string[][];
+        };
+        /** RotationOut */
+        RotationOut: {
+            /** Base */
+            base: number[];
+            /**
+             * Base Currency
+             * @enum {string}
+             */
+            base_currency: "USD" | "THB";
+            /** Base Key */
+            base_key: string | null;
+            /**
+             * Base Mode
+             * @enum {string}
+             */
+            base_mode: "legacy" | "none";
+            /** Base Open Symbols */
+            base_open_symbols: string[];
+            /**
+             * Basis
+             * @constant
+             */
+            basis: "open_lot_entry_cost";
+            /**
+             * Choices
+             * @description rows a symbol can be put on
+             */
+            choices: string[];
+            /** Excluded */
+            excluded: number;
+            /**
+             * Flat Since
+             * @description first week of a flat opening run cut from the chart
+             */
+            flat_since: string | null;
+            flows: components["schemas"]["RotationFlows"];
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "theme" | "sector" | "account";
+            /** Markers */
+            markers: components["schemas"]["RotationMarker"][];
+            options: components["schemas"]["RotationOptions"];
+            /**
+             * Placements
+             * @description empty by account
+             */
+            placements: components["schemas"]["RotationPlacement"][];
+            /** Series */
+            series: components["schemas"]["RotationSeries"][];
+            /** Total */
+            total: number[];
+            /**
+             * Views
+             * @description theme → the view it stands for; empty by sector / account
+             */
+            views: {
+                [key: string]: string;
+            };
+            /** Weeks */
+            weeks: string[];
+        };
+        /** RotationPlacement */
+        RotationPlacement: {
+            /**
+             * Key
+             * @description the row it is drawn on
+             */
+            key: string;
+            /**
+             * Open
+             * @description a lot of it is held now
+             */
+            open: boolean;
+            /**
+             * Placed
+             * @description false = nobody has said where it belongs
+             */
+            placed: boolean;
+            /** Symbol */
+            symbol: string;
+        };
+        /** RotationSeries */
+        RotationSeries: {
+            /**
+             * In
+             * @description cost of lots opened that week
+             */
+            in: number[];
+            /** Key */
+            key: string;
+            /** Latest */
+            latest: number;
+            /** Open Symbols */
+            open_symbols: string[];
+            /**
+             * Out
+             * @description cost of lots closed that week
+             */
+            out: number[];
+            /** Peak */
+            peak: number;
+            /**
+             * Values
+             * @description open cost at each week-end
+             */
+            values: number[];
+        };
+        /** RotationTheme */
+        RotationTheme: {
+            /** Name */
+            name: string;
+            /** View */
+            view: string;
+        };
+        /** RotationThemesOut */
+        RotationThemesOut: {
+            /**
+             * Sectors
+             * @description ETF / future → what it holds
+             */
+            sectors: {
+                [key: string]: string;
+            };
+            /**
+             * Symbols
+             * @description symbol → theme
+             */
+            symbols: {
+                [key: string]: string;
+            };
+            /** Themes */
+            themes: components["schemas"]["RotationTheme"][];
+            /** Updated */
+            updated: string;
+            /** V */
+            v: number;
+        };
         /** RsCounts */
         RsCounts: {
             /** Downloaded */

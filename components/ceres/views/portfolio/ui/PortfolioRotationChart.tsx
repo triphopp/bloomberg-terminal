@@ -1,8 +1,11 @@
 "use client";
+import type { components } from "@/lib/api-types.gen";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
+import { apiGet, errorText } from "../../../lib/api";
 import { type Colors, fmtAmt, fmtAxis } from "../helpers";
+import { RotationPlacer } from "./RotationPlacer";
 
 // The book's own rotation map — four lanes on one time axis (redesigned
 // 2026-12-09; the stacked area it replaced let the book's size drown the mix,
@@ -16,56 +19,13 @@ import { type Colors, fmtAmt, fmtAxis } from "../helpers";
 //            a week, so a week-end snapshot never sees them)
 // Backend: /api/v2/portfolio/rotation (backend/portfolio_rotation.py).
 
-export type RotationGroup = "theme" | "sector" | "account";
-export type RotationBase = "legacy" | "none";
-
-interface RotationSeries {
-  key: string;
-  values: number[];
-  latest: number;
-  peak: number;
-  in: number[];
-  out: number[];
-  open_symbols: string[];
-}
-
-interface OptionLane {
-  premium_paid: number[];
-  premium_received: number[];
-  realized: number[];
-  delta_notional: number[];
-  delta_known: number[];
-  opens: number[];
-  closes: number[];
-  keys: string[][];
-  underlyings: string[][];
-  outside: number;
-}
-
-export interface PortfolioRotationResponse {
-  weeks: string[];
-  series: RotationSeries[];
-  total: number[];
-  base: number[];
-  base_key: string | null;
-  base_open_symbols?: string[];
-  flows: { in: number[]; out: number[]; switch: number[] };
-  markers: { date: string; kind: "cut"; pct: number; from: number; to: number; label: string }[];
-  options?: OptionLane;
-  excluded: number;
-  /** First week of a long flat opening run that was cut from the chart. */
-  flat_since?: string | null;
-  base_currency: string;
-  group: RotationGroup;
-  base_mode: RotationBase;
-  taxonomy?: Record<string, string[]>;
-  /** Theme → the view it stands for (group=theme, 2026-12-09). */
-  views?: Record<string, string>;
-  error?: string;
-}
+/** Written once, in backend/api_schemas.py (`RotationOut`). */
+export type PortfolioRotationResponse = components["schemas"]["RotationOut"];
+export type RotationGroup = PortfolioRotationResponse["group"];
+export type RotationBase = PortfolioRotationResponse["base_mode"];
 
 const LEFT = 84;
-const RIGHT = 128;
+const RIGHT = 138;
 const CAP_H = 64;
 const ROW_H = 13;
 const FLOW_H = 52;
@@ -133,14 +93,12 @@ function PortfolioRotationChartView({
   const sym = currency === "THB" ? "฿" : "$";
   const money = (v: number) => `${v < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(v))}`;
 
-  const { data, isLoading, isError } = useQuery<PortfolioRotationResponse>({
+  const { data, isLoading, error } = useQuery<PortfolioRotationResponse>({
     queryKey: ["portfolio-rotation", accountId, currency, group, baseMode],
-    queryFn: async () => {
+    queryFn: ({ signal }) => {
       const qs = new URLSearchParams({ base_currency: currency, group, base: baseMode });
       if (accountId !== "all") qs.set("account_id", accountId);
-      const r = await fetch(`/api/v2/portfolio/rotation?${qs}`);
-      if (!r.ok) throw new Error("fetch failed");
-      return r.json();
+      return apiGet<PortfolioRotationResponse>(`/api/v2/portfolio/rotation?${qs}`, signal);
     },
     staleTime: 5 * 60 * 1000,
   });
@@ -168,13 +126,13 @@ function PortfolioRotationChartView({
         <Loader2 className="w-4 h-4 animate-spin" style={{ color: colors.accent }} />
       </div>
     );
-  if (isError || !data || data.error || !model)
+  if (!data || !model)
     return (
       <div
         className="flex items-center justify-center text-[9px] font-mono"
         style={{ height: 240, color: colors.textSecondary }}
       >
-        {data?.error ?? "ยังไม่มีล็อตพอจะสร้าง rotation map"}
+        {!data && error ? errorText(error) : "ยังไม่มีล็อตพอจะสร้าง rotation map"}
       </div>
     );
 
@@ -208,6 +166,11 @@ function PortfolioRotationChartView({
   const monthStep = Math.max(1, Math.ceil((months.length * 34) / plotW));
   const axisTicks = months.filter((_, k) => k % monthStep === 0);
 
+  const symbolsOn = (key: string) =>
+    data.placements
+      .filter((p) => p.key === key)
+      .map((p) => p.symbol)
+      .join(" ");
   const last = n - 1;
   const nowActive = active[last];
   const hasBase = data.base_key != null && base.some((v) => v > 0);
@@ -265,7 +228,7 @@ function PortfolioRotationChartView({
         )}
         {cut && (
           <div style={{ color: OUT_C }}>
-            ▼ cut −{cut.pct}% ({money(cut.from)} → {money(cut.to)})
+            ▼ cut −{cut.pct.toFixed(2)}% ({money(cut.from)} → {money(cut.to)})
           </div>
         )}
         {mix.length > 0 && (
@@ -277,7 +240,7 @@ function PortfolioRotationChartView({
                   {money(v)}
                   <span style={{ color: colors.textSecondary }}>
                     {" "}
-                    {active[i] > 0 ? `${((v / active[i]) * 100).toFixed(0)}%` : ""}
+                    {active[i] > 0 ? `${((v / active[i]) * 100).toFixed(2)}%` : ""}
                   </span>
                 </span>
               </div>
@@ -384,7 +347,7 @@ function PortfolioRotationChartView({
             <>
               <rect x={LEFT + plotW + 8} y={yCap + 16} width={7} height={7} fill={BASE_FILL} />
               <text x={LEFT + plotW + 19} y={yCap + 23} {...t}>
-                {data.base_key} {((base[last] / (data.total[last] || 1)) * 100).toFixed(0)}%
+                {data.base_key} {((base[last] / (data.total[last] || 1)) * 100).toFixed(2)}%
               </text>
               <text x={LEFT + plotW + 8} y={yCap + 35} {...tDim}>
                 active {money(nowActive)}
@@ -419,9 +382,7 @@ function PortfolioRotationChartView({
               <g key={s.key}>
                 <text x={0} y={y + 9} {...(s.latest > 0 ? tNow : t)}>
                   <title>
-                    {[s.key, data.views?.[s.key], data.taxonomy?.[s.key]?.join(" ")]
-                      .filter(Boolean)
-                      .join(" — ")}
+                    {[s.key, data.views[s.key], symbolsOn(s.key)].filter(Boolean).join(" — ")}
                   </title>
                   {s.key.length > 13 ? `${s.key.slice(0, 12)}…` : s.key}
                 </text>
@@ -461,10 +422,10 @@ function PortfolioRotationChartView({
                   ) : null
                 )}
                 <text x={LEFT + plotW + 8} y={y + 9} {...(now > 0 ? tNow : tDim)}>
-                  {now > 0 ? `${(now * 100).toFixed(0)}%` : "—"}
+                  {now > 0 ? `${(now * 100).toFixed(2)}%` : "—"}
                 </text>
                 {now > 0 && (
-                  <text x={LEFT + plotW + 40} y={y + 9} {...t}>
+                  <text x={LEFT + plotW + 50} y={y + 9} {...t}>
                     {money(s.latest)}
                   </text>
                 )}
@@ -513,7 +474,7 @@ function PortfolioRotationChartView({
             {money(swRecent)}
           </text>
           <text x={LEFT + plotW + 8} y={yFlow + 33} {...tDim}>
-            {(swRecent / actRecent).toFixed(1)}× avg active book
+            {(swRecent / actRecent).toFixed(2)}× avg active book
           </text>
 
           {/* ── OPTIONS ─────────────────────────────────────────────── */}
@@ -581,6 +542,14 @@ function PortfolioRotationChartView({
         </svg>
       )}
       {tip}
+      {data.group !== "account" && (
+        <RotationPlacer
+          key={data.group}
+          group={data.group}
+          placements={data.placements}
+          choices={data.choices}
+        />
+      )}
       {(data.flat_since || data.excluded > 0 || (opt?.outside ?? 0) > 0) && (
         <div className="mt-1 text-[8px]" style={{ color: colors.textDimmed }}>
           {data.flat_since && (

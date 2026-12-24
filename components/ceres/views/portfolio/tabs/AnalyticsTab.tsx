@@ -2540,13 +2540,10 @@ export function AnalyticsTab({
                 สัปดาห์นั้นมาก; ◆ = เทรด options บนหุ้นอ้างอิงของกลุ่มนั้น. FLOW = ต้นทุนล็อตที่เปิด ▲ / ปิด ▼ ในสัปดาห์
                 นับทีละล็อต (ซื้อแล้วขายในสัปดาห์เดียวกันก็เห็น); switch = เงินที่ย้ายข้ามกลุ่ม ไม่ใช่เติม/ถอน. OPTIONS =
                 premium ของสัญญาที่เปิดในสัปดาห์ (ส่วนใหญ่เปิด-ปิดในสัปดาห์เดียว จึงไม่เห็นใน snapshot สิ้นสัปดาห์); Δ
-                notional ตอนเปิด + realized อยู่ใน hover (Δ มีเฉพาะสัญญาที่จับ greeks ได้). THEME = view
-                ที่ถืออยู่ (ชี้ชื่อแถวเพื่อดู view และหุ้นในแถว): PLATFORM · COMPUTE · MEMORY · POWER · SPACE =
-                สาย AI build-out; HEALTH · STAPLES · PAYMENTS; INDEX = ทั้งตลาด; SHORT NDX = เดิมพัน
-                Nasdaq ลง; GOLD = real rate ลง / ค่าเงินเสื่อม; T-BILLS = พักเงินรอ ไม่มี view; CRYPTO. ETF
-                ไปอยู่แถวของสิ่งที่มันถือ (SKHU = 2× SK Hynix → MEMORY). SECTOR ใช้ชื่อ GICS (HELTH = Health
-                Care) และ ETF / futures จัดตามสิ่งที่ถือ (Gold, T-Bills, Index, Short Index). แก้ใน
-                backend/portfolio_rotation.py.
+                notional ตอนเปิด + realized อยู่ใน hover (Δ มีเฉพาะสัญญาที่จับ greeks ได้). THEME = มุมมอง
+                ที่เดิมพันอยู่ คุณจัดเองที่ปุ่ม จัดธีม ใต้กราฟ (ชี้ชื่อแถวเพื่อดูมุมมองและหุ้นในแถว); หุ้นที่ยังไม่ได้จัดอยู่แถว OTHER
+                และขึ้นชื่อเตือนใต้กราฟ. ETF ควรอยู่แถวของสิ่งที่มันถือ. SECTOR ใช้ชื่อ GICS (HELTH = Health Care);
+                ETF / futures ไม่มี sector ของตัวเอง บอกได้ที่ปุ่ม จัด sector.
               </>
             }
           >

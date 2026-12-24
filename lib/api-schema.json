@@ -5670,6 +5670,484 @@
         "title": "RiskLineTopDay",
         "type": "object"
       },
+      "RotationFlows": {
+        "additionalProperties": false,
+        "properties": {
+          "in": {
+            "items": {
+              "type": "number"
+            },
+            "title": "In",
+            "type": "array"
+          },
+          "out": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Out",
+            "type": "array"
+          },
+          "switch": {
+            "description": "moved between rows, not in or out of the book",
+            "items": {
+              "type": "number"
+            },
+            "title": "Switch",
+            "type": "array"
+          }
+        },
+        "required": [
+          "in",
+          "out",
+          "switch"
+        ],
+        "title": "RotationFlows",
+        "type": "object"
+      },
+      "RotationMarker": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "from": {
+            "title": "From",
+            "type": "number"
+          },
+          "kind": {
+            "const": "cut",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pct": {
+            "title": "Pct",
+            "type": "number"
+          },
+          "to": {
+            "title": "To",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "kind",
+          "pct",
+          "from",
+          "to",
+          "label"
+        ],
+        "title": "RotationMarker",
+        "type": "object"
+      },
+      "RotationOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "closes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Closes",
+            "type": "array"
+          },
+          "delta_known": {
+            "description": "opens of the week whose greeks were captured",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Delta Known",
+            "type": "array"
+          },
+          "delta_notional": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Delta Notional",
+            "type": "array"
+          },
+          "keys": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "opens": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Opens",
+            "type": "array"
+          },
+          "outside": {
+            "title": "Outside",
+            "type": "integer"
+          },
+          "premium_paid": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Premium Paid",
+            "type": "array"
+          },
+          "premium_received": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Premium Received",
+            "type": "array"
+          },
+          "realized": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Realized",
+            "type": "array"
+          },
+          "underlyings": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Underlyings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "premium_paid",
+          "premium_received",
+          "realized",
+          "delta_notional",
+          "delta_known",
+          "opens",
+          "closes",
+          "keys",
+          "underlyings",
+          "outside"
+        ],
+        "title": "RotationOptions",
+        "type": "object"
+      },
+      "RotationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Base",
+            "type": "array"
+          },
+          "base_currency": {
+            "enum": [
+              "USD",
+              "THB"
+            ],
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "base_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Key"
+          },
+          "base_mode": {
+            "enum": [
+              "legacy",
+              "none"
+            ],
+            "title": "Base Mode",
+            "type": "string"
+          },
+          "base_open_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Base Open Symbols",
+            "type": "array"
+          },
+          "basis": {
+            "const": "open_lot_entry_cost",
+            "title": "Basis",
+            "type": "string"
+          },
+          "choices": {
+            "description": "rows a symbol can be put on",
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "excluded": {
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "flat_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "first week of a flat opening run cut from the chart",
+            "title": "Flat Since"
+          },
+          "flows": {
+            "$ref": "#/components/schemas/RotationFlows"
+          },
+          "group": {
+            "enum": [
+              "theme",
+              "sector",
+              "account"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/RotationMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          },
+          "options": {
+            "$ref": "#/components/schemas/RotationOptions"
+          },
+          "placements": {
+            "description": "empty by account",
+            "items": {
+              "$ref": "#/components/schemas/RotationPlacement"
+            },
+            "title": "Placements",
+            "type": "array"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/RotationSeries"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "total": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Total",
+            "type": "array"
+          },
+          "views": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "theme → the view it stands for; empty by sector / account",
+            "title": "Views",
+            "type": "object"
+          },
+          "weeks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weeks",
+          "series",
+          "total",
+          "base",
+          "base_key",
+          "base_open_symbols",
+          "flows",
+          "markers",
+          "options",
+          "excluded",
+          "flat_since",
+          "base_currency",
+          "group",
+          "base_mode",
+          "basis",
+          "views",
+          "placements",
+          "choices"
+        ],
+        "title": "RotationOut",
+        "type": "object"
+      },
+      "RotationPlacement": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "the row it is drawn on",
+            "title": "Key",
+            "type": "string"
+          },
+          "open": {
+            "description": "a lot of it is held now",
+            "title": "Open",
+            "type": "boolean"
+          },
+          "placed": {
+            "description": "false = nobody has said where it belongs",
+            "title": "Placed",
+            "type": "boolean"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "key",
+          "placed",
+          "open"
+        ],
+        "title": "RotationPlacement",
+        "type": "object"
+      },
+      "RotationSeries": {
+        "additionalProperties": false,
+        "properties": {
+          "in": {
+            "description": "cost of lots opened that week",
+            "items": {
+              "type": "number"
+            },
+            "title": "In",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "latest": {
+            "title": "Latest",
+            "type": "number"
+          },
+          "open_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Symbols",
+            "type": "array"
+          },
+          "out": {
+            "description": "cost of lots closed that week",
+            "items": {
+              "type": "number"
+            },
+            "title": "Out",
+            "type": "array"
+          },
+          "peak": {
+            "title": "Peak",
+            "type": "number"
+          },
+          "values": {
+            "description": "open cost at each week-end",
+            "items": {
+              "type": "number"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "values",
+          "latest",
+          "peak",
+          "in",
+          "out",
+          "open_symbols"
+        ],
+        "title": "RotationSeries",
+        "type": "object"
+      },
+      "RotationTheme": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "view"
+        ],
+        "title": "RotationTheme",
+        "type": "object"
+      },
+      "RotationThemesOut": {
+        "additionalProperties": false,
+        "properties": {
+          "sectors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "ETF / future → what it holds",
+            "title": "Sectors",
+            "type": "object"
+          },
+          "symbols": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "symbol → theme",
+            "title": "Symbols",
+            "type": "object"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/RotationTheme"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "string"
+          },
+          "v": {
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "v",
+          "updated",
+          "themes",
+          "symbols",
+          "sectors"
+        ],
+        "title": "RotationThemesOut",
+        "type": "object"
+      },
       "RsCounts": {
         "additionalProperties": false,
         "properties": {

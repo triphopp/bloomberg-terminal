@@ -26,11 +26,9 @@ not price drift. A lot is open at week-end t when date_entry <= t and it has
 no date_exit or date_exit > t. Lots marked W/L with no exit date have no known
 close, so they are left out and counted in `excluded`.
 
-The theme taxonomy started from research/graphs/portfolio-rotation-map
-(2026-09-19): buckets along the AI build-out chain, then (2026-12-09) the
-hedge / defensive side split by the view each holding expresses (THEME_VIEWS).
-Explicit symbols win; then Thai-market lots → TH LEGACY, crypto → CRYPTO,
-everything else → OTHER.
+Which theme a symbol is in is the user's own list, edited from the chart and read
+from `portfolio_themes.py` (2026-12-24) — no symbol is named here. One nobody has
+placed is OTHER, whatever its market, and `placements` says so.
 """
 from __future__ import annotations
 
@@ -38,49 +36,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Callable, Iterable, Optional
 
-# 2026-12-09: split so each row says what the owner is betting on. HEDGE
-# (gold + T-bills + a world index) and DEFENSIVE (drugs + soft drinks) were
-# three views each under one name; a leveraged / inverse ETF goes where its
-# exposure points (SKHU = 2× SK Hynix → MEMORY, QID = −2× Nasdaq → SHORT NDX).
-THEMES: dict[str, tuple[str, ...]] = {
-    "PLATFORM": ("GOOGL", "GOOG", "MSFT", "MSFL", "ORCL", "NFLX", "DDOG"),
-    "COMPUTE": ("NVDA", "AMD", "AVGO", "TSM", "INTC", "NBIS"),
-    "MEMORY": ("MU", "SNDK", "SKHU", "KIOXIA23"),
-    "POWER": ("GRID", "SMR", "OKLO", "DELTA", "GULF"),
-    "SPACE": ("RKLB",),
-    "HEALTH": ("UNH", "ABBV", "LLY", "EXEL", "BH"),
-    "STAPLES": ("KO", "COST"),
-    "PAYMENTS": ("V", "MA"),
-    "INDEX": ("VT", "QQQ", "SPY", "VOO", "JEPQ"),
-    "SHORT NDX": ("QID", "SQQQ", "PSQ"),
-    "GOLD": ("GC=F", "GLD", "IAU"),
-    "T-BILLS": ("SGOV", "BIL", "SHV"),
-    "CRYPTO": ("BTC-USD", "BTC", "ETH-USD"),
-}
-# The view each row stands for — hover text on the chart, and the reason a
-# symbol belongs where it is. One line each; it is what the row means.
-THEME_VIEWS: dict[str, str] = {
-    "TH LEGACY": "Thai stocks carried over, barely traded — the base, not a view",
-    "PLATFORM": "AI demand lands on cloud / software platforms",
-    "COMPUTE": "AI demand lands on chips and GPU cloud",
-    "MEMORY": "the AI build-out runs short of memory (HBM / NAND)",
-    "POWER": "AI data centres run short of power and grid",
-    "SPACE": "launch / space infrastructure",
-    "HEALTH": "health care — drugs, insurers, hospitals",
-    "STAPLES": "defensive consumer — demand that holds in a slowdown",
-    "PAYMENTS": "card networks — spending volume",
-    "INDEX": "the market as a whole (beta, or index income)",
-    "SHORT NDX": "Nasdaq falls — a bet against the market",
-    "GOLD": "real rates fall / the dollar is debased",
-    "T-BILLS": "cash parked at the bill rate — waiting, no view",
-    "CRYPTO": "crypto",
-    "OTHER": "not placed in a theme yet",
-}
-THEME_ORDER = ["TH LEGACY", "PLATFORM", "COMPUTE", "MEMORY", "POWER", "SPACE",
-               "HEALTH", "STAPLES", "PAYMENTS", "INDEX", "SHORT NDX", "GOLD",
-               "T-BILLS", "CRYPTO", "OTHER"]
-BASE_THEME = "TH LEGACY"
-_SYMBOL_THEME = {s: t for t, syms in THEMES.items() for s in syms}
+from portfolio_themes import BASE_THEME, UNPLACED, clean_symbol, theme_names
 
 # A week whose total open cost falls this much is a book-wide cut, not a trim.
 CUT_THRESHOLD = 0.20
@@ -91,46 +47,51 @@ CUT_MIN_SHARE_OF_PEAK = 0.10
 FLAT_TRIM_WEEKS = 8
 
 
-def theme_of(trade: dict) -> str:
-    sym = str(trade.get("symbol") or "").upper().removesuffix(".BK")
-    if sym in _SYMBOL_THEME:
-        return _SYMBOL_THEME[sym]
-    market = str(trade.get("market") or "").upper()
-    if market == "TH":
-        return "TH LEGACY"
-    if market == "CRYPTO":
-        return "CRYPTO"
-    return "OTHER"
+# Stored labels that name the wrapper, not the bet: an ETF or a future has no sector of its own.
+_NO_SECTOR = {"UNKNOWN", "Unclassified", "ETF", "ETF - Leveraged", "ETF - Inverse"}
 
 
-# Sector view (2026-12-09): a wrapper — an ETF or a future — has no sector of
-# its own (sector_map files it as "ETF"), which says nothing about the bet. On
-# this chart it is bucketed by what it holds; everything else by its stored
-# sector in GICS names, so the SET code HELTH and "Health Care" are one row.
-EXPOSURE_SECTOR: dict[str, str] = {
-    "SKHU": "Information Technology",   # 2× SK Hynix
-    "MSFL": "Information Technology",   # 2× Microsoft
-    "GRID": "Industrials",              # smart-grid infrastructure index
-    "GC=F": "Gold", "GLD": "Gold", "IAU": "Gold",
-    "SGOV": "T-Bills", "BIL": "T-Bills", "SHV": "T-Bills",
-    "VT": "Index", "QQQ": "Index", "SPY": "Index", "VOO": "Index", "JEPQ": "Index",
-    "QID": "Short Index", "SQQQ": "Short Index", "PSQ": "Short Index",
-}
+def theme_of(trade: dict, doc: dict) -> str:
+    """The theme the user put this symbol in. `doc` = portfolio_themes.load()."""
+    return doc["symbols"].get(clean_symbol(trade.get("symbol")), UNPLACED)
 
 
-def sector_of(trade: dict) -> str:
+def sector_of(trade: dict, doc: dict) -> str:
+    """What the user said an ETF / future holds, else the stored sector in GICS
+    names, so the SET code HELTH and "Health Care" are one row."""
     import sector_map
-    sym = str(trade.get("symbol") or "").upper().removesuffix(".BK")
-    if sym in EXPOSURE_SECTOR:
-        return EXPOSURE_SECTOR[sym]
+    told = doc["sectors"].get(clean_symbol(trade.get("symbol")))
+    if told:
+        return told
     raw = str(trade.get("sector") or "").strip()
-    if not raw:
-        return "UNKNOWN"
-    return sector_map.to_gics(raw)
+    return sector_map.to_gics(raw) if raw else "UNKNOWN"
 
 
-def is_legacy(trade: dict) -> bool:
-    return theme_of(trade) == BASE_THEME
+def is_legacy(trade: dict, doc: dict) -> bool:
+    return theme_of(trade, doc) == BASE_THEME
+
+
+def placements(symbols: dict[str, str], open_symbols: set[str], group: str, doc: dict) -> list[dict]:
+    """Every symbol that was traded and the row it is drawn on, for the chart's editor.
+
+    `symbols` = clean symbol → row. Order: open and not placed, open, then closed. By sector only
+    what needs a word from the user is listed: a wrapper, or one already told.
+    """
+    told = doc["symbols"] if group == "theme" else doc["sectors"]
+    rows = [{"symbol": s, "key": key, "placed": s in told or (group == "sector" and key not in _NO_SECTOR),
+             "open": s in open_symbols}
+            for s, key in symbols.items()
+            if group == "theme" or s in told or key in _NO_SECTOR]
+    return sorted(rows, key=lambda r: (not r["open"], r["placed"], r["symbol"]))
+
+
+def choices(group: str, doc: dict) -> list[str]:
+    """What the editor offers: the user's themes, or GICS plus the names already in use."""
+    if group == "theme":
+        return theme_names(doc)
+    import sector_map
+    own = sorted(set(doc["sectors"].values()) - set(sector_map.GICS_SECTORS))
+    return [*sector_map.GICS_SECTORS, *own]
 
 
 def _day(v) -> Optional[date]:
@@ -191,7 +152,7 @@ def build_rotation(
         lots.append((entry, exit_, key_of(t), cost, str(t.get("symbol") or "").upper(), base))
     if not lots:
         return {"weeks": [], "series": [], "total": [], "base": [], "base_key": None,
-                "flows": {"in": [], "out": [], "switch": []}, "markers": [],
+                "base_open_symbols": [], "flows": {"in": [], "out": [], "switch": []}, "markers": [],
                 "excluded": excluded, "flat_since": None}
 
     weeks = _week_ends(min(e for e, *_ in lots), today)
@@ -291,10 +252,10 @@ def _markers(weeks, total) -> list[dict]:
     for i in range(1, len(weeks)):
         prev, cur = total[i - 1], total[i]
         if prev > 0 and prev >= CUT_MIN_SHARE_OF_PEAK * peak and (prev - cur) / prev >= CUT_THRESHOLD:
-            pct = round((prev - cur) / prev * 100)
+            pct = round((prev - cur) / prev * 100, 2)
             out.append({"date": weeks[i].isoformat(), "kind": "cut", "pct": pct,
                         "from": round(prev, 2), "to": round(cur, 2),
-                        "label": f"ลดพอร์ต −{pct:.0f}%"})
+                        "label": f"ลดพอร์ต −{pct:.2f}%"})
     return out
 
 

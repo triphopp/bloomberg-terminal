@@ -12,42 +12,59 @@ def _t(symbol, entry, exit_=None, amount=100.0, market="US", win_loss=None, sect
             "market": market, "win_loss": win_loss, "sector": sector}
 
 
+# A list as the user would keep it. The code itself names no symbol.
+DOC = {
+    "themes": [{"name": n, "view": ""} for n in ("PLATFORM", "COMPUTE", "MEMORY", "HEDGE")],
+    "symbols": {"GOOGL": "PLATFORM", "INTC": "COMPUTE", "MU": "MEMORY", "SNDK": "MEMORY",
+                "SGOV": "HEDGE", "AOT": "TH LEGACY", "DELTA": "COMPUTE"},
+    "sectors": {"SKHU": "Information Technology", "SGOV": "T-Bills"},
+}
+ORDER = ["TH LEGACY", "PLATFORM", "COMPUTE", "MEMORY", "HEDGE", "OTHER"]
+
+
+def _theme(t):
+    return pr.theme_of(t, DOC)
+
+
 def _build(trades, today=date(2026, 3, 6)):
-    return pr.build_rotation(trades, pr.theme_of, lambda t: t["amount"], today=today,
-                             order=pr.THEME_ORDER)
+    return pr.build_rotation(trades, _theme, lambda t: t["amount"], today=today, order=ORDER)
 
 
-def test_theme_mapping_order_of_precedence():
-    assert pr.theme_of({"symbol": "SNDK", "market": "US"}) == "MEMORY"
-    assert pr.theme_of({"symbol": "DELTA", "market": "TH"}) == "POWER"  # symbol beats market
-    assert pr.theme_of({"symbol": "AOT", "market": "TH"}) == "TH LEGACY"
-    assert pr.theme_of({"symbol": "SOL-USD", "market": "CRYPTO"}) == "CRYPTO"
-    assert pr.theme_of({"symbol": "ZZZZ", "market": "US"}) == "OTHER"
-    # 2026-12-09: a Thai-listed memory DR is a memory bet, not legacy
-    assert pr.theme_of({"symbol": "KIOXIA23", "market": "TH"}) == "MEMORY"
+def test_a_theme_is_what_the_user_said_and_nothing_else():
+    assert _theme({"symbol": "SNDK", "market": "US"}) == "MEMORY"
+    assert _theme({"symbol": "aot.bk", "market": "TH"}) == "TH LEGACY"
+    # A new Thai stock is not legacy, and a coin is not a theme, until the user says so.
+    for market in ("US", "TH", "CRYPTO"):
+        assert _theme({"symbol": "ZZZZ", "market": market}) == "OTHER"
 
 
-def test_every_theme_has_a_view_and_a_place():
-    """A row on the chart is a view the owner holds: each theme says which one,
-    sits in THEME_ORDER, and no symbol is filed under two themes."""
-    assert set(pr.THEMES) | {"TH LEGACY", "OTHER"} == set(pr.THEME_ORDER)
-    assert set(pr.THEME_ORDER) == set(pr.THEME_VIEWS)
-    syms = [s for v in pr.THEMES.values() for s in v]
-    assert len(syms) == len(set(syms))
-    # hedges are split by view, not lumped
-    assert pr.theme_of({"symbol": "GLD", "market": "US"}) == "GOLD"
-    assert pr.theme_of({"symbol": "SGOV", "market": "US"}) == "T-BILLS"
-    assert pr.theme_of({"symbol": "QID", "market": "US"}) == "SHORT NDX"
-    assert pr.theme_of({"symbol": "VT", "market": "US"}) == "INDEX"
+def test_sector_view_takes_the_users_word_for_a_wrapper_and_speaks_gics():
+    def sector(**t):
+        return pr.sector_of(t, DOC)
+    assert sector(symbol="SKHU", sector="ETF - Leveraged") == "Information Technology"
+    assert sector(symbol="SGOV", sector="ETF") == "T-Bills"
+    assert sector(symbol="BH.BK", sector="HELTH") == "Health Care"
+    assert sector(symbol="NEWETF", sector="ETF") == "ETF"
+    assert sector(symbol="XYZ", sector="") == "UNKNOWN"
 
 
-def test_sector_view_buckets_wrappers_by_exposure_and_speaks_gics():
-    assert pr.sector_of({"symbol": "SKHU", "sector": "ETF - Leveraged"}) == "Information Technology"
-    assert pr.sector_of({"symbol": "SGOV", "sector": "ETF"}) == "T-Bills"
-    assert pr.sector_of({"symbol": "GC=F", "sector": "Materials"}) == "Gold"
-    assert pr.sector_of({"symbol": "BH", "sector": "HELTH"}) == "Health Care"
-    assert pr.sector_of({"symbol": "BH.BK", "sector": "Health Care"}) == "Health Care"
-    assert pr.sector_of({"symbol": "XYZ", "sector": ""}) == "UNKNOWN"
+def test_placements_put_what_is_held_and_unplaced_first():
+    rows = pr.placements({"MU": "MEMORY", "NEW": "OTHER", "OLD": "OTHER", "INTC": "COMPUTE"},
+                         {"MU", "NEW"}, "theme", DOC)
+    assert [(r["symbol"], r["placed"], r["open"]) for r in rows] == [
+        ("NEW", False, True), ("MU", True, True), ("OLD", False, False), ("INTC", True, False)]
+
+
+def test_sector_placements_list_wrappers_only():
+    rows = pr.placements({"NEWETF": "ETF", "SKHU": "Information Technology", "MU": "Information Technology"},
+                         {"NEWETF", "SKHU", "MU"}, "sector", DOC)
+    assert [(r["symbol"], r["placed"]) for r in rows] == [("NEWETF", False), ("SKHU", True)]
+
+
+def test_choices_are_the_users_themes_or_gics_plus_their_own_labels():
+    assert pr.choices("theme", DOC) == ["TH LEGACY", "PLATFORM", "COMPUTE", "MEMORY", "HEDGE"]
+    sectors = pr.choices("sector", DOC)
+    assert "Health Care" in sectors and sectors[-1] == "T-Bills" and len(sectors) == len(set(sectors))
 
 
 def test_lot_counts_only_while_open():
@@ -79,7 +96,7 @@ def test_markers_are_cuts_only():
               _t("GOOGL", "2026-01-02", amount=200),
               _t("SNDK", "2026-02-18", amount=400)]
     out = _build(trades)
-    assert [(m["kind"], m["label"]) for m in out["markers"]] == [("cut", "ลดพอร์ต −83%")]
+    assert [(m["kind"], m["label"]) for m in out["markers"]] == [("cut", "ลดพอร์ต −83.33%")]
 
 
 def test_open_symbols_list_only_unclosed_lots():
@@ -107,8 +124,8 @@ def test_leading_flat_run_is_trimmed():
 def test_base_lots_are_kept_apart_from_the_mix():
     out = pr.build_rotation(
         [_t("AOT", "2026-01-05", market="TH", amount=900), _t("MU", "2026-01-05", amount=100)],
-        pr.theme_of, lambda t: t["amount"], today=date(2026, 3, 6),
-        order=pr.THEME_ORDER, is_base=pr.is_legacy)
+        _theme, lambda t: t["amount"], today=date(2026, 3, 6),
+        order=ORDER, is_base=lambda t: pr.is_legacy(t, DOC))
     assert out["base_key"] == "TH LEGACY"
     assert out["base"][-1] == 900
     assert [s["key"] for s in out["series"]] == ["MEMORY"]
@@ -142,7 +159,7 @@ def test_cut_on_a_tiny_book_is_not_marked():
               _t("GOOGL", "2026-01-20", "2026-02-18", amount=1000),
               _t("SNDK", "2026-01-20", amount=200)]
     out = _build(trades)
-    assert [(m["date"], m["pct"]) for m in out["markers"]] == [("2026-02-20", 83)]
+    assert [(m["date"], m["pct"]) for m in out["markers"]] == [("2026-02-20", 83.33)]
 
 
 def test_option_lane_buckets_by_week():

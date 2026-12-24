@@ -1223,6 +1223,88 @@ class LoanPaymentPreview(_Shape):
     interest_left_before: float | None
 
 
+# ── /api/v2/portfolio/rotation, /themes (PORT → ANALYTICS → ROTATION) ────────
+
+
+class RotationSeries(_Shape):
+    key: str
+    values: list[float] = Field(description="open cost at each week-end")
+    latest: float
+    peak: float
+    flow_in: list[float] = Field(alias="in", description="cost of lots opened that week")
+    out: list[float] = Field(description="cost of lots closed that week")
+    open_symbols: list[str]
+
+
+class RotationFlows(_Shape):
+    flow_in: list[float] = Field(alias="in")
+    out: list[float]
+    switch: list[float] = Field(description="moved between rows, not in or out of the book")
+
+
+class RotationMarker(_Shape):
+    date: str
+    kind: Literal["cut"]
+    pct: float
+    value_from: float = Field(alias="from")
+    to: float
+    label: str
+
+
+class RotationOptions(_Shape):
+    premium_paid: list[float]
+    premium_received: list[float]
+    realized: list[float]
+    delta_notional: list[float]
+    delta_known: list[int] = Field(description="opens of the week whose greeks were captured")
+    opens: list[int]
+    closes: list[int]
+    keys: list[list[str]]
+    underlyings: list[list[str]]
+    outside: int
+
+
+class RotationPlacement(_Shape):
+    symbol: str
+    key: str = Field(description="the row it is drawn on")
+    placed: bool = Field(description="false = nobody has said where it belongs")
+    open: bool = Field(description="a lot of it is held now")
+
+
+class RotationOut(_Shape):
+    weeks: list[str]
+    series: list[RotationSeries]
+    total: list[float]
+    base: list[float]
+    base_key: str | None
+    base_open_symbols: list[str]
+    flows: RotationFlows
+    markers: list[RotationMarker]
+    options: RotationOptions
+    excluded: int
+    flat_since: str | None = Field(description="first week of a flat opening run cut from the chart")
+    base_currency: Literal["USD", "THB"]
+    group: Literal["theme", "sector", "account"]
+    base_mode: Literal["legacy", "none"]
+    basis: Literal["open_lot_entry_cost"]
+    views: dict[str, str] = Field(description="theme → the view it stands for; empty by sector / account")
+    placements: list[RotationPlacement] = Field(description="empty by account")
+    choices: list[str] = Field(description="rows a symbol can be put on")
+
+
+class RotationTheme(_Shape):
+    name: str
+    view: str
+
+
+class RotationThemesOut(_Shape):
+    v: int
+    updated: str
+    themes: list[RotationTheme]
+    symbols: dict[str, str] = Field(description="symbol → theme")
+    sectors: dict[str, str] = Field(description="ETF / future → what it holds")
+
+
 class DividendAmounts(_Shape):
     """Received = the pay date has come; pending = declared, not paid yet."""
 
@@ -1270,6 +1352,6 @@ SCHEMAS: list[type[BaseModel]] = [
     ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
-    LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut,
+    LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, RotationOut, RotationThemesOut,
     DividendTotalsOut,
 ]
