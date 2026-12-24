@@ -18,7 +18,6 @@ import {
   A_ANGLE,
   A_ANGLE_STATE,
   A_CLAIM,
-  A_GAP,
   A_OBJ,
   A_RESULT,
   A_SUMMARY,

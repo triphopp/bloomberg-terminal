@@ -16,38 +16,4 @@ export const SCROLLBAR_THIN_LIGHTER = {
 
 // ── Text presets (color comes from ceresColors, rest is fixed) ─
 
-export function panelBase(c: { surface: string; border: string }) {
-  return PANEL_BASE(c.surface, c.border);
-}
-
-function PANEL_BASE(bg: string, bd: string) {
-  return { backgroundColor: bg, border: `1px solid ${bd}` } as const;
-}
-
-export function textMuted(c: { textSecondary: string }) {
-  return {
-    color: c.textSecondary,
-    fontFamily: "monospace",
-    fontSize: "9px",
-  } as const;
-}
-
-export function textLabel(c: { textSecondary: string }) {
-  return {
-    color: c.textSecondary,
-    fontFamily: "monospace",
-    fontSize: "8px",
-    fontWeight: "bold",
-    letterSpacing: "0.05em",
-  } as const;
-}
-
 // ── Common layout presets ───────────────────────────────────────────
-
-export const FLEX_CENTER = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
-
-export const MONO_FONT = { fontFamily: "monospace" } as const;

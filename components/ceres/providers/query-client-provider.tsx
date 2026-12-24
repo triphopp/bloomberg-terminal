@@ -26,9 +26,9 @@ export function QueryClientProvider({ children }: { children: React.ReactNode })
             structuralSharing: true,
           },
           mutations: {
-            // Configure default options for all mutations
-            retry: shouldRetry(2),
-            retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
+            // Never sent again by itself: a write that got no answer may have been done.
+            // Retrying made a second alert rule, a second paid model run, a second SMS code.
+            retry: false,
             // Optimistic updates will be handled at the component level
           },
         },

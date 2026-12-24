@@ -6,8 +6,8 @@ import { useAtomValue } from "jotai";
 import { useCallback, useMemo } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
 import { patchRowGroups } from "../lib/live-quotes";
-import { marketData as staticData } from "../lib/marketData";
 import { openSymbolsOf } from "../lib/stream-cadence";
+import type { MarketData } from "../types";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
 
 export const MARKET_DATA_KEY = "marketData";
@@ -19,6 +19,9 @@ async function fetchMarketData() {
 }
 
 const REGIONS = ["americas", "emea", "asiaPacific"] as const;
+
+/** Before the first answer the board has no rows: never stand-in prices. */
+const NO_MARKET_DATA: MarketData = { americas: [], emea: [], asiaPacific: [] };
 
 type Row = { symbol?: string; marketState?: string | null };
 
@@ -69,17 +72,9 @@ export function useMarketDataQuery() {
   }, [refetch]);
 
   return {
-    marketData: data ?? staticData,
+    marketData: data ?? NO_MARKET_DATA,
     isLoading,
     error,
-    lastUpdated: data?.lastUpdated ? new Date(data.lastUpdated) : null,
-    dataSource: data?.dataSource ?? "static",
-    dataUpdatedAt: new Date(),
-    updatedCells: {} as Record<string, boolean>,
-    updatedSparklines: {} as Record<string, boolean>,
-    isRealTimeEnabled: false,
-    isFromRedis: false,
-    toggleRealTimeUpdates: () => {},
     refreshData,
   };
 }

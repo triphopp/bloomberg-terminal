@@ -1,24 +1,15 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { backendProxy } from "@/lib/backend-proxy";
 
-import { PYTHON_API as BACKEND } from "@/lib/constants";
-
-export async function GET(req: NextRequest) {
-  const { searchParams } = req.nextUrl;
+export function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
   const params = new URLSearchParams();
   for (const k of ["start_period", "end_period", "raw"]) {
     const v = searchParams.get(k);
     if (v) params.set(k, v);
   }
-
-  const res = await fetch(`${BACKEND}/api/bot/auctions?${params}`, {
-    next: { revalidate: 3600 },
-  });
-  const data = await res.json();
-  return NextResponse.json(data, { status: res.status });
+  return backendProxy(req, `/api/bot/auctions?${params}`, { revalidate: 3600 });
 }
 
-export async function DELETE() {
-  const res = await fetch(`${BACKEND}/api/bot/cache`, { method: "DELETE" });
-  const data = await res.json();
-  return NextResponse.json(data, { status: res.status });
+export function DELETE(req: Request) {
+  return backendProxy(req, "/api/bot/cache");
 }

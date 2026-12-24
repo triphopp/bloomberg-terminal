@@ -2,7 +2,7 @@
 import { Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Colors } from "../helpers";
-import { fmt, fmtPx } from "../helpers";
+import { fmtPx } from "../helpers";
 import type { OptionTrade } from "../ui/OptionTradeLog";
 
 // Correcting a mis-entered trade — not recording that something changed in the

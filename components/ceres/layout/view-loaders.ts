@@ -21,5 +21,3 @@ export const viewLoaders = {
   fund: () => import("../views/fund").then((m) => m.FundView),
   options: () => import("../views/options").then((m) => m.OptionsView),
 } as const;
-
-export type LazyViewId = keyof typeof viewLoaders;

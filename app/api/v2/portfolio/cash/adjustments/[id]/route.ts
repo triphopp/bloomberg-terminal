@@ -1,19 +1,8 @@
-import { PYTHON_API as API } from "@/lib/constants";
-import { ledgerHeaders } from "@/lib/ledger-proxy";
-import { NextResponse } from "next/server";
-
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    const { id } = await params;
-    const r = await fetch(`${API}/api/v2/portfolio/cash/adjustments/${id}`, {
-      method: "DELETE",
-      headers: ledgerHeaders(_req),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[v2/portfolio/cash/adjustments DELETE]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+import { backendProxy } from "@/lib/backend-proxy";
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return backendProxy(req, `/api/v2/portfolio/cash/adjustments/${encodeURIComponent(id)}`, {
+    ledger: true,
+    timeoutMs: 30_000,
+  });
 }

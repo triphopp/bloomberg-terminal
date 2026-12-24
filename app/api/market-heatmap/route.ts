@@ -1,27 +1,16 @@
-import { NextResponse } from "next/server";
-
-import { PYTHON_API } from "@/lib/constants";
+import { backendProxy } from "@/lib/backend-proxy";
 
 /**
  * One whole equity market by sector (HMAP view / `heatmap(MARKET)` command).
  * The Python side caches 90s, negative-caches failures and falls back to the
- * last good map, so no cache is needed here.
+ * last good map, so no cache is needed here. A failure keeps its status: as a 200
+ * with no tiles it replaced the map on screen with an empty one.
  */
-export async function GET(req: Request) {
-  const u = new URL(req.url);
-  const market = u.searchParams.get("market") ?? "US";
-  const per = u.searchParams.get("per") ?? "25";
-  try {
-    const res = await fetch(
-      `${PYTHON_API}/api/market-heatmap?market=${encodeURIComponent(market)}&per=${encodeURIComponent(per)}`,
-      { cache: "no-store", signal: AbortSignal.timeout(20_000) }
-    );
-    const data = await res.json();
-    if (!res.ok) {
-      return NextResponse.json({ tiles: [], error: data?.detail ?? `backend ${res.status}` });
-    }
-    return NextResponse.json(data);
-  } catch {
-    return NextResponse.json({ tiles: [], error: "backend unavailable" });
-  }
+export function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const params = new URLSearchParams({
+    market: searchParams.get("market") ?? "US",
+    per: searchParams.get("per") ?? "25",
+  });
+  return backendProxy(req, `/api/market-heatmap?${params}`, { timeoutMs: 20_000 });
 }

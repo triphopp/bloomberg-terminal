@@ -41,7 +41,7 @@ import {
   useChartIndicators,
   useChartTimeframe,
 } from "../chart";
-import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
+import type { OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { OIProfileControls } from "../chart/OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
@@ -98,7 +98,6 @@ import type {
 // ─── Types ──────────────────────────────────────────────────────────────────────
 
 type TimePeriod = import("../chart").TimePeriod;
-type BarInterval = import("../chart").BarInterval;
 type FinancialMetric = "revenue" | "netIncome" | "eps" | "freeCashFlow" | "grossMargin";
 type PeriodMode = "annual" | "quarterly";
 type AnalysisTab =
@@ -1702,8 +1701,6 @@ function StrategyFitTab({
 
   const { H, SR_adj, rho1, sigmaAnn, theta, skew, exKurt } = metrics;
   const primary = scores[0];
-
-  const sec = { color: colors.textSecondary, fontFamily: "monospace" };
 
   // Regime Map coordinate mapping (static geometry — no useMemo needed)
   const mapW = 240;

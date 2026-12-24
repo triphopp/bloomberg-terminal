@@ -23,7 +23,7 @@
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",
     "test": "npm run -s test:watchlist && npm run -s test:alerts && npm run -s test:chart && npm run -s test:session && npm run -s test:ask && npm run -s test:views",
-    "test:watchlist": "node --test lib/__tests__/market-data-client.test.ts lib/__tests__/market-data-proxy.test.cjs lib/__tests__/etag.test.ts lib/__tests__/ledger-correction.test.ts",
+    "test:watchlist": "node --test lib/__tests__/market-data-client.test.ts lib/__tests__/market-data-proxy.test.cjs lib/__tests__/etag.test.ts lib/__tests__/ledger-correction.test.ts lib/__tests__/backend-proxy.test.ts",
     "test:alerts": "node --test lib/alerts/__tests__/*.test.ts",
     "test:chart": "node --test components/ceres/chart/__tests__/*.test.ts components/ceres/chartkit/__tests__/*.test.ts",
     "bench:chart": "node components/ceres/chart/__tests__/tick.bench.ts",

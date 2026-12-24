@@ -9,14 +9,10 @@
  * See memory/plans/alert-rule-engine.md §8.5.2.
  */
 
-export type CalibrationMode = "static" | "adaptive" | "regime";
-
 export type Calibration =
   | { mode: "static" }
   | { mode: "adaptive"; window: number }
   | { mode: "regime" };
-
-export const STATIC_CALIBRATION: Calibration = { mode: "static" };
 
 /** Default window for adaptive (percentile-rank) calibration when the label
  *  doesn't specify its own — roughly a trading year of daily bars. */

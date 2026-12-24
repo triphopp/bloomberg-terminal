@@ -1,5 +1,5 @@
-import { CMD_MAP, FUNC_NAMES } from "./registry";
-import { AstNode, type ParseResult } from "./types";
+import { CMD_MAP } from "./registry";
+import type { ParseResult } from "./types";
 
 /**
  * Validate a parsed AST against the registry.

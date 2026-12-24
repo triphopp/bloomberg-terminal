@@ -1,33 +1,10 @@
-import { PYTHON_API as API } from "@/lib/constants";
-import { NextResponse } from "next/server";
-
-export async function GET(req: Request) {
-  try {
-    const qs = new URL(req.url).searchParams.toString();
-    const r = await fetch(`${API}/api/v2/portfolio/risk/decisions${qs ? `?${qs}` : ""}`, {
-      signal: AbortSignal.timeout(15_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[v2/portfolio/risk/decisions GET]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+import { backendProxy, queryOf } from "@/lib/backend-proxy";
+export function GET(req: Request) {
+  return backendProxy(req, `/api/v2/portfolio/risk/decisions${queryOf(req)}`, {
+    timeoutMs: 15_000,
+  });
 }
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.text();
-    const r = await fetch(`${API}/api/v2/portfolio/risk/decisions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      signal: AbortSignal.timeout(15_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[v2/portfolio/risk/decisions POST]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+export function POST(req: Request) {
+  return backendProxy(req, "/api/v2/portfolio/risk/decisions", { body: true, timeoutMs: 15_000 });
 }

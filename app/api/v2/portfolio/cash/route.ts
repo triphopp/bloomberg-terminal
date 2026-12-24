@@ -1,35 +1,12 @@
-import { PYTHON_API as API } from "@/lib/constants";
-import { ledgerHeaders } from "@/lib/ledger-proxy";
-import { NextResponse } from "next/server";
-
-export async function GET(req: Request) {
-  try {
-    const { searchParams } = new URL(req.url);
-    const qs = searchParams.toString();
-    const r = await fetch(`${API}/api/v2/portfolio/cash${qs ? `?${qs}` : ""}`, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[v2/portfolio/cash GET]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+import { backendProxy, queryOf } from "@/lib/backend-proxy";
+export function GET(req: Request) {
+  return backendProxy(req, `/api/v2/portfolio/cash${queryOf(req)}`, { timeoutMs: 10_000 });
 }
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const r = await fetch(`${API}/api/v2/portfolio/cash`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...ledgerHeaders(req) },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[v2/portfolio/cash POST]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+export function POST(req: Request) {
+  return backendProxy(req, "/api/v2/portfolio/cash", {
+    ledger: true,
+    body: true,
+    timeoutMs: 30_000,
+  });
 }

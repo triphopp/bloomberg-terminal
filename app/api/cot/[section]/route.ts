@@ -1,6 +1,5 @@
+import { backendProxy } from "@/lib/backend-proxy";
 import { NextResponse } from "next/server";
-
-import { PYTHON_API } from "@/lib/constants";
 
 const SECTIONS = new Set(["snapshot", "history", "basis", "factor", "portfolio", "status"]);
 
@@ -10,18 +9,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ section:
   if (!SECTIONS.has(section)) {
     return NextResponse.json({ error: `Unknown section ${section}` }, { status: 404 });
   }
-
-  try {
-    // Answered from SQLite; the CFTC pull runs on a backend thread, never in-request.
-    const qs = new URL(req.url).search;
-    const res = await fetch(`${PYTHON_API}/api/cot/${section}${qs}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
-    });
-    const body = await res.json().catch(() => ({}));
-    return NextResponse.json(body, { status: res.status });
-  } catch (err) {
-    console.error("[cot]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+  // Answered from SQLite; the CFTC pull runs on a backend thread, never in-request.
+  const qs = new URL(req.url).search;
+  return backendProxy(req, `/api/cot/${encodeURIComponent(section)}${qs}`, { timeoutMs: 20_000 });
 }

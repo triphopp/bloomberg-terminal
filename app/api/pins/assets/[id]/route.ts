@@ -1,36 +1,13 @@
-import { NextResponse } from "next/server";
-
-import { PYTHON_API as API } from "@/lib/constants";
-
+import { backendProxy } from "@/lib/backend-proxy";
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  try {
-    const body = await req.json();
-    const r = await fetch(`${API}/api/pins/assets/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[pins/assets/[id] PATCH]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+  return backendProxy(req, `/api/pins/assets/${encodeURIComponent(id)}`, {
+    body: true,
+    timeoutMs: 10_000,
+  });
 }
 
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  try {
-    const r = await fetch(`${API}/api/pins/assets/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      signal: AbortSignal.timeout(10_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[pins/assets/[id] DELETE]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+  return backendProxy(req, `/api/pins/assets/${encodeURIComponent(id)}`, { timeoutMs: 10_000 });
 }

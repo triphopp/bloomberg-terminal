@@ -1,16 +1,6 @@
-import { PYTHON_API as API } from "@/lib/constants";
-import { NextResponse } from "next/server";
-
-export async function GET(req: Request) {
-  try {
-    const qs = new URL(req.url).searchParams.toString();
-    const r = await fetch(`${API}/api/v2/portfolio/risk/bear-paths${qs ? `?${qs}` : ""}`, {
-      signal: AbortSignal.timeout(90_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[v2/portfolio/risk/bear-paths GET]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+import { backendProxy, queryOf } from "@/lib/backend-proxy";
+export function GET(req: Request) {
+  return backendProxy(req, `/api/v2/portfolio/risk/bear-paths${queryOf(req)}`, {
+    timeoutMs: 90_000,
+  });
 }

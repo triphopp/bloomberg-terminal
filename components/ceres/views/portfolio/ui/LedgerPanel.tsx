@@ -2,20 +2,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Colors, fmtAmt } from "../helpers";
-import {
-  type LedgerAccount,
-  type LedgerBalance,
-  type LedgerWallet,
-  WalletMoveForm,
-  localDay,
-} from "./ledger-client";
+import { type LedgerAccount, type LedgerBalance, WalletMoveForm, localDay } from "./ledger-client";
 
-// Ledger v2 (backend/ledger.py, plans/port-ledger-v2.md). Cash here is the sum
-// of posted events per wallet — never derived — and nothing posted is edited:
-// a mistake is reversed. SHADOW mirrors every legacy PORT write in the same
-// transaction; a write into a closed period asks for a reason and is booked today.
-
-type Wallet = LedgerWallet;
 type Balance = LedgerBalance;
 type Finding = {
   code: string;

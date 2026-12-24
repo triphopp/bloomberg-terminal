@@ -1,5 +1,4 @@
 import { atom } from "jotai";
-import { atomWithReset } from "jotai/utils";
 import type { FilterState } from "../types";
 import {
   show10DAtom,
@@ -58,11 +57,6 @@ export const defaultFilters: FilterState = {
   showYTD: true,
   showCAD: false,
 };
-
-// Reset filters atom
-export const resetFiltersAtom = atom(null, (get, set) => {
-  set(writableFiltersAtom, defaultFilters);
-});
 
 // Watchlist state atoms
 export const isWatchlistOpenAtom = atom(false);
