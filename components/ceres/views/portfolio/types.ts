@@ -1,12 +1,13 @@
 // Pure types — no "use client" needed
+import type { components } from "@/lib/api-types.gen";
 
 export interface Account {
   id: string;
   name: string;
-  broker: string;
+  broker: string | null;
   country: string;
   currency: string;
-  account_type: string;
+  account_type: string | null;
   /** Sub-account tags its trades carry, e.g. "Finansia (1000002)". */
   sub_ports?: string[];
 }
@@ -118,49 +119,8 @@ export interface Dividend {
   currency: string;
 }
 
-export interface AccountStat {
-  account: Account;
-  total_trades: number;
-  open_count: number;
-  wins: number;
-  losses: number;
-  win_rate: number;
-  pnl_native: number;
-  pnl_base: number;
-  pnl_economic_native?: number;
-  pnl_economic_base?: number;
-  ytd_realized_native?: number;
-  ytd_realized_base?: number;
-  ytd_economic_realized_native?: number;
-  ytd_economic_realized_base?: number;
-  ytd_closed?: number;
-  total_income: number;
-  total_income_base?: number;
-  total_invested: number;
-  total_invested_base?: number;
-  total_dividends: number;
-  total_dividends_base?: number;
-  // Options are valued by the same backend path as equities. Market value is
-  // what the book is worth; delta notional is what it is exposed to.
-  options_open_count?: number;
-  options_mv_base?: number;
-  options_cost_base?: number;
-  options_unrealized_base?: number;
-  options_realized_base?: number;
-  options_delta_notional_base?: number;
-  /** Cost basis of everything still open (equity + options), entry-date FX. */
-  open_cost_base?: number;
-  /** DERIVED idle cash, not a ledger balance: invested + realized + dividends
-   *  − open cost. Blind to commissions, taxes and margin interest that were
-   *  never recorded, so it is an estimate — label it as one wherever shown. */
-  cash_base?: number;
-  /** cash_base before reconciliation offsets — the pure trade-log derivation. */
-  cash_derived_base?: number;
-  /** Sum of the user's cash reconciliation offsets, at today's FX. */
-  cash_adjustment_base?: number;
-  /** Effective date of the latest reconciliation, null if never reconciled. */
-  cash_reconciled_at?: string | null;
-}
+/** One account of `/summary` — generated from backend/api_schemas.py. */
+export type AccountStat = components["schemas"]["AccountStatOut"];
 
 /** One row-level change from `/audit-events` (trigger-written, every money table). */
 export interface AuditEvent {
@@ -190,57 +150,7 @@ export interface CashAdjustment {
   created_at: string;
 }
 
-export interface Summary {
-  accounts: AccountStat[];
-  total_pnl_base: number;
-  total_economic_pnl_base?: number;
-  total_ytd_realized_base?: number;
-  total_ytd_economic_realized_base?: number;
-  ytd_year?: number;
-  global_win_rate: number;
-  base_currency: string;
-  thb_per_usd: number;
-  total_options_mv_base?: number;
-  total_options_unrealized_base?: number;
-  total_options_realized_base?: number;
-  total_options_delta_notional_base?: number;
-  total_open_cost_base?: number;
-  total_cash_base?: number;
-  total_cash_derived_base?: number;
-  total_cash_adjustment_base?: number;
-  /** False once every active account has been reconciled at least once. */
-  cash_is_estimate?: boolean;
-}
-
-// Legacy — used by theses
-export interface Transaction {
-  id: string;
-  symbol: string;
-  type: "buy" | "sell";
-  shares: number;
-  price: number;
-  date: string;
-  commission: number;
-  notes: string;
-  created_at: string;
-}
-
-export interface KO {
-  id: string;
-  title: string;
-  content: string;
-  probability: string;
-  monitor: string;
-}
-
-export interface ThesisData {
-  symbol: string;
-  file: string;
-  meta: { title: string; status: string; confidence: string; last_updated: string; tags: string[] };
-  sections: Record<string, string>;
-  condition_killers: KO[];
-  raw_body: string;
-}
+export type Summary = components["schemas"]["PortfolioSummaryOut"];
 
 // TradeEditModal internal state
 export interface TradeEditState {

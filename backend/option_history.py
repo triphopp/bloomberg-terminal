@@ -28,6 +28,7 @@ from pathlib import Path
 import uuid
 
 from db import occ_symbol
+from option_contract import exercise_style
 from portfolio_options import match_realized
 
 NS = uuid.UUID("0b8f3a52-6c1e-4d7a-9f25-8e1d4c3b2a60")
@@ -299,9 +300,9 @@ def apply(conn, plan: dict) -> dict:
         else:
             contract_id = _id("option-contract", f["occ_symbol"])
             conn.execute("""INSERT INTO option_contracts (contract_id, occ_symbol, underlying, expiry, strike,
-                            option_type, multiplier, currency) VALUES (?,?,?,?,?,?,?,?)""",
+                            option_type, multiplier, currency, exercise_style) VALUES (?,?,?,?,?,?,?,?,?)""",
                          (contract_id, f["occ_symbol"], f["underlying"], f["expiry"], f["strike"],
-                          f["option_type"], f["multiplier"], f["currency"]))
+                          f["option_type"], f["multiplier"], f["currency"], exercise_style(f["underlying"])))
         _insert(conn, "option_trades", _TRADE_COLS,
                 {**f, "contract_id": contract_id,
                  "exchange_rate": _usd_thb(conn, f["trade_date"]) if f["currency"] == "USD" else None})

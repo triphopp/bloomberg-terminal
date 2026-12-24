@@ -22,7 +22,7 @@ import {
   type MarginScope,
   type MarginSettings,
   type MarginStatusOn,
-  pct1,
+  marginPct,
   saveMarginSettings,
   useMarginOverview,
   useMarginStatus,
@@ -50,7 +50,7 @@ function MarginOverviewCard({ scope, colors }: { scope: MarginScope; colors: Col
   const rows = (data?.accounts ?? []).filter((a) => a.scope === scope);
   if (!rows.length) return null; // nothing on margin — no card
   return (
-    <div className="rounded p-2 mb-2 font-mono" style={{ border: `1px solid ${colors.border}` }}>
+    <div className="font-mono">
       <div className="flex items-baseline gap-2 mb-1">
         <Title colors={colors} />
         <span style={{ color: colors.textSecondary, fontSize: 9 }}>เลือกบัญชีด้านบนเพื่อดูราย asset</span>
@@ -79,7 +79,7 @@ function MarginOverviewCard({ scope, colors }: { scope: MarginScope; colors: Col
                   ● {a.level ?? (a.error ? "ERROR" : "…")}
                 </td>
                 <td className="px-1 text-right" style={{ color: c }}>
-                  {pct1(a.cushion)}
+                  {marginPct(a.cushion)}
                 </td>
                 <td className="px-1 text-right" style={{ color: colors.text }}>
                   {a.excess_liquidity != null ? fmtAmt(a.excess_liquidity) : "—"}
@@ -91,7 +91,7 @@ function MarginOverviewCard({ scope, colors }: { scope: MarginScope; colors: Col
                   {a.nlv != null ? fmtAmt(a.nlv) : "—"}
                 </td>
                 <td className="px-1 text-right" style={{ color: c }}>
-                  {a.drop_to_call == null ? "—" : `−${pct1(a.drop_to_call)}`}
+                  {a.drop_to_call == null ? "—" : `−${marginPct(a.drop_to_call)}`}
                 </td>
               </tr>
             );
@@ -106,8 +106,8 @@ function MarginOverviewCard({ scope, colors }: { scope: MarginScope; colors: Col
 
 function Title({ colors }: { colors: Colors }) {
   return (
-    <span style={{ color: colors.textSecondary, fontSize: 10, letterSpacing: "0.12em" }}>
-      MARGIN · REG T
+    <span className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
+      เงินกู้โบรก (MARGIN)
     </span>
   );
 }
@@ -126,12 +126,7 @@ function MarginAccountCard({
   const [showLines, setShowLines] = useState(false);
 
   const box = (children: ReactNode) => (
-    <div
-      className="rounded p-2 mb-2 flex flex-col gap-1 font-mono"
-      style={{ border: `1px solid ${colors.border}` }}
-    >
-      {children}
-    </div>
+    <div className="flex flex-col gap-1 font-mono">{children}</div>
   );
 
   if (isLoading || !data)
@@ -238,14 +233,14 @@ function MarginAccountCard({
         />
         <Kpi
           label="MARKET DROP → CALL"
-          value={d.drop_to_call == null ? "ไม่ถึง" : `−${pct1(d.drop_to_call)}`}
+          value={d.drop_to_call == null ? "ไม่ถึง" : `−${marginPct(d.drop_to_call)}`}
           color={d.drop_to_call == null ? colors.text : c}
           title="ทุก underlying ลงพร้อมกันกี่ % ถึงจะ Excess Liquidity < 0 (option: time value คงที่)"
           colors={colors}
         />
         <Kpi
           label="RISE → CALL"
-          value={d.rise_to_call == null ? "—" : `+${pct1(d.rise_to_call)}`}
+          value={d.rise_to_call == null ? "—" : `+${marginPct(d.rise_to_call)}`}
           title="เฉพาะ book ที่มี short stock / short call"
           colors={colors}
         />
@@ -305,13 +300,13 @@ function MarginAccountCard({
                     {fmtAmt(a.maint)}
                   </td>
                   <td className="px-1 text-right" style={{ color: colors.textSecondary }}>
-                    {pct1(a.mm_share)}
+                    {marginPct(a.mm_share)}
                   </td>
                   <td className="px-1 text-right font-bold" style={{ color: ac }}>
-                    {a.drop_to_call == null ? "—" : `−${pct1(a.drop_to_call)}`}
+                    {a.drop_to_call == null ? "—" : `−${marginPct(a.drop_to_call)}`}
                   </td>
                   <td className="px-1 text-right" style={{ color: ac }}>
-                    {a.rise_to_call == null ? "—" : `+${pct1(a.rise_to_call)}`}
+                    {a.rise_to_call == null ? "—" : `+${marginPct(a.rise_to_call)}`}
                   </td>
                 </tr>
               );
@@ -356,7 +351,7 @@ function MarginAccountCard({
                 <td className="px-1 text-right">{fmtPx(ln.price)}</td>
                 <td className="px-1 text-right">{fmtAmt(ln.mv)}</td>
                 <td className="px-1 text-right">
-                  {ln.maint_rate == null ? "—" : pct1(ln.maint_rate)}
+                  {ln.maint_rate == null ? "—" : marginPct(ln.maint_rate)}
                 </td>
                 <td className="px-1" style={{ color: colors.textSecondary }}>
                   {ln.rate_source || "—"}
@@ -370,10 +365,11 @@ function MarginAccountCard({
       )}
 
       <div className="text-[7.5px] leading-snug" style={{ color: colors.textDimmed }}>
-        Reg T: หุ้น long maint {pct1(d.settings.maint_long)} / initial {pct1(d.settings.initial)} ·
-        short FINRA 4210 · short option ตามกฎ CBOE (covered → 0, spread → max loss, naked 20%/15%
-        index) · long option ไม่มี loan value. ไม่รวม: SMA/เช็ค Reg T ตอนปิดตลาด, house margin ที่ IBKR
-        ขึ้นเองรายตัว (ใส่ใน SETTINGS → overrides), portfolio margin, ดอกเบี้ย margin.
+        Reg T: หุ้น long maint {marginPct(d.settings.maint_long)} / initial{" "}
+        {marginPct(d.settings.initial)} · short FINRA 4210 · short option ตามกฎ CBOE (covered → 0,
+        spread → max loss, naked 20%/15% index) · long option ไม่มี loan value. ไม่รวม: SMA/เช็ค Reg T
+        ตอนปิดตลาด, house margin ที่ IBKR ขึ้นเองรายตัว (ใส่ใน SETTINGS → overrides), portfolio margin,
+        ดอกเบี้ย margin.
       </div>
     </>
   );
@@ -437,7 +433,7 @@ function CushionBar({ data, colors }: { data: MarginStatusOn; colors: Colors }) 
             background: LEVEL_COLOR[data.level],
             boxShadow: `0 0 4px ${LEVEL_COLOR[data.level]}`,
           }}
-          title={`Cushion ${pct1(data.cushion)}`}
+          title={`Cushion ${marginPct(data.cushion)}`}
         />
       </div>
       <div className="relative h-3 text-[7px]" style={{ color: colors.textSecondary }}>
@@ -454,7 +450,7 @@ function CushionBar({ data, colors }: { data: MarginStatusOn; colors: Colors }) 
           </span>
         ))}
         <span className="ml-auto" style={{ color: LEVEL_COLOR[data.level] }}>
-          cushion {pct1(data.cushion)}
+          cushion {marginPct(data.cushion)}
         </span>
       </div>
     </div>

@@ -157,12 +157,7 @@ export function RebalancePanel({
   const WAIT = "#FFB300";
 
   const shell = (body: React.ReactNode) => (
-    <div
-      className="rounded p-2 flex flex-col gap-2 font-mono"
-      style={{ border: `1px solid ${colors.border}`, fontSize: 10 }}
-    >
-      {body}
-    </div>
+    <div className="flex flex-col gap-2.5 font-mono text-[10px]">{body}</div>
   );
 
   if (error)
@@ -179,9 +174,9 @@ export function RebalancePanel({
   return shell(
     <>
       {/* ── Header ── */}
-      <div className="flex items-baseline gap-3 flex-wrap">
+      <div className="flex items-baseline gap-3 flex-wrap pb-1.5 border-b border-bb-border-mid">
         <span className="font-bold" style={{ color: colors.accent, letterSpacing: "0.08em" }}>
-          REBALANCE · ขายทำกำไรตัวที่โตเกินสัดส่วน
+          ตัวไหนโตเกินสัดส่วน ควรขายทำกำไร
         </span>
         <div className="flex items-baseline gap-3 ml-auto" style={{ fontSize: 9 }}>
           <button

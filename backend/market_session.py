@@ -15,11 +15,12 @@ against server-local time gets Asia/US pairs wrong by a whole day).
 
 Cost
 ----
-``regularMarketTime`` lives in the heavy ``.info`` payload, not in ``fast_info``.
-Fetching it per symbol would undo the batched fast-quote path callers rely on —
-but the answer is a property of the EXCHANGE, not the symbol. So we probe one
-representative symbol per exchange and cache the verdict briefly: a portfolio
-spanning NMS + SET + CMX costs 3 probes instead of 40.
+The batched v7 quote carries ``regularMarketTime``, and a caller holding prices has
+just asked for it (30 s cache), so a probe normally costs nothing. Only a symbol it
+does not answer goes to the heavy ``.info``: one request per exchange, one after the
+other, was 1.3 s of a cold PORT (2026-12-24). The answer is a property of the
+EXCHANGE, not the symbol, so one representative symbol per exchange is read and the
+verdict cached briefly.
 
 Keyed on the exchange code (NMS, SET, CMX, …) rather than the timezone, because
 venues sharing a timezone do NOT share a session: COMEX gold (CMX) trades
@@ -78,6 +79,16 @@ def is_today_at(epoch, tz_name: Optional[str]) -> bool:
     return today is None or stamp_date == today
 
 
+def _session_fields(symbol: str) -> dict:
+    """The Yahoo row holding a symbol's session: the batched quote, else `.info`."""
+    # Imported here: market_snapshots imports this module.
+    from market_snapshots import v7_quotes
+    row = v7_quotes([symbol]).get(symbol.strip().upper())
+    if row is not None and row.get("regularMarketTime"):
+        return row
+    return market_data.get_info(symbol).raw or {}
+
+
 def probe_session(probe_symbol: str, tz_name: str, exchange: Optional[str] = None) -> dict:
     """Last regular-session date + market state for `probe_symbol`'s exchange.
 
@@ -100,7 +111,7 @@ def probe_session(probe_symbol: str, tz_name: str, exchange: Optional[str] = Non
 
     result = {"session_date": None, "market_state": None, "quote_type": None}
     try:
-        raw = market_data.get_info(probe_symbol).raw or {}
+        raw = _session_fields(probe_symbol)
         market_time = raw.get("regularMarketTime")
         # Yahoo reports the exchange's own tz here; trust it over the caller's.
         tz_for_stamp = raw.get("exchangeTimezoneName") or tz_name

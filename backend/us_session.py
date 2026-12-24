@@ -57,6 +57,15 @@ def is_after_close(now: datetime | None = None) -> bool:
     return now >= close_utc(session_date(now))
 
 
+#: After the bell a delayed feed and the closing auction still move the marks.
+MARK_SETTLE = timedelta(minutes=30)
+
+
+def marks_final(now: datetime) -> bool:
+    """Do the marks read at `now` stand for the close of the session they show?"""
+    return now >= close_utc(session_date(now)) + MARK_SETTLE
+
+
 def parse_utc(stamp: str | None) -> datetime | None:
     """A SQLite `datetime('now')` stamp (UTC, optional fraction) — None if unreadable."""
     if not stamp:

@@ -5,6 +5,7 @@ import json
 import hashlib
 import logging
 import math
+import sqlite3
 import threading
 import time
 import uuid
@@ -26,7 +27,9 @@ import period_lock
 from analytics.svi import fit_raw_svi_batch
 from analytics import american_iv as american_iv_engine
 import numpy as np
+import option_contract
 import option_market_inputs as option_inputs
+import risk_free
 
 from analytics.sd_bands import (
     BUCKET_PROBS,
@@ -41,8 +44,7 @@ from analytics.sd_bands import (
 from cache import TTLCache
 from analytics.option_payoff import LegPricing, build_payoff
 from db import audit_reason, get_db, occ_symbol
-from portfolio_options import _chain_rows, match_realized
-from greeks import compute_greeks, estimate_moments
+from portfolio_options import _chain_rows, match_realized, underlying_spot, value_option_rows
 from market_snapshots import v7_quotes
 from providers.base_options import OptionContract
 from providers.yahoo_options import YahooOptionsProvider
@@ -71,34 +73,6 @@ _svi_fit_cache = TTLCache(ttl=300, maxsize=200)
 
 # Swap provider here — nothing else changes
 _provider = YahooOptionsProvider()
-
-_spot_cache = TTLCache(ttl=60, maxsize=200)
-
-
-def underlying_spot(symbol: str) -> Optional[float]:
-    """Last price of the UNDERLYING, not of the option contract.
-
-    `OptionMarketData.last_price` is the contract's own `lastPrice` (the
-    premium) — feeding that to Black-Scholes as `spot` prices a $200-strike
-    call as if the share traded at $5.80, which drives every delta to ~0.
-    See reports/options-greeks-spot-risk-report.md.
-    """
-    sym = (symbol or "").strip().upper()
-    if not sym:
-        return None
-    cached = _spot_cache.get(sym)
-    if cached is not None:
-        return cached
-    try:
-        info = market_data.get_fast_info(sym)
-        price = getattr(info, "last_price", None) or getattr(info, "regular_market_price", None)
-    except Exception:
-        price = None
-    if not price or price <= 0:
-        return None
-    price = float(price)
-    _spot_cache.set(sym, price)
-    return price
 
 
 def clean_df(df: pd.DataFrame) -> list[dict]:
@@ -161,6 +135,18 @@ class PayoffIn(BaseModel):
     days_forward: float = 0
     iv_shift: float = 0
     moves: Optional[list[float]] = None  # underlying % moves for the scenario grid
+
+
+def _short_rate(notes: list[str], doc: Optional[dict] = None) -> dict:
+    """The rate an option is priced at: the one saved with the chain (`doc`), else today's."""
+    if doc and doc.get("rate"):
+        return doc["rate"]
+    if doc:
+        notes.append("The saved session has no short rate; today's is used.")
+    info = risk_free.short_rate("USD")
+    if info.get("series") is None:
+        notes.append(f"Short rate unavailable; {info['rate']:.2%} assumed.")
+    return info
 
 
 def _payoff_market(symbol: str, expiry: str) -> tuple[Optional[LegPricing], dict, Optional[str]]:
@@ -265,6 +251,7 @@ async def compute_payoff(body: PayoffIn):
         iv_shift=max(-1.0, min(float(body.iv_shift or 0), 2.0)),
         moves=[m for m in (body.moves or []) if -95 <= m <= 500][:25] or None,
         pricing=pricing,
+        r=await asyncio.to_thread(risk_free.continuous),
     )
     for row, src in zip(result.get("pricing", []), iv_sources):
         row["iv_source"] = src
@@ -479,6 +466,22 @@ def _saved_inputs(symbol: str, saved: str | None) -> dict:
     return picked[0] if picked else {}
 
 
+@router.get("/api/options/{symbol}/terms",
+            responses={200: {"model": api_schemas.OptionTermsOut}})
+def option_terms(symbol: str, saved: Saved = None):
+    """What the page prices with: how the options of `symbol` are exercised and the short
+    rate (a saved chain's own, else today's) — it holds neither of its own."""
+    symbol = symbol.upper()
+    chain = _chain(symbol, None, saved)
+    info = _short_rate([], _saved_inputs(symbol, saved) if chain_source.as_of(chain) else None)
+    return {
+        "symbol": symbol,
+        "exercise": option_contract.exercise_style(symbol),
+        "rate": {"continuous": round(risk_free.continuous(info), 6), "quoted": info["rate"],
+                 "source": info.get("source"), "asOf": info.get("as_of")},
+    }
+
+
 @router.get("/api/options/{symbol}/saved-sessions",
             responses={200: {"model": api_schemas.SavedSessionsOut}})
 def saved_sessions(symbol: str):
@@ -582,7 +585,6 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
     import time as _time
 
     from routers import stock as stock_router
-    from routers.risk import _risk_free
 
     symbol = symbol.upper()
     if option_inputs.is_european(symbol):
@@ -604,14 +606,8 @@ def american_iv(symbol: str, expiry: str | None = Query(None),
         raise HTTPException(status_code=422, detail=f"{exp} expires within the hour; no tree IV.")
 
     doc = _saved_inputs(symbol, saved) if as_of else {}
-    try:
-        rate_info = doc.get("rate") or _risk_free("USD")
-        if doc and not doc.get("rate"):
-            notes.append("The saved session has no short rate; today's is used.")
-    except Exception:
-        rate_info = {"rate": 0.0425, "source": "static fallback 4.25%", "as_of": None}
-        notes.append("Short rate unavailable; 4.25% assumed.")
-    rate = option_inputs.continuous_rate(rate_info)
+    rate_info = _short_rate(notes, doc)
+    rate = risk_free.continuous(rate_info)
 
     try:
         d = doc.get("dividends") or stock_router.stock_dividends(symbol)
@@ -700,18 +696,12 @@ _iv_minimum_cache = TTLCache(ttl=300, maxsize=60)
 
 def _european_slice(symbol: str, exp: str, saved: str | None = None) -> dict:
     """Index options: Black-76 on the parity forward — no tree, same contract shape."""
-    from routers.risk import _risk_free
-
     chain = _chain(symbol, exp, saved)
     spot = float(chain.get("spot") or 0)
     as_of = chain_source.as_of(chain)
     t = option_inputs.time_to_expiry(exp, as_of)
-    try:
-        doc = _saved_inputs(symbol, saved) if as_of else {}
-        rate = option_inputs.continuous_rate(doc.get("rate") or _risk_free("USD"))
-        notes = []
-    except Exception:
-        rate, notes = 0.0425, ["Short rate unavailable; 4.25% assumed."]
+    notes: list[str] = []
+    rate = risk_free.continuous(_short_rate(notes, _saved_inputs(symbol, saved) if as_of else {}))
     df = math.exp(-rate * t)
     calls, puts = _quoted(chain["calls"]), _quoted(chain["puts"])
     mid = lambda r: (r["bid"] + r["ask"]) / 2  # noqa: E731
@@ -1202,11 +1192,9 @@ def _spot_and_rate(symbol: str, snap: dict, notes: list[str],
                    doc: dict | None = None) -> tuple[float, float, dict]:
     """Current price (the snapshot's when Yahoo has none) and the continuous short rate —
     both the saved day's when `doc` is one."""
-    from routers.risk import _risk_free
-
     spot = float(snap.get("spot") or 0)
     if doc is not None and doc.get("rate") and spot > 0:
-        return spot, option_inputs.continuous_rate(doc["rate"]), doc["rate"]
+        return spot, risk_free.continuous(doc["rate"]), doc["rate"]
     try:
         if doc is not None:
             raise LookupError("a saved day keeps its own price")
@@ -1219,12 +1207,8 @@ def _spot_and_rate(symbol: str, snap: dict, notes: list[str],
             notes.append("Current price unavailable; the snapshot's spot is used.")
     if spot <= 0:
         raise HTTPException(status_code=422, detail=f"No spot price for {symbol}.")
-    try:
-        rate_info = _risk_free("USD")
-    except Exception:  # noqa: BLE001
-        rate_info = {"rate": 0.0425, "source": "static fallback 4.25%", "as_of": None}
-        notes.append("Short rate unavailable; 4.25% assumed.")
-    return spot, option_inputs.continuous_rate(rate_info), rate_info
+    rate_info = _short_rate(notes)
+    return spot, risk_free.continuous(rate_info), rate_info
 
 
 def _thin_quotes_note(snap: dict, notes: list[str]) -> None:
@@ -1505,19 +1489,6 @@ def _record_iv_snapshot(
         return False
 
 
-def _risk_free_rate() -> float:
-    """US short rate for the risk-neutral drift, with a static fallback.
-
-    Imported lazily: routers.risk pulls in the whole risk stack, which this
-    module has no other reason to load.
-    """
-    try:
-        from routers.risk import _risk_free
-        return float(_risk_free("USD")["rate"])
-    except Exception:
-        return 0.0425
-
-
 def _finite_or_none(x: float) -> Optional[float]:
     """JSON has no infinity — the two open bucket edges serialise as null."""
     return None if math.isinf(x) or math.isnan(x) else round(x, 4)
@@ -1682,7 +1653,7 @@ async def get_sd_bands(
 
     snapshots = [dict(r) for r in snap_rows]
 
-    r_rate = _risk_free_rate()
+    r_rate = risk_free.continuous()
     levels = list(SD_LEVELS)
     ref_probs = [round(p, 6) for p in BUCKET_PROBS]
     exceed_probs = [round(p, 6) for p in LEVEL_EXCEED_PROBS]
@@ -1978,15 +1949,16 @@ def _upsert_contract(conn, underlying: str, expiry: str, strike: float,
     conn.execute(
         """INSERT INTO option_contracts
            (contract_id, occ_symbol, underlying, expiry, strike, option_type,
-            multiplier, currency)
-           VALUES (?,?,?,?,?,?,?,?)""",
+            multiplier, currency, exercise_style)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
         (cid, occ, underlying.strip().upper(), str(expiry)[:10], float(strike),
-         option_type, float(multiplier) or 100.0, (currency or "USD").upper()),
+         option_type, float(multiplier) or 100.0, (currency or "USD").upper(),
+         option_contract.exercise_style(underlying)),
     )
     return cid
 
 
-async def _capture_trade_greeks(conn, trade_id: str, underlying: str, expiry: str,
+async def _capture_trade_greeks(trade_id: str, underlying: str, expiry: str,
                                 strike: float, option_type: str) -> str:
     """Record the market state at the moment of a trade.
 
@@ -1994,39 +1966,40 @@ async def _capture_trade_greeks(conn, trade_id: str, underlying: str, expiry: st
     not recoverable later — the chain only ever reports now. A failure here must
     not lose the trade, so it degrades to source='unavailable' with NULLs, which
     reads as "never captured" rather than as zeros.
-    """
-    spot = iv = None
-    greeks: dict = {}
-    try:
-        market = await _provider.get_market_data(
-            OptionContract(underlying=underlying.upper(), expiry=expiry,
-                           strike=strike, option_type=option_type)
-        )
-        spot = underlying_spot(underlying)
-        iv = market.implied_volatility if market else None
-        if spot and iv and iv > 0:
-            moments = estimate_moments(underlying)
-            computed = compute_greeks(
-                spot=spot, strike=strike, expiry=expiry, option_type=option_type,
-                implied_vol=iv, skew=moments["skew"], kurt=moments["kurt"],
-            )
-            if "error" not in computed:
-                greeks = computed
-    except Exception:
-        pass
 
-    source = "live" if greeks else "unavailable"
-    conn.execute(
-        """INSERT INTO option_trade_greeks
-           (trade_id, spot, iv, delta, gamma, theta, vega, rho, source)
-           VALUES (?,?,?,?,?,?,?,?,?)
-           ON CONFLICT(trade_id) DO UPDATE SET
-               spot=excluded.spot, iv=excluded.iv, delta=excluded.delta,
-               gamma=excluded.gamma, theta=excluded.theta, vega=excluded.vega,
-               rho=excluded.rho, source=excluded.source""",
-        (trade_id, spot, iv, greeks.get("delta"), greeks.get("gamma"),
-         greeks.get("theta"), greeks.get("vega"), greeks.get("rho"), source),
-    )
+    Priced by the book engine, as the lot is on PORT from the next second on.
+    Call it AFTER the trade is committed: reading the chain writes `iv_snapshots`
+    on a connection of its own, which would wait on the caller's open transaction.
+    """
+    state: dict = {}
+    try:
+        state = (await asyncio.to_thread(value_option_rows, [{
+            "underlying": underlying, "expiry": expiry, "strike": strike,
+            "option_type": option_type, "quantity": 1, "entry_price": 0,
+        }], "USD"))[0]
+    except Exception:  # noqa: BLE001 — the trade is booked either way
+        logger.warning("fill greeks: no market state for %s", underlying, exc_info=True)
+
+    # An expired contract still has a delta (stock or nothing) and no other greek.
+    captured = state.get("gamma") is not None
+    source = "live" if captured else "unavailable"
+    try:
+        with get_db() as conn:
+            conn.execute(
+                """INSERT INTO option_trade_greeks
+                   (trade_id, spot, iv, delta, gamma, theta, vega, rho, source)
+                   VALUES (?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(trade_id) DO UPDATE SET
+                       spot=excluded.spot, iv=excluded.iv, delta=excluded.delta,
+                       gamma=excluded.gamma, theta=excluded.theta, vega=excluded.vega,
+                       rho=excluded.rho, source=excluded.source""",
+                (trade_id, state.get("spot"), state.get("implied_volatility"),
+                 *(state.get(k) if captured else None for k in ("delta", "gamma", "theta", "vega", "rho")),
+                 source),
+            )
+    except sqlite3.Error:
+        logger.warning("fill greeks: not stored for trade %s", trade_id, exc_info=True)
+        return "unavailable"
     return source
 
 
@@ -2106,11 +2079,11 @@ async def book_option_fill(body: OptionFillIn):
                 result = option_fills.book(conn, payload)
         except option_fills.FillError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # Market state is only worth keeping for a fill made about now; a
-        # back-dated entry would store today's greeks as if they were its own.
-        if (date.today() - date.fromisoformat(body.trade_date[:10])).days <= 1:
-            await _capture_trade_greeks(conn, result["trade_id"], body.underlying, body.expiry,
-                                        body.strike, body.option_type.lower())
+    # Market state is only worth keeping for a fill made about now; a
+    # back-dated entry would store today's greeks as if they were its own.
+    if (date.today() - date.fromisoformat(body.trade_date[:10])).days <= 1:
+        await _capture_trade_greeks(result["trade_id"], body.underlying, body.expiry,
+                                    body.strike, body.option_type.lower())
     return result
 
 
@@ -2145,9 +2118,9 @@ async def add_option_position(body: OptionPositionIn):
              "BUY" if body.quantity > 0 else "SELL", abs(body.quantity),
              body.entry_price, body.fees, body.notes),
         )
-        greeks_source = await _capture_trade_greeks(
-            conn, trade_id, underlying, body.expiry, body.strike, body.option_type
-        )
+    greeks_source = await _capture_trade_greeks(
+        trade_id, underlying, body.expiry, body.strike, body.option_type
+    )
 
     return {
         "id": trade_id,
@@ -2246,10 +2219,10 @@ async def close_option_position(position_id: str, body: OptionCloseIn | None = N
                VALUES (?,?,?,?,?)""",
             (close_id, position_id, qty, round(fee_alloc, 6), realized),
         )
-        await _capture_trade_greeks(
-            conn, close_id, lot["underlying"], lot["expiry"],
-            float(lot["strike"]), lot["option_type"],
-        )
+    await _capture_trade_greeks(
+        close_id, lot["underlying"], lot["expiry"],
+        float(lot["strike"]), lot["option_type"],
+    )
 
     return {
         "ok": True,
@@ -2346,9 +2319,9 @@ async def close_option_fifo(body: OptionCloseFifoIn):
             })
             left -= take
 
-        await _capture_trade_greeks(
-            conn, close_id, body.underlying, body.expiry, body.strike, body.option_type
-        )
+    await _capture_trade_greeks(
+        close_id, body.underlying, body.expiry, body.strike, body.option_type
+    )
 
     return {
         "ok": True,
@@ -2733,215 +2706,21 @@ async def clear_demo_positions():
 
 # ── Greeks ────────────────────────────────────────────────────────────────────
 
-_greeks_cache = TTLCache(ttl=300, maxsize=200)
-
-
 @router.get("/api/options/positions/{position_id}/greeks")
-async def get_position_greeks(position_id: str):
-    """Compute BS + GC-adjusted Greeks for one position."""
-    cache_key = f"greeks2:{position_id}"
-    cached = _greeks_cache.get(cache_key)
-    if cached is not None:
-        return cached
-
+def get_position_greeks(position_id: str):
+    """The greeks of one open lot — the numbers `/open-positions` shows for it."""
     with get_db() as conn:
-        row = conn.execute(
-            "SELECT *, lot_id AS id FROM v_option_open_lots WHERE lot_id = ?",
-            (position_id,),
-        ).fetchone()
+        row = conn.execute("SELECT *, lot_id AS id FROM v_option_open_lots WHERE lot_id = ?",
+                           (position_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Position not found")
-
-    pos = dict(row)
-
-    # Fetch spot + IV from provider
-    contract = OptionContract(
-        underlying=pos["underlying"],
-        expiry=pos["expiry"],
-        strike=pos["strike"],
-        option_type=pos["option_type"],
-    )
-    market = await _provider.get_market_data(contract)
-    if not market:
-        raise HTTPException(404, "Market data not available for this contract")
-
-    spot = underlying_spot(pos["underlying"])
-    iv   = market.implied_volatility
-    if not spot or not iv:
+    lot = value_option_rows([row], "USD")[0]
+    if lot["delta"] is None:
         raise HTTPException(422, "Insufficient market data (missing spot or IV)")
-
-    # Historical moments for GC adjustment
-    moments = estimate_moments(pos["underlying"])
-
-    result = compute_greeks(
-        spot=spot,
-        strike=pos["strike"],
-        expiry=pos["expiry"],
-        option_type=pos["option_type"],
-        implied_vol=iv,
-        skew=moments["skew"],
-        kurt=moments["kurt"],
-    )
-
-    result["position_id"]  = position_id
-    result["underlying"]   = pos["underlying"]
-    result["quantity"]     = pos["quantity"]
-    result["entry_price"]  = pos["entry_price"]
-    result["option_type"]  = pos["option_type"]
-    result["freshness"]    = market.freshness.__dict__
-
-    _greeks_cache.set(cache_key, result)
-    return result
-
-
-@router.get("/api/options/greeks/portfolio")
-async def get_portfolio_greeks(
-    account_id: str | None = Query(None),
-    status: str = Query("open"),
-):
-    """
-    Greeks for all open positions + portfolio-level aggregates:
-    - per-position BS + Adj Greeks
-    - net delta by underlying (equity-equivalent shares)
-    - total daily theta bleed
-    - max loss per position
-    - expiry timeline
-    """
-    with get_db() as conn:
-        _scope_sql, _scope_params = account_scope.where(account_id)
-        rows = conn.execute(
-            f"SELECT *, lot_id AS id FROM v_option_open_lots WHERE {_scope_sql}", _scope_params
-        ).fetchall()
-
-    positions = [dict(r) for r in rows]
-    if not positions:
-        return {
-            "positions": [],
-            "portfolio": {
-                "net_delta_by_underlying": {},
-                "total_theta_day": 0.0,
-                "total_theta_adj_day": 0.0,
-                "total_premium_at_risk": 0.0,
-                "has_short_positions": False,
-                "expiry_alerts": [],
-            },
-            "freshness": _provider.make_freshness().__dict__,
-        }
-
-    enriched = []
-    net_delta: dict[str, float] = {}
-    net_delta_adj: dict[str, float] = {}
-    total_theta = 0.0
-    total_theta_adj = 0.0
-    total_premium_at_risk = 0.0
-    has_short = False
-    expiry_alerts = []
-
-    for pos in positions:
-        contract = OptionContract(
-            underlying=pos["underlying"],
-            expiry=pos["expiry"],
-            strike=pos["strike"],
-            option_type=pos["option_type"],
-        )
-
-        greeks_data: dict = {}
-        try:
-            cache_key = f"greeks2:{pos['id']}"
-            cached = _greeks_cache.get(cache_key)
-            if cached:
-                greeks_data = cached
-            else:
-                market = await _provider.get_market_data(contract)
-                spot = underlying_spot(pos["underlying"])
-                if market and spot and market.implied_volatility:
-                    moments = estimate_moments(pos["underlying"])
-                    greeks_data = compute_greeks(
-                        spot=spot,
-                        strike=pos["strike"],
-                        expiry=pos["expiry"],
-                        option_type=pos["option_type"],
-                        implied_vol=market.implied_volatility,
-                        skew=moments["skew"],
-                        kurt=moments["kurt"],
-                    )
-                    _greeks_cache.set(cache_key, greeks_data)
-        except Exception:
-            pass
-
-        qty = pos["quantity"]
-        sign = 1 if qty > 0 else -1
-        contracts_abs = abs(qty)
-
-        # Max loss
-        if qty > 0:
-            max_loss = pos["entry_price"] * contracts_abs * 100
-        else:
-            has_short = True
-            if pos["option_type"] == "put":
-                max_loss = pos["strike"] * contracts_abs * 100
-            else:
-                max_loss = float("inf")
-
-        # Accumulate portfolio Greeks (scale to position size)
-        if greeks_data and "error" not in greeks_data:
-            delta_contribution     = greeks_data["delta"]     * qty * 100
-            delta_adj_contribution = greeks_data["delta_adj"] * qty * 100
-            theta_day              = greeks_data["theta"]      * qty * 100
-            theta_adj_day          = greeks_data["theta_adj"]  * qty * 100
-
-            underlying = pos["underlying"]
-            net_delta[underlying]     = net_delta.get(underlying, 0.0) + delta_contribution
-            net_delta_adj[underlying] = net_delta_adj.get(underlying, 0.0) + delta_adj_contribution
-            total_theta     += theta_day
-            total_theta_adj += theta_adj_day
-
-        if qty > 0:
-            total_premium_at_risk += pos["entry_price"] * contracts_abs * 100
-
-        # Expiry alert
-        days = greeks_data.get("days_to_exp", 0) if greeks_data else 0
-        if days == 0:
-            from greeks import _days_to_expiry
-            days = round(_days_to_expiry(pos["expiry"]) * 365)
-
-        alert_level = "critical" if days <= 7 else "warn" if days <= 21 else None
-        if alert_level:
-            expiry_alerts.append({
-                "id":          pos["id"],
-                "underlying":  pos["underlying"],
-                "strike":      pos["strike"],
-                "option_type": pos["option_type"],
-                "expiry":      pos["expiry"],
-                "days_to_exp": days,
-                "level":       alert_level,
-            })
-
-        enriched.append({
-            **pos,
-            "max_loss": None if max_loss == float("inf") else max_loss,
-            "unlimited_loss": max_loss == float("inf"),
-            "greeks": greeks_data,
-        })
-
-    # Sort expiry alerts by days ascending
-    expiry_alerts.sort(key=lambda x: x["days_to_exp"])
-
     return {
-        "positions": enriched,
-        "portfolio": {
-            "net_delta_by_underlying": {
-                k: {
-                    "bs":  round(net_delta.get(k, 0), 2),
-                    "adj": round(net_delta_adj.get(k, 0), 2),
-                }
-                for k in set(list(net_delta.keys()) + list(net_delta_adj.keys()))
-            },
-            "total_theta_day":     round(total_theta, 2),
-            "total_theta_adj_day": round(total_theta_adj, 2),
-            "total_premium_at_risk": round(total_premium_at_risk, 2),
-            "has_short_positions": has_short,
-            "expiry_alerts": expiry_alerts,
-        },
-        "freshness": _provider.make_freshness().__dict__,
+        "position_id": position_id,
+        **{k: lot[k] for k in ("underlying", "expiry", "strike", "option_type", "exercise_style",
+                               "quantity", "entry_price", "spot", "iv_source", "greeks_model",
+                               "delta", "gamma", "theta", "vega", "rho")},
+        "iv": lot["implied_volatility"],
     }

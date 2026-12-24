@@ -1046,7 +1046,7 @@ export function ImportTab({
                     <label
                       className="flex items-center gap-1.5 cursor-pointer text-[9px] font-bold select-none pb-1"
                       style={{ color: form.is_reinvest ? "#c084fc" : colors.textSecondary }}
-                      title="Bought with a dividend (DRIP) — shown in CASH → REINVEST, needs no stop"
+                      title="Bought with a dividend (DRIP) — shown in CASH as ลงทุนต่อ, needs no stop"
                     >
                       <input
                         type="checkbox"

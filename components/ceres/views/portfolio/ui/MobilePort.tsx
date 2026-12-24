@@ -17,6 +17,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { bookDay, signedAmt } from "../book-day";
 import { fmtAmt, isBookScope } from "../helpers";
 import { portfolioQueries } from "../queries";
+import { priceTime } from "../saved-book";
 import type { Account, Summary } from "../types";
 import { usePortfolioNav } from "./usePortfolioNav";
 
@@ -170,7 +171,7 @@ export function MobileSummary({
   setOpen: (v: boolean) => void;
   children: ReactNode;
 }) {
-  const { breakdown: nav } = usePortfolioNav(accountId, currency);
+  const { book: nav, pricesAsOf } = usePortfolioNav(accountId, currency);
   // The cache POSITIONS fills — one request between them.
   const { data: positions } = useQuery(portfolioQueries.openPositions(currency, accountId));
   const sym = currency === "THB" ? "฿" : "$";
@@ -180,7 +181,7 @@ export function MobileSummary({
   const book = isBookScope(accountId);
   const acct = book ? null : summary?.accounts.find((a) => a.account.id === accountId);
   const pnl = summary ? (book ? summary.total_pnl_base : (acct?.pnl_base ?? null)) : null;
-  const cash = nav?.cash ?? null;
+  const cash = nav?.cash_known ? nav.cash : null;
 
   return (
     <div className="shrink-0 border-b border-bb-border bg-bb-surface-deep font-mono">
@@ -195,6 +196,7 @@ export function MobileSummary({
           <span className="text-[13px] font-bold text-bb-text">
             {nav && nav.nav > 0 ? `${sym}${fmtAmt(nav.nav)}` : "—"}
           </span>
+          {pricesAsOf && <span className="text-amber-500"> prices {priceTime(pricesAsOf)}</span>}
         </span>
         <span
           className={`text-right text-[12px] font-bold ${toneClass(day?.moved ? day.pnl : null)}`}

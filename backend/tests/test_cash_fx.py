@@ -78,3 +78,15 @@ def test_unreadable_ledger_gives_zeros():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     assert cash_fx.nav_revaluation(conn, ["dime"], ["2026-11-26"]) == {"2026-11-26": 0.0}
+
+
+def test_live_revaluation_uses_the_live_rate_and_only_in_thb(monkeypatch):
+    import portfolio_currency
+
+    monkeypatch.setattr(portfolio_currency, "fx_rate", lambda a, b, date=None, conn=None: rate_of(a, date))
+    monkeypatch.setattr(cash_fx, "ledger_events",
+                        lambda conn, ids: [("dime/USD", "USD", "2026-10-29", 1000.0)] if "dime" in ids else [])
+    out = cash_fx.live_revaluation(None, ["dime", "old"], "THB", 34.10, today="2026-11-26")
+    # 34.10 is the rate the holdings are valued at, not the stored 34.036.
+    assert out == {"dime": round(1000 * (34.10 - 33.687), 2), "old": 0.0}
+    assert cash_fx.live_revaluation(None, ["dime"], "USD", 34.10, today="2026-11-26") == {"dime": 0.0}

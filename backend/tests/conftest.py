@@ -57,6 +57,17 @@ def _no_v7_quote_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_short_rate(monkeypatch):
+    """The US short rate comes from FRED / Yahoo (risk_free.py): tests get its fallback."""
+    import risk_free
+    monkeypatch.setattr(risk_free, "from_fred", lambda: None)
+    monkeypatch.setattr(risk_free, "from_tbill", lambda: None)
+    risk_free._cache.clear()
+    yield
+    risk_free._cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_gcal_token(tmp_path, monkeypatch):
     """No test reads or writes this machine's Google Calendar token (gcal_sync.py):
     the calendar scheduler's tick calls gcal_sync.run_if_connected()."""
@@ -71,7 +82,10 @@ def _no_real_persisted_cache(tmp_path, monkeypatch):
     real copy read back would answer a test instead of its stub."""
     import cache
     monkeypatch.setattr(cache, "PERSIST_DIR", tmp_path / "persisted-cache")
+    # The last open book (book_last.py): the real one must never meet a test, nor a test's the app.
+    import book_last
     from persist_cache import PersistentStore
+    monkeypatch.setattr(book_last, "_store", PersistentStore(None, max_age=book_last.MAX_AGE_S))
     import overnight_quotes
     monkeypatch.setattr(overnight_quotes, "_kept", PersistentStore(None, max_age=8 * 3600))
 

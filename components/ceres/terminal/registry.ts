@@ -1,11 +1,5 @@
 import { FUND_VIEW_ENABLED } from "../layout/view-navigation";
-import {
-  ArgValue,
-  type CommandDef,
-  type CommandResult,
-  type ResolvedArgs,
-  type RowData,
-} from "./types";
+import type { CommandDef, CommandResult, ResolvedArgs, RowData } from "./types";
 
 // ── Response shapes ───────────────────────────────────────────────────────────
 
@@ -580,7 +574,8 @@ const ANALYSIS: CommandDef[] = [
       { name: "symbol", type: "symbol", optional: false },
       { name: "period", type: "period", optional: true, default: "1y" },
     ],
-    description: "Annualised Sharpe ratio  (rf = 4.3 %)",
+    description:
+      "Annualised Sharpe ratio over the live short rate (US 3-month; .BK: BOT policy rate)",
     handler: async (args, _, signal) => {
       const s = sym(args, 0);
       const p = period(args, "1y");
@@ -590,6 +585,7 @@ const ANALYSIS: CommandDef[] = [
           sharpe: number;
           annualised_return: number;
           annualised_vol: number;
+          rf: number;
         }>("sharpe", { symbol: s, period: p }, signal);
         return {
           kind: "display",
@@ -597,7 +593,7 @@ const ANALYSIS: CommandDef[] = [
             type: "scalar",
             label: `SHARPE  ${s}  [${p}]`,
             value: fmtNum(d.sharpe, 3),
-            sub: `ann_ret=${fmtPct(d.annualised_return)}  ann_vol=${fmtPct(d.annualised_vol)}  rf=4.3%`,
+            sub: `ann_ret=${fmtPct(d.annualised_return)}  ann_vol=${fmtPct(d.annualised_vol)}  rf=${fmtPct(d.rf)}`,
           },
         };
       } catch (e) {

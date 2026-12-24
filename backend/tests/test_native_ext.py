@@ -108,6 +108,21 @@ def test_the_kernel_hash_ignores_line_endings_and_acct_covers_bt_core(tmp_path):
     assert native_ext.kernel_hash("missing", lf) is None
 
 
+def test_a_kernel_is_stale_only_when_the_core_sources_it_uses_change(tmp_path):
+    src = write_sources(tmp_path / "src", {"iv.rs": b"i\n", "book.rs": b"b\n", "gex.rs": b"g\n"})
+    core = write_sources(tmp_path / "core", {"nav.rs": b"n\n", "option_model.rs": b"o\n"})
+
+    def hashes():
+        return {k: native_ext.kernel_hash(k, src, core) for k in ("iv", "book", "gex")}
+    first = hashes()
+    (core / "nav.rs").write_bytes(b"n edited\n")
+    second = hashes()
+    assert [k for k in first if first[k] != second[k]] == ["book"]
+    (core / "option_model.rs").write_bytes(b"o edited\n")
+    third = hashes()
+    assert [k for k in third if third[k] != second[k]] == ["iv", "book"]
+
+
 def test_report_names_every_kernel_on_numpy_or_stale(monkeypatch, tmp_path):
     src = write_sources(tmp_path / "src", {"lib.rs": b"x", "iv.rs": b"iv\n", "gex.rs": b"gex\n"})
     built = {k: native_ext.kernel_hash(k, src) for k in ("iv", "gex")}

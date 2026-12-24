@@ -575,7 +575,7 @@ def _stats(rows: list[dict], today: date) -> dict:
         "closed_lots": closed,
         "wins": len(wins),
         "losses": len(losses),
-        "win_rate_pct": _r(len(wins) / closed * 100, 1) if closed else None,
+        "win_rate_pct": _r(len(wins) / closed * 100, 2) if closed else None,
         "realized_pnl": _r(realized) if closed else None,
         "gross_win": _r(math.fsum(win_pnl)) if wins else None,
         "gross_loss": _r(math.fsum(loss_pnl)) if losses else None,
@@ -659,7 +659,7 @@ def lot_stats(*, group_by: str = "none", symbol: Optional[str] = None,
                 "losses": sum(t["losses"] for t in totals),
             }
             n = combined["closed_lots"]
-            combined["win_rate_pct"] = round(combined["wins"] / n * 100, 1) if n else None
+            combined["win_rate_pct"] = round(combined["wins"] / n * 100, 2) if n else None
             notes.append(f"*_base and `combined` are converted to {base} at each lot's exit-date "
                          "rate (the rate stored on the row when there is one). They are "
                          "conversions, not booked amounts — quote the per-currency figure first.")

@@ -51,12 +51,18 @@ function convert(v: number, from: string, to: string, thbPerUsd: number): number
 
 const add = (v: number | null | undefined, d: number) => (v == null ? v : v + d);
 
-export function applyTicks<T extends { positions: LivePosition[]; thb_per_usd: number }>(
-  payload: T,
-  ticks: Record<string, LiveTick>,
-  base: string
-): T {
+/** The totals a tick moves. Exposure and leverage wait for the next refetch: a
+ *  tick changes them by a hair, and adding them up is the backend's job. */
+interface LiveBook {
+  stocks: number;
+  nav: number;
+}
+
+export function applyTicks<
+  T extends { positions: LivePosition[]; thb_per_usd: number; book?: LiveBook },
+>(payload: T, ticks: Record<string, LiveTick>, base: string): T {
   let changed = false;
+  let moved = 0;
   const positions = payload.positions.map((p) => {
     const t = p.yf_symbol ? ticks[p.yf_symbol] : undefined;
     const old = p.current_price;
@@ -68,6 +74,7 @@ export function applyTicks<T extends { positions: LivePosition[]; thb_per_usd: n
     const d = (t.price - old) * p.volume;
     const dBase = convert(d, ccy, base, fx);
     const dThb = convert(d, ccy, "THB", fx);
+    moved += dBase;
 
     const next: LivePosition = {
       ...p,
@@ -91,5 +98,12 @@ export function applyTicks<T extends { positions: LivePosition[]; thb_per_usd: n
     }
     return next;
   });
-  return changed ? { ...payload, positions } : payload;
+  if (!changed) return payload;
+  // NAV moves by the same money as the rows, so weights still sum to 100%.
+  const book = payload.book && {
+    ...payload.book,
+    stocks: payload.book.stocks + moved,
+    nav: payload.book.nav + moved,
+  };
+  return { ...payload, positions, book };
 }

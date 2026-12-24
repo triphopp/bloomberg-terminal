@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PORT → RISK → MONTE CARLO · ขาลง (lower panel; BearPathPanel sits above):
+ * PORT → RISK → STRESS (lower panel; BearPathPanel sits above):
  * the book exactly as it is held, run forward over
  * thousands of paths — nothing bought, nothing sold.
  *

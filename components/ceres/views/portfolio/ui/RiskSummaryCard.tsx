@@ -1,311 +1,236 @@
 "use client";
 
 /**
- * PORT → RISK → สรุป: the risk numbers in plain Thai, one line each, plus what
- * to do next. Every figure here comes from /risk/metrics (computed elsewhere);
- * the methods behind them (เชิงลึก) sit at the foot of the same page — "detail"
- * scrolls there.
+ * PORT → RISK → สรุป, the top of the page (2026-12-22): six figures that answer
+ * "how risky is the book now", drawn as the ANALYTICS strip, and the rows of
+ * "what else to look at" that stand under the TRADE GUARD list.
+ *
+ * Risk, size and the bad day come from the risk line (real NAV of that day) so
+ * the strip and the chart below never disagree. /risk/metrics answers the same
+ * question by another window, so a percentage of it does not belong here.
+ * The 0–100 score was cut — nobody could say what 77 meant.
+ *
+ * Headings are English and every multiple or % names its base (2026-12-23):
+ * "1.50× เงิน" did not say whose money. The line above the figures names the
+ * account and its NAV, because the page follows the account picked at the top.
  */
 
-import type { Colors } from "../helpers";
-import { fmtAmt } from "../helpers";
-import type { RebalData } from "./RebalancePanel";
+import { useQuery } from "@tanstack/react-query";
 
-export interface RiskSummaryMetrics {
-  risk_score: number;
-  portfolio_value: number;
-  ensemble_conservative_pct: number;
-  ensemble_conservative_amount: number;
+import type { components } from "@/lib/api-types.gen";
+import { daySwing, levelOf } from "../../../lib/risk-line-view";
+import type { Colors } from "../helpers";
+import { fmtAmt, fundScopeOf, pnlColor } from "../helpers";
+import { portfolioQueries } from "../queries";
+import type { RebalData } from "./RebalancePanel";
+import { LEVEL_CLASS, LEVEL_TH } from "./RiskLinePanel";
+import { Kpi } from "./Section";
+
+type RiskLine = components["schemas"]["RiskLineOut"];
+
+export interface GuardHead {
+  day_pnl_pct: number | null;
+  nav_drawdown_pct: number | null;
+  size_multiplier: number;
+  size_multiplier_why: string[];
+}
+
+const signed = (v: number | null | undefined, d = 2) =>
+  v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(d)}%`;
+
+/** Which money the page is about: every account together, one account, or the fund. */
+function useScopeName(accountId: string): string {
+  const { data } = useQuery(portfolioQueries.accounts());
+  if (fundScopeOf(accountId)) return "FUND";
+  if (!accountId || accountId === "all") return "ALL ACCOUNTS";
+  const list = Array.isArray(data) ? (data as { id: string; name: string }[]) : [];
+  return `${list.find((a) => a.id === accountId)?.name ?? accountId} ONLY`;
+}
+
+export function RiskKpis({
+  accountId,
+  line,
+  guard,
+  colors,
+}: {
+  accountId: string;
+  line?: RiskLine;
+  guard?: GuardHead;
+  colors: Colors;
+}) {
+  const last = line?.latest;
+  const swing = daySwing(last?.sigma);
+  const ratio = last?.sigma != null && line?.sigma_median ? last.sigma / line.sigma_median : null;
+  const level = levelOf(ratio);
+  const usual = daySwing(line?.sigma_median);
+  const size = guard?.size_multiplier;
+  const scope = useScopeName(accountId);
+  return (
+    <div className="grid gap-x-6 gap-y-3 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 pb-3 border-b border-bb-border-mid">
+      <div className="col-span-full text-[9px] font-mono text-bb-text-sec">
+        <span className="font-bold text-bb-text">{scope}</span>
+        {last?.nav != null && (
+          <>
+            {" · NAV "}
+            <span className="font-bold text-bb-text">฿{fmtAmt(last.nav)}</span> ({last.date})
+          </>
+        )}
+        {" — ตัวเลขข้างล่างคิดจากเงินก้อนนี้"}
+      </div>
+      <Kpi
+        colors={colors}
+        label="RISK LEVEL"
+        value={
+          <span className={level ? LEVEL_CLASS[level] : undefined}>
+            {ratio == null ? "—" : `${ratio.toFixed(2)}× USUAL`}
+          </span>
+        }
+        sub={usual == null ? "\u00a0" : `USUAL = ±${usual.toFixed(2)}% ต่อวัน`}
+        title={`${level ? `${LEVEL_TH[level]} — ` : ""}DAILY SWING ตอนนี้ ÷ ค่ากลางของคุณเองในปีที่ผ่านมา (USUAL)`}
+      />
+      <Kpi
+        colors={colors}
+        label="DAILY SWING"
+        value={swing == null ? "—" : `±${swing.toFixed(2)}% NAV`}
+        sub={swing != null && last ? `±฿${fmtAmt((swing / 100) * last.nav)} ต่อวัน` : "\u00a0"}
+        title="ราว 2 ใน 3 ของวัน พอร์ตจะขึ้นหรือลงไม่เกินค่านี้"
+      />
+      <Kpi
+        colors={colors}
+        label="BAD DAY · CVaR 95"
+        value={last?.cvar_thb == null ? "—" : `−฿${fmtAmt(last.cvar_thb)}`}
+        sub={
+          last?.cvar == null ? "\u00a0" : `−${(last.cvar * 100).toFixed(2)}% NAV · วันแย่สุด 1 ใน 20`
+        }
+        title="ขาดทุนเฉลี่ยของ 5% วันที่แย่ที่สุดใน 250 วัน ถ้าถือพอร์ตนี้ (CVaR 95%)"
+      />
+      <Kpi
+        colors={colors}
+        label="EXPOSURE"
+        value={last?.gross == null ? "—" : `${last.gross.toFixed(2)}× NAV`}
+        sub={
+          last?.options_share
+            ? `ออปชัน ${(last.options_share * 100).toFixed(2)}% ของ EXPOSURE`
+            : "ไม่มีออปชัน"
+        }
+        title="มูลค่าทุกสถานะรวมกัน ÷ NAV — ออปชันนับเป็นจำนวนหุ้นที่มันขยับตาม (delta ตัวเดียวกับ POSITIONS) ไม่ใช่ค่า premium"
+      />
+      <Kpi
+        colors={colors}
+        label="TODAY"
+        value={signed(guard?.day_pnl_pct)}
+        color={guard?.day_pnl_pct == null ? undefined : pnlColor(guard.day_pnl_pct)}
+        sub={`${signed(guard?.nav_drawdown_pct)} จากยอดสูงสุด (DD)`}
+        title="ราคาตอนนี้เทียบราคาปิดเมื่อวาน · NAV (ไม่นับเงินเข้าออก) เทียบยอดสูงสุดในรอบปี"
+      />
+      <Kpi
+        colors={colors}
+        label="NEW TRADE SIZE"
+        value={
+          <span
+            className={
+              size == null || size === 1
+                ? undefined
+                : size === 0
+                  ? "text-bb-down-soft"
+                  : "text-bb-warn"
+            }
+          >
+            {size == null ? "—" : `${size}× NORMAL`}
+          </span>
+        }
+        sub={
+          [size === 0 ? "หยุดเปิดไม้ใหม่" : "", ...(guard?.size_multiplier_why ?? [])]
+            .filter(Boolean)
+            .join(" · ") || "ไม่มีกติกาจำกัด"
+        }
+        title={[
+          "ขนาดไม้ใหม่ที่ TRADE GUARD ให้เปิด เทียบขนาดปกติ",
+          ...(guard?.size_multiplier_why ?? []),
+        ].join("\n")}
+      />
+    </div>
+  );
+}
+
+export type SummaryTarget = "rebalance" | "exposure" | "whatif" | "detail";
+
+export interface TodoMetrics {
   ensemble_signal: "STABLE" | "FAT_TAIL_RISK" | "CORRELATION_RISK";
-  vol_regime: "CALM" | "ELEVATED" | "STRESSED" | "UNKNOWN";
-  volatility_annual_pct: number;
-  current_drawdown_pct: number;
-  max_drawdown_pct: number;
-  effective_n: number;
-  n_positions: number;
-  /** Return of the last COMPLETED daily bar of the model's history (today's
-   *  basket, close to close) — not the live day. See `last_return_date`. */
-  today_return_pct: number;
   last_return_date?: string | null;
-  var_historical_pct: number;
-  var_historical_amount: number;
-  cvar_pct: number;
-  cvar_amount: number;
-  cvar_stressed_pct: number;
-  cvar_stressed_amount: number;
-  confidence: number;
   breach_hist: boolean;
   breach_cf: boolean;
   breach_mc: boolean;
-  assets: { symbol: string; weight_pct: number; risk_contribution_pct: number }[];
 }
 
-type SummaryTarget = "rebalance" | "exposure" | "whatif" | "detail";
-
-const REGIME: Record<RiskSummaryMetrics["vol_regime"], [string, string]> = {
-  CALM: ["ปกติ", "#00C853"],
-  ELEVATED: ["สูงกว่าปกติ", "#FFB300"],
-  STRESSED: ["ตึงเครียด", "#FF4444"],
-  UNKNOWN: ["ไม่ทราบ", "#888"],
-};
-
-export function RiskSummaryCard({
+/** What the other pages want looked at — one line each, a click goes there. */
+export function RiskTodo({
   metrics: m,
+  line,
   rebal,
   budgetOver = 0,
-  dayPnlPct,
-  colors,
   sym,
   onGo,
 }: {
-  /** The live day: every holding's price against its previous close (TRADE GUARD). */
-  dayPnlPct?: number | null;
-  metrics: RiskSummaryMetrics | null;
+  metrics?: TodoMetrics;
+  line?: RiskLine;
   rebal?: RebalData;
   /** Buckets (and the book's volatility cap) past their risk budget. */
   budgetOver?: number;
-  colors: Colors;
   sym: string;
   onGo: (tab: SummaryTarget) => void;
 }) {
-  const lines: { label: string; text: React.ReactNode; color?: string }[] = [];
-  const todo: { text: string; tab?: SummaryTarget; tone: string }[] = [];
-
-  if (m) {
-    const score = m.risk_score;
-    const [regLabel, regColor] = REGIME[m.vol_regime];
-    const topRisk = [...m.assets].sort(
-      (a, b) => b.risk_contribution_pct - a.risk_contribution_pct
-    )[0];
-    lines.push({
-      label: "ความผันผวน",
-      text: (
-        <>
-          <b style={{ color: regColor }}>{regLabel}</b> · แกว่งปีละ ±
-          {m.volatility_annual_pct.toFixed(0)}% (1 SD)
-        </>
-      ),
-    });
-    lines.push({
-      label: "จากจุดสูงสุด",
-      text: (
-        <>
-          ตอนนี้ต่ำกว่ายอดพอร์ตสูงสุด <b>{m.current_drawdown_pct.toFixed(1)}%</b> · แย่สุดในรอบปี{" "}
-          {m.max_drawdown_pct.toFixed(1)}%
-        </>
-      ),
-      color:
-        m.current_drawdown_pct >= 10
-          ? "#FF4444"
-          : m.current_drawdown_pct >= 5
-            ? "#FFB300"
-            : undefined,
-    });
-    lines.push({
-      label: "กระจายตัว",
-      text: (
-        <>
-          ถือ {m.n_positions} ตัว แต่ความเสี่ยงเท่ากับถือ <b>~{m.effective_n.toFixed(1)} ตัว</b>ที่น้ำหนักเท่ากัน
-          {topRisk && (
-            <>
-              {" "}
-              · ความเสี่ยงมาจาก <b>{topRisk.symbol}</b> {topRisk.risk_contribution_pct.toFixed(0)}%
-            </>
-          )}
-        </>
-      ),
-      color: m.effective_n < 3 ? "#FFB300" : undefined,
-    });
-
-    if (m.breach_hist || m.breach_cf || m.breach_mc)
-      todo.push({
-        text: `วันปิดล่าสุด${m.last_return_date ? ` (${m.last_return_date})` : ""} พอร์ต ${m.today_return_pct.toFixed(2)}% — ลงเกินที่โมเดลคาดไว้ (VaR) ตรวจว่ามีอะไรผิดปกติ`,
-        tab: "detail",
-        tone: "#FF4444",
-      });
-    if (m.ensemble_signal === "FAT_TAIL_RISK")
-      todo.push({
-        text: "ผลตอบแทนมีหางอ้วน — วันที่ลงแรงเกิดบ่อยกว่าที่การกระจายปกติบอก",
-        tab: "detail",
-        tone: "#FFB300",
-      });
-    if (m.ensemble_signal === "CORRELATION_RISK")
-      todo.push({
-        text: "หุ้นในพอร์ตเริ่มขยับไปทางเดียวกัน — การกระจายช่วยได้น้อยลง",
-        tab: "detail",
-        tone: "#FFB300",
-      });
-    if (score >= 60)
-      todo.push({
-        text: "คะแนนความเสี่ยงสูง — ลองจำลองลดขนาดใน WHAT-IF",
-        tab: "whatif",
-        tone: "#FF4444",
-      });
-  }
-  if (rebal?.counts.TRIM)
-    todo.unshift({
-      text: `${rebal.counts.TRIM} ตัวกำไรโตเกินสัดส่วน — ขายทำกำไรได้ ${sym}${fmtAmt(rebal.sell_value)} (กำไรที่รับรู้ ${sym}${fmtAmt(rebal.est_realized)})`,
-      tab: "rebalance",
-      tone: colors.positive,
-    });
-  if (budgetOver > 0)
-    todo.push({
-      text: `${budgetOver} กองใช้ความเสี่ยงเกินงบที่ตั้งไว้ — ดูว่าต้องลดเท่าไร`,
-      tab: "exposure",
-      tone: "#FF4444",
-    });
+  const todo: { text: string; tab: SummaryTarget }[] = [];
   // A "not yet" whose review date has passed is a decision that is due again.
   const holdsDue = rebal?.rows.filter((r) => r.status === "TRIM" && r.hold_ended).length ?? 0;
   if (holdsDue)
-    todo.unshift({
+    todo.push({
       text: `${holdsDue} ตัวที่เคยบันทึกว่ายังไม่ขาย ครบวันทบทวนแล้ว — ขาย หรือบันทึกเหตุผลใหม่`,
       tab: "rebalance",
-      tone: "#FF4444",
     });
-  if (rebal?.counts.HOLD)
+  if (rebal?.counts.TRIM)
     todo.push({
-      text: `${rebal.counts.HOLD} ตัวถึงเกณฑ์ขายทำกำไร แต่ถือต่อโดยมีเหตุผลบันทึกไว้`,
+      text: `${rebal.counts.TRIM} ตัวกำไรโตเกินสัดส่วน — ขายทำกำไรได้ ${sym}${fmtAmt(rebal.sell_value)}`,
       tab: "rebalance",
-      tone: "#FFB300",
     });
+  if (budgetOver > 0)
+    todo.push({ text: `${budgetOver} กองใช้ความเสี่ยงเกินงบที่ตั้งไว้ — ดูว่าต้องลดเท่าไร`, tab: "exposure" });
+  const last = line?.latest;
+  const ratio = last?.sigma != null && line?.sigma_median ? last.sigma / line.sigma_median : null;
+  if (ratio != null && ratio >= 2)
+    todo.push({
+      text: `พอร์ตเสี่ยง ${ratio.toFixed(2)} เท่าของปกติ — ลองจำลองลดขนาดก่อน`,
+      tab: "whatif",
+    });
+  if (m && (m.breach_hist || m.breach_cf || m.breach_mc))
+    todo.push({
+      text: `วันปิดล่าสุด${m.last_return_date ? ` (${m.last_return_date})` : ""} ลงแรงกว่าที่คาดไว้ — ดูว่ามีอะไรผิดปกติ`,
+      tab: "detail",
+    });
+  if (m?.ensemble_signal === "CORRELATION_RISK")
+    todo.push({ text: "หุ้นในพอร์ตเริ่มขยับไปทางเดียวกัน — การกระจายช่วยได้น้อยลง", tab: "detail" });
+  if (m?.ensemble_signal === "FAT_TAIL_RISK")
+    todo.push({ text: "วันที่ลงแรงเกิดบ่อยกว่าที่ค่าเฉลี่ยบอก", tab: "detail" });
   if (rebal?.counts.WAIT)
     todo.push({
-      text: `${rebal.counts.WAIT} ตัวถึงเกณฑ์ rebalance แต่ยังไม่ถึงจังหวะ (เพิ่งซื้อ/เพิ่งขาย/ช่วงงบ)`,
+      text: `${rebal.counts.WAIT} ตัวถึงเกณฑ์ปรับสัดส่วน แต่ยังไม่ถึงจังหวะ (เพิ่งซื้อ/เพิ่งขาย/ช่วงงบ)`,
       tab: "rebalance",
-      tone: "#FFB300",
     });
-
-  const score = m?.risk_score;
-  const scoreColor =
-    score == null
-      ? colors.textSecondary
-      : score < 30
-        ? "#00C853"
-        : score < 60
-          ? "#FFB300"
-          : "#FF4444";
-  const scoreLabel = score == null ? "…" : score < 30 ? "ต่ำ" : score < 60 ? "ปานกลาง" : "สูง";
-
+  if (!todo.length) return null;
   return (
-    <div
-      className="rounded p-2 grid gap-3 font-mono md:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]"
-      style={{ border: `1px solid ${colors.border}`, fontSize: 10 }}
-    >
-      <div
-        className="flex flex-col items-start gap-0.5 pr-3"
-        style={{ borderRight: `1px solid ${colors.border}` }}
-      >
-        <span style={{ color: colors.textSecondary, fontSize: 9 }}>ความเสี่ยงพอร์ต</span>
-        <span
-          className="font-bold tabular-nums"
-          style={{ color: scoreColor, fontSize: 26, lineHeight: 1 }}
+    <div>
+      <h4 className="text-[9px] font-mono text-bb-text-sec pb-1">เรื่องอื่นที่ควรดู</h4>
+      {todo.map((t) => (
+        <button
+          type="button"
+          key={t.text}
+          onClick={() => onGo(t.tab)}
+          className="flex gap-2 w-full text-left py-[3px] text-[10px] font-mono text-bb-text hover:opacity-80"
         >
-          {score == null ? "—" : score.toFixed(0)}
-          <span style={{ fontSize: 10, color: colors.textSecondary }}>/100</span>
-        </span>
-        <span className="font-bold" style={{ color: scoreColor }}>
-          {scoreLabel}
-        </span>
-        {dayPnlPct != null && (
-          <span
-            style={{ color: dayPnlPct >= 0 ? colors.positive : colors.negative, fontSize: 9 }}
-            title="ราคาตอนนี้ เทียบราคาปิดครั้งก่อน ของทุกตัวที่ถือ — ตัวเดียวกับ TODAY ใน TRADE GUARD"
-          >
-            วันนี้ {dayPnlPct >= 0 ? "+" : ""}
-            {dayPnlPct.toFixed(2)}%
-          </span>
-        )}
-        {m && (
-          <span
-            style={{ color: colors.textSecondary, fontSize: 8.5 }}
-            title="ผลตอบแทนของแท่งวันล่าสุดที่ปิดแล้ว คิดจากพอร์ตน้ำหนักวันนี้ (รวมค่าเงิน) — เป็นตัวที่โมเดล VaR ใช้ตรวจว่าลงเกินคาดหรือไม่ ไม่ใช่กำไรขาดทุนของวันนี้"
-          >
-            วันปิดล่าสุด{m.last_return_date ? ` ${m.last_return_date.slice(5)}` : ""}{" "}
-            {m.today_return_pct >= 0 ? "+" : ""}
-            {m.today_return_pct.toFixed(2)}%
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-1">
-        {m && (
-          <div
-            className="flex flex-wrap gap-x-5 gap-y-1 pb-1 mb-0.5"
-            style={{ borderBottom: `1px solid ${colors.border}55` }}
-          >
-            {(
-              [
-                [
-                  `VaR ${(m.confidence * 100).toFixed(0)}% · 1 วัน`,
-                  m.var_historical_pct,
-                  m.var_historical_amount,
-                  "ใน 20 วันมีราว 1 วันที่ขาดทุนเกินเส้นนี้ (historical)",
-                  colors.text,
-                ],
-                [
-                  `CVaR ${(m.confidence * 100).toFixed(0)}% · 1 วัน`,
-                  m.cvar_pct,
-                  m.cvar_amount,
-                  "ขาดทุนเฉลี่ยของวันที่แย่ที่สุด 5% — เมื่อหลุดเส้น VaR แล้ว โดยเฉลี่ยเสียเท่านี้",
-                  "#FFB300",
-                ],
-                [
-                  "CVaR ช่วงตึงเครียด",
-                  m.cvar_stressed_pct,
-                  m.cvar_stressed_amount,
-                  "CVaR เดียวกัน แต่ใช้ความผันผวนและสหสัมพันธ์ของช่วงตลาดตึงเครียด",
-                  "#FF4444",
-                ],
-              ] as [string, number, number, string, string][]
-            ).map(([label, p, amt, title, tone]) => (
-              <div key={label} title={title}>
-                <div style={{ color: colors.textSecondary, fontSize: 8.5 }}>{label}</div>
-                <div className="tabular-nums font-bold" style={{ color: tone, fontSize: 13 }}>
-                  −{p.toFixed(2)}%
-                </div>
-                <div className="tabular-nums" style={{ color: colors.textSecondary, fontSize: 9 }}>
-                  −{sym}
-                  {fmtAmt(amt)}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {m ? (
-          lines.map((l) => (
-            <div key={l.label} className="flex gap-2" style={{ lineHeight: 1.4 }}>
-              <span className="shrink-0" style={{ color: colors.textSecondary, width: 70 }}>
-                {l.label}
-              </span>
-              <span style={{ color: l.color ?? colors.text }}>{l.text}</span>
-            </div>
-          ))
-        ) : (
-          <span style={{ color: colors.textSecondary }}>กำลังโหลดตัวเลขความเสี่ยง…</span>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <span style={{ color: colors.textSecondary, fontSize: 9 }}>ควรทำอะไร</span>
-        {todo.length === 0 && m && (
-          <span style={{ color: colors.positive }}>ไม่มีอะไรเร่งด่วน (ดู TRADE GUARD ด้านล่างด้วย)</span>
-        )}
-        {todo.map((t) => (
-          <button
-            type="button"
-            key={t.text}
-            onClick={() => t.tab && onGo(t.tab)}
-            className="text-left flex gap-1.5"
-            style={{ color: colors.text, lineHeight: 1.4 }}
-          >
-            <span style={{ color: t.tone }}>●</span>
-            <span>
-              {t.text}
-              {t.tab && <span style={{ color: colors.accent }}> →</span>}
-            </span>
-          </button>
-        ))}
-      </div>
+          {t.text}
+          <span className="text-bb-accent">→</span>
+        </button>
+      ))}
     </div>
   );
 }

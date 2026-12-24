@@ -59,10 +59,15 @@ export function SummaryBar({
   const cashEstimate = summary.cash_is_estimate !== false;
   const adjText =
     cashAdj !== 0 ? ` + your edits (${cashAdj >= 0 ? "+" : "-"}${fmtAmt(Math.abs(cashAdj))})` : "";
+  const cashFx = summary.total_cash_fx_base ?? 0;
+  const fxText =
+    cashFx !== 0
+      ? ` + ${sym === "$" ? "FX between deposits, trades and today" : "FX gain on foreign cash"} (${cashFx >= 0 ? "+" : "-"}${fmtAmt(Math.abs(cashFx))})`
+      : "";
   const estText = cashEstimate
     ? "Not yet reconciled for every account — commissions, taxes and interest never entered are invisible to it. "
     : "";
-  const cashTitle = `Idle cash = invested capital + realized P&L (equities and options) + dividends − open cost basis${adjText}. Recomputed on every trade. ${estText}Click to edit to the broker balance.`;
+  const cashTitle = `Idle cash = invested capital + realized P&L (equities and options) + dividends − open cost basis${adjText}${fxText}. Recomputed on every trade. ${estText}Click to edit to the broker balance.`;
   const pnlTitle =
     economicPnl == null
       ? undefined
@@ -87,7 +92,7 @@ export function SummaryBar({
       <div>
         <span style={{ color: colors.textSecondary }}>WIN </span>
         <span style={{ color: summary.global_win_rate >= 50 ? "#4ade80" : "#f87171" }}>
-          {summary.global_win_rate.toFixed(1)}%
+          {summary.global_win_rate.toFixed(2)}%
         </span>
       </div>
       <div>

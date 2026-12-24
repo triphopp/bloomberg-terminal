@@ -1,3 +1,4 @@
+import type { components } from "@/lib/api-types.gen";
 import type { QueryClient } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
 import type { SigmaPayload } from "./day-context";
@@ -23,9 +24,17 @@ import type { Trade } from "./types";
 const acctParam = (accountId: string) =>
   accountId !== "all" ? `?account_id=${encodeURIComponent(accountId)}` : "";
 
+export type BookTotals = components["schemas"]["BookTotalsOut"];
+
+type OpenPositionsLast = Omit<components["schemas"]["OpenPositionsLastOut"], "payload"> & {
+  payload: OpenPositionsPayload | null;
+};
+
 export type OpenPositionsPayload = {
   positions: Trade[];
   options?: OptionLot[];
+  /** NAV, exposure, leverage and option totals from the book engine (backend/book_core.py). */
+  book?: BookTotals;
   thb_per_usd: number;
 };
 
@@ -100,6 +109,18 @@ export const portfolioQueries = {
       return apiGet<OpenPositionsPayload>(`/api/v2/portfolio/open-positions?${qs}`, signal);
     },
     staleTime: 60_000,
+  }),
+
+  /** The last live answer, from the backend's own file: no vendor is asked, so it is
+   *  there in milliseconds. Read it through `useSavedBook`, never as the live book. */
+  openPositionsLast: (currency: string, accountId: string) => ({
+    queryKey: ["portfolio", "open-positions-last", currency, accountId] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => {
+      const qs = new URLSearchParams({ base_currency: currency });
+      if (accountId !== "all") qs.set("account_id", accountId);
+      return apiGet<OpenPositionsLast>(`/api/v2/portfolio/open-positions/last?${qs}`, signal);
+    },
+    staleTime: 0,
   }),
 
   /** Pre-/post-market quotes; the backend holds them for 30s. */

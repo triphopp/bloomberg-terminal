@@ -8339,7 +8339,7 @@
      "closed": 11,
      "wins": 8,
      "losses": 3,
-     "win_rate": 72.7,
+     "win_rate": 72.73,
      "wl_ratio": 2.67,
      "avg_win": 1388.56,
      "avg_loss": -754.2,
@@ -8353,6 +8353,23 @@
      "total_loss": -2262.59
     },
     "trade_stats_by_account": {
+     "syn_us": {
+      "closed": 7,
+      "wins": 4,
+      "losses": 3,
+      "win_rate": 57.14,
+      "wl_ratio": 1.33,
+      "avg_win": 2227.3,
+      "avg_loss": -754.2,
+      "payoff": 2.95,
+      "expectancy": 949.52,
+      "avg_win_pct": 21.9,
+      "avg_loss_pct": -3.64,
+      "expectancy_pct": 10.95,
+      "pct_basis": 7,
+      "total_win": 8909.21,
+      "total_loss": -2262.59
+     },
      "syn_th": {
       "closed": 4,
       "wins": 4,
@@ -8369,23 +8386,6 @@
       "pct_basis": 4,
       "total_win": 2199.25,
       "total_loss": 0
-     },
-     "syn_us": {
-      "closed": 7,
-      "wins": 4,
-      "losses": 3,
-      "win_rate": 57.1,
-      "wl_ratio": 1.33,
-      "avg_win": 2227.3,
-      "avg_loss": -754.2,
-      "payoff": 2.95,
-      "expectancy": 949.52,
-      "avg_win_pct": 21.9,
-      "avg_loss_pct": -3.64,
-      "expectancy_pct": 10.95,
-      "pct_basis": 7,
-      "total_win": 8909.21,
-      "total_loss": -2262.59
      }
     },
     "by_sector": [
@@ -8470,7 +8470,7 @@
       "wins": 4,
       "pnl": 7966.62,
       "economic_pnl": 7810.72,
-      "win_rate": 66.7,
+      "win_rate": 66.67,
       "key": "2026-02"
      },
      {
@@ -8636,7 +8636,7 @@
       "cnt": 6,
       "wins": 4,
       "pnl": 7966.62,
-      "win_rate": 66.7
+      "win_rate": 66.67
      },
      {
       "subport": "syn_th",
@@ -9325,7 +9325,7 @@
      "closed": 11,
      "wins": 8,
      "losses": 3,
-     "win_rate": 72.7,
+     "win_rate": 72.73,
      "wl_ratio": 2.67,
      "avg_win": 44.06,
      "avg_loss": -23.42,
@@ -9339,6 +9339,23 @@
      "total_loss": -70.25
     },
     "trade_stats_by_account": {
+     "syn_us": {
+      "closed": 7,
+      "wins": 4,
+      "losses": 3,
+      "win_rate": 57.14,
+      "wl_ratio": 1.33,
+      "avg_win": 71.38,
+      "avg_loss": -23.42,
+      "payoff": 3.05,
+      "expectancy": 30.75,
+      "avg_win_pct": 21.9,
+      "avg_loss_pct": -3.64,
+      "expectancy_pct": 10.95,
+      "pct_basis": 7,
+      "total_win": 285.5,
+      "total_loss": -70.25
+     },
      "syn_th": {
       "closed": 4,
       "wins": 4,
@@ -9355,23 +9372,6 @@
       "pct_basis": 4,
       "total_win": 66.98,
       "total_loss": 0
-     },
-     "syn_us": {
-      "closed": 7,
-      "wins": 4,
-      "losses": 3,
-      "win_rate": 57.1,
-      "wl_ratio": 1.33,
-      "avg_win": 71.38,
-      "avg_loss": -23.42,
-      "payoff": 3.05,
-      "expectancy": 30.75,
-      "avg_win_pct": 21.9,
-      "avg_loss_pct": -3.64,
-      "expectancy_pct": 10.95,
-      "pct_basis": 7,
-      "total_win": 285.5,
-      "total_loss": -70.25
      }
     },
     "by_sector": [
@@ -9456,7 +9456,7 @@
       "wins": 4,
       "pnl": 255.25,
       "economic_pnl": 255.25,
-      "win_rate": 66.7,
+      "win_rate": 66.67,
       "key": "2026-02"
      },
      {
@@ -9622,7 +9622,7 @@
       "cnt": 6,
       "wins": 4,
       "pnl": 255.25,
-      "win_rate": 66.7
+      "win_rate": 66.67
      },
      {
       "subport": "syn_th",
@@ -10311,7 +10311,7 @@
      "closed": 11,
      "wins": 8,
      "losses": 3,
-     "win_rate": 72.7,
+     "win_rate": 72.73,
      "wl_ratio": 2.67,
      "avg_win": 1388.56,
      "avg_loss": -754.2,
@@ -10325,6 +10325,23 @@
      "total_loss": -2262.59
     },
     "trade_stats_by_account": {
+     "syn_us": {
+      "closed": 7,
+      "wins": 4,
+      "losses": 3,
+      "win_rate": 57.14,
+      "wl_ratio": 1.33,
+      "avg_win": 2227.3,
+      "avg_loss": -754.2,
+      "payoff": 2.95,
+      "expectancy": 949.52,
+      "avg_win_pct": 21.9,
+      "avg_loss_pct": -3.64,
+      "expectancy_pct": 10.95,
+      "pct_basis": 7,
+      "total_win": 8909.21,
+      "total_loss": -2262.59
+     },
      "syn_th": {
       "closed": 4,
       "wins": 4,
@@ -10341,23 +10358,6 @@
       "pct_basis": 4,
       "total_win": 2199.25,
       "total_loss": 0
-     },
-     "syn_us": {
-      "closed": 7,
-      "wins": 4,
-      "losses": 3,
-      "win_rate": 57.1,
-      "wl_ratio": 1.33,
-      "avg_win": 2227.3,
-      "avg_loss": -754.2,
-      "payoff": 2.95,
-      "expectancy": 949.52,
-      "avg_win_pct": 21.9,
-      "avg_loss_pct": -3.64,
-      "expectancy_pct": 10.95,
-      "pct_basis": 7,
-      "total_win": 8909.21,
-      "total_loss": -2262.59
      }
     },
     "by_sector": [
@@ -10442,7 +10442,7 @@
       "wins": 4,
       "pnl": 7966.62,
       "economic_pnl": 7810.72,
-      "win_rate": 66.7,
+      "win_rate": 66.67,
       "key": "2026-02"
      },
      {
@@ -10608,7 +10608,7 @@
       "cnt": 6,
       "wins": 4,
       "pnl": 7966.62,
-      "win_rate": 66.7
+      "win_rate": 66.67
      },
      {
       "subport": "syn_th",

@@ -160,8 +160,8 @@ def turnover_and_fees(conn, account_id: Optional[str], as_of: date, thb_per_usd:
 
 def risk_free_thb() -> dict:
     try:
-        from routers.risk import _risk_free
-        return _risk_free("THB")
+        import risk_free
+        return risk_free.short_rate("THB")
     except Exception:
         logger.exception("fact sheet: THB risk-free rate unavailable")
         return {"rate": 0.0, "source": "unavailable — 0 used"}

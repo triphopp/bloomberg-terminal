@@ -1,4 +1,4 @@
-"""FX revaluation of foreign-currency cash in the THB NAV series.
+"""FX revaluation of foreign-currency cash in the THB NAV — the dated series and the live book.
 
 `get_nav_history` derives cash in THB from dated amounts, each converted on its
 own day: deposits (THB), realized P&L at the exit rate, open cost at the entry
@@ -21,6 +21,13 @@ for accounts in SHADOW / PRIMARY mode and only from their cutover (the OPENING
 events). Before that nothing records which currency the cash sat in — legacy
 Dime deposits are THB and its trades USD with no conversion recorded
 (gotchas: "Dime cash in the ledger") — so earlier days get no revaluation.
+
+The live book (`/summary`, so POSITIONS, RISK, TRADE GUARD, MARGIN) adds the same
+figure through `live_revaluation`, at the rate its holdings are valued at. Until
+2026-12-23 only the series had it, and the two divided one position by two NAVs.
+
+A reconcile is not counted twice: its offset is typed balance − cash on screen,
+and the cash on screen now carries the revaluation.
 
 Measured: a few hundred days × one or two wallets, the time is the dated FX
 lookups (cached), not arithmetic — Python, not a kernel.
@@ -116,11 +123,17 @@ def ledger_events(conn, account_ids: Iterable[str]) -> list[tuple[str, str, str,
              float(r["net_cash"] or 0.0)) for r in rows]
 
 
-def nav_revaluation(conn, account_ids: Iterable[str], days: Iterable[str]) -> dict[str, float]:
-    """`revaluation` over the ledger of `account_ids`, rates from the FX history."""
+def nav_revaluation(conn, account_ids: Iterable[str], days: Iterable[str],
+                    live: Optional[tuple[str, float]] = None) -> dict[str, float]:
+    """`revaluation` over the ledger of `account_ids`, rates from the FX history.
+
+    `live` = (day, THB per USD): from that day on, USD is valued at this rate
+    instead of the stored one."""
     from portfolio_currency import fx_rate
 
     def rate_of(ccy: str, day: str) -> Optional[float]:
+        if live and ccy == "USD" and day >= live[0]:
+            return live[1]
         try:
             return fx_rate(ccy, "THB", date=day, conn=conn)
         except ValueError:  # a currency the FX table does not carry
@@ -133,3 +146,18 @@ def nav_revaluation(conn, account_ids: Iterable[str], days: Iterable[str]) -> di
         logger.warning("cash_fx: ledger unreadable; NAV cash not revalued", exc_info=True)
         return {str(d)[:10]: 0.0 for d in days if d}
     return revaluation(events, days, rate_of)
+
+
+def live_revaluation(conn, account_ids: Iterable[str], base_currency: str,
+                     thb_per_usd: float, today: Optional[str] = None) -> dict[str, float]:
+    """FX gain of foreign cash up to now, per account, for the live book.
+
+    THB only (another base answers 0). `/summary` asks for THB whatever its report
+    is: cash is summed in THB and a USD report shows it at the live rate.
+    """
+    ids = sorted({str(a) for a in account_ids if a})
+    if str(base_currency).upper() != "THB" or not thb_per_usd:
+        return {a: 0.0 for a in ids}
+    day = today or date.today().isoformat()
+    return {a: nav_revaluation(conn, [a], [day], live=(day, float(thb_per_usd))).get(day, 0.0)
+            for a in ids}

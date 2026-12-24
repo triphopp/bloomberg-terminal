@@ -20,6 +20,7 @@ import {
 } from "../lib/iv-smile";
 import { SD_COUNTS, type SdCount, rangeForSd } from "../lib/options-term";
 import { SAVED_AUTO, asOfDay } from "../lib/saved-chain";
+import { useOptionTerms } from "./useStockData";
 
 class ChainError extends Error {
   status: number;
@@ -64,10 +65,8 @@ async function fetchAmericanIv(symbol: string, expiry: string, saved: string, si
   return body as AmericanIvResponse;
 }
 
-/** Index options (Yahoo `^` symbols) are European: Black-76 on the parity forward, no tree. */
 const LS_ZONES = "bloomberg_smile_zones";
 const LS_SD = "bloomberg_smile_sd";
-export const isEuropeanOptionSymbol = (symbol: string | null) => !!symbol?.startsWith("^");
 
 /**
  * Shared compact/expanded state; chain and fit requests start only on the IV tab.
@@ -168,8 +167,11 @@ export function useIvSmile(
       retry,
     })),
   });
-  const european = isEuropeanOptionSymbol(symbol);
-  const wantTree = ivSource === "mid" && !european;
+  // European (index) options: Black-76 on the parity forward, no tree.
+  const terms = useOptionTerms(symbol, enabled, saved);
+  const european = terms.data?.exercise === "european";
+  const wantTree = ivSource === "mid" && terms.data?.exercise === "american";
+  const waitTerms = ivSource === "mid" && terms.isPending;
   const american = useQueries({
     queries: tenors.map((tenor) => ({
       queryKey: [
@@ -198,10 +200,11 @@ export function useIvSmile(
         : undefined;
     // Stocks/ETFs: CRR American from the backend. Index (or a failed tree): Black-76 on the
     // parity forward here. 0DTE: Yahoo's own figure.
-    const treePending = wantTree && !!tenor.expiry && (tenor.days ?? 0) > 0 && !!tree?.isPending;
+    const treePending =
+      !!tenor.expiry && (tenor.days ?? 0) > 0 && (waitTerms || (wantTree && !!tree?.isPending));
     const timeYears = treeData?.timeYears ?? (tenor.days != null ? tenor.days / 365 : 0);
     const parity =
-      chain && ivSource === "mid" && !treeData && timeYears > 0 && (european || tree?.isError)
+      chain && ivSource === "mid" && !treeData && timeYears > 0 && (!wantTree || tree?.isError)
         ? parityForward(chain, timeYears)
         : null;
     // Never draw Yahoo's IV while the tree is on its way: the curve would jump under the user.
@@ -243,7 +246,7 @@ export function useIvSmile(
       timeYears,
       parity,
       american: treeData,
-      americanError: wantTree ? (tree?.error ?? null) : null,
+      americanError: wantTree ? (tree?.error ?? null) : ivSource === "mid" ? terms.error : null,
       reference,
       movePct,
       /** Strike window drawn (± % of spot, 0 = all): wider than K when the σ lines need it. */
@@ -308,6 +311,7 @@ export function useIvSmile(
     setQuotedOnly,
     ivSource,
     setIvSource,
+    european,
     fitMode,
     setFitMode,
     showPoints,

@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { isEuropeanOptionSymbol, type useIvSmile } from "../hooks/useIvSmile";
+import type { useIvSmile } from "../hooks/useIvSmile";
 import { smileFitMinimum } from "../lib/iv-minimum";
 import {
   MONEYNESS_LABEL,
@@ -515,11 +515,7 @@ export function IvSmilePanel({
               style={control}
               onClick={() => model.setIvSource(ivSource === "mid" ? "yahoo" : "mid")}
             >
-              {ivSource === "yahoo"
-                ? "IV YF"
-                : isEuropeanOptionSymbol(symbol)
-                  ? "IV B76"
-                  : "IV CRR"}
+              {ivSource === "yahoo" ? "IV YF" : model.european ? "IV B76" : "IV CRR"}
             </button>
             {ivSource === "yahoo" && (
               <button

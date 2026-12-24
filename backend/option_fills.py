@@ -19,6 +19,7 @@ from decimal import Decimal, InvalidOperation
 import uuid
 
 from db import occ_symbol
+from option_contract import exercise_style
 from option_history import FEE_COMPONENTS, NS, _EV_COLS, _FEE_COLS, _insert, _usd_thb
 from portfolio_options import match_realized
 from us_trading_days import check_us_trade_date
@@ -242,9 +243,9 @@ def book(conn, body: dict) -> dict:
     if contract_id is None:
         contract_id = str(uuid.uuid4())
         conn.execute("""INSERT INTO option_contracts (contract_id, occ_symbol, underlying, expiry, strike,
-                        option_type, multiplier, currency) VALUES (?,?,?,?,?,?,?,?)""",
+                        option_type, multiplier, currency, exercise_style) VALUES (?,?,?,?,?,?,?,?,?)""",
                      (contract_id, f["occ_symbol"], f["underlying"], f["expiry"], f["strike"],
-                      f["option_type"], f["multiplier"], f["currency"]))
+                      f["option_type"], f["multiplier"], f["currency"], exercise_style(f["underlying"])))
     trade_id = str(uuid.uuid4())
     conn.execute(
         """INSERT INTO option_trades (trade_id, contract_id, account_id, trade_date, action, side, quantity,

@@ -1,6 +1,778 @@
 {
   "components": {
     "schemas": {
+      "AccountStatOut": {
+        "additionalProperties": false,
+        "description": "One account. `*_base` is in the report currency, `*_native` in the account's own.",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/PortfolioAccount"
+          },
+          "cash_adjustment_base": {
+            "description": "sum of the cash reconciliation offsets: in THB each at the FX of its own day, in a USD report at today's",
+            "title": "Cash Adjustment Base",
+            "type": "number"
+          },
+          "cash_base": {
+            "description": "idle cash: derived + adjustment + fx, summed in THB (a USD report shows it at the live rate). An estimate, not a broker balance, until cash_opening_day is set: then the broker's balances + the entries since",
+            "title": "Cash Base",
+            "type": "number"
+          },
+          "cash_derived_base": {
+            "description": "invested + realized + dividends received - open cost",
+            "title": "Cash Derived Base",
+            "type": "number"
+          },
+          "cash_fx_base": {
+            "description": "FX gain of foreign cash since the ledger cutover (cash_fx.py). In a USD report: what the THB cash at the live rate differs from its USD parts by. Set from the broker: whatever else the wallets hold (FX, conversion cost, fees)",
+            "title": "Cash Fx Base",
+            "type": "number"
+          },
+          "cash_opening_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day its cash was set from the broker (broker_opening.py)",
+            "title": "Cash Opening Day"
+          },
+          "cash_reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "date of the latest reconciliation, null if never",
+            "title": "Cash Reconciled At"
+          },
+          "entry_fees_base": {
+            "title": "Entry Fees Base",
+            "type": "number"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open_cost_base": {
+            "description": "cost of everything still open, entry-date FX",
+            "title": "Open Cost Base",
+            "type": "number"
+          },
+          "open_count": {
+            "title": "Open Count",
+            "type": "integer"
+          },
+          "options_cost_base": {
+            "title": "Options Cost Base",
+            "type": "number"
+          },
+          "options_delta_notional_base": {
+            "description": "what the options are exposed to; never NAV",
+            "title": "Options Delta Notional Base",
+            "type": "number"
+          },
+          "options_mv_base": {
+            "description": "what the options are worth; counts toward NAV",
+            "title": "Options Mv Base",
+            "type": "number"
+          },
+          "options_open_count": {
+            "title": "Options Open Count",
+            "type": "integer"
+          },
+          "options_realized_base": {
+            "title": "Options Realized Base",
+            "type": "number"
+          },
+          "options_unrealized_base": {
+            "title": "Options Unrealized Base",
+            "type": "number"
+          },
+          "pending_dividends": {
+            "title": "Pending Dividends",
+            "type": "number"
+          },
+          "pending_dividends_base": {
+            "description": "declared, not paid yet: in no cash, NAV or return",
+            "title": "Pending Dividends Base",
+            "type": "number"
+          },
+          "pnl_base": {
+            "description": "realized P&L, closed options included",
+            "title": "Pnl Base",
+            "type": "number"
+          },
+          "pnl_economic_base": {
+            "title": "Pnl Economic Base",
+            "type": "number"
+          },
+          "pnl_economic_native": {
+            "title": "Pnl Economic Native",
+            "type": "number"
+          },
+          "pnl_native": {
+            "title": "Pnl Native",
+            "type": "number"
+          },
+          "total_dividends": {
+            "title": "Total Dividends",
+            "type": "number"
+          },
+          "total_dividends_base": {
+            "description": "received: its pay date has come",
+            "title": "Total Dividends Base",
+            "type": "number"
+          },
+          "total_income": {
+            "title": "Total Income",
+            "type": "number"
+          },
+          "total_income_base": {
+            "title": "Total Income Base",
+            "type": "number"
+          },
+          "total_invested": {
+            "title": "Total Invested",
+            "type": "number"
+          },
+          "total_invested_base": {
+            "title": "Total Invested Base",
+            "type": "number"
+          },
+          "total_trades": {
+            "title": "Total Trades",
+            "type": "integer"
+          },
+          "win_rate": {
+            "title": "Win Rate",
+            "type": "number"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          },
+          "ytd_closed": {
+            "title": "Ytd Closed",
+            "type": "integer"
+          },
+          "ytd_economic_realized_base": {
+            "title": "Ytd Economic Realized Base",
+            "type": "number"
+          },
+          "ytd_economic_realized_native": {
+            "title": "Ytd Economic Realized Native",
+            "type": "number"
+          },
+          "ytd_realized_base": {
+            "title": "Ytd Realized Base",
+            "type": "number"
+          },
+          "ytd_realized_native": {
+            "title": "Ytd Realized Native",
+            "type": "number"
+          }
+        },
+        "required": [
+          "account",
+          "total_trades",
+          "open_count",
+          "wins",
+          "losses",
+          "win_rate",
+          "pnl_native",
+          "pnl_base",
+          "pnl_economic_native",
+          "pnl_economic_base",
+          "ytd_realized_native",
+          "ytd_realized_base",
+          "ytd_economic_realized_native",
+          "ytd_economic_realized_base",
+          "ytd_closed",
+          "total_income",
+          "total_income_base",
+          "total_invested",
+          "total_invested_base",
+          "total_dividends",
+          "total_dividends_base",
+          "pending_dividends",
+          "pending_dividends_base",
+          "options_open_count",
+          "options_mv_base",
+          "options_cost_base",
+          "options_unrealized_base",
+          "options_realized_base",
+          "options_delta_notional_base",
+          "open_cost_base",
+          "cash_base",
+          "cash_derived_base",
+          "entry_fees_base",
+          "cash_adjustment_base",
+          "cash_fx_base",
+          "cash_reconciled_at",
+          "cash_opening_day"
+        ],
+        "title": "AccountStatOut",
+        "type": "object"
+      },
+      "BookExposureOut": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "entry_value": {
+            "description": "entry price x shares of the long lots, native",
+            "title": "Entry Value",
+            "type": "number"
+          },
+          "key": {
+            "description": "provider symbol, upper case",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "net": {
+            "description": "stock + options",
+            "title": "Net",
+            "type": "number"
+          },
+          "options": {
+            "description": "delta notional of its options",
+            "title": "Options",
+            "type": "number"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last price of the shares, native",
+            "title": "Price"
+          },
+          "quoted": {
+            "description": "false = the holding has no provider symbol, so no price history",
+            "title": "Quoted",
+            "type": "boolean"
+          },
+          "shares": {
+            "title": "Shares",
+            "type": "number"
+          },
+          "stock": {
+            "description": "market value of the shares, shorts negative",
+            "title": "Stock",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "quoted",
+          "label",
+          "currency",
+          "stock",
+          "options",
+          "net",
+          "price",
+          "entry_value",
+          "shares"
+        ],
+        "title": "BookExposureOut",
+        "type": "object"
+      },
+      "BookLeverageOut": {
+        "additionalProperties": false,
+        "properties": {
+          "options": {
+            "title": "Options",
+            "type": "number"
+          },
+          "stocks": {
+            "title": "Stocks",
+            "type": "number"
+          },
+          "total": {
+            "description": "shares and options of one symbol netted first",
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "stocks",
+          "options",
+          "total"
+        ],
+        "title": "BookLeverageOut",
+        "type": "object"
+      },
+      "BookTotalsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "cash_known": {
+            "title": "Cash Known",
+            "type": "boolean"
+          },
+          "exposure": {
+            "items": {
+              "$ref": "#/components/schemas/BookExposureOut"
+            },
+            "title": "Exposure",
+            "type": "array"
+          },
+          "gross": {
+            "title": "Gross",
+            "type": "number"
+          },
+          "leverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookLeverageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "multiples of NAV; null until the cash is known"
+          },
+          "nav": {
+            "description": "stocks + options + cash; never delta notional",
+            "title": "Nav",
+            "type": "number"
+          },
+          "net": {
+            "title": "Net",
+            "type": "number"
+          },
+          "option_totals": {
+            "$ref": "#/components/schemas/OptionTotalsOut"
+          },
+          "options": {
+            "description": "market value (premium), short lots negative",
+            "title": "Options",
+            "type": "number"
+          },
+          "risk_nav": {
+            "description": "nav, or gross when nav <= 0: what risk weights divide by",
+            "title": "Risk Nav",
+            "type": "number"
+          },
+          "short": {
+            "title": "Short",
+            "type": "number"
+          },
+          "stocks": {
+            "description": "market value, shorts negative; a lot without a quote at its entry price",
+            "title": "Stocks",
+            "type": "number"
+          },
+          "unpriced": {
+            "description": "stock lots carried at entry for want of a quote",
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_currency",
+          "stocks",
+          "options",
+          "cash",
+          "cash_known",
+          "nav",
+          "unpriced",
+          "gross",
+          "net",
+          "short",
+          "risk_nav",
+          "exposure",
+          "leverage",
+          "option_totals"
+        ],
+        "title": "BookTotalsOut",
+        "type": "object"
+      },
+      "BrokerBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "balance": {
+            "description": "decimal string, as the broker showed it",
+            "title": "Balance",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "wallet": {
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "currency",
+          "balance"
+        ],
+        "title": "BrokerBalance",
+        "type": "object"
+      },
+      "BrokerOpening": {
+        "additionalProperties": false,
+        "properties": {
+          "adjustment_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "broker's total - the cash PORT had on that day; not a gain",
+            "title": "Adjustment Thb"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "balances": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerBalance"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "source_ref",
+          "note",
+          "adjustment_thb",
+          "balances"
+        ],
+        "title": "BrokerOpening",
+        "type": "object"
+      },
+      "BrokerOpeningAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "locked": {
+            "description": "the period up to the newest opening is closed",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openings": {
+            "description": "newest first",
+            "items": {
+              "$ref": "#/components/schemas/BrokerOpening"
+            },
+            "title": "Openings",
+            "type": "array"
+          },
+          "wallets": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerWallet"
+            },
+            "title": "Wallets",
+            "type": "array"
+          },
+          "year_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrokerYearEnd"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the year-end still to be set, 28 Dec to 31 Jan"
+          }
+        },
+        "required": [
+          "account_id",
+          "name",
+          "currency",
+          "wallets",
+          "openings",
+          "locked",
+          "year_end"
+        ],
+        "title": "BrokerOpeningAccount",
+        "type": "object"
+      },
+      "BrokerOpeningEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "book_date": {
+            "title": "Book Date",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "net_cash": {
+            "title": "Net Cash",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "wallet": {
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "book_date",
+          "trade_date",
+          "type",
+          "symbol",
+          "wallet",
+          "currency",
+          "net_cash"
+        ],
+        "title": "BrokerOpeningEntry",
+        "type": "object"
+      },
+      "BrokerOpeningResult": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "adjustment_thb": {
+            "title": "Adjustment Thb",
+            "type": "number"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "broker_total_thb": {
+            "title": "Broker Total Thb",
+            "type": "number"
+          },
+          "cash_before_thb": {
+            "description": "PORT's cash at the end of that day before this",
+            "title": "Cash Before Thb",
+            "type": "number"
+          },
+          "entries_after": {
+            "description": "entries dated later, which move the balance from there",
+            "title": "Entries After",
+            "type": "integer"
+          },
+          "latest_after": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerOpeningEntry"
+            },
+            "title": "Latest After",
+            "type": "array"
+          },
+          "replaces": {
+            "description": "the same day was set before",
+            "title": "Replaces",
+            "type": "boolean"
+          },
+          "starts_journal": {
+            "description": "the account kept no cash journal until now",
+            "title": "Starts Journal",
+            "type": "boolean"
+          },
+          "wallets": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerOpeningWallet"
+            },
+            "title": "Wallets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "as_of",
+          "wallets",
+          "replaces",
+          "starts_journal",
+          "broker_total_thb",
+          "cash_before_thb",
+          "adjustment_thb",
+          "entries_after",
+          "latest_after"
+        ],
+        "title": "BrokerOpeningResult",
+        "type": "object"
+      },
+      "BrokerOpeningWallet": {
+        "additionalProperties": false,
+        "properties": {
+          "broker": {
+            "title": "Broker",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "difference": {
+            "title": "Difference",
+            "type": "string"
+          },
+          "journal": {
+            "title": "Journal",
+            "type": "string"
+          },
+          "wallet": {
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "currency",
+          "broker",
+          "journal",
+          "difference"
+        ],
+        "title": "BrokerOpeningWallet",
+        "type": "object"
+      },
+      "BrokerOpeningsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerOpeningAccount"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "suggested_as_of": {
+            "description": "the last US session that has closed",
+            "title": "Suggested As Of",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accounts",
+          "suggested_as_of"
+        ],
+        "title": "BrokerOpeningsOut",
+        "type": "object"
+      },
+      "BrokerWallet": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the wallet's name in the broker's app",
+            "title": "Label"
+          },
+          "wallet": {
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "currency",
+          "label"
+        ],
+        "title": "BrokerWallet",
+        "type": "object"
+      },
+      "BrokerYearEnd": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "soon",
+              "due"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "state"
+        ],
+        "title": "BrokerYearEnd",
+        "type": "object"
+      },
       "ChainOrigin": {
         "additionalProperties": false,
         "description": "The part every options answer shares: from which moment its quotes are.",
@@ -380,6 +1152,210 @@
           "prints"
         ],
         "title": "DarkSweep",
+        "type": "object"
+      },
+      "DividendAmounts": {
+        "additionalProperties": false,
+        "description": "Received = the pay date has come; pending = declared, not paid yet.",
+        "properties": {
+          "next_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the first day more money arrives",
+            "title": "Next Day"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "number"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "pending_native": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pending Native",
+            "type": "object"
+          },
+          "received": {
+            "title": "Received",
+            "type": "number"
+          },
+          "received_native": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "per currency paid in, never added together",
+            "title": "Received Native",
+            "type": "object"
+          }
+        },
+        "required": [
+          "received",
+          "pending",
+          "received_native",
+          "pending_native",
+          "pending_count",
+          "next_day"
+        ],
+        "title": "DividendAmounts",
+        "type": "object"
+      },
+      "DividendPayout": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "received + pending",
+            "title": "Amount",
+            "type": "number"
+          },
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "last_day": {
+            "title": "Last Day",
+            "type": "string"
+          },
+          "payments": {
+            "title": "Payments",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "number"
+          },
+          "per_unit": {
+            "description": "in `currency`, each ex-date once",
+            "title": "Per Unit",
+            "type": "number"
+          }
+        },
+        "required": [
+          "asset",
+          "amount",
+          "pending",
+          "per_unit",
+          "currency",
+          "payments",
+          "last_day"
+        ],
+        "title": "DividendPayout",
+        "type": "object"
+      },
+      "DividendPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "payouts": {
+            "description": "largest first",
+            "items": {
+              "$ref": "#/components/schemas/DividendPayout"
+            },
+            "title": "Payouts",
+            "type": "array"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "number"
+          },
+          "period": {
+            "description": "2026-12 / 2026-Q4 / 2026",
+            "title": "Period",
+            "type": "string"
+          },
+          "received": {
+            "title": "Received",
+            "type": "number"
+          },
+          "received_native": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Received Native",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "period",
+          "total",
+          "received",
+          "pending",
+          "received_native",
+          "payouts"
+        ],
+        "title": "DividendPeriod",
+        "type": "object"
+      },
+      "DividendTotalsOut": {
+        "additionalProperties": false,
+        "description": "/dividends/totals — bt_core::dividend, the one place dividends are added up.",
+        "properties": {
+          "accounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DividendAmounts"
+            },
+            "title": "Accounts",
+            "type": "object"
+          },
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/DividendPeriod"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "quarters": {
+            "items": {
+              "$ref": "#/components/schemas/DividendPeriod"
+            },
+            "title": "Quarters",
+            "type": "array"
+          },
+          "today": {
+            "title": "Today",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/DividendAmounts"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/DividendPeriod"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_currency",
+          "today",
+          "total",
+          "accounts",
+          "months",
+          "quarters",
+          "years"
+        ],
+        "title": "DividendTotalsOut",
         "type": "object"
       },
       "FootprintCandle": {
@@ -1789,6 +2765,310 @@
         "title": "HedgeTestOut",
         "type": "object"
       },
+      "NetDeltaOut": {
+        "additionalProperties": false,
+        "properties": {
+          "shares": {
+            "description": "as if this many shares were held",
+            "title": "Shares",
+            "type": "number"
+          },
+          "underlying": {
+            "title": "Underlying",
+            "type": "string"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "underlying",
+          "shares",
+          "usd"
+        ],
+        "title": "NetDeltaOut",
+        "type": "object"
+      },
+      "OpenPositionsLastOut": {
+        "additionalProperties": false,
+        "description": "GET /api/v2/portfolio/open-positions/last (book_last.py).",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when these prices were read; null = nothing saved for today's book",
+            "title": "As Of"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenPositionsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "as_of",
+          "payload"
+        ],
+        "title": "OpenPositionsLastOut",
+        "type": "object"
+      },
+      "OpenPositionsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "book": {
+            "$ref": "#/components/schemas/BookTotalsOut"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "positions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "thb_per_usd": {
+            "title": "Thb Per Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "positions",
+          "options",
+          "book",
+          "thb_per_usd"
+        ],
+        "title": "OpenPositionsOut",
+        "type": "object"
+      },
+      "OptionRate": {
+        "additionalProperties": false,
+        "description": "The short rate options are priced at (risk_free.py).",
+        "properties": {
+          "asOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asof"
+          },
+          "continuous": {
+            "title": "Continuous",
+            "type": "number"
+          },
+          "quoted": {
+            "title": "Quoted",
+            "type": "number"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "continuous",
+          "quoted",
+          "source",
+          "asOf"
+        ],
+        "title": "OptionRate",
+        "type": "object"
+      },
+      "OptionTermsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/options/{symbol}/terms",
+        "properties": {
+          "exercise": {
+            "enum": [
+              "american",
+              "european"
+            ],
+            "title": "Exercise",
+            "type": "string"
+          },
+          "rate": {
+            "$ref": "#/components/schemas/OptionRate"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "exercise",
+          "rate"
+        ],
+        "title": "OptionTermsOut",
+        "type": "object"
+      },
+      "OptionTotalsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "delta_notional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Notional"
+          },
+          "delta_notional_up1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "after the one underlying rises 1%; null with several",
+            "title": "Delta Notional Up1"
+          },
+          "delta_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "delta exposure",
+            "title": "Delta Usd"
+          },
+          "gamma_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "delta exposure added per 1% move",
+            "title": "Gamma Usd"
+          },
+          "known_value": {
+            "description": "market value of the lots that have a delta",
+            "title": "Known Value",
+            "type": "number"
+          },
+          "long_premium_usd": {
+            "title": "Long Premium Usd",
+            "type": "number"
+          },
+          "long_value": {
+            "title": "Long Value",
+            "type": "number"
+          },
+          "longs": {
+            "title": "Longs",
+            "type": "integer"
+          },
+          "lots": {
+            "title": "Lots",
+            "type": "integer"
+          },
+          "net_delta": {
+            "description": "per underlying, largest first",
+            "items": {
+              "$ref": "#/components/schemas/NetDeltaOut"
+            },
+            "title": "Net Delta",
+            "type": "array"
+          },
+          "no_greeks": {
+            "description": "lots without a delta: the delta figures leave them out",
+            "title": "No Greeks",
+            "type": "integer"
+          },
+          "short_calls": {
+            "title": "Short Calls",
+            "type": "integer"
+          },
+          "shorts": {
+            "title": "Shorts",
+            "type": "integer"
+          },
+          "theta_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "per calendar day",
+            "title": "Theta Usd"
+          },
+          "vega_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "per 1 point of IV",
+            "title": "Vega Usd"
+          }
+        },
+        "required": [
+          "lots",
+          "longs",
+          "shorts",
+          "short_calls",
+          "no_greeks",
+          "delta_notional",
+          "known_value",
+          "long_value",
+          "delta_usd",
+          "gamma_usd",
+          "theta_usd",
+          "vega_usd",
+          "long_premium_usd",
+          "net_delta",
+          "delta_notional_up1"
+        ],
+        "title": "OptionTotalsOut",
+        "type": "object"
+      },
       "OptionsLastVerified": {
         "additionalProperties": false,
         "properties": {
@@ -1925,6 +3205,269 @@
           "prints"
         ],
         "title": "OrderflowProgress",
+        "type": "object"
+      },
+      "PortfolioAccount": {
+        "additionalProperties": false,
+        "description": "A row of portfolio_accounts.",
+        "properties": {
+          "account_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Account Type"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Broker"
+          },
+          "country": {
+            "title": "Country",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "fund_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fund Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Is Active"
+          },
+          "ledger_cutover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ledger Cutover"
+          },
+          "ledger_cutover_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ledger Cutover At"
+          },
+          "ledger_cutover_baseline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ledger Cutover Baseline"
+          },
+          "ledger_mode": {
+            "title": "Ledger Mode",
+            "type": "string"
+          },
+          "markets": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Markets"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "country",
+          "currency",
+          "ledger_mode"
+        ],
+        "title": "PortfolioAccount",
+        "type": "object"
+      },
+      "PortfolioSummaryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountStatOut"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "cash_is_estimate": {
+            "description": "false once every active account has been reconciled at least once",
+            "title": "Cash Is Estimate",
+            "type": "boolean"
+          },
+          "global_win_rate": {
+            "title": "Global Win Rate",
+            "type": "number"
+          },
+          "thb_per_usd": {
+            "title": "Thb Per Usd",
+            "type": "number"
+          },
+          "total_cash_adjustment_base": {
+            "title": "Total Cash Adjustment Base",
+            "type": "number"
+          },
+          "total_cash_base": {
+            "title": "Total Cash Base",
+            "type": "number"
+          },
+          "total_cash_derived_base": {
+            "title": "Total Cash Derived Base",
+            "type": "number"
+          },
+          "total_cash_fx_base": {
+            "title": "Total Cash Fx Base",
+            "type": "number"
+          },
+          "total_economic_pnl_base": {
+            "title": "Total Economic Pnl Base",
+            "type": "number"
+          },
+          "total_open_cost_base": {
+            "title": "Total Open Cost Base",
+            "type": "number"
+          },
+          "total_options_delta_notional_base": {
+            "title": "Total Options Delta Notional Base",
+            "type": "number"
+          },
+          "total_options_mv_base": {
+            "title": "Total Options Mv Base",
+            "type": "number"
+          },
+          "total_options_realized_base": {
+            "title": "Total Options Realized Base",
+            "type": "number"
+          },
+          "total_options_unrealized_base": {
+            "title": "Total Options Unrealized Base",
+            "type": "number"
+          },
+          "total_pnl_base": {
+            "title": "Total Pnl Base",
+            "type": "number"
+          },
+          "total_ytd_economic_realized_base": {
+            "title": "Total Ytd Economic Realized Base",
+            "type": "number"
+          },
+          "total_ytd_realized_base": {
+            "title": "Total Ytd Realized Base",
+            "type": "number"
+          },
+          "ytd_year": {
+            "title": "Ytd Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accounts",
+          "total_pnl_base",
+          "total_economic_pnl_base",
+          "total_ytd_realized_base",
+          "total_ytd_economic_realized_base",
+          "total_options_mv_base",
+          "total_options_unrealized_base",
+          "total_options_realized_base",
+          "total_options_delta_notional_base",
+          "total_open_cost_base",
+          "total_cash_base",
+          "total_cash_derived_base",
+          "total_cash_adjustment_base",
+          "total_cash_fx_base",
+          "cash_is_estimate",
+          "ytd_year",
+          "global_win_rate",
+          "base_currency",
+          "thb_per_usd"
+        ],
+        "title": "PortfolioSummaryOut",
         "type": "object"
       },
       "ProviderStatus": {
@@ -2270,6 +3813,576 @@
           "pending"
         ],
         "title": "ResearchOut",
+        "type": "object"
+      },
+      "RiskLineBehaviour": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "mean_added": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "mean σ the next 10 days' trades added",
+            "title": "Mean Added"
+          },
+          "ratio_ahead": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "σ 10 days later ÷ the book's median σ",
+            "title": "Ratio Ahead"
+          },
+          "share_added": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "share of days after which trades added σ",
+            "title": "Share Added"
+          },
+          "state": {
+            "enum": [
+              "NORMAL",
+              "AFTER_GAIN",
+              "DRAWDOWN"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "days",
+          "mean_added",
+          "share_added",
+          "ratio_ahead"
+        ],
+        "title": "RiskLineBehaviour",
+        "type": "object"
+      },
+      "RiskLineOut": {
+        "additionalProperties": false,
+        "description": "GET /api/v2/portfolio/risk/line — the book's own past, never a signal.",
+        "properties": {
+          "behaviour": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RiskLineBehaviour"
+            },
+            "title": "Behaviour",
+            "type": "array"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "gain_cut": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gain Cut"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskLinePoint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "live_deltas": {
+            "default": 0,
+            "description": "option lots of the newest day priced with POSITIONS' delta",
+            "title": "Live Deltas",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskLineParams"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/RiskLinePoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope"
+          },
+          "sigma_median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sigma Median"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start"
+          },
+          "top_days": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RiskLineTopDay"
+            },
+            "title": "Top Days",
+            "type": "array"
+          },
+          "twr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Twr Pct"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine",
+          "points",
+          "warnings"
+        ],
+        "title": "RiskLineOut",
+        "type": "object"
+      },
+      "RiskLineParams": {
+        "additionalProperties": false,
+        "properties": {
+          "ahead": {
+            "title": "Ahead",
+            "type": "integer"
+          },
+          "alpha": {
+            "title": "Alpha",
+            "type": "number"
+          },
+          "bench": {
+            "title": "Bench",
+            "type": "string"
+          },
+          "dd_cut": {
+            "title": "Dd Cut",
+            "type": "number"
+          },
+          "gain_quantile": {
+            "title": "Gain Quantile",
+            "type": "number"
+          },
+          "lookback": {
+            "title": "Lookback",
+            "type": "integer"
+          },
+          "tail_window": {
+            "title": "Tail Window",
+            "type": "integer"
+          },
+          "vol_window": {
+            "title": "Vol Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vol_window",
+          "tail_window",
+          "alpha",
+          "lookback",
+          "ahead",
+          "gain_quantile",
+          "dd_cut",
+          "bench"
+        ],
+        "title": "RiskLineParams",
+        "type": "object"
+      },
+      "RiskLinePoint": {
+        "additionalProperties": false,
+        "description": "One day of the book. Fractions of NAV unless named _thb; σ annualised.",
+        "properties": {
+          "bench_sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the same σ of SPY in THB",
+            "title": "Bench Sigma"
+          },
+          "cvar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1-day CVaR 95% from the last 250 days, fraction of NAV",
+            "title": "Cvar"
+          },
+          "cvar_of_gain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cvar_thb ÷ gain_thb when the gain is positive",
+            "title": "Cvar Of Gain"
+          },
+          "cvar_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar Thb"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sigma − sigma_hold: what that day's trades did to σ",
+            "title": "Decision"
+          },
+          "drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown"
+          },
+          "eff_n": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(Σ|e|)² ÷ Σe² — how many equal positions the book is like",
+            "title": "Eff N"
+          },
+          "gain_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "gain since the first day, net of flows",
+            "title": "Gain Thb"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Σ|exposure| ÷ NAV, options as delta × underlying",
+            "title": "Gross"
+          },
+          "iv_assumed": {
+            "title": "Iv Assumed",
+            "type": "boolean"
+          },
+          "nav": {
+            "title": "Nav",
+            "type": "number"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "options_share": {
+            "description": "share of gross exposure that is option delta",
+            "title": "Options Share",
+            "type": "number"
+          },
+          "r_back": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "TWR return of the last 20 days",
+            "title": "R Back"
+          },
+          "sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ex-ante σ: today's weights × the last 60 days of returns",
+            "title": "Sigma"
+          },
+          "sigma_hold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "σ of yesterday's quantities at today's prices",
+            "title": "Sigma Hold"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NORMAL",
+                  "AFTER_GAIN",
+                  "DRAWDOWN"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "top1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top1"
+          },
+          "top5": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top5"
+          },
+          "twr_index": {
+            "title": "Twr Index",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "nav",
+          "gross",
+          "net",
+          "top1",
+          "top5",
+          "eff_n",
+          "options_share",
+          "sigma",
+          "sigma_hold",
+          "decision",
+          "cvar",
+          "cvar_thb",
+          "gain_thb",
+          "cvar_of_gain",
+          "bench_sigma",
+          "twr_index",
+          "drawdown",
+          "r_back",
+          "state",
+          "iv_assumed"
+        ],
+        "title": "RiskLinePoint",
+        "type": "object"
+      },
+      "RiskLineTopDay": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "number"
+          },
+          "sigma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sigma"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NORMAL",
+                  "AFTER_GAIN",
+                  "DRAWDOWN"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "decision",
+          "sigma",
+          "state",
+          "symbols"
+        ],
+        "title": "RiskLineTopDay",
         "type": "object"
       },
       "RsCounts": {

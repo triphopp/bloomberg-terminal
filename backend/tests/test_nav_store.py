@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
@@ -111,6 +111,7 @@ def test_replay_rust_equals_python_twin(env):
 
 def test_mark_rust_equals_python_twin(env):
     _need_rust(env)
+    TODAY = "2026-01-09"
     nc = env["nav_core"]
     with env["db"].get_db() as conn:
         q = lambda wl: [dict(r) for r in conn.execute(  # noqa: E731
@@ -124,10 +125,17 @@ def test_mark_rust_equals_python_twin(env):
         opts_open = [{"account_id": "us", "cost_basis_base": 1234.5, "market_value_base": 1500.25}]
         opts_closed = [{"account_id": "us", "realized": -88.5}, {"account_id": "gone", "realized": 1.0}]
         inv = {"th": 100000.0, "us": 50000.0}
-        a = nc.mark(conn, accounts, closed, open_, prices, opts_open, opts_closed, divs, inv, LIVE)
-        b = nc.mark(conn, accounts, closed, open_, prices, opts_open, opts_closed, divs, inv, LIVE, force_twin=True)
+        a = nc.mark(conn, accounts, closed, open_, prices, opts_open, opts_closed, divs, inv, LIVE, today=TODAY)
+        b = nc.mark(conn, accounts, closed, open_, prices, opts_open, opts_closed, divs, inv, LIVE, today=TODAY,
+                    force_twin=True)
+        # The snapshot of the day before the pay date has not got the dividend.
+        early = [nc.mark(conn, accounts, closed, open_, prices, opts_open, opts_closed, divs, inv, LIVE,
+                         today="2026-01-06", force_twin=t)["rows"] for t in (False, True)]
     assert a["rows"] == b["rows"]
     assert a["positions"] == b["positions"]
+    assert early[0] == early[1]
+    assert [r["dividends"] for r in early[0]] == [0.0] * 5
+    assert {r["account_id"]: r["dividends"] for r in a["rows"]}["us"] == 3.5 * 34.0
     assert [r["account_id"] for r in a["rows"]] == ["th", "us", "fx", "all", "fund:f1"]
 
 
@@ -461,3 +469,231 @@ def test_option_lots_keep_rust_equal_to_the_python_twin(env):
     assert rust["days"] == twin["days"]
     for a, b in zip(rust["books"]["all"]["rows"], twin["books"]["all"]["rows"]):
         assert a[:2] == b[:2] and a[2:] == pytest.approx(b[2:], abs=1e-6)
+
+
+# ── only a closed session has a close (2026-12-23) ────────────────────────────
+# At 00:03 in Bangkok on the 23rd New York is at 12:03 on the 22nd.
+
+MIDNIGHT = datetime(2026, 12, 22, 17, 3, tzinfo=timezone.utc)
+MORNING = datetime(2026, 12, 23, 2, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture()
+def clock(env, monkeypatch):
+    """Sets the clock price_bars reads (UTC, the local date and local stamps)."""
+    bars = env["bars"]
+    state = {"now": MIDNIGHT}
+    bkk = timezone(timedelta(hours=7))
+
+    class D(date):
+        @classmethod
+        def today(cls):
+            return state["now"].astimezone(bkk).date()
+
+    class DT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return state["now"].astimezone(tz) if tz else state["now"].astimezone().replace(tzinfo=None)
+
+    monkeypatch.setattr(bars, "date", D)
+    monkeypatch.setattr(bars, "datetime", DT)
+    monkeypatch.setattr(bars, "_utcnow", lambda: state["now"])
+    return state
+
+
+def test_last_session_waits_for_the_market_of_the_symbol(env, clock):
+    bars = env["bars"]
+    assert bars.last_session(symbol="MSFT") == "2026-12-21"      # still trading the 22nd
+    assert bars.last_session(symbol="PTT.BK") == "2026-12-22"    # closed at 17:00
+    assert bars.last_session(symbol="THB=X") == "2026-12-21"
+    assert bars.last_session() == "2026-12-21"
+    clock["now"] = MORNING
+    assert {bars.last_session(symbol=s) for s in ("MSFT", "PTT.BK", "THB=X")} == {"2026-12-22"}
+
+
+def test_a_price_read_while_new_york_trades_is_never_stored_as_a_close(env, clock, monkeypatch):
+    bars, db = env["bars"], env["db"]
+    asked = []
+
+    def fake(symbols, start, end):
+        asked.append((tuple(symbols), end))
+        days = [d for d in (date(2026, 12, 21), date(2026, 12, 22)) if d.isoformat() < end]
+        return pd.DataFrame({s: [458.76, 455.64][:len(days)] for s in symbols}, index=days)
+
+    monkeypatch.setattr(bars, "_download", fake)
+    with db.get_db() as conn:
+        bars.ensure_bars(conn, ["MSFT", "PTT.BK"], "2026-12-21")
+        got = {s: dict(v) for s, v in bars.closes_for(conn, ["MSFT", "PTT.BK"], "2026-12-21").items()}
+        assert "2026-12-22" not in got["MSFT"] and "2026-12-22" in got["PTT.BK"]
+        assert not bars.plan(conn, ["MSFT"], "2026-12-21")       # nothing newer to ask for yet
+        clock["now"] = MORNING
+        assert list(bars.plan(conn, ["MSFT", "PTT.BK"], "2026-12-21")) == ["MSFT"]
+
+
+def test_a_day_checked_before_its_close_is_read_again_after_it(env, clock, monkeypatch):
+    """The rows the old rule left behind: MSFT 455.64 at 00:03, marked as checked."""
+    bars, db = env["bars"], env["db"]
+    stamp = MIDNIGHT.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    monkeypatch.setattr(bars, "_download", lambda syms, s, e: pd.DataFrame(
+        {x: [458.90] for x in syms}, index=[date(2026, 12, 22)]))
+    with db.get_db() as conn:
+        conn.execute("INSERT INTO price_bars_daily VALUES ('MSFT','2026-12-22',455.64,'yfinance',?)", (stamp,))
+        conn.execute("INSERT INTO price_bars_coverage VALUES ('MSFT','2026-01-01','2026-12-22',?)", (stamp,))
+        clock["now"] = MORNING
+        bars.ensure_bars(conn, ["MSFT"], "2026-12-01")
+        assert bars.closes_for(conn, ["MSFT"], "2026-12-22")["MSFT"] == [("2026-12-22", 458.90)]
+        assert not bars.plan(conn, ["MSFT"], "2026-12-01")       # once
+
+
+def test_a_blank_bar_takes_the_quote_and_an_unknown_one_is_asked_again(env, clock, monkeypatch):
+    bars, db = env["bars"], env["db"]
+    clock["now"] = MORNING
+    monkeypatch.setattr(bars, "_download", lambda syms, s, e: pd.DataFrame(
+        {x: [float("nan")] for x in syms}, index=[date(2026, 12, 22)]))
+    # MSFT closed at 458.91, HOL had a holiday, UNK has no quote.
+    monkeypatch.setattr(bars, "_quoted_closes", lambda syms, day: {"MSFT": 458.91, "HOL": None})
+    names = ["MSFT", "HOL", "UNK"]
+    with db.get_db() as conn:
+        bars.ensure_bars(conn, names, "2026-12-22")
+        rows = [tuple(r) for r in conn.execute(
+            "SELECT symbol, close, source FROM price_bars_daily WHERE date='2026-12-22' "
+            "AND symbol IN ('MSFT','HOL','UNK')")]
+        assert rows == [("MSFT", 458.91, "quote")]
+        assert not bars.plan(conn, names, "2026-12-22")          # not on every view
+        clock["now"] = MORNING + timedelta(minutes=31)
+        assert list(bars.plan(conn, names, "2026-12-22")) == ["UNK"]
+        clock["now"] = MORNING + timedelta(days=1)
+        assert bars.plan(conn, ["MSFT"], "2026-12-22") == {"MSFT": "2026-12-22"}  # the bar replaces the quote
+
+
+def test_quoted_closes_reads_the_session_of_the_last_trade(env, monkeypatch):
+    import market_snapshots
+    ny = "America/New_York"
+    monkeypatch.setattr(market_snapshots, "v7_quotes", lambda s: {
+        "MSFT": {"regularMarketTime": 1797973201, "regularMarketPrice": 458.91, "exchangeTimezoneName": ny},
+        "OLD": {"regularMarketTime": 1797973201 - 86400, "regularMarketPrice": 9.0, "exchangeTimezoneName": ny},
+        "NEW": {"regularMarketTime": 1797973201 + 86400, "regularMarketPrice": 9.0, "exchangeTimezoneName": ny}})
+    assert env["bars"]._quoted_closes(["MSFT", "OLD", "NEW"], "2026-12-22") == {"MSFT": 458.91, "OLD": None}
+
+
+def _capture_env(env, monkeypatch):
+    import portfolio_options as po
+    monkeypatch.setattr(po, "get_db", env["db"].get_db)
+    env["db"].init_oplog_layer()
+    with env["db"].get_db() as conn:
+        _option_book(conn)
+        conn.execute("DELETE FROM option_greeks_snapshots")
+    lot = {"id": "o1", "account_id": "us", "underlying": "TXXX", "expiry": "2027-01-15", "strike": 525.0,
+           "option_type": "put", "quantity": 2, "multiplier": 100, "currency": "USD", "spot": 512.40,
+           "implied_volatility": 0.175, "iv_source": "crr_american", "mark": 30.24, "mark_stale": False,
+           "delta": -0.65, "gamma": 0.01, "theta": -0.2, "vega": 0.5, "market_value_usd": 6048.0}
+    monkeypatch.setattr(po, "open_option_positions", lambda *a, **k: [dict(lot)])
+
+    def rows(cols="mark, market_value_usd, spot, iv, delta"):
+        with env["db"].get_db() as conn:
+            return [tuple(r) for r in conn.execute(f"SELECT {cols} FROM option_greeks_snapshots")]
+    return po, lot, rows
+
+
+def test_option_mark_taken_mid_session_is_taken_again_after_the_close(env, clock, monkeypatch):
+    po, lot, rows = _capture_env(env, monkeypatch)
+    seen = "snapshot_date, mark, delta, market_value_usd, created_at, updated_at"
+    assert po.capture_daily_greeks() == 1                        # 00:03 in Bangkok on the 23rd: the 22nd trades
+    noon = ("2026-12-22", 30.24, -0.65, 6048.0, "2026-12-22 17:03:00", "2026-12-22 17:03:00.000")
+    assert rows(seen) == [noon]
+    lot.update(mark=36.0, delta=-0.7, market_value_usd=7200.0)
+    clock["now"] = datetime(2026, 12, 22, 21, 10, tzinfo=timezone.utc)
+    assert po.capture_daily_greeks() == 0                        # the bell has rung, the marks still move
+    clock["now"] = MORNING
+    assert po.capture_daily_greeks() == 1
+    close = ("2026-12-22", 36.0, -0.7, 7200.0, "2026-12-23 02:00:00", "2026-12-23 02:00:00.000")
+    assert rows(seen) == [close]
+    monkeypatch.setattr(po, "open_option_positions", lambda *a, **k: pytest.fail("the session is done"))
+    clock["now"] = datetime(2026, 12, 23, 13, 0, tzinfo=timezone.utc)
+    assert po.capture_daily_greeks() == 0                        # before the next open: still the 22nd
+
+
+def test_risk_line_newest_day_takes_the_delta_positions_shows(env):
+    """RISK → สรุป and POSITIONS showed two multiples of NAV: one page priced the lot itself."""
+    import risk_line
+    db = env["db"]
+    with db.get_db() as conn:
+        _option_book(conn)
+    env["pipe"].restate_if_stale("test")
+    monday = date(2026, 1, 12)
+    with db.get_db() as conn:
+        def shares(today=monday, **kw):
+            i = risk_line.load_inputs(conn, "us", 5000, today=today, fetch=False, **kw)
+            col = i.symbols.index("NVDA")
+            assert i.axis[-1] == "2026-01-09"
+            return i, i.qty[:, col]
+        own, a = shares()
+        live, b = shares(live_delta={"o1": 0.45, "gone": 0.9})
+        late, c = shares(today=date(2026, 1, 20), live_delta={"o1": 0.45})
+    assert own.live_deltas == 0 and live.live_deltas == 1 and late.live_deltas == 0
+    assert b[-1] == pytest.approx(5 + 100 * 0.45)      # 5 shares + the one contract left
+    assert live.opt_gross[-1] == pytest.approx(45.0 * 144.5 * live.fx[-1, live.symbols.index("NVDA")])
+    assert (a[:-1] == b[:-1]).all() and a[-1] != b[-1]  # the past is untouched
+    assert (a == c).all()                               # today's delta says nothing about an old day
+
+
+_PUT_GOOD = (30.24, 6048.0, 512.40, 0.175, -0.65)
+#: No quote: the book holds the lot at its entry price, and solves an IV from that price.
+_PUT_NO_QUOTE = dict(mark=14.50, mark_stale=True, market_value_usd=2900.0, spot=512.55,
+                      implied_volatility=0.05, iv_source="mark", delta=-0.99)
+
+
+def test_the_entry_price_is_never_stored_as_a_mark(env, monkeypatch):
+    po, lot, rows = _capture_env(env, monkeypatch)
+    lot.update(_PUT_NO_QUOTE)
+    assert po.capture_daily_greeks() == 1
+    assert rows() == [(None, None, 512.55, None, None)]
+    lot.update(implied_volatility=0.18, iv_source="yahoo", delta=-0.7)   # not solved from the entry price
+    assert po.capture_daily_greeks(force=True) == 1
+    assert rows() == [(None, None, 512.55, 0.18, -0.7)]
+
+
+def test_a_capture_without_a_quote_leaves_the_sessions_good_reading(env, clock, monkeypatch):
+    po, lot, rows = _capture_env(env, monkeypatch)
+    good = dict(lot)
+    assert po.capture_daily_greeks() == 1
+    clock["now"] = MORNING
+    lot.update(_PUT_NO_QUOTE)
+    assert po.capture_daily_greeks() == 0 and po.capture_daily_greeks(force=True) == 0
+    assert rows() == [_PUT_GOOD]
+    with env["db"].get_db() as conn:
+        conn.execute("UPDATE option_greeks_snapshots SET mark = NULL, delta = NULL")
+    lot.update(good)
+    assert po.capture_daily_greeks() == 1                        # and the other way round it repairs
+    assert rows() == [_PUT_GOOD]
+
+
+def test_a_lot_bought_after_the_first_capture_is_read_the_same_session(env, clock, monkeypatch):
+    po, lot, rows = _capture_env(env, monkeypatch)
+    assert po.capture_daily_greeks() == 1 and po.capture_daily_greeks() == 0
+    with env["db"].get_db() as conn:
+        conn.execute("""INSERT INTO option_trades (trade_id, contract_id, account_id, trade_date, action, side,
+                        quantity, price, fees) VALUES ('o2','k1','us','2026-12-22','OPEN','BUY',1,11.0,0)""")
+    monkeypatch.setattr(po, "open_option_positions", lambda *a, **k: [dict(lot), dict(lot, id="o2")])
+    assert po.capture_daily_greeks() == 1
+    assert sorted(rows("position_id")) == [("o1",), ("o2",)]
+
+
+def test_a_day_without_a_mark_is_skipped_by_nav_and_spanned_by_attribution(env, monkeypatch):
+    import nav_options, risk_line
+    po, _, _ = _capture_env(env, monkeypatch)
+    d = [(date.today() - timedelta(days=n)).isoformat() for n in (9, 5, 1)]   # sessions of their own, weekend or not
+    with env["db"].get_db() as conn:
+        for day, mark, spot, iv in ((d[0], 6.0, 140.0, 0.30), (d[1], None, 141.0, None), (d[2], 7.0, 142.0, 0.31)):
+            conn.execute("""INSERT INTO option_greeks_snapshots (position_id, snapshot_date, account_id,
+                underlying, expiry, strike, option_type, quantity, multiplier, currency, spot, iv, mark,
+                delta, gamma, theta, vega, updated_at) VALUES ('o1',?,'us','NVDA','2026-02-20',150,'call',1,100,
+                'USD',?,?,?,0.5,0.01,-0.1,0.2,?)""", (day, spot, iv, mark, f"{day} 21:30:00"))
+        _, series = nav_options.lots_and_marks(conn)
+        ivs = risk_line._iv_marks(conn)["o1"]
+    assert {6.0, 7.0} <= {px for _, px in series[nav_options.key_of("o1")]}
+    assert all(px is not None for _, px in series[nav_options.key_of("o1")])
+    assert [v for _, v in ivs] == [0.30, 0.31]
+    out = po.option_pnl_attribution("us", days=30)
+    assert [(s["date"], s["actual"]) for s in out["series"]] == [(d[2], 100.0)]
+    assert out["steps_skipped"] == 0

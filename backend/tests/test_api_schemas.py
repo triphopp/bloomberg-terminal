@@ -96,3 +96,50 @@ def test_footprint_and_dark_routes_document_their_models():
     assert model_of(footprint.router, "/api/crypto/footprint/{symbol}") is api_schemas.FootprintOut
     assert model_of(orderflow.router, "/api/orderflow/{symbol}/footprint") is api_schemas.FootprintOut
     assert model_of(orderflow.router, "/api/orderflow/{symbol}/dark") is api_schemas.DarkFlowOut
+
+
+def test_risk_line_answer_matches_its_model(monkeypatch):
+    # GET /api/v2/portfolio/risk/line over synthetic inputs (no database, no Yahoo).
+    from contextlib import contextmanager
+
+    import nav_pipeline
+    import risk_line
+    from routers import risk
+
+    from tests.test_risk_line_native import synthetic_inputs
+
+    @contextmanager
+    def no_db():
+        yield None
+
+    monkeypatch.setattr(risk, "get_db", no_db)
+    monkeypatch.setattr(nav_pipeline, "inputs_fingerprint", lambda conn: "test")
+    monkeypatch.setattr(risk_line, "load_inputs", lambda *a, **k: synthetic_inputs())
+    app = FastAPI()
+    app.include_router(risk.router)
+    body = TestClient(app).get("/api/v2/portfolio/risk/line?fresh=true").json()
+    out = api_schemas.RiskLineOut.model_validate(body)
+    assert out.points and out.behaviour, "empty answer — the contract checks nothing"
+    route = next(r for r in risk.router.routes if r.path == "/api/v2/portfolio/risk/line")
+    assert route.responses[200]["model"] is api_schemas.RiskLineOut
+
+
+def test_the_book_totals_match_their_model(monkeypatch):
+    # `book` of GET /api/v2/portfolio/open-positions: what the engine answers, offline.
+    import book_core
+    import portfolio_currency
+    from routers import portfolio_v2
+
+    monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 33.0)
+    monkeypatch.setattr(book_core, "live_usd_thb", lambda: 33.0)
+    stock = book_core.stock_json({"symbol": "AAA", "currency": "USD", "volume": 10, "price_entry": 90.0},
+                                 "AAA", 100.0)
+    option = {"underlying": "AAA", "currency": "USD", "option_type": "call", "quantity": 1, "multiplier": 100,
+              "market_value_base": 500.0, "cost_basis_usd": 400.0, "delta": 0.5, "delta_notional_base": 5000.0,
+              "delta_exp_usd": 5000.0, "gamma_exp_usd": 90.0}
+    for twin in (False, True):
+        totals = book_core.value_book([stock], [option], 100.0, "USD", force_twin=twin)["totals"]
+        out = api_schemas.BookTotalsOut.model_validate(totals)
+        assert out.nav == 1600 and out.leverage and out.option_totals.net_delta
+    route = next(r for r in portfolio_v2.router.routes if r.path.endswith("/open-positions"))
+    assert route.responses[200]["model"] is api_schemas.OpenPositionsOut

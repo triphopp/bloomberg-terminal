@@ -130,6 +130,12 @@ def test_rolling_oos_backtest_is_not_tautological(risk):
     assert risk._var_backtest_oos(steady, 0.95, window=126)[3] in ("GREEN", "YELLOW")
 
 
+def _opt(underlying, delta_notional, worth):
+    """An open option lot as portfolio_options values it, THB."""
+    return {"underlying": underlying, "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
+            "delta": 0.5, "delta_notional_base": delta_notional, "market_value_base": worth}
+
+
 def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
     import numpy as np
     import pandas as pd
@@ -147,8 +153,9 @@ def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
     base = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB")
     diluted = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
     hedged = risk._compute_portfolio_risk([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
-    with_opt = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0,
-                                           extra_exposure={"BBB": (1000.0, "THB", "BBB (options Δ)")})
+    # An option worth 100 that moves like 1,000 of BBB
+    with_opt = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
+                                           option_lots=[_opt("BBB", 1000.0, 100.0)])
 
     assert diluted["nav_value"] == 2000 and diluted["cash_value"] == 1000
     assert diluted["var_historical_pct"] == pytest.approx(base["var_historical_pct"] / 2, rel=0.02)
@@ -158,9 +165,72 @@ def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
     assert hedged["nav_value"] == 1000
     assert hedged["var_historical_pct"] < diluted["var_historical_pct"] / 1.5
     assert with_opt["option_delta_value"] == 1000
-    # +1000 delta on a correlated name: NAV 3000, risky share 2/3 vs 1/2 → ≈ ×4/3
-    assert with_opt["nav_value"] == 3000
-    assert with_opt["var_historical_pct"] == pytest.approx(diluted["var_historical_pct"] * 4 / 3, rel=0.1)
+    # NAV stays 2,000 (1,000 + 900 + 100): the premium is worth, the delta is
+    # exposure — 2,000 of correlated risk on it instead of 1,000 → ≈ ×2.
+    assert with_opt["nav_value"] == 2000 and with_opt["option_market_value"] == 100
+    assert with_opt["gross_exposure_pct"] == 100
+    assert with_opt["var_historical_pct"] == pytest.approx(diluted["var_historical_pct"] * 2, rel=0.1)
+    assert with_opt["cvar_mc_pct"] == pytest.approx(diluted["cvar_mc_pct"] * 2, rel=0.1)
+    assert with_opt["volatility_annual_pct"] == pytest.approx(diluted["volatility_annual_pct"] * 2, rel=0.1)
+
+
+def test_a_leveraged_option_book_survives_a_day_worse_than_minus_100pct(risk, monkeypatch):
+    """Exposure 10× NAV on a −20% day is −200% by the linear delta: the figures
+    must stay numbers (log(1 + r) has none below −100%)."""
+    import math
+
+    import numpy as np
+    import pandas as pd
+
+    r = np.random.default_rng(4).normal(0, 0.01, 252)
+    r[100] = np.log(0.8)
+    df = pd.DataFrame({"AAA": r}, index=pd.bdate_range("2025-09-01", periods=252))
+    monkeypatch.setattr(risk, "_aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
+    lot = {"symbol": "AAA", "resolved_symbol": "AAA", "account_id": "x", "currency": "THB",
+           "current_price": 100.0, "price_entry": 100.0, "volume": 1}
+    m = risk._compute_portfolio_risk([lot], 252, 0.95, "THB", cash_base=800.0,
+                                     option_lots=[_opt("AAA", 9900.0, 100.0)])
+    assert m["nav_value"] == 1000 and m["gross_exposure_pct"] == 1000
+    bad = [k for k, v in m.items() if isinstance(v, float) and not math.isfinite(v)]
+    assert not bad
+
+
+def test_option_worth_and_exposure_come_from_the_same_lots(risk):
+    lots = [_opt("msft", 5000.0, 120.0), _opt("MSFT", -1000.0, -30.0),
+            {**_opt("INTC", None, 10.0), "delta": None}]             # no quote, still worth 10
+    _, totals, held = risk._book_of([], lots, 0.0, "THB")
+    assert totals["options"] == totals["nav"] == 100.0
+    assert {e["key"]: e["net"] for e in held} == {"MSFT": 4000.0}
+
+
+def test_guard_sizes_on_the_premium_of_the_scope_it_is_asked_about(risk, monkeypatch):
+    import routers.portfolio_v2 as pv2
+
+    lot = {"account_id": "dime", "symbol": "AAA", "yf_symbol": "AAA", "currency": "THB", "volume": 10,
+           "price_entry": 100.0, "date_entry": "2026-12-01", "sector": "Tech"}
+    monkeypatch.setattr(risk, "_guard_lots", lambda acc, open_only: ([dict(lot)] if open_only else [], []))
+    monkeypatch.setattr(risk, "_guard_atr", lambda *a, **k: ({}, []))
+    monkeypatch.setattr(risk, "_guard_overrides", lambda *a, **k: [])
+    monkeypatch.setattr(risk, "_guard_nav_drawdown", lambda *a: 0.0)
+    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda s: {x: {"price": 100.0, "prev_close": 100.0} for x in s})
+    monkeypatch.setattr(pv2, "get_summary", lambda base_currency="THB", account_id=None: {
+        "total_cash_base": 500.0, "total_options_mv_base": 200.0,
+        "accounts": [{"account": {"id": "dime"}, "cash_base": 300.0, "options_mv_base": 150.0}]})
+
+    monkeypatch.setattr(risk, "_open_positions_priced", lambda acc: [{**lot, "id": "1", "current_price": 100.0}])
+    monkeypatch.setattr(risk, "_option_lots", lambda acc, base: [_opt("AAA", 900.0, 150.0 if acc else 200.0)])
+
+    assert risk._guard_snapshot(None, "THB")["nav_value"] == 1700        # 1,000 + 500 + 200, never the delta
+    assert risk._guard_snapshot("dime", "THB")["nav_value"] == 1450      # its own cash and premium
+    size = risk.get_guard_size(symbol="AAA", price=1.0, currency="THB", account_id=None, base_currency="THB",
+                               stop=None, risk=None, notional=None, risk_stop=None)
+    assert size["buckets"]["M"]["notional_base"] == pytest.approx(1700 * 0.06)
+
+    def broken(**_):
+        raise RuntimeError("no summary")
+
+    monkeypatch.setattr(pv2, "get_summary", broken)
+    assert risk._guard_snapshot(None, "THB")["nav_value"] is None        # unknown is not zero
 
 
 def test_backtest_series_is_the_same_days_the_count_is_made_of(risk):
@@ -177,3 +247,36 @@ def test_backtest_series_is_the_same_days_the_count_is_made_of(risk):
     assert all(r["v"] < 0 for r in rows)                      # the line is a loss
     assert all((r["r"] < r["v"]) == r["x"] for r in rows if abs(r["r"] - r["v"]) > 0.002)
     assert risk._var_backtest_series(dated.iloc[:50], 0.95) == []   # too short to judge
+
+
+def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
+    from contextlib import contextmanager
+
+    import numpy as np
+    import pandas as pd
+    import routers.portfolio_v2 as pv2
+
+    rows = [{"symbol": s, "resolved_symbol": s, "market": "TH", "currency": "THB", "account_id": "a",
+             "price_entry": 50.0, "volume": v, "acc_currency": "THB"} for s, v in (("CALM.BK", 10), ("WILD.BK", 90))]
+
+    class _Conn:
+        def execute(self, *a, **k):
+            return self
+
+        def fetchall(self):
+            return rows
+
+    @contextmanager
+    def fake_db():
+        yield _Conn()
+
+    rng = np.random.default_rng(1)
+    returns = pd.DataFrame({"CALM.BK": rng.normal(0, 0.005, 300), "WILD.BK": rng.normal(0, 0.03, 300)})
+    monkeypatch.setattr(risk, "get_db", fake_db)
+    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
+    monkeypatch.setattr(risk, "_aligned_returns", lambda symbols, lookback: (returns[symbols], None))
+    acts = {a["symbol"]: a for a in risk.get_risk_parity_allocation(account_id=None, lookback=252)["rebalance_actions"]}
+    assert acts["CALM.BK"]["action"] == "BUY" and acts["WILD.BK"]["action"] == "TRIM"
+    for a in acts.values():
+        assert a["current_price"] == 100.0
+        assert a["shares_change"] == pytest.approx(a["trade_value"] / 100.0, abs=0.01)

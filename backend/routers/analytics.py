@@ -7,7 +7,7 @@ Endpoints (all GET):
   /api/analytics/vol       Annualised historical volatility
   /api/analytics/return    Total return for period
   /api/analytics/drawdown  Maximum drawdown
-  /api/analytics/sharpe    Sharpe ratio  (rf = 4.3 % annualised T-bill)
+  /api/analytics/sharpe    Sharpe ratio  (rf = the live short rate, risk_free.py)
   /api/analytics/zscore    Z-score of current price vs rolling window
   /api/analytics/compare   Side-by-side table for N symbols
   /api/analytics/rank      compare + sort by chosen metric
@@ -28,13 +28,17 @@ import pandas as pd
 from scipy import stats as sps
 from fastapi import APIRouter, Query, HTTPException
 
+import risk_free
 from cache import TTLCache
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 _cache = TTLCache(ttl=300, maxsize=200)   # 5-min cache, analytics can be slow
 
-# ── Risk-free rate (US 3-month T-bill proxy, annualised) ─────────────────────
-_RF_ANNUAL = 0.043   # update occasionally; not worth a live fetch
+
+def _rf_annual(symbol: str) -> float:
+    """The short rate of the currency the symbol trades in (`risk_free.py`)."""
+    return risk_free.short_rate("THB" if symbol.upper().endswith(".BK") else "USD")["rate"]
+
 
 # ── Period mapping  user-facing → yfinance ───────────────────────────────────
 _PERIOD_MAP: dict[str, str] = {
@@ -107,13 +111,13 @@ def _max_drawdown(closes: pd.Series) -> tuple[float, str]:
     return float(max_dd), trough_date
 
 
-def _sharpe(log_ret: np.ndarray) -> float:
+def _sharpe(log_ret: np.ndarray, rf: float) -> float:
     """Annualised Sharpe ratio."""
     ann_ret = float(np.mean(log_ret) * 252)
     ann_vol = _annualised_vol(log_ret)
     if ann_vol == 0:
         return 0.0
-    return (ann_ret - _RF_ANNUAL) / ann_vol
+    return (ann_ret - rf) / ann_vol
 
 
 def _rsi_value(closes: pd.Series, window: int = 14) -> float:
@@ -281,7 +285,7 @@ def _symbol_summary(symbol: str, period: str) -> dict:
     log_ret = _log_returns(closes)
     ret     = _total_return(closes)
     vol     = _annualised_vol(log_ret)
-    sharpe  = _sharpe(log_ret)
+    sharpe  = _sharpe(log_ret, _rf_annual(symbol))
     dd, _   = _max_drawdown(closes)
     return {
         "symbol":   symbol,
@@ -429,17 +433,18 @@ def get_sharpe(
     symbol: str = Query(...),
     period: str = Query("1y"),
 ):
-    """Annualised Sharpe ratio (rf = 4.3 %)."""
+    """Annualised Sharpe ratio over the short rate (`rf` in the answer)."""
     key = f"sharpe:{symbol}:{period}"
 
     def compute():
         closes  = _closes(symbol, period)
         log_ret = _log_returns(closes)
-        s       = _sharpe(log_ret)
+        rf      = _rf_annual(symbol)
+        s       = _sharpe(log_ret, rf)
         ann_ret = float(np.mean(log_ret) * 252)
         ann_vol = _annualised_vol(log_ret)
         return {"sharpe": round(s, 4), "annualised_return": round(ann_ret, 4),
-                "annualised_vol": round(ann_vol, 4), "rf": _RF_ANNUAL,
+                "annualised_vol": round(ann_vol, 4), "rf": rf,
                 "n": len(log_ret), "symbol": symbol.upper(), "period": period}
 
     try:
@@ -519,11 +524,12 @@ def get_stat(
         q = np.percentile(log_ret, [25, 50, 75])
 
         # Downside deviation / Sortino use the daily risk-free rate as target.
-        rf_daily = _RF_ANNUAL / 252
+        rf = _rf_annual(symbol)
+        rf_daily = rf / 252
         downside = log_ret[log_ret < rf_daily] - rf_daily
         dd_dev = float(np.sqrt(np.mean(downside ** 2))) if len(downside) else 0.0
         ann_ret = mean_d * 252
-        sortino = ((ann_ret - _RF_ANNUAL) / (dd_dev * math.sqrt(252))) if dd_dev > 0 else 0.0
+        sortino = ((ann_ret - rf) / (dd_dev * math.sqrt(252))) if dd_dev > 0 else 0.0
 
         # Historical VaR / CVaR at 95 % (reported as negative fractions).
         var95 = float(np.percentile(log_ret, 5))
@@ -551,7 +557,7 @@ def get_stat(
             "cvar_95":       round(cvar95, 6),
             "max_drawdown":  round(-max_dd, 6),
             "trough_date":   trough,
-            "sharpe":        round(_sharpe(log_ret), 4),
+            "sharpe":        round(_sharpe(log_ret, rf), 4),
             "sortino":       round(sortino, 4),
             "downside_dev":  round(dd_dev * math.sqrt(252), 6),
         }

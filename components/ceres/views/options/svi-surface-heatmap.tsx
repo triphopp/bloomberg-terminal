@@ -19,7 +19,7 @@
  */
 import { RefreshCw } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { useIvMinimum } from "../../hooks/useStockData";
+import { useIvMinimum, useOptionTerms } from "../../hooks/useStockData";
 import { bsDelta, bsGamma, bsTheta, bsVega, daysToExpiry } from "../../lib/bs-greeks";
 import {
   SVI_HEATMAP_BUCKETS,
@@ -90,14 +90,16 @@ function computeSurfaceMetric(
   expiry: string,
   avgIV: number, // IV in % (e.g. 25.0)
   side: "call" | "put",
+  /** The short rate, continuous (`useOptionTerms`); a Greek waits for it. */
+  r: number | undefined,
   now?: Date
 ): number {
   if (!avgIV || avgIV <= 0) return 0;
   if (metric === "iv") return avgIV;
+  if (r == null) return 0;
 
   const T = Math.max(0.003, daysToExpiry(expiry, now) / 365); // min 1 day
   const sig = Math.max(0.005, avgIV / 100);
-  const r = 0.05;
 
   switch (metric) {
     case "delta":
@@ -280,6 +282,7 @@ export function SviSurfaceHeatmap({
   // One raw SVI fit per expiry on OTM quotes (backend analytics/svi_surface.py, out to ~1 year):
   // the heatmap is that fitted surface, drawn only inside each expiry's quoted strikes.
   const query = useIvMinimum(symbol, surfaceEnabled, refetchMs, selectedExpiry, saved);
+  const rate = useOptionTerms(symbol, surfaceEnabled, saved).data?.rate.continuous;
   const data = query.data;
   const asOf = data?.asOf;
   const now = useMemo(() => asOfDate(asOf), [asOf]);
@@ -353,12 +356,13 @@ export function SviSurfaceHeatmap({
                 row.expiry,
                 iv,
                 sideAt(side, c.strike, spot),
+                rate,
                 now
               )
             : null;
         })
       ),
-    [heat, metric, spot, columns, side, now]
+    [heat, metric, spot, columns, side, rate, now]
   );
   const shades = useMemo(() => surfaceShades(values, scale), [values, scale]);
 

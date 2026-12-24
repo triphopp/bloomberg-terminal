@@ -82,7 +82,7 @@ export function yahooOptionSymbol(lot: {
 }
 
 /** Last trade, unless it sits outside a two-sided book — then the mid.
- *  Mirrors `_mark_for` in backend/portfolio_options.py. */
+ *  Mirrors `value_options` of the book engine (backend/book_core.py). */
 export function optionMark(t: OptionTickLike): { mark: number; source: "last" | "mid" } | null {
   const bid = t.bid ?? 0;
   const ask = t.ask ?? 0;

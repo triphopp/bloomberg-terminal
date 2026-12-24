@@ -41,7 +41,8 @@ distance, fees included, and the stop a chosen amount implies), the R-multiple a
 transitions the notifier turns into alert events (`transitions`).
 
 Weights are of the INVESTED market value (cash excluded) — the same base the
-VaR panel uses; sizing uses invested + cash. Long positions only: a short lot
+concentration caps are set on; sizing uses NAV = invested + cash + what the open
+options are worth (their premium, never their delta). Long positions only: a short lot
 is reported in `skipped`.
 
 Pure functions; `routers/risk.py` (/risk/guard*) and `guard_scheduler.py` do the I/O.
@@ -260,7 +261,7 @@ def size_multiplier(nav_drawdown_pct: Optional[float], streak: int,
                     dd_unknown: bool = False) -> tuple[float, list[str]]:
     """Fraction of the normal S/M/L size allowed right now, and why."""
     if nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_STOP * 100:
-        return 0.0, [f"DD {nav_drawdown_pct:.1f}% ≤ −{DD_STOP * 100:.0f}%"]
+        return 0.0, [f"DD {nav_drawdown_pct:.2f}% ≤ −{DD_STOP * 100:.0f}%"]
     why: list[str] = []
     mult = 1.0
     if dd_unknown:
@@ -269,7 +270,7 @@ def size_multiplier(nav_drawdown_pct: Optional[float], streak: int,
         why.append("NAV drawdown ไม่ทราบ")
     if nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_HALF * 100:
         mult = 0.5
-        why.append(f"DD {nav_drawdown_pct:.1f}% ≤ −{DD_HALF * 100:.0f}%")
+        why.append(f"DD {nav_drawdown_pct:.2f}% ≤ −{DD_HALF * 100:.0f}%")
     if streak >= LOSS_STREAK:
         mult = 0.5
         why.append(f"เสียติดกัน {streak} ไม้")
@@ -301,6 +302,8 @@ def evaluate(
     streak: int = 0,
     cash_value: Optional[float] = None,
     nav_drawdown_unknown: bool = False,
+    option_value: float = 0.0,
+    nav_value: Optional[float] = None,
 ) -> dict[str, Any]:
     """Apply the rules to aggregated long positions.
 
@@ -313,6 +316,9 @@ def evaluate(
     action drops to INFO and no longer colours the light — while `hold_status`
     says it is active (before its review date, price above its floor).
     `nav_drawdown_unknown` = the caller tried and could not measure the drawdown.
+    `cash_value`, `option_value` (premium, short lots negative) and `nav_value` are
+    reported as the caller got them from the book engine (book_core): NAV sizes a
+    new trade, and the rules and weights stay on stocks. None = cash unknown.
     """
     today = today or date.today()
     overrides = overrides or {}
@@ -410,23 +416,23 @@ def evaluate(
             flags.append("STOP_HIT")
             push("RED", "STOP_HIT",
                  f"{sym} หลุด stop {fmt_px(r['stop'])} (ราคา {fmt_px(r['price'])}, "
-                 f"{r['return_pct']:+.1f}% จากทุน) → ขาย หรือกด HOLD พร้อมเหตุผลถ้าตั้งใจถือต่อ")
+                 f"{r['return_pct']:+.2f}% จากทุน) → ขาย หรือกด HOLD พร้อมเหตุผลถ้าตั้งใจถือต่อ")
         elif r["entry_price"] > r["stop"] and \
                 (r["price"] - r["stop"]) <= NEAR_STOP_FRACTION * (r["entry_price"] - r["stop"]):
             flags.append("NEAR_STOP")
-            age = f" · ถือมา {days} วัน {r['return_pct']:+.1f}%" if stale else ""
+            age = f" · ถือมา {days} วัน {r['return_pct']:+.2f}%" if stale else ""
             push("YELLOW", "NEAR_STOP",
-                 f"{sym} ใกล้ stop {fmt_px(r['stop'])} (ห่าง {r['to_stop_pct']:.1f}%){age} → เตรียมแผนออก")
+                 f"{sym} ใกล้ stop {fmt_px(r['stop'])} (ห่าง {r['to_stop_pct']:.2f}%){age} → เตรียมแผนออก")
         if stale:
             flags.append("TIME")
         if stale and not {"STOP_HIT", "NEAR_STOP"} & set(flags):
             push("YELLOW", "TIME",
-                 f"{sym} ถือ {days} วัน ยังไม่ไปไหน ({r['return_pct']:+.1f}%) → รีวิว: ขาย, กด HOLD "
+                 f"{sym} ถือ {days} วัน ยังไม่ไปไหน ({r['return_pct']:+.2f}%) → รีวิว: ขาย, กด HOLD "
                  f"หรือระบุ strategy เป็น Value/Core ถ้าตั้งใจถือยาว")
         if r["weight_pct"] > MAX_WEIGHT * 100:
             flags.append("OVERWEIGHT")
             push("YELLOW", "OVERWEIGHT",
-                 f"{sym} หนัก {r['weight_pct']:.1f}% ของพอร์ต (เพดาน {MAX_WEIGHT * 100:.0f}%) → ลดขนาด")
+                 f"{sym} หนัก {r['weight_pct']:.2f}% ของพอร์ต (เพดาน {MAX_WEIGHT * 100:.0f}%) → ลดขนาด")
         r["flags"] = flags
 
     sector_rows = sorted(
@@ -439,7 +445,7 @@ def evaluate(
         if s["breach"]:
             actions.append(_action(
                 "YELLOW", "SECTOR", None,
-                f"กลุ่ม {s['sector']} รวม {s['weight_pct']:.1f}% (เพดาน {MAX_SECTOR * 100:.0f}%) "
+                f"กลุ่ม {s['sector']} รวม {s['weight_pct']:.2f}% (เพดาน {MAX_SECTOR * 100:.0f}%) "
                 f"→ อย่าเพิ่มตัวในกลุ่มนี้",
                 {"sector": s["sector"], "weight_pct": round(s["weight_pct"], 2)},
             ))
@@ -459,13 +465,13 @@ def evaluate(
     if nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_STOP * 100:
         book.append(_action(
             "RED", "DD_STOP", None,
-            f"NAV ลงจากจุดสูงสุด {nav_drawdown_pct:.1f}% (เพดาน −{DD_STOP * 100:.0f}%) "
+            f"NAV ลงจากจุดสูงสุด {nav_drawdown_pct:.2f}% (เพดาน −{DD_STOP * 100:.0f}%) "
             f"→ หยุดเปิดไม้ใหม่ รีวิวทั้งพอร์ตก่อน",
         ))
     elif nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_HALF * 100:
         book.append(_action(
             "YELLOW", "DD_HALF", None,
-            f"NAV ลงจากจุดสูงสุด {nav_drawdown_pct:.1f}% (เกิน −{DD_HALF * 100:.0f}%) → ไม้ใหม่ใช้ครึ่งไซซ์",
+            f"NAV ลงจากจุดสูงสุด {nav_drawdown_pct:.2f}% (เกิน −{DD_HALF * 100:.0f}%) → ไม้ใหม่ใช้ครึ่งไซซ์",
         ))
     if streak >= LOSS_STREAK:
         book.append(_action(
@@ -503,7 +509,6 @@ def evaluate(
                 r[k] = round(r[k], 2)
     rows.sort(key=lambda r: (not r["flags"], r["to_stop_pct"] if r["to_stop_pct"] is not None else 1e9))
 
-    nav = total + cash_value if cash_value is not None else None
     return {
         "light": light,
         "actions": actions,
@@ -511,7 +516,8 @@ def evaluate(
         "sectors": [{**s, "weight_pct": round(s["weight_pct"], 2)} for s in sector_rows],
         "invested_value": round(total, 2),
         "cash_value": round(cash_value, 2) if cash_value is not None else None,
-        "nav_value": round(nav, 2) if nav is not None else None,
+        "option_value": round(option_value, 2),
+        "nav_value": round(nav_value, 2) if nav_value is not None else None,
         "day_pnl_pct": round(day_pnl_pct, 2) if day_pnl_pct is not None else None,
         "nav_drawdown_pct": round(nav_drawdown_pct, 2) if nav_drawdown_pct is not None else None,
         "loss_streak": streak,
@@ -751,7 +757,7 @@ def _r_stats(trades: list[dict]) -> dict[str, Any]:
     losses = [t for t in trades if t["return_pct"] <= 0]
     return {
         "n": n,
-        "win_pct": round(len(wins) / n * 100, 1),
+        "win_pct": round(len(wins) / n * 100, 2),
         "avg_return_pct": round(sum(t["return_pct"] for t in trades) / n, 2),
         "expectancy_r": round(sum(t["r"] for t in trades) / n, 2),
         "avg_win_r": round(sum(t["r"] for t in wins) / len(wins), 2) if wins else None,
@@ -859,7 +865,7 @@ def trade_report(
             b: sum(b in t["breaks"] for t in trades) for b in ("LOSS_PAST_STOP", "HELD_LOSER")
         },
         "manual_stop_pct": round(
-            sum(t["stop_source"] == "MANUAL" for t in trades) / len(trades) * 100, 1
+            sum(t["stop_source"] == "MANUAL" for t in trades) / len(trades) * 100, 2
         ) if trades else None,
         "monthly": [
             {"month": m, **_r_stats(ts), "breaks": sum(bool(t["breaks"]) for t in ts)}
@@ -1042,13 +1048,13 @@ def _cf_stats(pairs: list[tuple[float, float, bool]]) -> dict[str, Any]:
         "n": n,
         "actual_avg_pct": round(sum(act) / n, 2),
         "stop_avg_pct": round(sum(stp) / n, 2),
-        "actual_sum_pct": round(sum(act), 1),
-        "stop_sum_pct": round(sum(stp), 1),
-        "actual_win_pct": round(sum(a > 0 for a in act) / n * 100, 1),
-        "stop_win_pct": round(sum(b > 0 for b in stp) / n * 100, 1),
+        "actual_sum_pct": round(sum(act), 2),
+        "stop_sum_pct": round(sum(stp), 2),
+        "actual_win_pct": round(sum(a > 0 for a in act) / n * 100, 2),
+        "stop_win_pct": round(sum(b > 0 for b in stp) / n * 100, 2),
         "actual_worst_pct": round(min(act), 2),
         "stop_worst_pct": round(min(stp), 2),
-        "stopped_pct": round(sum(st for _, _, st in pairs) / n * 100, 1),
+        "stopped_pct": round(sum(st for _, _, st in pairs) / n * 100, 2),
         "winners_cut": cut,          # would have been stopped out of a trade that ended green
         "losses_saved": saved,       # stop exit better than the real exit
     }
@@ -1058,7 +1064,7 @@ def _counterfactual(trades: list[dict]) -> dict[str, Any]:
     pairs = [(t["return_pct"], t["cf_return_pct"], t["cf_stopped"])
              for t in trades if t.get("cf_return_pct") is not None]
     out = _cf_stats(pairs)
-    out["coverage_pct"] = round(len(pairs) / len(trades) * 100, 1) if trades else 0.0
+    out["coverage_pct"] = round(len(pairs) / len(trades) * 100, 2) if trades else 0.0
     out["entry_mismatch"] = [
         {"symbol": t["symbol"], "date_entry": t["date_entry"], "return_pct": t["return_pct"]}
         for t in trades if t.get("entry_mismatch")

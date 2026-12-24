@@ -326,6 +326,7 @@ def cross_endpoint(ctx):
         "total_dividends_base": sum(r["total_dividends_base"] for r in accounts.values()),
         "pnl_base": summary["total_pnl_base"], "open_cost_base": summary["total_open_cost_base"],
         "cash_base": summary["total_cash_base"], "cash_adjustment_base": summary["total_cash_adjustment_base"],
+        "cash_fx_base": summary.get("total_cash_fx_base", 0),
     }}
     cash = _rows(ctx.conn, "cash_ledger")
     for aid, s in scopes.items():
@@ -345,7 +346,7 @@ def cross_endpoint(ctx):
             ("realized: summary vs NAV", s["pnl_base"], h["realized_pnl"]),
             ("realized: summary vs returns", s["pnl_base"], r["realized"]),
             ("open cost: summary vs NAV", s["open_cost_base"], h["open_cost_basis"]),
-            ("cash identity", s["cash_base"], s["total_invested_base"] + s["pnl_base"] + s["total_dividends_base"] - s["open_cost_base"] + s["cash_adjustment_base"]),
+            ("cash identity", s["cash_base"], s["total_invested_base"] + s["pnl_base"] + s["total_dividends_base"] - s["open_cost_base"] + s["cash_adjustment_base"] + s.get("cash_fx_base", 0)),
             ("cash: summary vs NAV", s["cash_base"], h["cash_balance"]),
             ("NAV: returns vs NAV history", r["nav_now"], h["nav_with_cash"]),
         ]

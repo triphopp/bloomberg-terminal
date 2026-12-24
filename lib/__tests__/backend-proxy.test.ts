@@ -167,7 +167,7 @@ test("a route that calls fetch by hand has a timeout (or the page's own signal) 
 });
 
 // Goes down only: a new pass-through route is `backendProxy(req, path)`.
-const BY_HAND_MAX = 74;
+const BY_HAND_MAX = 73;
 test("no new hand-written pass-through route", () => {
   const byHand = routes.filter((r) => /\bfetch\(/.test(r.text)).length;
   assert.ok(

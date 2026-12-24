@@ -16,6 +16,8 @@
 //!   hmm — Gaussian-HMM Baum–Welch, full / diag covariance (analytics/gaussian_hmm.py)
 //!   acct — portfolio accounting from the bt_core crate: NAV replay + today's mark (nav_core.py),
 //!          ANALYTICS statistics + NAV index (perf_core.py)
+//!   book — the open book from bt_core: every lot valued once, NAV, exposure, leverage, greeks,
+//!          and the account summary (book_core.py)
 //!   hedgesim — tape hedge-test simulator: days with a set dealer gamma, the FE-OLS / HC1
 //!              estimator on day moment sums, permutation test (analytics/hedge_sim.py)
 //!   symsearch — symbol search over the listing: sorted arrays + binary search (symbol_search.py)
@@ -25,6 +27,8 @@
 //!   rolling — trailing-window statistics: robust volume z, OLS slope t, percentile rank (rolling_stats.py)
 //!   signals — the watchlist signal panel: EMA, RSI, RVOL, MACD, Donchian, 52w, ATR (signal_panel.py)
 //!   rotation — cap-weighted group index + weekly RRG ratio / momentum (rotation_calc.py)
+//!   riskline — the portfolio risk line: daily exposure, ex-ante σ / CVaR, risk added by trades,
+//!              behaviour after gains and in drawdowns (risk_line.py)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -32,6 +36,7 @@
 use pyo3::prelude::*;
 
 mod acct;
+mod book;
 mod evstudy;
 mod gex;
 mod hedgesim;
@@ -39,6 +44,7 @@ mod hmm;
 mod iv;
 mod paths;
 mod rolling;
+mod riskline;
 mod rotation;
 mod signals;
 mod sip;
@@ -82,6 +88,9 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let acct_mod = PyModule::new(py, "acct")?;
     acct::register(&acct_mod)?;
     m.add_submodule(&acct_mod)?;
+    let book_mod = PyModule::new(py, "book")?;
+    book::register(&book_mod)?;
+    m.add_submodule(&book_mod)?;
     let symsearch_mod = PyModule::new(py, "symsearch")?;
     symsearch::register(&symsearch_mod)?;
     m.add_submodule(&symsearch_mod)?;
@@ -100,5 +109,8 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let rotation_mod = PyModule::new(py, "rotation")?;
     rotation::register(&rotation_mod)?;
     m.add_submodule(&rotation_mod)?;
+    let riskline_mod = PyModule::new(py, "riskline")?;
+    riskline::register(&riskline_mod)?;
+    m.add_submodule(&riskline_mod)?;
     Ok(())
 }

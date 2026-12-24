@@ -117,8 +117,8 @@ def client(store, monkeypatch):
     app = FastAPI()
     app.include_router(options_router.router)
     options_router._gex_cache.clear()
-    import routers.risk as risk
-    monkeypatch.setattr(risk, "_risk_free", lambda ccy: {"rate": 0.04, "source": "test", "as_of": None})
+    import risk_free
+    monkeypatch.setattr(risk_free, "short_rate", lambda ccy="USD": {"rate": 0.04, "source": "test", "series": "T", "as_of": None})
     return TestClient(app)
 
 

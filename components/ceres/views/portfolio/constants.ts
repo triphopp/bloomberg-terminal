@@ -237,3 +237,8 @@ export const ALLOC_COLORS = [
  *  width everywhere, so the right edges line up down the page). */
 export const ANALYTICS_SIDE_COLS =
   "grid grid-cols-1 gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_340px]";
+
+/** The column of a PORT page that reads as notes (ANALYTICS 2026-12-09, RISK 2026-12-22):
+ *  a margin each side, a width that stops growing, sections spaced instead of boxed. */
+export const PAGE_COLUMN =
+  "mx-auto w-full max-w-[1560px] px-4 md:px-8 xl:px-14 py-5 flex flex-col gap-9";

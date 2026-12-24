@@ -1,5 +1,6 @@
 from datetime import datetime
 
+import option_contract
 from sources import market_data
 from .base_options import OptionContract, OptionMarketData, OptionsProvider
 
@@ -18,11 +19,11 @@ class YahooOptionsProvider(OptionsProvider):
         return 15
 
     async def get_expirations(self, underlying: str) -> list[str]:
-        t = market_data.get_ticker(underlying.upper())
+        t = market_data.get_ticker(option_contract.yahoo_symbol(underlying))
         return list(t.options or [])
 
     async def get_market_data(self, contract: OptionContract) -> OptionMarketData | None:
-        t = market_data.get_ticker(contract.underlying.upper())
+        t = market_data.get_ticker(option_contract.yahoo_symbol(contract.underlying))
         expirations = t.options or []
         if contract.expiry not in expirations:
             return None
@@ -30,6 +31,8 @@ class YahooOptionsProvider(OptionsProvider):
         chain = t.option_chain(contract.expiry)
         df = chain.calls if contract.option_type == "call" else chain.puts
         row = df[df["strike"] == contract.strike]
+        if "contractSymbol" in row:
+            row = row[[option_contract.in_series(contract.underlying, s) for s in row["contractSymbol"]]]
         if row.empty:
             return None
 
@@ -72,7 +75,7 @@ class YahooOptionsProvider(OptionsProvider):
         )
 
     async def get_chain(self, underlying: str, expiry: str) -> dict:
-        t = market_data.get_ticker(underlying.upper())
+        t = market_data.get_ticker(option_contract.yahoo_symbol(underlying))
         chain = t.option_chain(expiry)
         freshness = self.make_freshness().__dict__
         return {

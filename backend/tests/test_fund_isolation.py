@@ -129,12 +129,15 @@ def _probes(mods):
         "cash": lambda s: _call(pv2.list_cash, account_id=s),
         "cash_adjustments": lambda s: _call(pv2.list_cash_adjustments, account_id=s),
         "dividends": lambda s: _call(pv2.list_dividends, account_id=s),
+        "dividend_totals": lambda s: _call(pv2.get_dividend_totals, account_id=s),
         "dividend_reinvest": lambda s: _call(pv2.get_dividend_reinvest, account_id=s),
         "takeover": lambda s: _call(pv2.get_takeover, account_id=s),
         "cost_overrides": lambda s: _call(pv2.get_cost_overrides, account_id=s),
         "audit_log": lambda s: _call(pv2.get_recent_audit_log, account_id=s),
         "audit_events": lambda s: _call(pv2.list_audit_events, account_id=s),
         "open_positions": lambda s: _call(pv2.get_open_positions, account_id=s),
+        "open_positions_last": lambda s: (_call(pv2.get_open_positions, account_id=s),
+                                          _call(pv2.get_open_positions_last, account_id=s)["payload"])[1],
         "returns": lambda s: _call(pv2.get_portfolio_returns, account_id=s),
         "nav_history": lambda s: _call(pv2.get_nav_history, account_id=s),
         "analytics": lambda s: _call(pv2.get_analytics, account_id=s),
@@ -155,6 +158,8 @@ def _probes(mods):
             "2026-02-06", s, "THB", with_calendar=False, fetch_market=False),
         "journal_day_opened": lambda s: mods["journal"].day(
             "2026-01-05", s, "THB", with_calendar=False, fetch_market=False),
+        # PORT → RISK → risk line (closes from the test database only).
+        "risk_line": lambda s: _with_conn(mods, lambda c: __import__("risk_line").build(c, s, 365, fetch=False)),
         "risk_positions": lambda s: [
             {k: p.get(k) for k in ("account_id", "symbol", "volume")}
             for p in risk._open_positions_priced(s)],

@@ -12,6 +12,10 @@ was fed in (the trades on record, the prices).
 | `nav` | `backend/scripts/backfill_nav.py` (`build`, `trading_days`, `nav_with_cash`) | day-by-day NAV replay: lots held on d, closes ffilled, USD/THB close ffill+bfill, unpriced lots carried at cost |
 | `mark` | the arithmetic of `_maybe_capture_nav` (`routers/portfolio_v2.py`) | today's mark-to-market per account and book (equities, option values given, dividends, invested) |
 | `perf` | GET `/analytics` and `/nav-index` (`routers/portfolio_v2.py`; twins in `perf_core.py`) | PORT → ANALYTICS: closed-trade statistics by sector / strategy / month / day / symbol / sub-port / account, open cost by sector; the time-weighted NAV index; its benchmark leg (FX translation, ffill, rebase). `py_round` = Python's `round(x, n)` |
+| `option_model` | `analytics/american_iv.py`, `analytics/option_payoff.leg_greeks` | one option: CRR American lattice, Black–Scholes / Black-76, IV bisection, position greeks. `bt_native.iv` uses the same lattice, so the chain's CRR IV and a held lot's greeks are one model |
+| `book` | the arithmetic of `portfolio_options.py`, `/open-positions` and `routers/risk.py` (twins in `book_core.py`) | the open book: option lots, stock lots, NAV, gross / net, exposure per symbol, leverage, option totals. NAV = stocks + cash + option premium; delta notional is exposure, never NAV |
+| `dividend` | — (twin `backend/dividend_core.py`) | when a dividend is money (its pay date) and until then pending; its value; totals per account and per month / quarter / year by asset. `mark`, `summary` and `wallet` use its rules |
+| `summary` | GET `/summary` (`routers/portfolio_v2.py`; twin in `book_core.py`) | per account and in total: realized / economic P&L, YTD, dividends, open cost, derived and reconciled cash, options |
 | `api` | — | JSON in / JSON out for the binding |
 | `dates` | — | ISO date ↔ day number, weekday, Python's `[:10]` |
 
@@ -67,7 +71,8 @@ last bit of a total; the golden test would show it.
 
 ## Not yet
 
-- Option valuation (chains, greeks) stays in Python (`portfolio_options.py`,
-  `bt_native.iv`); the restated NAV covers equities like `backfill_nav.py`.
-- Risk (VaR / CVaR / CAPM), the allocation history and the other calculations
+- The restated NAV covers equities like `backfill_nav.py`; option lots are valued
+  live only (`book`).
+- Risk (VaR / CVaR / CAPM), the margin and guard rules, foreign cash at today's
+  rate (`cash_fx.py`), the allocation history and the other calculations
   move module by module.

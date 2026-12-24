@@ -7,9 +7,10 @@ import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
+import { apiGet } from "../lib/api";
 import type { IvMinimumResponse } from "../lib/iv-minimum";
 import { patchOvernight, patchQuote } from "../lib/live-quotes";
-import { SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
+import { type OptionTerms, SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
 import { isOpenMarketState } from "../lib/stream-cadence";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
 
@@ -334,6 +335,25 @@ export function useOptions(
     enabled: !!symbol,
     staleTime: 5 * 60_000,
     refetchInterval: refetchMs,
+    retry: QUERY_RETRY_ONCE,
+  });
+}
+
+/**
+ * What the page prices options with: exercise style and short rate, both the backend's
+ * (`option_contract.py`, `risk_free.py`; a saved chain's own rate). The page keeps neither —
+ * wait for the answer, never stand in a rate or test the symbol for a `^`.
+ */
+export function useOptionTerms(symbol: string | null, enabled = true, saved = SAVED_AUTO) {
+  return useQuery<OptionTerms>({
+    queryKey: ["options", "terms", symbol, saved],
+    queryFn: ({ signal }) =>
+      apiGet<OptionTerms>(
+        `/api/options/terms?${new URLSearchParams({ symbol: symbol as string, saved })}`,
+        signal
+      ),
+    enabled: !!symbol && enabled,
+    staleTime: 5 * 60_000,
     retry: QUERY_RETRY_ONCE,
   });
 }

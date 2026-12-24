@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PORT → RISK → BUDGET · FACTOR (lower panel): "what is the book betting on".
+ * PORT → RISK → REBALANCE · BUDGET (bottom panel): "what is the book betting on".
  *
  * The book's returns regressed on market-wide drivers (US / Thai equity, size,
  * value, momentum, rates, credit, USD/THB, oil, gold, Bitcoin — each a liquid
@@ -99,13 +99,10 @@ export function FactorExposurePanel({
   });
 
   const shell = (body: React.ReactNode) => (
-    <div
-      className="rounded p-2 flex flex-col gap-2 font-mono"
-      style={{ border: `1px solid ${colors.border}`, fontSize: 10 }}
-    >
-      <div className="flex items-baseline gap-3 flex-wrap">
+    <div className="flex flex-col gap-2.5 font-mono text-[10px]">
+      <div className="flex items-baseline gap-3 flex-wrap pb-1.5 border-b border-bb-border-mid">
         <span className="font-bold" style={{ color: colors.accent, letterSpacing: "0.08em" }}>
-          FACTOR EXPOSURE · พอร์ตเดิมพันกับอะไร
+          พอร์ตกำลังเดิมพันกับอะไร
         </span>
         <div className="flex items-baseline gap-2 ml-auto" style={{ fontSize: 9 }}>
           <span style={{ color: colors.textSecondary }}>ย้อนหลัง</span>
@@ -315,7 +312,8 @@ export function FactorExposurePanel({
       <div style={{ color: colors.textSecondary, opacity: 0.75, fontSize: 8.5, lineHeight: 1.5 }}>
         ผลตอบแทนรวม {data.horizon_days} วันแบบซ้อนกัน (หุ้นไทยปิดก่อนสหรัฐเปิด — รายวันจะเห็น beta ต่ำเกินจริง) ·
         ผลตอบแทนหุ้นคิดเป็น {data.base_currency} ปัจจัยคิดในสกุลของมันเอง ค่าเงินจึงไปอยู่บรรทัดดอลลาร์เทียบบาท ·
-        น้ำหนักเทียบ NAV (เงินสดไม่มี beta) · beta คือความสัมพันธ์ในอดีต ไม่ใช่คำพยากรณ์ · ณ {data.as_of}
+        น้ำหนักเทียบ NAV (เงินสดไม่มี beta · ออปชันนับตาม delta จึงรวมกันเกิน 100% ได้) · beta คือความสัมพันธ์ในอดีต
+        ไม่ใช่คำพยากรณ์ · ณ {data.as_of}
         {data.excluded.length > 0 &&
           ` · ไม่รวม ${data.excluded.map((e) => e.symbol).join(", ")} (ประวัติราคาสั้น)`}
         {data.missing_factors.length > 0 && ` · ไม่มีข้อมูลปัจจัย ${data.missing_factors.join(", ")}`}

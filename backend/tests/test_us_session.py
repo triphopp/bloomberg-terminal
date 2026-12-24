@@ -76,3 +76,12 @@ def test_the_writer_files_a_snapshot_under_the_session(monkeypatch):
     monkeypatch.setattr(us_session, "session_date", lambda now=None: date(2026, 10, 2))
     assert opt._record_iv_snapshot("spy", "2099-01-16", 500.0, 500.0, 0.2, 0.2, 0.2) is True
     assert rows[0][0] == "SPY" and rows[0][1] == "2026-10-02"
+
+
+def test_marks_are_final_half_an_hour_after_the_bell_until_the_next_open():
+    import price_bars
+    assert us_session.MARK_SETTLE == price_bars.SETTLE
+    at = lambda s: us_session.marks_final(us_session.parse_utc(s))
+    assert not at("2026-12-22 15:00:00") and not at("2026-12-22 21:29:59")   # 10:00, 16:29:59 ET
+    assert at("2026-12-22 21:30:00") and at("2026-12-23 14:29:59")           # 16:30, 09:29:59 the next day
+    assert not at("2026-12-23 14:30:00") and at("2026-12-20 03:00:00")       # the open, a Saturday

@@ -21,6 +21,11 @@ nothing is `abs()`-ed. A short lot therefore has a negative cost (the credit
 received) and a negative market value (the liability) — which is what makes
 `market_value - cost` come out as the correct unrealized P&L on both sides.
 
+**Who computes (2026-12-23).** This module fetches (chains, spots, tree inputs) and
+reads SQLite; what a lot is worth, its greeks and its exposure come from the book
+engine (`book_core.value_options`: Rust `bt_native.book`, Python twin). Do not
+price a held lot anywhere else.
+
 **Greeks model (2026-12-05).** A US stock / ETF lot is priced the way the payoff's
 T+0 line prices it (`analytics.option_payoff.leg_greeks`): CRR American tree with
 discrete dividends, the short rate and the residual yield of its expiry, at the
@@ -56,8 +61,11 @@ from typing import Iterable, Mapping, Optional
 
 from cache import TTLCache
 import account_scope
+import book_core
+import option_contract
+import risk_free
 from db import get_db
-from analytics.option_payoff import LegPricing, leg_greeks
+from analytics.option_payoff import LegPricing
 from portfolio_currency import convert_amount, normalize_currency, report_currency
 from sources import market_data
 
@@ -104,26 +112,6 @@ def _day(v) -> Optional[str]:
     return s or None
 
 
-# A Yahoo IV under this is a market-shut placeholder, not a volatility.
-_YAHOO_IV_FLOOR = 0.01
-
-
-def _iv_from_mark(mark: float, spot: float, strike: float, expiry: str,
-                  opt_type: str, on: Optional[date] = None) -> Optional[float]:
-    """Black-76 IV of `mark` with forward = spot, None when the mark sits on or
-    outside the no-arbitrage bounds (or the contract has no time left)."""
-    try:
-        exp = datetime.strptime(str(expiry)[:10], "%Y-%m-%d").date()
-    except ValueError:
-        return None
-    days = (exp - (on or date.today())).days + 1  # expires at that day's close
-    if days <= 0 or not (spot > 0 and strike > 0 and mark > 0):
-        return None
-    from analytics.american_iv import black76_iv
-    v = float(black76_iv(mark, spot, strike, days / 365.0, opt_type == "call"))
-    return v if v == v and v > 0 else None
-
-
 def _is_expired(expiry: str, on: Optional[date] = None) -> bool:
     ref = on or date.today()
     try:
@@ -142,7 +130,7 @@ def underlying_spot(symbol: str) -> Optional[float]:
     if cached is not None:
         return cached
     try:
-        info = market_data.get_fast_info(sym)
+        info = market_data.get_fast_info(option_contract.yahoo_symbol(sym))
         price = getattr(info, "last_price", None) or getattr(info, "regular_market_price", None)
     except Exception:
         logger.debug("spot lookup failed for %s", sym, exc_info=True)
@@ -156,20 +144,21 @@ def underlying_spot(symbol: str) -> Optional[float]:
 
 def _chain_rows(underlying: str, expiry: str) -> dict:
     """`{(option_type, strike): {last, bid, ask, iv}}` for one expiry."""
-    key = f"{underlying}|{expiry}"
-    cached = _chain_cache.get(key)
-    if cached is not None:
-        return cached
+    # One pull however many ask: /open-positions, /summary and the guard all start together.
+    table = _chain_cache.get_or_set(f"{underlying}|{expiry}", lambda: _load_chain_rows(underlying, expiry))
+    return table if table is not None else _load_chain_rows(underlying, expiry)
 
+
+def _load_chain_rows(underlying: str, expiry: str) -> dict:
     table: dict = {}
     try:
-        ticker = market_data.get_ticker(underlying)
+        ticker = market_data.get_ticker(option_contract.yahoo_symbol(underlying))
         if expiry in (ticker.options or []):
             chain = ticker.option_chain(expiry)
             for opt_type, df in (("call", chain.calls), ("put", chain.puts)):
                 for rec in df.to_dict("records"):
                     strike = rec.get("strike")
-                    if strike is None:
+                    if strike is None or not option_contract.in_series(underlying, rec.get("contractSymbol")):
                         continue
                     table[(opt_type, round(float(strike), 4))] = {
                         "last": rec.get("lastPrice"),
@@ -179,8 +168,6 @@ def _chain_rows(underlying: str, expiry: str) -> dict:
                     }
     except Exception:
         logger.debug("option chain fetch failed for %s %s", underlying, expiry, exc_info=True)
-
-    _chain_cache.set(key, table)
     return table
 
 
@@ -188,55 +175,18 @@ def american_inputs(underlying: str, expiry: str) -> tuple[Optional[LegPricing],
     """The tree inputs and American IVs of one expiry — the ones the payoff's T+0
     line uses (`routers.options._payoff_market`). (None, {}, note) for an index
     option or when they cannot be had: the lot is then Black-Scholes."""
-    key = f"{underlying}|{expiry}"
-    cached = _american_cache.get(key)
-    if cached is not None:
-        return cached
+    out = _american_cache.get_or_set(f"{underlying}|{expiry}", lambda: _load_american_inputs(underlying, expiry))
+    return out if out is not None else _load_american_inputs(underlying, expiry)
+
+
+def _load_american_inputs(underlying: str, expiry: str) -> tuple[Optional[LegPricing], dict, Optional[str]]:
     try:
         # Imported here: routers.options imports this module.
         from routers.options import _payoff_market
-        out = _payoff_market(underlying, expiry)
+        return _payoff_market(underlying, expiry)
     except Exception as exc:  # noqa: BLE001 — greeks fall back to Black-Scholes
         logger.debug("american inputs failed for %s %s", underlying, expiry, exc_info=True)
-        out = (None, {}, f"{underlying} {expiry}: market inputs unavailable ({type(exc).__name__})")
-    _american_cache.set(key, out)
-    return out
-
-
-def _intrinsic(option_type: str, strike: float, spot: Optional[float]) -> float:
-    if not spot:
-        return 0.0
-    return max(spot - strike, 0.0) if option_type == "call" else max(strike - spot, 0.0)
-
-
-def _mark_for(row: Mapping[str, object], quote: Optional[dict], spot: Optional[float]) -> tuple[float, str]:
-    """Price per contract-share, plus where it came from.
-
-    Falls back down a ladder rather than dropping the lot: a position with no
-    quote still has to appear in NAV, and silently valuing it at zero would
-    read as a total loss.
-    """
-    opt_type = str(row.get("option_type") or "call")
-    strike = _f(row.get("strike"))
-    if _is_expired(str(row.get("expiry") or "")):
-        return _intrinsic(opt_type, strike, spot), "intrinsic_expired"
-    if quote:
-        last = _f(quote.get("last"))
-        bid, ask = _f(quote.get("bid")), _f(quote.get("ask"))
-        two_sided = bid > 0 and ask >= bid
-        # A thin contract's last trade can be days old: 2.35 against a 4.60 /
-        # 9.40 book. Outside the book it is not a price anyone would deal at
-        # now, so the mid stands in. Mirrors `optionMark` in
-        # components/ceres/views/portfolio/option-live.ts.
-        if last > 0 and (not two_sided or bid <= last <= ask):
-            return last, "last"
-        if two_sided:
-            return (bid + ask) / 2.0, "mid"
-        if last > 0:
-            return last, "last"
-        if ask > 0:
-            return ask, "ask"
-    return _f(row.get("entry_price")), "entry_cost"
+        return None, {}, f"{underlying} {expiry}: market inputs unavailable ({type(exc).__name__})"
 
 
 # ── valuation ────────────────────────────────────────────────────────────────
@@ -255,6 +205,7 @@ def value_option_rows(
 
     pairs: list[tuple[str, str]] = []
     unders: list[str] = []
+    european: set[tuple[str, str]] = set()
     for p in positions:
         u = str(p.get("underlying") or "").upper()
         e = str(p.get("expiry") or "")[:10]
@@ -262,6 +213,8 @@ def value_option_rows(
             pairs.append((u, e))
         if u and u not in unders:
             unders.append(u)
+        if (p.get("exercise_style") or option_contract.exercise_style(u)) == option_contract.EUROPEAN:
+            european.add((u, e))   # Black-Scholes is its model: no tree to feed
     live = [pe for pe in pairs if with_greeks and not _is_expired(pe[1])]
 
     # Every input is a network wait when its cache is cold (chain, spot, and for
@@ -269,149 +222,57 @@ def value_option_rows(
     with ThreadPoolExecutor(max_workers=8) as pool:
         chain_f = {pe: pool.submit(_chain_rows, *pe) for pe in pairs}
         spot_f = {u: pool.submit(underlying_spot, u) for u in unders}
-        american_f = {pe: pool.submit(american_inputs, *pe) for pe in live}
+        american_f = {pe: pool.submit(american_inputs, *pe) for pe in live if pe not in european}
+        rate_f = pool.submit(risk_free.continuous) if live else None
     chains = {pe: f.result() for pe, f in chain_f.items()}
     spots: dict[str, Optional[float]] = {u: f.result() for u, f in spot_f.items()}
     american: dict[tuple[str, str], tuple] = {pe: f.result() for pe, f in american_f.items()}
 
-    out: list[dict] = []
+    lots: list[dict] = []
+    pricings: list[LegPricing] = []
+    pricing_at: dict[tuple[str, str], int] = {}
     for p in positions:
         u = str(p.get("underlying") or "").upper()
         e = str(p.get("expiry") or "")[:10]
-        opt_type = str(p.get("option_type") or "call")
-        strike = _f(p.get("strike"))
-        qty = _f(p.get("quantity"))
-        mult = option_multiplier(p)
-        ccy = option_currency(p)
-        spot = spots.get(u)
-
-        quote = chains.get((u, e), {}).get((opt_type, round(strike, 4)))
-        mark, mark_source = _mark_for(p, quote, spot)
-
-        cost_native = _f(p.get("entry_price")) * qty * mult
-        mv_native = mark * qty * mult
-        unreal_native = mv_native - cost_native
-
-        entry_day = _day(p.get("entry_date"))
-        cost_base = convert_amount(cost_native, ccy, base, date=entry_day)
-        mv_base = convert_amount(mv_native, ccy, base)
-        unreal_base = mv_base - cost_base
-
-        delta = gamma = theta = vega = None
-        delta_notional_native = None
-        greeks_model = None
+        contract = (str(p.get("option_type") or "call"), round(_f(p.get("strike")), 4))
         pricing, american_ivs, _ = american.get((u, e), (None, {}, None))
-        # The tree prices at the IV the tree solved from the mid; Yahoo's IV is
-        # the fallback when the contract has no two-sided quote (market shut).
-        iv = american_ivs.get((opt_type, round(strike, 4)))
-        iv_source = "crr_american" if iv else None
-        two_sided = bool(quote) and _f(quote.get("bid")) > 0 and _f(quote.get("ask")) > 0
-        if not iv and not two_sided and with_greeks and spot and mark > 0 \
-                and not _is_expired(e):
-            # Market shut: Yahoo zeroes bid/ask and leaves placeholder IVs
-            # (0.25 / 0.125 / 0.0625 / ~0 seen on INTC calls 2026-12-08) — a call
-            # worth $2.53 read Δ = Γ = 0. The IV the mark itself implies
-            # (Black-76, forward ≈ spot, no rate or dividend) keeps the greeks
-            # in step with the price shown.
-            iv = _iv_from_mark(mark, spot, strike, e, opt_type)
-            iv_source = "mark" if iv else None
-        if not iv:
-            iv = quote.get("iv") if quote else None
-            if iv is not None and _f(iv) < _YAHOO_IV_FLOOR:
-                iv = None  # a placeholder, not a volatility
-            iv_source = "yahoo" if iv and _f(iv) > 0 else None
-        if with_greeks and spot and iv and _f(iv) > 0 and not _is_expired(e):
-            g = leg_greeks(
-                {"expiry": e, "strike": strike, "option_type": opt_type},
-                spot, _f(iv), pricing,
-            )
-            if g is not None:
-                delta, gamma, theta, vega = g["delta"], g["gamma"], g["theta"], g["vega"]
-                greeks_model = g["model"]
-        if delta is None and _is_expired(e):
-            # An expired lot is either exercised stock or nothing; its residual
-            # exposure is binary, not a Black-Scholes number. Gamma/theta/vega
-            # are genuinely undefined past expiry and stay None.
-            intrinsic = _intrinsic(opt_type, strike, spot)
-            delta = (1.0 if opt_type == "call" else -1.0) if intrinsic > 0 else 0.0
-        if delta is not None and spot:
-            delta_notional_native = delta * qty * mult * spot
+        if pricing is not None and (u, e) not in pricing_at:
+            pricing_at[(u, e)] = len(pricings)
+            pricings.append(pricing)
+        quote = chains.get((u, e), {}).get(contract)
+        lots.append({
+            "underlying": u,
+            "expiry": e,
+            "is_call": contract[0] == "call",
+            "strike": _f(p.get("strike")),
+            "quantity": _f(p.get("quantity")),
+            "entry_price": _f(p.get("entry_price")),
+            "multiplier": option_multiplier(p),
+            "currency": option_currency(p),
+            "entry_date": _day(p.get("entry_date")),
+            "spot": book_core.num(spots.get(u)),
+            "quote": {k: book_core.num(quote.get(k)) for k in ("last", "bid", "ask", "iv")} if quote else None,
+            "american_iv": book_core.num(american_ivs.get(contract)),
+            "pricing": pricing_at.get((u, e)),
+        })
 
-        # Dollar greeks, always reported in USD: they answer "how many dollars
-        # does this move", which is a question about the contract's own market,
-        # not about the report currency the rest of PORT rolls up in.
-        size = qty * mult
-
-        def _to_usd(v: Optional[float]) -> Optional[float]:
-            return None if v is None else round(convert_amount(v, ccy, "USD"), 2)
-
-        delta_exp = None if (delta is None or not spot) else delta * size * spot
-        gamma_exp = None if (gamma is None or not spot) else gamma * size * spot * spot * 0.01
-        theta_exp = None if theta is None else theta * size
-        vega_exp = None if vega is None else vega * size
-        mv_usd = convert_amount(mv_native, ccy, "USD")
-        cost_usd = convert_amount(cost_native, ccy, "USD", date=entry_day)
-
+    # `iv_source`: "crr_american" (solved from the mid on the tree) | "mark"
+    # (Black-76 off the price shown, no two-sided quote) | "yahoo" | None.
+    # `greeks_model`: "crr_american" | "black_scholes" | None (no greeks).
+    # `delta`…`vega` are per contract-share: theta per calendar day, vega per
+    # 1pp of IV, gamma per $1 of spot. The `*_exp_usd` are the lot's.
+    for p, lot, priced in zip(positions, lots, book_core.value_options(
+            lots, pricings, base, date.today(), with_greeks=with_greeks,
+            rate=rate_f.result() if rate_f else risk_free.FALLBACK_USD_CONTINUOUS)):
         p.update({
             "instrument": "option",
-            "symbol": f"{u} {e} {strike:g}{'C' if opt_type == 'call' else 'P'}",
-            "currency": ccy,
-            "multiplier": mult,
-            "spot": spot,
-            "mark": round(mark, 4),
-            "mark_source": mark_source,
-            "mark_stale": mark_source == "entry_cost",
-            "expired": _is_expired(e),
-            "implied_volatility": _f(iv) if iv is not None else None,
-            # "crr_american" (solved from the mid on the tree) | "yahoo" | None.
-            "iv_source": iv_source,
-            # "crr_american" | "black_scholes" | None (no greeks).
-            "greeks_model": greeks_model,
-            # Raw per-contract greeks (option_payoff.leg_greeks), in greeks.py's
-            # units: theta per calendar day, vega per 1pp IV, gamma per $1 of spot.
-            "delta": round(delta, 4) if delta is not None else None,
-            "gamma": round(gamma, 6) if gamma is not None else None,
-            "theta": round(theta, 4) if theta is not None else None,
-            "vega": round(vega, 4) if vega is not None else None,
-            "cost_basis_native": round(cost_native, 2),
-            "market_value_native": round(mv_native, 2),
-            "unrealized_pnl": round(unreal_native, 2),
-            "unrealized_pct": (
-                round(unreal_native / abs(cost_native) * 100, 2) if cost_native else None
-            ),
-            "cost_basis_base": round(cost_base, 2),
-            "market_value_base": round(mv_base, 2),
-            "unrealized_pnl_base": round(unreal_base, 2),
-            # The base-currency return is NOT the native one: cost converts at
-            # the entry-date rate and market value at the live rate, so an
-            # unmoved premium still shows a base P&L when FX moved. Pairing the
-            # base amount with the native percentage prints "-161 (+0.0%)".
-            "unrealized_pct_base": (
-                round(unreal_base / abs(cost_base) * 100, 2) if cost_base else None
-            ),
-            "delta_notional_native": (
-                round(delta_notional_native, 2) if delta_notional_native is not None else None
-            ),
-            "delta_notional_base": (
-                round(convert_amount(delta_notional_native, ccy, base), 2)
-                if delta_notional_native is not None else None
-            ),
-            # Position-scaled dollar greeks (USD). See the module docstring for
-            # what each one answers; `gamma_exp_usd` is dollar delta per 1% move.
-            "delta_exp_usd": _to_usd(delta_exp),
-            "gamma_exp_usd": _to_usd(gamma_exp),
-            "theta_exp_usd": _to_usd(theta_exp),
-            "vega_exp_usd": _to_usd(vega_exp),
-            "cost_basis_usd": round(cost_usd, 2),
-            "market_value_usd": round(mv_usd, 2),
-            "unrealized_pnl_usd": round(mv_usd - cost_usd, 2),
-            "unrealized_pct_usd": (
-                round((mv_usd - cost_usd) / abs(cost_usd) * 100, 2) if cost_usd else None
-            ),
+            "symbol": f"{lot['underlying']} {lot['expiry']} {lot['strike']:g}{'C' if lot['is_call'] else 'P'}",
+            "currency": lot["currency"],
+            "multiplier": lot["multiplier"],
+            "spot": spots.get(lot["underlying"]),
+            **priced,
         })
-        out.append(p)
-
-    return out
+    return positions
 
 
 def open_option_positions(
@@ -533,52 +394,87 @@ def option_cost_base(row: Mapping[str, object], base_currency: str = "THB") -> f
 # ── Daily greeks snapshots ───────────────────────────────────────────────────
 # Attribution needs the state at the START of a period. Yahoo serves only the
 # current chain, so — exactly like `iv_snapshots` — this history can only be
-# accumulated going forward, never reconstructed. Capture is once per day and
-# fail-soft: a missed day widens the next period rather than breaking it.
+# accumulated going forward, never reconstructed. One row per US session and
+# fail-soft: a missed session widens the next period rather than breaking it.
+
+_NO_READING = dict.fromkeys(("implied_volatility", "delta", "gamma", "theta", "vega"))
+
+
+def _as_reading(lot: Mapping) -> dict:
+    """The lot with only what the market said. Without a quote the book values it at
+    its entry price (`mark_stale`) — right for a live NAV, but stored it would read as
+    a market mark later, and so would an IV and greeks solved from that price."""
+    if not lot.get("mark_stale"):
+        return dict(lot)
+    out = {**lot, "mark": None, "market_value_usd": None}
+    return {**out, **_NO_READING} if lot.get("iv_source") == "mark" else out
+
+
+def _file_reading(conn, row: dict, force: bool = False) -> int:
+    """Store one reading under (position, US session) unless a better one is there.
+    Returns 1 when written.
+
+    A row of code before 2026-12-23 sits under the Bangkok date, one day late: when
+    its place is needed it moves to its own session's key first, so nothing is lost."""
+    import nav_options
+    from sync.oplog import greeks_reading_class, put_reading
+
+    day = row["snapshot_date"]
+    old = conn.execute("SELECT * FROM option_greeks_snapshots WHERE position_id = ? AND snapshot_date = ?",
+                       (row["position_id"], day)).fetchone()
+    if old:
+        old = dict(old)
+        new_class, old_class = greeks_reading_class(row), greeks_reading_class(old)
+        if new_class < old_class or (new_class == old_class and not force):
+            return 0
+        own = nav_options.mark_session(day, old["updated_at"] or old["created_at"])
+        if own < day:
+            _file_reading(conn, {**old, "snapshot_date": own}, force=True)   # the later read of that session
+    put_reading(conn, "option_greeks_snapshots", row)
+    return 1
+
 
 def capture_daily_greeks(force: bool = False) -> int:
-    """Store today's greeks for every open lot. Returns rows written."""
-    today = date.today().isoformat()
+    """Store every open lot's greeks for the current US session. Returns rows written.
+
+    Every machine that is on does this (the guard tick and each visit to PORT), so a
+    day is recorded while any one of them runs. A reading taken while New York trades
+    stands in until one after the close replaces it; between two machines the sync
+    keeps the better one (`sync.oplog.greeks_reading_class`)."""
+    import price_bars
+    import us_session
+    from sync.oplog import greeks_reading_class
+    now = price_bars._utcnow()
+    session = us_session.session_date(now).isoformat()
+    wanted = (True, True, us_session.marks_final(now))
     try:
         with get_db() as conn:
-            if not force and conn.execute(
-                "SELECT 1 FROM option_greeks_snapshots WHERE snapshot_date = ? LIMIT 1",
-                (today,),
-            ).fetchone():
-                return 0
-
-        lots = open_option_positions(account_scope.EVERY, "USD")
-        if not lots:
+            open_lots = {r[0] for r in conn.execute("SELECT lot_id FROM v_option_open_lots")}
+            done = {r["position_id"] for r in conn.execute(
+                "SELECT * FROM option_greeks_snapshots WHERE snapshot_date = ?", (session,))
+                if greeks_reading_class(dict(r)) >= wanted}
+        if not open_lots or (not force and open_lots <= done):
             return 0
 
+        stamp = now.strftime("%Y-%m-%d %H:%M:%S.") + f"{now.microsecond // 1000:03d}"
         rows = [
-            (
+            {
                 # position_id is the lot id, i.e. the OPEN trade this lot is.
-                lot["id"], today, lot.get("account_id"), lot.get("underlying"),
-                str(lot.get("expiry") or "")[:10], _f(lot.get("strike")),
-                lot.get("option_type"), _f(lot.get("quantity")), option_multiplier(lot),
-                option_currency(lot), lot.get("spot"), lot.get("implied_volatility"),
-                lot.get("mark"), lot.get("delta"), lot.get("gamma"), lot.get("theta"),
-                lot.get("vega"), lot.get("market_value_usd"),
-            )
-            for lot in lots
+                "position_id": lot["id"], "snapshot_date": session, "account_id": lot.get("account_id"),
+                "underlying": lot.get("underlying"), "expiry": str(lot.get("expiry") or "")[:10],
+                "strike": _f(lot.get("strike")), "option_type": lot.get("option_type"),
+                "quantity": _f(lot.get("quantity")), "multiplier": option_multiplier(lot),
+                "currency": option_currency(lot), "spot": lot.get("spot"),
+                "iv": lot.get("implied_volatility"), "mark": lot.get("mark"),
+                "delta": lot.get("delta"), "gamma": lot.get("gamma"), "theta": lot.get("theta"),
+                "vega": lot.get("vega"), "market_value_usd": lot.get("market_value_usd"),
+                "created_at": stamp[:19], "updated_at": stamp,
+            }
+            for lot in map(_as_reading, open_option_positions(account_scope.EVERY, "USD"))
         ]
         with get_db() as conn:
-            conn.executemany(
-                """INSERT INTO option_greeks_snapshots
-                   (position_id, snapshot_date, account_id, underlying, expiry, strike,
-                    option_type, quantity, multiplier, currency, spot, iv, mark,
-                    delta, gamma, theta, vega, market_value_usd)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                   ON CONFLICT(position_id, snapshot_date) DO UPDATE SET
-                       spot = excluded.spot, iv = excluded.iv, mark = excluded.mark,
-                       delta = excluded.delta, gamma = excluded.gamma,
-                       theta = excluded.theta, vega = excluded.vega,
-                       quantity = excluded.quantity,
-                       market_value_usd = excluded.market_value_usd""",
-                rows,
-            )
-        return len(rows)
+            conn.execute("BEGIN IMMEDIATE")   # two captures at once: the second sees the first's rows
+            return sum(_file_reading(conn, r, force) for r in rows)
     except Exception:
         logger.exception("option greeks snapshot capture failed")
         return 0
@@ -660,7 +556,8 @@ def _explained_pct(bucket: Mapping) -> Optional[float]:
 def option_pnl_attribution(account_id: Optional[str] = None, days: int = 30) -> dict:
     """Greeks-based P&L attribution over the stored snapshot history (USD)."""
     since = (date.today() - timedelta(days=max(1, days))).isoformat()
-    where = ["snapshot_date >= ?"]
+    # A capture without a market mark is a missed day: the step spans it.
+    where = ["snapshot_date >= ?", "mark IS NOT NULL"]
     params: list = [since]
     _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
     where.append(_scope_sql)
@@ -672,6 +569,15 @@ def option_pnl_attribution(account_id: Optional[str] = None, days: int = 30) -> 
             f"WHERE {' AND '.join(where)} ORDER BY position_id, snapshot_date",
             params,
         ).fetchall()]
+
+    # One reading per US session, the latest: rows of code before 2026-12-23 are
+    # dated a day late, and a weekend left several of Friday's close.
+    import nav_options
+    latest: dict[tuple[str, str], dict] = {}
+    for r in sorted(rows, key=lambda r: str(r["updated_at"] or r["created_at"] or "")):
+        r["snapshot_date"] = nav_options.mark_session(r["snapshot_date"], r["updated_at"] or r["created_at"])
+        latest[(r["position_id"], r["snapshot_date"])] = r
+    rows = [latest[k] for k in sorted(latest)]
 
     by_position: dict[str, list[dict]] = {}
     for r in rows:

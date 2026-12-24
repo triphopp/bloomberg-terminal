@@ -11,6 +11,7 @@ from typing import Optional
 
 import request_latency
 from config import DB_MODE, DB_PATH
+from option_contract import exercise_style
 
 DB_MODES = ("local",)
 
@@ -467,6 +468,30 @@ def init_db() -> None:
         )
 
 
+def _store_exercise_style(conn: sqlite3.Connection) -> None:
+    """`option_contracts.exercise_style`: how the contract may be exercised, a term of it.
+
+    A row without one is a contract recorded before 2026-12-23, or one that came from a
+    machine still on older code. Filled under the sync guard: every machine works out the
+    same value from the root, so it is not an edit to send around.
+    """
+    _ensure_column(conn, "option_contracts", "exercise_style",
+                   "exercise_style TEXT CHECK(exercise_style IN ('american','european'))")
+    missing = conn.execute(
+        "SELECT contract_id, underlying FROM option_contracts WHERE exercise_style IS NULL").fetchall()
+    if not missing:
+        return
+    conn.execute("CREATE TABLE IF NOT EXISTS _sync_guard (active INTEGER NOT NULL)")
+    if conn.execute("SELECT COUNT(*) FROM _sync_guard").fetchone()[0] == 0:
+        conn.execute("INSERT INTO _sync_guard (active) VALUES (0)")
+    conn.execute("UPDATE _sync_guard SET active = 1")
+    try:
+        conn.executemany("UPDATE option_contracts SET exercise_style = ? WHERE contract_id = ?",
+                         [(exercise_style(r[1]), r[0]) for r in missing])
+    finally:
+        conn.execute("UPDATE _sync_guard SET active = 0")
+
+
 def _migrate_option_positions(conn: sqlite3.Connection) -> None:
     """One-way move of the flat `option_positions` rows into the normalized
     tables, then drop the old table.
@@ -505,9 +530,9 @@ def _migrate_option_positions(conn: sqlite3.Connection) -> None:
             conn.execute(
                 """INSERT INTO option_contracts
                    (contract_id, occ_symbol, underlying, expiry, strike,
-                    option_type, multiplier, currency)
-                   VALUES (?,?,?,?,?,?,?,?)""",
-                (contract_id, occ, under, expiry, strike, otype, mult, ccy),
+                    option_type, multiplier, currency, exercise_style)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (contract_id, occ, under, expiry, strike, otype, mult, ccy, exercise_style(under)),
             )
 
         qty = float(row.get("quantity") or 0)
@@ -888,6 +913,7 @@ def init_portfolio_v2() -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_oc_underlying ON option_contracts(underlying)"
         )
+        _store_exercise_style(conn)
 
         # `quantity` is ALWAYS positive; direction comes from action+side:
         #   OPEN/BUY  = open long      OPEN/SELL  = open short (credit received)
@@ -972,7 +998,7 @@ def init_portfolio_v2() -> None:
                 t.trade_id                                     AS open_trade_id,
                 t.contract_id, t.account_id,
                 c.underlying, c.expiry, c.strike, c.option_type,
-                c.multiplier, c.currency, c.occ_symbol,
+                c.multiplier, c.currency, c.occ_symbol, c.exercise_style,
                 t.trade_date                                   AS entry_date,
                 t.price                                        AS entry_price,
                 t.fees                                         AS entry_fees,

@@ -18,7 +18,6 @@ from sync.gate import SYNC_GATED_PREFIXES, is_synced_write, should_gate
         "/api/paper/accounts/1/summary",
         "/api/pins/assets",
         "/api/options/positions/list",
-        "/api/options/greeks/portfolio",
     ],
 )
 def test_synced_paths_are_gated_until_pull_finishes(path):
