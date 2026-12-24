@@ -1,16 +1,23 @@
 """Overnight (20:00–04:00 ET) prices for US stocks — used when a source has them,
 silently absent when none does.
 
-Checked 2026-10-21 at 01:56 ET (memory/reference/gotchas.md "overnight"):
-  * Yahoo has none — REST stops at 19:59 ET, and the pricing WebSocket sent no
-    stock tick at all in 90 s of the overnight session (only BTC-USD).
-  * Webull has them: `/market-data/stocks/snapshots/list` with
-    `overnight_required=true`, but only on the paid "NIGHT TRADING STOCK QUOTES"
-    OpenAPI subscription. Without it the answer is 403 MARKET_DATA_NOT_SUBSCRIBED.
+Sources, first that has a print wins (memory/reference/gotchas.md "overnight"):
+  1. Yahoo pricing WebSocket (quote_stream.py). Since late 2026 it sends stock
+     ticks with `market_hours == 4` through the night — the "Overnight" price
+     finance.yahoo.com shows ("BOATS Real Time Price"). Seen 2026-12-21 03:25 ET;
+     on 2026-10-21 it still sent none. Yahoo REST (v7 quote, chart) still has
+     no overnight field. A symbol asked for here is subscribed at the lowest
+     stream tier (MOUNTED) for `_LEASE_S`, so a page's own symbols keep their
+     slots; the first ask returns nothing, the next poll has the price once a
+     night trade prints.
+  2. Webull: `/market-data/stocks/snapshots/list` with `overnight_required=true`,
+     only on the paid "NIGHT TRADING STOCK QUOTES" OpenAPI subscription. Without
+     it the answer is 403 MARKET_DATA_NOT_SUBSCRIBED.
 
-So this is a switch, not a feed: inside the window Webull is asked; any refusal
-(no subscription, no token, no keys, unreachable) turns the source off for a
-while and every caller keeps the standard Yahoo pre/post fields as before.
+Webull is a switch, not a feed: inside the window it is asked for what the
+stream has not covered; any refusal (no subscription, no token, no keys,
+unreachable) turns it off for a while. With neither source every caller keeps
+the standard Yahoo pre/post fields as before.
 Nothing here raises — a quote without an overnight price is the normal case.
 
 Webull does not document the overnight field names and this account could not
@@ -29,8 +36,10 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import quote_stream as qs
 import webull_client as wb
 from cache import TTLCache
+from persist_cache import PersistentStore
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +53,16 @@ _QUOTE_S = 15
 # shows within these, at the cost of one refused call each time.
 _OFF_S = {"subscription": 30 * 60, "token": 5 * 60, "keys": 30 * 60, "error": 60}
 
-_quotes = TTLCache(ttl=_QUOTE_S, maxsize=2048)   # symbol → quote dict, or {} for "none"
+_quotes = TTLCache(ttl=_QUOTE_S, maxsize=2048)   # symbol → Webull quote dict, or {} for "none"
+# symbol → {ts, quote}: the last print served, kept across a backend restart. The stream
+# holds its prints in memory and sends one only on the next trade, so after a reload a quiet
+# name went back to its POST price for minutes or longer (META, SGOV, 2026-12-24).
+_kept = PersistentStore("overnight_quotes", max_age=8 * 3600)
+_LEASE_S = 10 * 60          # a symbol nobody asked for in this long leaves the stream
+_SWEEP_S = 60
+_leases: dict[str, float] = {}   # symbol → time its stream subscription ends
+_lease_lock = threading.Lock()
+_sweeper: threading.Thread | None = None
 _lock = threading.Lock()
 _state: dict = {"source": None, "status": "idle", "reason": None, "off_until": 0.0, "checked_at": None}
 _logged_keys = False
@@ -118,6 +136,100 @@ def _pick(row: dict, start: datetime, now: datetime) -> dict | None:
     return None
 
 
+# ── Yahoo stream ─────────────────────────────────────────────────────────────
+
+def _from_stream(tick: dict, start: datetime, now: datetime) -> dict | None:
+    """Overnight fields from a quote_stream tick, if it printed this session.
+
+    Yahoo's change is against the regular close, like `_pick`'s."""
+    t, price = _ms(tick.get("ts")), _num(tick.get("price"))
+    lo = int(start.timestamp() * 1000)
+    hi = int(now.timestamp() * 1000) + 60_000
+    if price is None or price <= 0 or t is None or not lo <= t <= hi:
+        return None
+    return {
+        "overnightPrice": price,
+        "overnightChange": tick.get("change"),
+        "overnightChangePercent": tick.get("change_pct"),
+        "overnightTime": t,
+        "overnightSource": "Yahoo",
+    }
+
+
+def _release(symbols: list[str]) -> None:
+    if symbols:
+        try:
+            qs.release(symbols, qs.MOUNTED)
+        except Exception:  # noqa: BLE001 — never fail a quote over the stream
+            log.exception("overnight stream release failed")
+
+
+def _sweep(now: float | None = None) -> None:
+    """Release leases that ran out — all of them once the session is over."""
+    now = time.time() if now is None else now
+    open_ = in_window()
+    with _lease_lock:
+        gone = [s for s, until in _leases.items() if not open_ or until <= now]
+        for s in gone:
+            del _leases[s]
+    _release(gone)
+
+
+def _sweep_loop() -> None:
+    global _sweeper
+    while True:
+        time.sleep(_SWEEP_S)
+        _sweep()
+        with _lease_lock:
+            if not _leases:
+                _sweeper = None
+                return
+
+
+def _lease(symbols: list[str]) -> None:
+    """Keep these symbols on the stream for another `_LEASE_S`."""
+    global _sweeper
+    until = time.time() + _LEASE_S
+    with _lease_lock:
+        new = [s for s in symbols if s not in _leases]
+        for s in symbols:
+            _leases[s] = until
+        if _sweeper is None:
+            _sweeper = threading.Thread(target=_sweep_loop, name="overnight-leases", daemon=True)
+            _sweeper.start()
+    if new:
+        try:
+            qs.acquire(new, qs.MOUNTED)
+        except Exception:  # noqa: BLE001
+            log.exception("overnight stream acquire failed")
+
+
+def _stream_quotes(symbols: list[str], start: datetime) -> dict[str, dict]:
+    if not symbols:
+        return {}
+    _lease(symbols)
+    now = datetime.now(ET)
+    out = {}
+    for s, tick in qs.overnight(symbols).items():
+        if (q := _from_stream(tick, start, now)) is not None:
+            out[s] = q
+    return out
+
+
+def _remember(got: dict[str, dict]) -> None:
+    for s, q in got.items():
+        old = _kept.get(s)
+        if old is None or old["quote"]["overnightTime"] < q["overnightTime"]:
+            _kept.put(s, {"ts": q["overnightTime"] / 1000, "quote": q})
+
+
+def _from_kept(symbols: list[str], start: datetime) -> dict[str, dict]:
+    """Prints of the session in progress only: last night's is never this night's."""
+    lo = int(start.timestamp() * 1000)
+    return {s: dict(e["quote"]) for s in symbols
+            if (e := _kept.get(s)) is not None and e["quote"]["overnightTime"] >= lo}
+
+
 # ── State ────────────────────────────────────────────────────────────────────
 
 def _set(status: str, reason: str | None, off_s: float = 0) -> None:
@@ -133,6 +245,8 @@ def status() -> dict:
         s = dict(_state)
     s["in_window"] = in_window()
     s["off_for_s"] = max(0, round(s.pop("off_until") - time.time())) or None
+    with _lease_lock:
+        s["stream"] = {"source": "Yahoo", "leased": len(_leases)}
     return s
 
 
@@ -196,14 +310,21 @@ def _fetch(symbols: list[str], start: datetime) -> dict[str, dict]:
 def quotes(symbols) -> dict[str, dict]:
     """{symbol: overnight fields} for the symbols that have a print this session.
 
-    Empty outside the window, while the source is off, and for anything that is
-    not a plain US ticker. Never raises."""
+    Yahoo stream first, Webull for the rest, then the last print served before a
+    restart. Empty outside the window, when
+    neither source has a print, and for anything that is not a plain US
+    ticker. Never raises."""
     start = window_start()
     if start is None:
+        if _leases:
+            _sweep()
         return {}
     wanted = sorted({s.strip().upper() for s in symbols if s and _SYMBOL.match(s.strip().upper())})
-    out, missing = {}, []
+    out = _stream_quotes(wanted, start)
+    missing = []
     for s in wanted:
+        if s in out:
+            continue
         hit = _quotes.get(s)
         if hit is None:
             missing.append(s)
@@ -219,7 +340,8 @@ def quotes(symbols) -> dict[str, dict]:
                 _quotes.set(s, got.get(s, {}))
                 if s in got:
                     out[s] = got[s]
-    return out
+    _remember(out)
+    return {**_from_kept([s for s in wanted if s not in out], start), **out}
 
 
 def quote(symbol: str) -> dict | None:

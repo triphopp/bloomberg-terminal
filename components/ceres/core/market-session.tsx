@@ -27,25 +27,28 @@ interface SessionConfig {
 // Labelling PREPRE "PRE-MARKET" told users the market was pre-trading at 07:00
 // Bangkok — hours before it actually is — next to a price frozen at the last
 // close. The closed states now say so.
-const SESSION_CONFIG: Record<string, SessionConfig> = {
-  PRE: { label: "PRE-MARKET", short: "PRE", Icon: Sunrise, color: "#f59e0b", bg: "#f59e0b22" },
-  PREPRE: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
-  REGULAR: { label: "MARKET OPEN", short: "OPEN", Icon: Sun, color: "#22c55e", bg: "#22c55e22" },
-  POST: { label: "AFTER-HOURS", short: "AH", Icon: Sunset, color: "#818cf8", bg: "#818cf822" },
-  POSTPOST: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
-  CLOSED: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
-};
-
-// Overnight (20:00–04:00 ET) is not a Yahoo state — Yahoo has no overnight data
-// and says PREPRE/POSTPOST/CLOSED. The backend adds overnight* fields only when a
-// source has a print inside the session (backend/overnight_quotes.py: Webull with
-// the NIGHT TRADING subscription); otherwise they are null and nothing changes.
+// Overnight (20:00–04:00 ET, Blue Ocean) is not a Yahoo marketState — Yahoo
+// still says PREPRE / POSTPOST / CLOSED then, even though its stream and
+// finance.yahoo.com carry the overnight price (2026-12-21). The backend adds
+// overnight* fields only when a source has a print inside the session in
+// progress (backend/overnight_quotes.py: Yahoo stream, else Webull); null
+// otherwise. "OVERNIGHT" below is our own state, set by sessionStateOf().
 const OVERNIGHT: SessionConfig = {
   label: "OVERNIGHT",
   short: "OVN",
   Icon: Moon,
   color: "#2dd4bf",
   bg: "#2dd4bf22",
+};
+
+const SESSION_CONFIG: Record<string, SessionConfig> = {
+  OVERNIGHT,
+  PRE: { label: "PRE-MARKET", short: "PRE", Icon: Sunrise, color: "#f59e0b", bg: "#f59e0b22" },
+  PREPRE: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
+  REGULAR: { label: "MARKET OPEN", short: "OPEN", Icon: Sun, color: "#22c55e", bg: "#22c55e22" },
+  POST: { label: "AFTER-HOURS", short: "AH", Icon: Sunset, color: "#818cf8", bg: "#818cf822" },
+  POSTPOST: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
+  CLOSED: { label: "CLOSED", short: "CLOSED", Icon: Moon, color: "#6b7280", bg: "#6b728022" },
 };
 
 /** Shape of the session fields on a quote, as returned by /api/stock?type=quote. */
@@ -103,6 +106,20 @@ export function staleMoveStyle(
   };
 }
 
+/**
+ * The session a quote is in, for badges and glyphs: "OVERNIGHT" when it carries
+ * an overnight print of the session in progress, else Yahoo's marketState.
+ * Pass this, never `quote.marketState`, to MarketSessionBadge / SessionGlyph —
+ * overnight, Yahoo's state reads CLOSED beside a price that is still trading.
+ */
+export function sessionStateOf(
+  quote: Pick<SessionQuote, "marketState" | "overnightPrice"> | null | undefined
+): string | null {
+  if (!quote) return null;
+  if (quote.overnightPrice != null) return "OVERNIGHT";
+  return quote.marketState ?? null;
+}
+
 export function sessionConfig(state: string | null | undefined): SessionConfig | null {
   if (!state) return null;
   return SESSION_CONFIG[state] ?? SESSION_CONFIG.CLOSED;
@@ -122,9 +139,11 @@ export function extendedSessionMove(quote: SessionQuote | null | undefined): {
   change: number | null;
   pct: number | null;
   Icon: LucideIcon;
-  /** Short tag ("PRE"/"AH") — prefer this when a SessionGlyph is already nearby. */
+  /** Short tag ("PRE"/"AH"/"OVN") — prefer this when a SessionGlyph is already nearby. */
   short: string;
   label: string;
+  /** The session's colour — use it, not sessionConfig(marketState), which is CLOSED overnight. */
+  color: string;
 } | null {
   if (quote?.overnightPrice != null) {
     return {
@@ -134,6 +153,7 @@ export function extendedSessionMove(quote: SessionQuote | null | undefined): {
       Icon: OVERNIGHT.Icon,
       short: OVERNIGHT.short,
       label: OVERNIGHT.label,
+      color: OVERNIGHT.color,
     };
   }
   const state = quote?.marketState;
@@ -151,6 +171,7 @@ export function extendedSessionMove(quote: SessionQuote | null | undefined): {
       Icon: cfg.Icon,
       short: cfg.short,
       label: cfg.label,
+      color: cfg.color,
     };
   }
   if (state === "POST" && quote.postMarketPrice != null) {
@@ -161,6 +182,7 @@ export function extendedSessionMove(quote: SessionQuote | null | undefined): {
       Icon: cfg.Icon,
       short: cfg.short,
       label: cfg.label,
+      color: cfg.color,
     };
   }
   return null;

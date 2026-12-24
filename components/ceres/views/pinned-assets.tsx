@@ -30,7 +30,7 @@ import {
   stockSearchSymbolAtom,
 } from "../atoms";
 import { openChartWindowAtom } from "../atoms/chart-windows";
-import { extendedSessionMove, sessionConfig, staleMoveStyle } from "../core/market-session";
+import { extendedSessionMove, staleMoveStyle } from "../core/market-session";
 import { useVisibleSymbols } from "../hooks/useVisibleSymbols";
 import { useWatchlistQuotes } from "../hooks/useWatchlistData";
 import { useWatchlistSignals } from "../hooks/useWatchlistSignals";
@@ -920,7 +920,7 @@ const CompactWatchRow = memo(function CompactWatchRow({
   // frozen at the close then, and two extra columns squeezed SYM to 2 letters.
   // The regular close moves to the tooltip; a P/A mark says which price this is.
   const ext = extendedSessionMove(q);
-  const extColor = ext ? sessionConfig(q?.marketState)?.color : undefined;
+  const extColor = ext?.color;
   const price = ext ? ext.price : regPrice;
   const pct = ext ? ext.pct : regPct;
   const buyAlert = price != null && pin.buyTarget != null && price <= pin.buyTarget;

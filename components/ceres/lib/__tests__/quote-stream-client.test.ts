@@ -180,3 +180,22 @@ test("ticks are split per listener; cadence follows coverage and tick age", asyn
   es.fire("error");
   assert.equal(client.cadence("A"), null);
 });
+
+test("overnight trades reach only who asked, and do not count as a regular tick", async () => {
+  const { client } = setup();
+  const regular: unknown[] = [];
+  const night: unknown[] = [];
+  client.listen(
+    ["MSFT"],
+    (t) => regular.push(t),
+    (t) => night.push(t)
+  );
+  client.listen(["MSFT"], (t) => regular.push(t)); // no overnight handler
+  await pause();
+  FakeES.all[0].attach(false);
+  FakeES.all[0].fire("coverage", { live: 1, denied: [], connected: true });
+  FakeES.all[0].fire("overnight", { MSFT: { price: 458.2 }, NVDA: { price: 135.3 } });
+  assert.deepEqual(night, [{ MSFT: { price: 458.2 } }]);
+  assert.deepEqual(regular, []);
+  assert.equal(client.cadence("MSFT"), null, "the poll does not back off");
+});

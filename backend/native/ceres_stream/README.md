@@ -18,6 +18,7 @@ this binary existing.
 GET  /api/stream/quotes?symbols=…[&focus=…][&mounted=…][&session=<id>]
      retry: 3000 · event: ready {session, resumed} · event: coverage {live, denied, connected}
      data: {SYM: {price, change, change_pct, ts[, bid, ask]}}  ≤ 1 a second, only what ticked
+     event: overnight {SYM: {price, change, change_pct, ts}}  overnight-session trades (20:00–04:00 ET), never in data:
      : ping every 15 s idle · sessionless with no symbols → ": no symbols" and close
 POST /api/stream/interest {session, symbols, focus?, mounted?} → {ok, symbols} · 404 unknown · 422 bad id / not JSON
 GET  /api/stream/status   Python's keys + per-shard connects / drops / last_error, "engine": "rust"

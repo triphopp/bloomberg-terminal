@@ -6,7 +6,7 @@ either. Two checks:
 
   * decode twin — 3000 random Yahoo frames through `ceres-stream --decode` must
     give exactly what `quote_stream._decode` gives (float32 shortest repr,
-    zero change = null, off-session dropped).
+    zero change = null, overnight marked, other off-session dropped).
   * wire — the binary against a local fake of Yahoo's socket: retry / ready /
     coverage / ticks, snapshot for newly watched symbols, interest by diff
     (the fake sees subscribe / unsubscribe), budget + FOCUS eviction, resume.
@@ -66,7 +66,7 @@ def test_decode_twin_on_random_frames():
             change=rng.choice([0.0, _f32(rng.uniform(-50, 50)), _f32(rng.uniform(-1e-3, 1e-3))]),
             change_percent=rng.choice([0.0, _f32(rng.uniform(-9, 9))]),
             time=rng.randint(1_700_000_000_000, 1_800_000_000_000),
-            market_hours=rng.choice([0, 1, 1, 1, 2]),
+            market_hours=rng.choice([0, 1, 1, 1, 2, 4]),
         ))
     frames += [
         _frame(id="AAPL", market_hours=1),  # no price
@@ -79,6 +79,8 @@ def test_decode_twin_on_random_frames():
     assert len(out) == len(frames)
     for raw, line in zip(frames, out):
         want = qs._decode(raw)
+        if want is None and (night := qs._decode(raw, qs.OVERNIGHT)) is not None:
+            want = (*night, "overnight")
         got = json.loads(line)
         assert (tuple(got) if got is not None else None) == want, raw
 
@@ -224,6 +226,10 @@ def test_wire_session_ticks_interest_budget_resume(side):
     fake.push(id="BBB", price=9.0, time=43, market_hours=2)
     assert a.next("message") == {"AAA": {"price": 12.5, "change": 0.5, "change_pct": 4.0, "ts": 42}}
 
+    # an overnight trade comes as its own event, never as a regular tick
+    fake.push(id="AAA", price=12.0, change=-0.5, change_percent=-4.0, time=45, market_hours=4)
+    assert a.next("overnight") == {"AAA": {"price": 12.0, "change": -0.5, "change_pct": -4.0, "ts": 45}}
+
     # a symbol nobody watches still lands in the cache (as in Python) and comes
     # out as a snapshot the moment a session starts watching it
     fake.push(id="CCC", price=7.25, time=44, market_hours=1)
@@ -254,6 +260,8 @@ def test_wire_session_ticks_interest_budget_resume(side):
     assert a2.next("ready") == {"session": "sess-test-0001", "resumed": True}
     first = a2.next("message")
     assert set(first) == {"AAA", "CCC"}  # snapshot of everything it watches
+    assert first["AAA"]["price"] == 12.5  # the overnight trade did not move it
+    assert a2.next("overnight")["AAA"]["price"] == 12.0
 
     st = requests.get(f"{base}/api/stream/status", timeout=5).json()
     python_keys = set(qs.status())

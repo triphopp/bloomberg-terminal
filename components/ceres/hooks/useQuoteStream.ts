@@ -46,18 +46,24 @@ const noopUnsubscribe = () => {};
  * is ON (same switch as the polling cadence) and the tab is visible.
  *
  * @param symbols Yahoo symbols (AAPL, PTT.BK, BTC-USD). Order does not matter.
+ * @param onOvernight trades of the overnight session (20:00–04:00 ET). They are
+ *   not the regular price and never reach `onTicks` — fold them in with
+ *   `patchOvernight` (lib/live-quotes.ts), which checks the session.
  */
 export function useQuoteStream(
   symbols: readonly string[],
   onTicks: (ticks: Record<string, QuoteTick>) => void,
-  active = true
+  active = true,
+  onOvernight?: (ticks: Record<string, QuoteTick>) => void
 ) {
   const [isRealTime] = useAtom(isRealTimeEnabledAtom);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
   const handler = useRef(onTicks);
+  const nightHandler = useRef(onOvernight);
   useEffect(() => {
     handler.current = onTicks;
-  }, [onTicks]);
+    nightHandler.current = onOvernight;
+  }, [onTicks, onOvernight]);
 
   useEffect(() => {
     const onVis = () => setVisible(!document.hidden);
@@ -80,7 +86,14 @@ export function useQuoteStream(
         tick: (t) => handler.current({ [sym]: { price: t.price, ts: t.ts ?? undefined } }),
       })
     );
-    if (yahoo.length) offs.push(getClient().listen(yahoo, (t) => handler.current(t)));
+    if (yahoo.length)
+      offs.push(
+        getClient().listen(
+          yahoo,
+          (t) => handler.current(t),
+          (t) => nightHandler.current?.(t)
+        )
+      );
     return () => {
       for (const off of offs) off();
     };

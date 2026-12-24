@@ -71,6 +71,9 @@ def _no_real_persisted_cache(tmp_path, monkeypatch):
     real copy read back would answer a test instead of its stub."""
     import cache
     monkeypatch.setattr(cache, "PERSIST_DIR", tmp_path / "persisted-cache")
+    from persist_cache import PersistentStore
+    import overnight_quotes
+    monkeypatch.setattr(overnight_quotes, "_kept", PersistentStore(None, max_age=8 * 3600))
 
 
 @pytest.fixture(autouse=True)

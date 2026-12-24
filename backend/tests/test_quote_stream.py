@@ -238,3 +238,23 @@ def test_on_frame_passes_an_option_book_through():
     assert (out["price"], out["bid"], out["ask"], out["ts"]) == (8.8, 7.9, 8.5, 43)
     qs._on_frame(_frame(id="ZZONESIDE", price=1.0, bid=0.9, time=44, market_hours=1))
     assert "bid" not in qs.snapshot(["ZZONESIDE"], 0)[1]["ZZONESIDE"]
+
+
+def test_overnight_tick_is_kept_apart_from_the_regular_price():
+    # market_hours 4 = the overnight session (Blue Ocean), seen live 2026-12-21.
+    qs._on_frame(_frame(id="ZZNIGHT", price=143.78, change=2.56, change_percent=1.8127726,
+                        time=50, market_hours=4))
+    assert qs.snapshot(["ZZNIGHT"], 0)[1] == {}                     # never a regular tick
+    v, night = qs.snapshot(["ZZNIGHT"], 0, night=True)              # `event: overnight`
+    assert night["ZZNIGHT"]["price"] == 143.78
+    assert qs.snapshot(["ZZNIGHT"], v, night=True)[1] == {}         # sent once
+    assert qs.overnight(["ZZNIGHT", "ZZNONE"]) == {
+        "ZZNIGHT": {"price": 143.78, "change": 2.56, "change_pct": 1.8127726, "ts": 50}}
+    qs._on_frame(_frame(id="ZZNIGHT", price=1.0, time=51, market_hours=2))   # post: ignored
+    assert qs.overnight(["ZZNIGHT"])["ZZNIGHT"]["price"] == 143.78
+
+
+def test_bad_frame_after_overnight_tick_records_nothing():
+    qs._on_frame(_frame(id="ZZNIGHT2", price=5.0, time=1, market_hours=4))
+    qs._on_frame("not json")
+    assert qs.overnight(["ZZNIGHT2"])["ZZNIGHT2"]["ts"] == 1

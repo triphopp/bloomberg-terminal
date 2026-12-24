@@ -12,11 +12,15 @@
  *
  * A tick only arrives for the regular session (the backend drops pre/post), so
  * it also means "this is today's session": `isCurrentSession` is set, which
- * lifts the stale-session dimming the board applies after a close.
+ * lifts the stale-session dimming the board applies after a close. Overnight
+ * trades come on an event of their own and only ever touch the `overnight*`
+ * fields (`patchOvernight`) — never the regular price, so never a candle.
  *
  * Every function returns the SAME object when nothing changed, so an idle
  * symbol costs no re-render.
  */
+
+import { overnightStart } from "./us-market-session.ts";
 
 export interface Tick {
   price: number;
@@ -60,6 +64,41 @@ export function patchQuote<Q extends QuoteLike>(
     ...(m ? { regularMarketChange: m.change, regularMarketChangePercent: m.pct } : {}),
     ...(t.ts ? { regularMarketTime: Math.floor(t.ts / 1000) } : {}),
     isCurrentSession: true,
+  };
+}
+
+export interface OvernightLike {
+  regularMarketPrice?: number;
+  overnightPrice?: number | null;
+  overnightChange?: number | null;
+  overnightChangePercent?: number | null;
+  overnightTime?: number | null;
+  overnightSource?: string | null;
+}
+
+/**
+ * An overnight trade into a quote's `overnight*` fields. Refused when it did
+ * not print in the session in progress (the hub keeps last night's tick until a
+ * new one, and one kept here must not outlive 04:00 ET) or is not newer than
+ * what the quote holds — so it can be applied again after a REST answer, whose
+ * overnight price is up to a minute old.
+ */
+export function patchOvernight<Q extends OvernightLike>(
+  q: Q | undefined,
+  t: Tick | undefined,
+  now: number = Date.now()
+): Q | undefined {
+  if (!q || !ok(t) || !t.ts || t.ts <= (q.overnightTime ?? 0)) return q;
+  const start = overnightStart(new Date(now));
+  if (start == null || t.ts < start || t.ts > now + 60_000) return q;
+  const m = moves(t, q.regularMarketPrice);
+  return {
+    ...q,
+    overnightPrice: t.price,
+    overnightChange: m?.change ?? null,
+    overnightChangePercent: m?.pct ?? null,
+    overnightTime: t.ts,
+    overnightSource: "Yahoo",
   };
 }
 

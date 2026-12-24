@@ -17,12 +17,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import {
-  type SessionQuote,
-  extendedSessionMove,
-  sessionConfig,
-  staleMoveStyle,
-} from "../core/market-session";
+import { type SessionQuote, extendedSessionMove, staleMoveStyle } from "../core/market-session";
 import { useWatchlistQuotes } from "../hooks/useWatchlistData";
 import { apiGet, apiSend, errorText } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
@@ -120,7 +115,7 @@ const FeedRow = memo(function FeedRow({
   // view — two extra columns squeezed SYM to 2 letters in a narrow panel. The
   // regular close moves to the tooltip; a P/A mark says which price this is.
   const move = extendedSessionMove(ext);
-  const moveColor = move ? sessionConfig(ext?.marketState)?.color : undefined;
+  const moveColor = move?.color;
   const shownPrice = move ? move.price : price;
   const shownPct = move ? move.pct : pct;
   const rowTitle = move

@@ -11,7 +11,8 @@
 //!   streams. acquire/release only touch the counts and wake the reconciler;
 //!   the wake coalesces (one `Notify` permit), so a burst costs one pass.
 //! * Ticks land in `latest` with a version counter; SSE clients read it on
-//!   their own clock. No tick queue: a price is latest-wins.
+//!   their own clock. No tick queue: a price is latest-wins. Overnight ticks
+//!   (20:00–04:00 ET) have a map of their own and never touch `latest`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,7 +25,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::decode::{decode, Tick};
+use crate::decode::{decode, Session, Tick};
 
 pub const URL: &str = "wss://streamer.finance.yahoo.com/?version=2";
 /// Yahoo serves 100 per connection; the rest is headroom.
@@ -100,6 +101,7 @@ struct State {
     live: HashSet<String>,
     considered: HashSet<String>,
     latest: HashMap<String, (u64, Tick)>,
+    overnight: HashMap<String, (u64, Tick)>,
     version: u64,
     last_msg_at: Option<Instant>,
 }
@@ -171,10 +173,13 @@ impl Hub {
         let t = decode(raw);
         let mut st = self.state.lock().unwrap();
         st.last_msg_at = Some(now);
-        if let Some((sym, tick)) = t {
+        if let Some((sym, tick, session)) = t {
             st.version += 1;
             let v = st.version;
-            st.latest.insert(sym, (v, tick));
+            match session {
+                Session::Regular => st.latest.insert(sym, (v, tick)),
+                Session::Overnight => st.overnight.insert(sym, (v, tick)),
+            };
         }
     }
 
@@ -254,11 +259,16 @@ impl Hub {
     }
 
     /// Ticks for `symbols` newer than version `since`, and the current version.
-    pub fn snapshot(&self, symbols: &[String], since: u64) -> (u64, Map<String, Value>) {
+    /// Both sessions share the version counter.
+    pub fn snapshot(&self, symbols: &[String], since: u64, session: Session) -> (u64, Map<String, Value>) {
         let st = self.state.lock().unwrap();
+        let src = match session {
+            Session::Regular => &st.latest,
+            Session::Overnight => &st.overnight,
+        };
         let mut out = Map::new();
         for s in symbols {
-            if let Some((v, t)) = st.latest.get(s) {
+            if let Some((v, t)) = src.get(s) {
                 if *v > since {
                     out.insert(s.clone(), serde_json::to_value(t).unwrap_or(Value::Null));
                 }
@@ -595,8 +605,17 @@ mod tests {
                                time: 42, market_hours: 1, ..Default::default() };
         let b64 = base64::engine::general_purpose::STANDARD.encode(pb.encode_to_vec());
         hub.on_frame(json!({"message": b64}).to_string().as_bytes());
-        let (v, out) = hub.snapshot(&["ZZ".into()], 0);
+        let (v, out) = hub.snapshot(&["ZZ".into()], 0, Session::Regular);
         assert_eq!(out["ZZ"], json!({"price": 12.5, "change": 0.5, "change_pct": 4.0, "ts": 42}));
-        assert!(hub.snapshot(&["ZZ".into()], v).1.is_empty());
+        assert!(hub.snapshot(&["ZZ".into()], v, Session::Regular).1.is_empty());
+
+        // an overnight tick: its own map, the regular price stays
+        let pb = PricingData { id: "ZZ".into(), price: 12.0, time: 43, market_hours: 4, ..Default::default() };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(pb.encode_to_vec());
+        hub.on_frame(json!({"message": b64}).to_string().as_bytes());
+        assert!(hub.snapshot(&["ZZ".into()], v, Session::Regular).1.is_empty());
+        let (v2, night) = hub.snapshot(&["ZZ".into()], v, Session::Overnight);
+        assert_eq!(night["ZZ"], json!({"price": 12.0, "change": null, "change_pct": null, "ts": 43}));
+        assert!(hub.snapshot(&["ZZ".into()], v2, Session::Overnight).1.is_empty());
     }
 }

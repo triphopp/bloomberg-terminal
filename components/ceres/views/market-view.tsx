@@ -109,7 +109,9 @@ import { COT_KEY_BY_RATE_ID, CotChip } from "../core/cot-chip";
 import {
   ExtendedHoursPrice,
   MarketSessionBadge,
+  type SessionQuote,
   extendedHoursPriceLine,
+  sessionStateOf,
   staleMoveStyle,
 } from "../core/market-session";
 import { UsMarketClock } from "../core/us-market-clock";
@@ -3241,7 +3243,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       0px on a full row, leaving only the PRE badge on screen.
                       Folded into the header rather than a row of its own, which
                       sat empty most of the trading day. */}
-              <MarketSessionBadge state={quote.marketState as string | undefined} compact />
+              <MarketSessionBadge state={sessionStateOf(quote as SessionQuote)} compact />
               <ExtendedHoursPrice
                 quote={quote}
                 positiveColor="#00FF00"

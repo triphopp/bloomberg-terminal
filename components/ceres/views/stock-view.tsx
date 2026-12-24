@@ -57,6 +57,7 @@ import {
   ExtendedHoursPrice,
   MarketSessionBadge,
   extendedHoursPriceLine,
+  sessionStateOf,
 } from "../core/market-session";
 import { cotKeyFor } from "../hooks/useCot";
 import { useStockQuality } from "../hooks/useMarketQuality";
@@ -4762,7 +4763,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                     {quote.fullExchangeName ?? quote.exchange}
                     {quote.currency ? ` · ${quote.currency}` : ""}
                   </span>
-                  <MarketSessionBadge state={quote?.marketState} />
+                  <MarketSessionBadge state={sessionStateOf(quote)} />
 
                   {/* ── PIN button ── */}
                   <div className="relative ml-2">
@@ -4944,7 +4945,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                 <h3 className="text-xs font-bold tracking-widest" style={{ color: colors.accent }}>
                   PRICE HISTORY
                 </h3>
-                <MarketSessionBadge state={quote?.marketState} />
+                <MarketSessionBadge state={sessionStateOf(quote)} />
                 {(quote?.marketState === "PRE" || quote?.marketState === "PREPRE") &&
                   quote?.preMarketPrice && (
                     <span className="text-[9px] font-mono" style={{ color: "#f59e0b" }}>
