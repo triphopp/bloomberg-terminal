@@ -151,6 +151,7 @@ export function ChartPanel({
     toggleWindowUnit,
     showVolumeProfile,
     toggleVolumeProfile,
+    volumeProfileStatus,
     showOIProfile,
     toggleOIProfile,
     oiEligible,
@@ -400,6 +401,7 @@ export function ChartPanel({
                 available: hasVolume,
                 showProfile: showVolumeProfile,
                 toggleProfile: toggleVolumeProfile,
+                profileStatus: volumeProfileStatus,
                 showEvents: showVolumeEvents,
                 toggleEvents: toggleVolumeEvents,
               }}

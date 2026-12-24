@@ -14,6 +14,7 @@ const lvl = (priceLow: number, buyVol: number, sellVol: number, step = 2): Footp
   buyVol,
   sellVol,
   offVol: null,
+  neutralVol: null,
 });
 
 test("display multiple: the smallest 1-2-5 step that gives a readable row", () => {

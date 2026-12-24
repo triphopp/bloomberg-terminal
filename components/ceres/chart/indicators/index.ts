@@ -105,7 +105,6 @@ export { createADX, adxColumns, ADX_COLORS } from "./adx.ts";
 export { createDrawdown, drawdownColumn, DRAWDOWN_COLOR } from "./drawdown.ts";
 export { createFearGreed, fearGreedZoneColor, fearGreedZoneName } from "./fear-greed.ts";
 export {
-  createVolumeProfileOverlay,
   createSessionVPOverlay,
   createCompositeVPOverlay,
 } from "./volume-profile.ts";

@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_INDICATOR_SPECS,
@@ -93,6 +93,8 @@ import { type WindowUnit, scaleParamsToBars, specParamsKey } from "./windowUnits
 export type PeHistoryResponse = ValuationData;
 import { useStockEvents } from "../hooks/useStockEvents";
 import { apiGet } from "../lib/api";
+import { sipCandleLimit } from "./vp-profile";
+import { vpStatus } from "./vp-status";
 
 // ── Spec → instance ──────────────────────────────────────────────────────────
 
@@ -222,7 +224,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   const [showPE, setShowPE] = useAtom(chartShowPEAtom);
   const [valuationMode, setValuationMode] = useAtom(chartValuationModeAtom);
   const [showVolumeEvents, setShowVolumeEvents] = useAtom(chartShowVolumeEventsAtom);
-  const [vpConfig, setVPConfig] = useAtom(chartVPConfigAtom);
+  const vpConfig = useAtomValue(chartVPConfigAtom);
   const [intradayData, setIntradayData] = useState<OhlcvBar[] | undefined>(undefined);
   const [defaultRegressionOpts, setDefaultRegressionOpts] = useAtom(chartRegressionOptsAtom);
   const [activeRegressionId, setActiveRegressionId] = useState<string | null>(null);
@@ -397,15 +399,29 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       ? "us"
       : null;
   const fpEnabled = showFootprint && footprintSource != null && chartType === "candle";
+  // The volume profile reads the same feed: whole sessions, on the footprint's grid.
+  const vpFromPrints = showVolumeProfile && footprintSource === "us";
   const {
     query: footprintQuery,
     feed: footprintFeed,
     stream: footprintStream,
   } = useFootprintData(
-    fpEnabled ? symbol : null,
+    fpEnabled || vpFromPrints ? symbol : null,
     barInterval,
-    fpEnabled,
-    footprintSource ?? "crypto"
+    fpEnabled || vpFromPrints,
+    footprintSource ?? "crypto",
+    vpFromPrints ? sipCandleLimit(barInterval) : 300,
+    fpEnabled
+  );
+  const footprintError = footprintQuery.error
+    ? String((footprintQuery.error as Error).message)
+    : null;
+  const volumeProfileStatus = vpStatus(
+    footprintSource,
+    isUsEquitySymbol(symbol),
+    footprintQuery.data,
+    footprintQuery.isLoading,
+    footprintError
   );
 
   // ── DARK: off-exchange levels + block / sweep markers (US stocks, intraday) ──
@@ -461,7 +477,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
   // Not a toggle. Dividends, earnings and splits are part of what a price
   // series *is* — a gap the size of an ex-dividend reads as a sell-off with the
   // rail switched off — so the rail is always on wherever it applies, the way
-  // the volume pane is. The events chip row costs one pinned row at the bottom
+  // the volume bars are. The events chip row costs one pinned row at the bottom
   // of the price pane and no vertical space in the candles themselves.
   const showEvents = supportsEvents && chartType === "candle";
   const { markers: rawEventMarkers } = useStockEvents(showEvents ? symbol : null, true);
@@ -505,11 +521,11 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       const newId = specInstanceId(newSpec, windowCtx);
       if (!newId) return;
       setSpecs((prev) => {
-        // One instance per pane indicator (volume excepted) — panes are expensive
+        // One instance per pane indicator — panes are expensive
         // and stacking two RSIs just eats vertical space. Re-adding one with
         // different params REPLACES it, which is how the picker's param editor
         // reads to a user ("RSI 14 → 30"); silently ignoring it looked broken.
-        if (entry.type === "pane" && entry.id !== "volume") {
+        if (entry.type === "pane") {
           const idx = prev.findIndex((s) => s.id === entry.id);
           if (idx >= 0) {
             // Compared on SETTINGS, not on the derived id — see specParamsKey.
@@ -695,7 +711,15 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
       result.push(createBbVolumeOverlay(bbVolumeConfig));
     }
     if (sdZonesConfig) result.push(createSdZonesOverlay(sdZonesConfig));
-    if (showVolumeProfile) result.push(createSessionVPOverlay(intradayData, vpConfig));
+    // With the footprint on, VP is drawn over its cells instead (below).
+    const vpSource = { feed: vpFromPrints ? footprintFeed : null, footprintOn: fpEnabled };
+    const sessionVP = showVolumeProfile
+      ? createSessionVPOverlay(intradayData, vpConfig, vpSource)
+      : null;
+    const rangeVP = showVolumeProfile
+      ? createCompositeVPOverlay(vpConfig, intradayData, vpSource)
+      : null;
+    if (sessionVP && !fpEnabled) result.push(sessionVP);
     // Before the composite VP: the OI strip lays the backdrop both strips share,
     // and VP's bars paint over it (oi-profile-overlay.ts).
     if (oiEnabled && (oiProfile || oiStatus)) {
@@ -707,9 +731,19 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
         })
       );
     }
-    if (showVolumeProfile) result.push(createCompositeVPOverlay(vpConfig, intradayData));
+    if (rangeVP && !fpEnabled) result.push(rangeVP);
     // The feed, never its data: new prints repaint this overlay in place.
-    if (fpEnabled) result.push(createLiveFootprintOverlay(footprintFeed));
+    if (fpEnabled) {
+      if (showVolumeProfile) {
+        // The lines go behind the cells while those carry figures (volume-profile.ts, `layer`).
+        result.push(
+          createSessionVPOverlay(intradayData, vpConfig, { ...vpSource, layer: "under" })
+        );
+      }
+      result.push(createLiveFootprintOverlay(footprintFeed));
+      if (sessionVP) result.push(sessionVP);
+      if (rangeVP) result.push(rangeVP);
+    }
     if (darkEnabled && darkQuery.data) result.push(createDarkFlowOverlay(darkQuery.data));
     // The other half of S/D zones: trap candles + labels, over the candles.
     const sdTraps = sdZonesConfig ? createSdTrapsOverlay(sdZonesConfig) : null;
@@ -730,6 +764,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     intradayData,
     vpConfig,
     fpEnabled,
+    vpFromPrints,
     footprintFeed,
     darkEnabled,
     darkQuery.data,
@@ -1139,8 +1174,15 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     togglePriceRange,
     /** Any click-to-draw tool is waiting for a click — show the crosshair cursor. */
     drawingArmed: regressionArmed || trendArmed || rangeArmed,
-    /** <ModularChart futureRoomBars> — a trend line may end in the future, the Ichimoku cloud does. */
-    drawingFutureRoom: Math.max(trendArmed || rangeArmed ? 12 : 0, ichimokuFutureRoom),
+    /**
+     * <ModularChart futureRoomBars> — a trend line may end in the future, the Ichimoku cloud
+     * does, and the VP strip would cover the footprint cells of the newest bars.
+     */
+    drawingFutureRoom: Math.max(
+      trendArmed || rangeArmed ? 12 : 0,
+      ichimokuFutureRoom,
+      fpEnabled && showVolumeProfile ? 3 : 0
+    ),
     handleChartClick,
     handlePointerMove,
     // Lookback window unit: "bars" (raw candles) vs "days" (session time)
@@ -1158,8 +1200,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     toggleVolumeProfile,
     setIntradayData,
     needsIntradayData: showVolumeProfile,
-    vpConfig,
-    setVPConfig,
+    volumeProfileStatus,
     // Trailing P/E pane — equities only; peData self-hides when history empty
     showPE,
     togglePE,
@@ -1188,7 +1229,7 @@ export function useChartIndicators(options: ChartIndicatorOptions = {}) {
     /** Where FP reads from for this symbol and interval; null = FP not offered. */
     footprintSource,
     footprintLoading: footprintQuery.isLoading || !!footprintQuery.data?.pending,
-    footprintError: footprintQuery.error ? String((footprintQuery.error as Error).message) : null,
+    footprintError,
     /** US: the event stream's last word — `live` = prints arrive as they happen. */
     footprintStream,
     // DARK — off-exchange levels, blocks, sweeps (dark-flow.ts)

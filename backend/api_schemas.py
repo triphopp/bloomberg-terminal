@@ -508,6 +508,7 @@ class FootprintLevel(_Shape):
     buyVol: float
     sellVol: float
     offVol: float | None = Field(description="US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto")
+    neutralVol: float | None = Field(description="US: volume without a side (auction crosses), on top of buyVol + sellVol; null for crypto")
 
 
 class FootprintCandle(_Shape):

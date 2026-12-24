@@ -345,14 +345,15 @@ export const chartShowVolumeEventsAtom = atomWithStorage<boolean>(
 
 // Volume Profile display options (see chart/indicators/volume-profile.ts)
 export interface VPConfig {
-  deltaMode: boolean; // split each bucket into buy (up-bar) vs sell (down-bar) volume
+  mode?: "volume" | "delta" | "sides" | "off"; // what the rows show; all but volume need SIP prints
+  deltaMode?: boolean; // before 2026-12-22, still in saved settings — read by vpMode()
   showNakedPoc: boolean; // extend prior-session POCs that price hasn't revisited
   showHvnLvn: boolean; // mark high/low volume nodes on the composite strip
 }
 export const chartVPConfigAtom = atomWithStorage<VPConfig>(
   "chart:vp-config",
   {
-    deltaMode: false,
+    mode: "volume",
     showNakedPoc: true,
     showHvnLvn: false,
   },

@@ -46,6 +46,12 @@ export function useFootprintData(
   enabled: boolean,
   source: FootprintSource = "crypto",
   limit = 300,
+  /**
+   * Hold the event stream open (US). The volume profile alone does not: it is on in every
+   * chart at once, a browser has six connections per host, and one read a minute is enough
+   * for a profile. With the footprint on, both draw the streamed feed.
+   */
+  streamed = true,
   buckets = 12
 ) {
   const feed = useMemo(
@@ -84,7 +90,7 @@ export function useFootprintData(
 
   const resyncedAt = useRef(0);
   useEffect(() => {
-    if (!enabled || !symbol || source !== "us" || !visible) return;
+    if (!enabled || !streamed || !symbol || source !== "us" || !visible) return;
     if (typeof EventSource === "undefined") return;
     const qs = new URLSearchParams({ interval, limit: String(limit), buckets: String(buckets) });
     const es = new EventSource(`/api/orderflow/${encodeURIComponent(symbol)}/stream?${qs}`);
@@ -103,7 +109,7 @@ export function useFootprintData(
       es.close();
       setStream(null);
     };
-  }, [enabled, symbol, source, visible, interval, limit, buckets, feed, refetch]);
+  }, [enabled, streamed, symbol, source, visible, interval, limit, buckets, feed, refetch]);
 
   return { query, feed, stream };
 }

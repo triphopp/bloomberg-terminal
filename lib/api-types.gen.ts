@@ -213,6 +213,11 @@ export interface components {
             /** Buyvol */
             buyVol: number;
             /**
+             * Neutralvol
+             * @description US: volume without a side (auction crosses), on top of buyVol + sellVol; null for crypto
+             */
+            neutralVol: number | null;
+            /**
              * Offvol
              * @description US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto
              */

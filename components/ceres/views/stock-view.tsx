@@ -48,6 +48,7 @@ import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
 import { OrderFlowToggles } from "../chart/OrderFlowToggles";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
+import { VPControls } from "../chart/VPControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { useSdBands } from "../chart/useSdBands";
@@ -4381,8 +4382,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     setOIMaxDte,
     showVolumeEvents,
     toggleVolumeEvents,
-    vpConfig,
-    setVPConfig,
+    volumeProfileStatus,
     showPE,
     togglePE,
     peData,
@@ -5016,21 +5016,15 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                       border={colors.border}
                       muted={colors.textSecondary}
                     />
-                    {/* Volume Profile toggle */}
                     {ohlcvData.some((d) => (d.volume ?? 0) > 0) && (
-                      <button
-                        type="button"
-                        onClick={toggleVolumeProfile}
-                        title="Toggle Volume Profile"
-                        className="px-1.5 py-0.5 border font-mono text-[9px] transition-colors"
-                        style={{
-                          borderColor: showVolumeProfile ? colors.accent : colors.border,
-                          backgroundColor: showVolumeProfile ? `${colors.accent}22` : "transparent",
-                          color: showVolumeProfile ? colors.accent : colors.textSecondary,
-                        }}
-                      >
-                        VP
-                      </button>
+                      <VPControls
+                        colors={colors}
+                        size="md"
+                        available
+                        shown={showVolumeProfile}
+                        onToggle={toggleVolumeProfile}
+                        status={volumeProfileStatus}
+                      />
                     )}
                     {oiEligible && (
                       <OIProfileControls
@@ -5058,34 +5052,6 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                         VEVT
                       </button>
                     )}
-                    {/* VP display-option chips — only when VP is active */}
-                    {showVolumeProfile &&
-                      ohlcvData.some((d) => (d.volume ?? 0) > 0) &&
-                      (
-                        [
-                          ["deltaMode", "Δ", "Buy/sell split per level"],
-                          ["showNakedPoc", "nPOC", "Extend untested prior-session POCs"],
-                          ["showHvnLvn", "HVN", "Mark high/low volume nodes"],
-                        ] as const
-                      ).map(([field, label, tip]) => {
-                        const on = vpConfig[field];
-                        return (
-                          <button
-                            key={field}
-                            type="button"
-                            onClick={() => setVPConfig({ ...vpConfig, [field]: !on })}
-                            title={tip}
-                            className="px-1 py-0.5 border font-mono text-[9px] transition-colors"
-                            style={{
-                              borderColor: on ? colors.accent : colors.border,
-                              backgroundColor: on ? `${colors.accent}22` : "transparent",
-                              color: on ? colors.accent : colors.textSecondary,
-                            }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
                     {/* Regression Channel — click two bars to set the range */}
                     <button
                       type="button"

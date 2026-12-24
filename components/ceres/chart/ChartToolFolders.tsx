@@ -16,6 +16,8 @@ import { PriceRangeControls } from "./PriceRangeControls";
 import { RegressionControls } from "./RegressionControls";
 import { ToolFolder, ToolRow } from "./ToolFolder";
 import { TrendLineControls } from "./TrendLineControls";
+import { VPControls } from "./VPControls";
+import type { VPStatus } from "./vp-status";
 
 const VEVT_COLOR = "#26a69a"; // hex-ok: the tool's own colour on the chart, no theme slot
 const PE_COLOR = "#ba68c8"; // hex-ok: the tool's own colour on the chart, no theme slot
@@ -67,6 +69,8 @@ export interface ChartToolFoldersProps {
     available: boolean;
     showProfile: boolean;
     toggleProfile: () => void;
+    /** Where the profile's volume comes from (prints or bars). */
+    profileStatus: VPStatus;
     showEvents: boolean;
     toggleEvents: () => void;
   };
@@ -122,24 +126,13 @@ export function ChartToolFolders({
         )}
       >
         <ToolRow name="Volume profile" off={!volume.available}>
-          <ToolToggle
-            on={volume.showProfile && volume.available}
-            tint={colors.accent}
-            disabled={!volume.available}
+          <VPControls
             colors={colors}
-            // Several symbols report no volume: calculated indices (^VIX — a
-            // formula over option prices), yields (^TNX), FX (=X). Cash indices
-            // like ^GSPC do. Greyed with the reason, never removed: gone reads
-            // as "the indicator vanished".
-            title={
-              volume.available
-                ? "Volume Profile"
-                : "Volume Profile — this symbol reports no volume (calculated indices like VIX, plus yields and FX, quote a level with nothing trading behind it)"
-            }
-            onClick={volume.toggleProfile}
-          >
-            VP
-          </ToolToggle>
+            available={volume.available}
+            shown={volume.showProfile}
+            onToggle={volume.toggleProfile}
+            status={volume.profileStatus}
+          />
         </ToolRow>
         <ToolRow name="Volume events" off={!volume.available}>
           <ToolToggle

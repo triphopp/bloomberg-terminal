@@ -1786,6 +1786,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     togglePriceRange: toggleMktPriceRange,
     drawingArmed: mktDrawingArmed,
     toggleVolumeProfile: toggleHeatmapVP,
+    volumeProfileStatus: heatmapVPStatus,
     showOIProfile: mktShowOI,
     toggleOIProfile: toggleMktOI,
     oiEligible: mktOIEligible,
@@ -3427,6 +3428,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   available: heatmapOhlcv.some((d) => (d.volume ?? 0) > 0),
                   showProfile: heatmapShowVP,
                   toggleProfile: toggleHeatmapVP,
+                  profileStatus: heatmapVPStatus,
                   showEvents: heatmapShowVolumeEvents,
                   toggleEvents: toggleHeatmapVolumeEvents,
                 }}

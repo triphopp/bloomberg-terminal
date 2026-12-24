@@ -74,7 +74,7 @@ from native_ext import load_logged
 log = logging.getLogger(__name__)
 
 #: Version of the `sip` kernel calls this module makes (native/bt_native/src/sip.rs).
-SIP_KERNEL_VERSION = 3
+SIP_KERNEL_VERSION = 5
 _native, NATIVE_STATUS = load_logged("sip", SIP_KERNEL_VERSION)
 
 
@@ -885,11 +885,16 @@ def _candles_numpy(minute, cols, mid, m: int) -> tuple[np.ndarray, list[np.ndarr
                  mid[np.minimum((ids + 1) * m, len(mid)) - 1]]
 
 
+#: Grid columns a price level is made of, in the kernel's order. `neutral` = no side
+#: (the auction crosses); the footprint leaves it out, the volume profile counts it.
+LEVEL_IN = ("buy", "sell", "off", "neutral")
+
+
 def _level_cols(sess: Session, from_min: int, interval_min: int, step: float) -> tuple[np.ndarray, list[np.ndarray]]:
     """Price levels of the candles from `from_min` on, sorted by candle then price: the
-    candle of each, and priceLow, priceHigh, buyVol, sellVol, offVol (rounded)."""
+    candle of each, and priceLow, priceHigh, buyVol, sellVol, offVol, neutralVol (rounded)."""
     args = (np.ascontiguousarray(sess.grid_minute, np.int16), np.ascontiguousarray(sess.grid_k, np.int64),
-            [np.ascontiguousarray(sess.grid[c], np.float64) for c in ("buy", "sell", "off")],
+            [np.ascontiguousarray(sess.grid[c], np.float64) for c in LEVEL_IN],
             int(from_min), int(interval_min), max(1, int(round(step / sess.tick))), float(step))
     if _native is not None:
         return _native.levels(*args)
@@ -900,7 +905,7 @@ def _levels_numpy(minute, k, cols, from_min: int, m: int, ratio: int, step: floa
     """Twin of bt_native.sip.levels."""
     a = int(np.searchsorted(minute, from_min, side="left"))
     if a == len(minute):
-        return np.empty(0, np.int64), [np.empty(0) for _ in range(5)]
+        return np.empty(0, np.int64), [np.empty(0) for _ in range(len(LEVEL_IN) + 2)]
     cid = minute[a:].astype(np.int64) // m
     kk = np.floor_divide(k[a:], ratio)
     k0 = int(kk.min())
@@ -909,6 +914,67 @@ def _levels_numpy(minute, k, cols, from_min: int, m: int, ratio: int, step: floa
     lv = ukey % span + k0
     return ukey // span, [np.round(lv * step, 8), np.round((lv + 1) * step, 8),
                           *(np.round(np.bincount(inv, c[a:]), 4) for c in cols)]
+
+
+#: Most an off-exchange print may stand from the exchanges' own range, as a share of the price.
+STRAY_SHARE = 0.003
+
+
+def without_strays(sess: Session) -> Session:
+    """The session without off-exchange reports far from the market.
+
+    A dealer may report a trade late or at a price agreed elsewhere; one minute had
+    one 5 % above a stock that moved 0.2 %, and the candle got a wick to it. A trade on
+    an exchange cannot leave the NBBO, so those are always kept. Measured 2026-12-23 on 23
+    symbols (5,744 bars of 5 minutes) against Yahoo's: false wicks longer than a usual bar
+    5.1 % → 1.0 % of the bars, no true high lost, 0.002 % of the volume off its price row.
+    The bars' volume and sides stay whole; only prices and price rows change.
+    """
+    if sess.empty:
+        return sess
+    ohlc = ("open", "high", "low", "close")
+    args = (np.ascontiguousarray(sess.grid_minute, np.int16), np.ascontiguousarray(sess.grid_k, np.int64),
+            [np.ascontiguousarray(sess.grid[c], np.float64) for c in ("buy", "sell", "neutral", "off")],
+            np.ascontiguousarray(sess.bar_minute, np.int16),
+            [np.ascontiguousarray(sess.bars[c], np.float64) for c in ohlc], float(sess.tick))
+    keep, prices = _native.clean(*args) if _native is not None else _clean_numpy(*args)
+    keep = keep.astype(bool)
+    if keep.all():
+        return sess
+    return replace(sess, grid_minute=sess.grid_minute[keep], grid_k=sess.grid_k[keep],
+                   grid={c: v[keep] for c, v in sess.grid.items()}, bars={**sess.bars, **dict(zip(ohlc, prices))})
+
+
+def _clean_numpy(minute, k, grid, bar_minute, bars, tick: float) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Twin of bt_native.sip.clean."""
+    out = [b.copy() for b in bars]
+    if not len(minute):
+        return np.empty(0, np.uint8), out
+    buy, sell, neutral, off = grid
+    m = minute.astype(np.int64)
+    n = int(m[-1]) + 1
+    lit = buy + sell + neutral - off > 1e-6
+    lo, hi = np.full(n + 2, np.inf), np.full(n + 2, -np.inf)
+    np.minimum.at(lo, m[lit] + 1, k[lit])
+    np.maximum.at(hi, m[lit] + 1, k[lit])
+    a = np.minimum(np.minimum(lo[:-2], lo[1:-1]), lo[2:])
+    z = np.maximum(np.maximum(hi[:-2], hi[1:-1]), hi[2:])
+    known = a <= z
+    usual = float(np.median(z[known] - a[known])) if known.any() else 0.0
+    room = np.minimum(STRAY_SHARE * k.astype(np.float64), usual)
+    keep = lit | ~known[m] | ((k >= a[m] - room) & (k <= z[m] + room))
+    for b in np.flatnonzero(np.isin(bar_minute, minute[~keep])):
+        r0, r1 = np.searchsorted(minute, bar_minute[b], "left"), np.searchsorted(minute, bar_minute[b], "right")
+        held = np.flatnonzero(keep[r0:r1]) + r0
+        if len(held):
+            low = np.round(k[held[0]] * tick, 8) if held[0] > r0 else bars[2][b]
+            high = np.round(k[held[-1]] * tick, 8) if held[-1] + 1 < r1 else bars[1][b]
+        else:  # nothing but strays: the edge of the market nearest to them
+            low = high = np.round(min(max(k[r0], a[m[r0]]), z[m[r0]]) * tick, 8)
+        out[0][b] = min(max(bars[0][b], low), high)
+        out[1][b], out[2][b] = high, low
+        out[3][b] = min(max(bars[3][b], low), high)
+    return keep.astype(np.uint8), out
 
 
 def candles(sessions_: list[Session], interval_min: int) -> list[dict]:
@@ -928,6 +994,7 @@ def footprint(sessions_: list[Session], interval_min: int, limit: int, buckets: 
               tail: int | None = None) -> dict:
     """The crypto footprint's shape (`FootprintData`) from SIP sessions. `tail` = only the
     last candles, on the grid the whole set has (what the live stream sends)."""
+    sessions_ = [without_strays(s) for s in sessions_]
     cs = candles(sessions_, interval_min)[-limit:]
     if not cs:
         return {"step": 0.0, "candles": []}
@@ -944,9 +1011,10 @@ def footprint(sessions_: list[Session], interval_min: int, limit: int, buckets: 
         if not want:
             continue
         ids, cols = _level_cols(sess, min(want) * interval_min, interval_min, step)
-        for cid, lo, hi, buy, sell, off in zip(ids.tolist(), *(c.tolist() for c in cols)):
+        for cid, lo, hi, buy, sell, off, neutral in zip(ids.tolist(), *(c.tolist() for c in cols)):
             want[cid].setdefault("levels", []).append(
-                {"priceLow": lo, "priceHigh": hi, "buyVol": buy, "sellVol": sell, "offVol": off})
+                {"priceLow": lo, "priceHigh": hi, "buyVol": buy, "sellVol": sell, "offVol": off,
+                 "neutralVol": neutral})
     out = []
     for c in cs:
         vol = c["volume"]

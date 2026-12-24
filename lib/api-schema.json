@@ -537,6 +537,18 @@
             "title": "Buyvol",
             "type": "number"
           },
+          "neutralVol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US: volume without a side (auction crosses), on top of buyVol + sellVol; null for crypto",
+            "title": "Neutralvol"
+          },
           "offVol": {
             "anyOf": [
               {
@@ -567,7 +579,8 @@
           "priceHigh",
           "buyVol",
           "sellVol",
-          "offVol"
+          "offVol",
+          "neutralVol"
         ],
         "title": "FootprintLevel",
         "type": "object"
