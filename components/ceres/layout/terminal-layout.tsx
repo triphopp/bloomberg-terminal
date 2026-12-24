@@ -2,13 +2,15 @@
 
 import { Button } from "@/components/ui/button";
 import { useAtom } from "jotai";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect } from "react";
 import { GuardAlertModal } from "../alerts/GuardAlertModal";
 import { errorAtom, isDarkModeAtom } from "../atoms";
 import { GlobalSearch } from "../core/global-search";
 import { KeyboardShortcuts } from "../core/keyboard-shortcuts";
+import { QuickCash } from "../core/quick-cash";
 import { ShortcutIndicator } from "../core/shortcut-indicator";
 import { ceresColors } from "../lib/theme-config";
+import { ErrorBoundary } from "./error-boundary";
 
 type TerminalLayoutProps = {
   children: ReactNode;
@@ -46,6 +48,11 @@ export function TerminalLayout({ children, shortcuts }: TerminalLayoutProps) {
 
       {/* Global Search overlay — available from any view */}
       <GlobalSearch />
+
+      {/* Recording money that moved — available from any view */}
+      <ErrorBoundary name="RECORD MONEY" variant="corner">
+        <QuickCash />
+      </ErrorBoundary>
 
       {/* RED TRADE GUARD / MARGIN events (stop hit, day-loss cap, liquidation) */}
       <GuardAlertModal />

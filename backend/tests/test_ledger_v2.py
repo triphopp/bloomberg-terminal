@@ -360,6 +360,33 @@ def test_move_across_currencies_needs_the_amount_that_arrived(env):
         assert {b["wallet"]: b["balance"] for b in L.balances(c, "dime")} == {"SAVE": "0", "USD": "1000"}
 
 
+def test_a_move_sent_twice_is_booked_once(env):
+    db, L, _ = env
+    rid = "7f3d2c1a-0000-4000-8000-000000000001"
+    with db.get_db() as c:
+        L.set_wallet(c, "dime", "SAVE", "THB")
+        L.set_wallet(c, "dime", "USD", "USD")
+        L.set_wallet(c, "dime", "FCD", "USD")
+        L.post_cash(c, account_id="dime", type="DEPOSIT", amount=1000, trade_date=D1, currency="USD", wallet="USD")
+        fx = dict(account_id="dime", from_wallet="USD", to_wallet="SAVE", amount="300", to_amount="10173",
+                  trade_date=D2, request_id=rid)
+        first = L.move_between_wallets(c, **fx)
+        again = L.move_between_wallets(c, **fx)
+        assert {r["id"] for r in first} == {r["id"] for r in again} and len(first) == 2
+        # Other figures under the same id: refused, never dropped in silence.
+        for change in ({"amount": "301"}, {"to_amount": "10174"}, {"trade_date": D1}, {"to_wallet": "FCD", "to_amount": None}):
+            with pytest.raises(L.LedgerError, match="Already saved"):
+                L.move_between_wallets(c, **{**fx, **change})
+        same = dict(account_id="dime", from_wallet="USD", to_wallet="FCD", amount="50", trade_date=D2,
+                    request_id="7f3d2c1a-0000-4000-8000-000000000002")
+        L.move_between_wallets(c, **same)
+        L.move_between_wallets(c, **same)
+        assert {b["wallet"]: b["balance"] for b in L.balances(c, "dime")} == {
+            "FCD": "50", "SAVE": "10173", "USD": "650"}
+        with pytest.raises(L.LedgerError, match="UUID"):
+            L.move_between_wallets(c, **{**same, "request_id": "again"})
+
+
 # ── cutover: start from a statement, not from history ────────────────────────
 def test_cutover_starts_from_opening_and_flags_later_history_edits(env):
     db, L, pv2 = env

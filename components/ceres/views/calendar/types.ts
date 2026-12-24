@@ -25,7 +25,8 @@ export interface CalQuestion {
 export type CalRef =
   | { type: "note"; id: string; thesis_id: string; status: string; impact: string | null }
   | { type: "question_date"; id: string; ref: string; questions: CalQuestion[] }
-  | { type: "metric"; id: string; ref: string; thesis_id: string | null };
+  | { type: "metric"; id: string; ref: string; thesis_id: string | null }
+  | { type: "loan"; id: string };
 
 /** One figure a release printed on its day, as first published that day: a FRED release
  * (backend/fred_release_dates.py HEADLINES, from the FRED vintage in force on the date), or
@@ -50,7 +51,7 @@ export interface CalEvent {
   /** YYYY-MM-DD */
   date: string;
   category: CalCategory;
-  /** FOMC · CPI · FEDSPEAK · TESTIMONY · BEIGE · … | EARNINGS · DIVIDEND · SPLIT | NOTE · QDATE · TRACK | EXPIRY · REVIEW */
+  /** FOMC · CPI · FEDSPEAK · TESTIMONY · BEIGE · … | EARNINGS · DIVIDEND · SPLIT | NOTE · QDATE · TRACK | EXPIRY · REVIEW · RENEWAL · LOAN */
   kind: string;
   title: string;
   symbol: string | null;

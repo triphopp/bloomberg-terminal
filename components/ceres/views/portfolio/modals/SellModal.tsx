@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { errorText } from "../../../lib/api";
 import { tradeDay } from "../../../lib/trade-day";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
-import { type Colors, fmt, fmtAmt, fmtPx } from "../helpers";
+import { type Colors, fmt, fmtPx } from "../helpers";
 import { sellPlan } from "../sell-plan";
 import type { Trade } from "../types";
 import { NumInput } from "../ui/NumInput";

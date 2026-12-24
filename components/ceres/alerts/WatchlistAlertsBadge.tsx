@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { ruleDisplayName, useAlertEvents } from "../hooks/useAlertRules";
 import type { ceresColors } from "../lib/theme-config";
 import { calendarHeadline, describeCalendar, isCalendarEvent } from "./calendar-alert";
+import { describeLoan, isLoanEvent, loanHeadline } from "./loan-alert";
 import { alertLinkLabel, alertTargetOf, useOpenAlertTarget } from "./useOpenAlertTarget";
 import { describeWebull, isWebullEvent, webullHeadline } from "./webull-alert";
 
@@ -136,7 +137,9 @@ export function WatchlistAlertsBadge({ colors }: { colors: typeof ceresColors.da
                       ? calendarHeadline(e)
                       : isWebullEvent(e)
                         ? webullHeadline(e)
-                        : ruleDisplayName(e.ruleName, e.symbol)}
+                        : isLoanEvent(e)
+                          ? loanHeadline(e)
+                          : ruleDisplayName(e.ruleName, e.symbol)}
                   </span>
                 </div>
                 <span className="opacity-50" style={{ color: colors.textSecondary }}>
@@ -144,7 +147,9 @@ export function WatchlistAlertsBadge({ colors }: { colors: typeof ceresColors.da
                     ? describeCalendar(e)
                     : isWebullEvent(e)
                       ? describeWebull(e)
-                      : `bar ${e.barTime}`}
+                      : isLoanEvent(e)
+                        ? describeLoan(e)
+                        : `bar ${e.barTime}`}
                 </span>
                 {(() => {
                   // TRADE GUARD / MARGIN: the page that handles it. CALENDAR:

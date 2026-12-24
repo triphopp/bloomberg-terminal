@@ -5,18 +5,18 @@ import { Clock, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import { errorText } from "../../../lib/api";
+import { fmtX, optionLeverage } from "../../../lib/option-leverage";
 import type { Colors } from "../helpers";
 import { fmt, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
 import { PayoffModal } from "../modals/PayoffModal";
 import { type OptionLiveInfo, applyOptionTicks, quoteAge, yahooOptionSymbol } from "../option-live";
+import type { BookTotals } from "../queries";
 import type { OptionEntryPrefill } from "../ui/OptionEntryForm";
 import { type OptionTrade, OptionTradeLog } from "../ui/OptionTradeLog";
 import { PayoffCalculator } from "../ui/PayoffCalculator";
-import { PayoffChart } from "../ui/PayoffChart";
 import { LEFT_HEADERS, byCostDesc } from "../ui/option-order";
 import { type PayoffCalcFill, fillFromLot } from "../ui/payoff-fill";
-import { type PayoffLeg, usePayoff } from "../ui/usePayoff";
 import { usePortfolioNav } from "../ui/usePortfolioNav";
 import { fmtWeight } from "../weights";
 
@@ -107,6 +107,8 @@ export interface OptionLot {
   unrealized_pct_base: number | null;
   delta_notional_native: number | null;
   delta_notional_base: number | null;
+  /** The most this lot alone can lose; null = no limit (a short call). */
+  max_loss_usd: number | null;
 }
 
 const MARK_LABEL: Record<OptionLot["mark_source"], string> = {
@@ -284,7 +286,7 @@ function PositionRow({
           {lot.unrealized_pct_usd !== null && (
             <span className="text-[9px] ml-1">
               ({lot.unrealized_pct_usd >= 0 ? "+" : ""}
-              {fmt(lot.unrealized_pct_usd, 1)}%)
+              {fmt(lot.unrealized_pct_usd)}%)
             </span>
           )}
         </span>
@@ -308,7 +310,7 @@ function PositionRow({
         {lot.theta_exp_usd === null ? (
           <span style={{ color: colors.textSecondary }}>—</span>
         ) : (
-          <span style={{ color: pnlColor(lot.theta_exp_usd) }}>{fmt(lot.theta_exp_usd, 1)}</span>
+          <span style={{ color: pnlColor(lot.theta_exp_usd) }}>{fmtAmt(lot.theta_exp_usd)}</span>
         )}
       </td>
       <td
@@ -330,6 +332,12 @@ function PositionRow({
         }
       >
         {fmtWeight(pct(lot.delta_notional_base))}
+      </td>
+      <td
+        className="px-2 py-1.5 text-right text-bb-text-sec"
+        title="Delta notional ÷ the lot's own value — the underlying moves 1%, the option about this many %"
+      >
+        {fmtX(optionLeverage(lot.delta_notional_base, lot.market_value_base, null).own)}
       </td>
       {/* The row's own buttons never also pick the row. */}
       <td
@@ -394,6 +402,7 @@ export function OptionsTab({
   onOpenEntry: (p: OptionEntryPrefill) => void;
 }) {
   const [rawLots, setLots] = useState<OptionLot[]>([]);
+  const [totals, setTotals] = useState<BookTotals["option_totals"] | null>(null);
   const [loading, setLoading] = useState(false);
   // Phone: the open lots first and the payoff calculator under them — empty, the
   // calculator alone was a screen tall and hid what is held.
@@ -465,7 +474,7 @@ export function OptionsTab({
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
-  const { breakdown: navParts, pct: navPct } = usePortfolioNav(
+  const { book: navParts, pct: navPct } = usePortfolioNav(
     accountId,
     currency === "USD" ? "USD" : "THB"
   );
@@ -481,6 +490,7 @@ export function OptionsTab({
       const r = await fetch(`/api/v2/portfolio/open-positions?${qs}`);
       const d = await r.json();
       setLots(Array.isArray(d?.options) ? d.options : []);
+      setTotals(d?.book?.option_totals ?? null);
     } catch {
       /* ignore */
     } finally {
@@ -538,18 +548,21 @@ export function OptionsTab({
   const totalCost = sum((l) => l.cost_basis_usd);
   const totalMv = sum((l) => l.market_value_usd);
   const totalUnreal = sum((l) => l.unrealized_pnl_usd);
-  const totalDeltaExp = sum((l) => l.delta_exp_usd);
-  const totalGammaExp = sum((l) => l.gamma_exp_usd);
-  const totalThetaExp = sum((l) => l.theta_exp_usd);
-  const totalVegaExp = sum((l) => l.vega_exp_usd);
+  // Greeks added up by the book engine; a tick re-prices the mark, never these.
+  const totalDeltaExp = totals?.delta_usd ?? 0;
+  const totalGammaExp = totals?.gamma_usd ?? 0;
+  const totalThetaExp = totals?.theta_usd ?? 0;
+  const totalVegaExp = totals?.vega_usd ?? 0;
   const unpriced = lots.filter((l) => l.mark_stale).length;
   // Lots with no IV contribute nothing to the greek totals. Say how many, or
   // the exposure silently reads lower than the book actually carries.
-  const noGreeks = lots.filter((l) => l.delta_exp_usd === null).length;
+  const noGreeks = totals?.no_greeks ?? 0;
 
   const payoffCalculator = (
     <PayoffCalculator
       colors={colors}
+      accountId={accountId}
+      held={selectedLotId != null}
       fill={calcFill}
       onClear={() => {
         setSelectedLotId(null);
@@ -701,8 +714,8 @@ export function OptionsTab({
                 "Option premium market value ÷ NAV (equities + options + cash) of the selected account",
             },
             {
-              label: "Δ EXP % NAV",
-              value: fmtWeight(navPct(sum((l) => l.delta_notional_base))),
+              label: "LEVERAGE × NAV",
+              value: fmtX((navPct(totals?.delta_notional) ?? Number.NaN) / 100),
               color: colors.textSecondary,
               title:
                 noGreeks > 0
@@ -725,14 +738,14 @@ export function OptionsTab({
             },
             {
               label: "THETA EXP / DAY",
-              value: `${totalThetaExp >= 0 ? "+" : "-"}$${fmt(Math.abs(totalThetaExp), 0)}`,
+              value: `${totalThetaExp >= 0 ? "+" : "-"}$${fmtAmt(Math.abs(totalThetaExp))}`,
               color: pnlColor(totalThetaExp),
               title:
                 "Θ × qty × 100 — dollars per calendar day. Negative for long options (time decay), positive when short",
             },
             {
               label: "VEGA EXP / 1PP",
-              value: `${totalVegaExp >= 0 ? "+" : "-"}$${fmt(Math.abs(totalVegaExp), 0)}`,
+              value: `${totalVegaExp >= 0 ? "+" : "-"}$${fmtAmt(Math.abs(totalVegaExp))}`,
               color: colors.textSecondary,
               title: "ν × qty × 100 — dollars per 1 percentage point move in implied volatility",
             },
@@ -802,6 +815,7 @@ export function OptionsTab({
                   "Θ exp",
                   "% PORT",
                   "Δ % NAV",
+                  "LEV",
                   "",
                 ].map((h) => (
                   <th

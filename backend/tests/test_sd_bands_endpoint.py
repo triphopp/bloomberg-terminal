@@ -80,7 +80,7 @@ def sd_env(scratch_dir, monkeypatch):
         opt.market_data, "get_history", lambda symbol, period="1y", interval="1d": _Frame()
     )
     # The risk-free lookup hits FRED/yfinance otherwise.
-    monkeypatch.setattr(opt, "_risk_free_rate", lambda: 0.04)
+    monkeypatch.setattr(opt.risk_free, "continuous", lambda info=None: 0.04)
     opt._sd_bands_cache.clear() if hasattr(opt._sd_bands_cache, "clear") else None
 
     def seed(sigmas: dict[date, float], expiry_dte: int = 30, symbol: str = "TEST", spot: float = 100.0):

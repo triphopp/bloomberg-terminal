@@ -18,7 +18,8 @@ A row inside the line changes in one of two ways, both already in `ledger.py`:
 * the X-Ledger-Correction reason (`ledger.correction`) — only where the ledger
   books it as a correction dated today: a SHADOW / PRIMARY account, a day after
   its cutover. Rows before the cutover are summed into OPENING balances and
-  nothing would record the change, so they need a reopen.
+  nothing would record the change, so they need a reopen. The same holds up to
+  the day a balance was set from the broker (broker_opening.py).
 
 Anything else is refused twice: by the routers before they write, with a
 readable 409 (`check_*` below), and by DB triggers (`install`) for every other
@@ -81,7 +82,10 @@ def _correctable(conn, account_id: str, day: str) -> bool:
     if not row:
         return False
     mode, cut = row[0], row[1]
-    return (mode or "LEGACY") in ("SHADOW", "PRIMARY") and day > (cut or "")
+    # A balance set from the broker holds everything up to its day, like the
+    # OPENING balances of the cutover: booked today it would count twice.
+    start = max(cut or "", ledger.opening_day(conn, account_id) or "")
+    return (mode or "LEGACY") in ("SHADOW", "PRIMARY") and day > start
 
 
 def _after_snapshot(conn, account_id: str, day: str, line: str, executed_at) -> bool:
@@ -205,7 +209,9 @@ def _locked(day: str, acct: str, executed: Optional[str] = None) -> str:
         f" AND COALESCE((SELECT ledger_mode FROM portfolio_accounts WHERE id = {acct}), 'LEGACY')"
         f" IN ('SHADOW','PRIMARY')"
         f" AND substr({day},1,10) > COALESCE((SELECT ledger_cutover FROM portfolio_accounts"
-        f" WHERE id = {acct}), '')))"
+        f" WHERE id = {acct}), '')"
+        f" AND substr({day},1,10) > COALESCE((SELECT day FROM v_broker_opening"
+        f" WHERE account_id = {acct}), '')))"
     )
 
 
@@ -233,6 +239,14 @@ def install(conn) -> None:
         conn.execute("INSERT INTO _period_correction (active) VALUES (0)")
     else:
         conn.execute("UPDATE _period_correction SET active = 0")
+    conn.execute("DROP VIEW IF EXISTS v_broker_opening")
+    conn.execute(f"""
+        CREATE VIEW v_broker_opening AS
+        SELECT e.account_id, MAX(e.trade_date) AS day FROM ledger_events e
+        WHERE e.category = '{ledger.OPENING_CATEGORY}' AND e.type <> 'REVERSAL'
+          AND NOT EXISTS (SELECT 1 FROM ledger_events r WHERE r.type = 'REVERSAL' AND r.reverses_id = e.id)
+        GROUP BY e.account_id
+    """)
     conn.execute("DROP VIEW IF EXISTS v_period_lock")
     conn.execute("""
         CREATE VIEW v_period_lock AS

@@ -11,11 +11,17 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::book::{value_book, value_options, BookInput, OptionsInput};
 use crate::currency::{FxRow, FxTable};
+use crate::dividend::{dividends, DividendsInput};
+use crate::loan::{loans, what_if, LoansInput, WhatIfInput};
 use crate::lot::Lot;
 use crate::mark::{mark_nav, MarkInput, MarkOutput};
 use crate::nav::{replay_nav, trading_days, NavReplay, Series};
 use crate::perf::{bench_rebase, nav_index, trade_analytics, NavIndexRow, StatRow};
+use crate::subscription::{subscriptions, SubscriptionsInput};
+use crate::summary::{summarize, SummaryInput};
+use crate::wallet::{cash_days, CashDaysInput};
 
 /// The FX part of every payload. `fx_rows` = the whole `fx_rates` table;
 /// `fx_key` = a fingerprint of it (row count, newest date, newest update,
@@ -180,6 +186,102 @@ pub fn bench_json(payload: &str) -> Result<String, String> {
     let inp: BenchIn = serde_json::from_str(payload).map_err(err)?;
     let out = bench_rebase(&inp.dates, &inp.closes, inp.fx.as_deref(), inp.port_twr_pct);
     serde_json::to_string(&out).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct BookIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    book: BookInput,
+}
+
+#[derive(Deserialize)]
+struct OptionsIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    lots: OptionsInput,
+}
+
+/// Every open option lot priced (`book::value_options`).
+pub fn options_json(payload: &str) -> Result<String, String> {
+    let inp: OptionsIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&value_options(&inp.lots, &fx)).map_err(err)
+}
+
+/// The stock lots valued and the whole book added up (`book::value_book`).
+pub fn book_json(payload: &str) -> Result<String, String> {
+    let inp: BookIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&value_book(&inp.book, &fx)).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct SummaryIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    summary: SummaryInput,
+}
+
+/// GET /summary arithmetic (`summary::summarize`).
+pub fn summary_json(payload: &str) -> Result<String, String> {
+    let inp: SummaryIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&summarize(&inp.summary, &fx)).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct DividendsIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    dividends: DividendsInput,
+}
+
+/// Every dividend, received or pending, and their totals (`dividend::dividends`).
+pub fn dividends_json(payload: &str) -> Result<String, String> {
+    let inp: DividendsIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&dividends(&inp.dividends, &fx)).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct CashDaysIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    cash: CashDaysInput,
+}
+
+/// One account's cash on the days asked (`wallet::cash_days`).
+pub fn cash_days_json(payload: &str) -> Result<String, String> {
+    let inp: CashDaysIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&cash_days(&inp.cash, &fx)).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct SubscriptionsIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    subs: SubscriptionsInput,
+}
+
+/// What the loans cost (`loan::loans`). Baht only: no FX table.
+pub fn loans_json(payload: &str) -> Result<String, String> {
+    let inp: LoansInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&loans(&inp)).map_err(err)
+}
+
+/// Paying more, paying off, another rate — against carrying on (`loan::what_if`).
+pub fn loan_what_if_json(payload: &str) -> Result<String, String> {
+    let inp: WhatIfInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&what_if(&inp)).map_err(err)
+}
+
+/// What the subscriptions cost (`subscription::subscriptions`).
+pub fn subscriptions_json(payload: &str) -> Result<String, String> {
+    let inp: SubscriptionsIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&subscriptions(&inp.subs, &fx)).map_err(err)
 }
 
 #[cfg(test)]

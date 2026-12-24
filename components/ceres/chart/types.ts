@@ -6,7 +6,7 @@
  *
  * Two indicator categories:
  *   - "overlay" → drawn on the main price pane (e.g. EMA, Bollinger Bands, VWAP)
- *   - "pane"    → rendered in a separate sub-pane below (e.g. MACD, RSI, Volume)
+ *   - "pane"    → rendered in a separate sub-pane below (e.g. MACD, RSI)
  */
 
 import type { AlertLabel, IndicatorOutput } from "@/lib/alerts/labels";

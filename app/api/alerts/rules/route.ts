@@ -1,34 +1,8 @@
-import { NextResponse } from "next/server";
-
-import { PYTHON_API as API } from "@/lib/constants";
-
-export async function GET() {
-  try {
-    const r = await fetch(`${API}/api/alerts/rules`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[alerts/rules GET]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+import { backendProxy } from "@/lib/backend-proxy";
+export function GET(req: Request) {
+  return backendProxy(req, "/api/alerts/rules", { timeoutMs: 10_000 });
 }
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const r = await fetch(`${API}/api/alerts/rules`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[alerts/rules POST]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+export function POST(req: Request) {
+  return backendProxy(req, "/api/alerts/rules", { body: true, timeoutMs: 10_000 });
 }

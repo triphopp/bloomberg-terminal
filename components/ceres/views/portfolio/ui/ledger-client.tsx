@@ -77,11 +77,14 @@ export function useInvalidateLedger() {
   };
 }
 
-/** After a CASH write: the CASH figure (PORT's summary) and the wallets beside it. */
+/** After a CASH write: the CASH figure (PORT's summary), NAV (the book in
+ *  open-positions) and the wallets beside them. */
 export function useCashChanged() {
   const qc = useQueryClient();
   return useCallback(() => {
     for (const k of LEDGER_QUERY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+    void qc.invalidateQueries({ queryKey: ["portfolio", "open-positions"] });
+    void qc.invalidateQueries({ queryKey: ["portfolio", "dividend-totals"] });
     return qc.invalidateQueries({ queryKey: ["portfolio", "summary"] });
   }, [qc]);
 }

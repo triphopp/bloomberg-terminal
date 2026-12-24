@@ -20,6 +20,12 @@ GET /api/stream/quotes?symbols=AAPL,BTC-USD,PTT.BK[&focus=…][&mounted=…]
   live whatever `live` says. The frontend slows its REST poll only while
   connected and not denied. A client listening only to `message` never sees it.
 
+  `event: overnight` — the same shape as a `data:` line, for trades of the
+  overnight session (20:00–04:00 ET). Another number than the regular price, so
+  it never comes as a `message`. The hub keeps a symbol's last overnight tick
+  until the next one, so the first event can hold last night's: the client
+  checks `ts` against the session in progress (live-quotes.ts `patchOvernight`).
+
   `&session=<id>` (2026-09-28, stream_sessions.py): the page keeps this ONE
   stream and changes its symbols with POST /api/stream/interest (diff only — no
   reopen, no re-subscribe of what it already holds). A reconnect within 30 s
@@ -132,6 +138,9 @@ async def stream_quotes(
                     sent_cov = cov
                     yield _sse("coverage", {"live": len(live), "denied": denied, "connected": up})
                 since_new, ticks = quote_stream.snapshot(syms, since)
+                # Read after `since_new`: a tick landing in between is sent
+                # twice, never skipped.
+                _, night = quote_stream.snapshot(syms, since, night=True)
                 # Snapshot for symbols this session just started watching (or
                 # all of them after a reconnect): Yahoo sends nothing on
                 # subscribe, so the hub's last tick is the only price to show.
@@ -139,10 +148,15 @@ async def stream_quotes(
                 if fresh:
                     _, snap = quote_stream.snapshot(fresh, 0)
                     ticks = {**snap, **ticks}
+                    _, snap = quote_stream.snapshot(fresh, 0, night=True)
+                    night = {**snap, **night}
                 since = since_new
                 if ticks:
-                    idle = 0.0
                     yield _sse(None, ticks)
+                if night:
+                    yield _sse("overnight", night)
+                if ticks or night:
+                    idle = 0.0
                 else:
                     idle += _TICK_S
                     if idle >= _PING_S:

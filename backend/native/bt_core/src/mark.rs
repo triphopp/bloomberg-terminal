@@ -7,7 +7,7 @@
 //!   cost      = Σ open lot cost at entry FX + Σ open option cost
 //!   unreal    = Σ (qty × live price at live FX − cost) of open lots that have a
 //!               price and a positive entry, + Σ open option (value − cost)
-//!   dividends = Σ dividends at pay (else ex) date FX
+//!   dividends = Σ dividends received by `today` (`dividend`), at the FX of their day
 //!   total     = cost + unreal
 //! then one row per book: "all" (personal accounts) and "fund:<id>".
 //!
@@ -19,7 +19,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::currency::{normalize_currency, Ccy, FxTable, When};
+use crate::currency::{Ccy, FxTable, When};
+use crate::dividend::Dividend;
 use crate::lot::Lot;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -27,21 +28,6 @@ pub struct MarkAccount {
     pub id: String,
     #[serde(default)]
     pub fund_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Dividend {
-    pub account_id: String,
-    #[serde(default)]
-    pub total_received: Option<f64>,
-    #[serde(default)]
-    pub currency: Option<String>,
-    #[serde(default)]
-    pub acc_currency: Option<String>,
-    #[serde(default)]
-    pub pay_date: Option<String>,
-    #[serde(default)]
-    pub ex_date: Option<String>,
 }
 
 /// An open option position as the option book values it (base = THB).
@@ -61,6 +47,8 @@ pub struct OptionClosed {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MarkInput {
+    /// The day of the snapshot: a dividend paid later is not in it.
+    pub today: String,
     /// Active accounts, in the order the capture reads them.
     pub accounts: Vec<MarkAccount>,
     /// `win_loss != 'P'`, every account, table order.
@@ -146,12 +134,8 @@ pub fn mark_nav(inp: &MarkInput, fx: &FxTable) -> MarkOutput {
     }
 
     let mut div = Acc::default();
-    for d in &inp.dividends {
-        // `row.get("currency") or row.get("acc_currency")`, then THB by default
-        let ccy_raw = d.currency.as_deref().filter(|s| !s.is_empty()).or(d.acc_currency.as_deref());
-        let ccy = normalize_currency(ccy_raw).unwrap_or(Ccy::THB);
-        let date = d.pay_date.as_deref().filter(|s| !s.is_empty()).or(d.ex_date.as_deref());
-        div.add(&d.account_id, fx.convert_amount(d.total_received.unwrap_or(0.0), ccy, thb, date, None));
+    for d in inp.dividends.iter().filter(|d| d.received_by(&inp.today)) {
+        div.add(&d.account_id, d.value_in(thb, fx));
     }
 
     let (mut unreal, mut cost) = (Acc::default(), Acc::default());

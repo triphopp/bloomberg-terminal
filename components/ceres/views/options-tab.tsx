@@ -1,12 +1,10 @@
 "use client";
 
-import { AlertTriangle, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Area,
-  AreaChart,
   CartesianGrid,
-  Cell,
   ComposedChart,
   Line,
   LineChart,
@@ -16,7 +14,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { useOptions } from "../hooks/useStockData";
+import { useOptionTerms, useOptions } from "../hooks/useStockData";
+import { errorText } from "../lib/api";
 import { bsDelta, bsGamma, bsTheta, bsVega, daysToExpiry } from "../lib/bs-greeks";
 import { atmIvPct, atmIvSigma } from "../lib/options-units";
 import { type ChainOrigin, asOfDate } from "../lib/saved-chain";
@@ -87,11 +86,6 @@ function atm(opts: OptionRow[], spot: number): OptionRow | undefined {
 function fmt2(v: number | null): string {
   if (v == null) return "N/A";
   return v.toFixed(2);
-}
-
-function fmtDollar(v: number | null): string {
-  if (v == null) return "N/A";
-  return `$${Math.abs(v).toFixed(2)}`;
 }
 
 // ── Strategy Scanner ──────────────────────────────────────────────────────────
@@ -365,7 +359,7 @@ function buildPayoff(strat: Strategy, spot: number, nPoints = 100) {
 const FALLBACK_SIGMA = 0.3;
 
 /** `sigma` is a fraction (0.28 = 28%) — the chain's `ivCurrent` unit. */
-function buildGreeks(strat: Strategy, spot: number, T: number, sigma: number, r = 0.05) {
+function buildGreeks(strat: Strategy, spot: number, T: number, sigma: number, r: number) {
   const sig = Math.max(0.01, sigma);
   const nPts = 60;
   const lo = spot * 0.7;
@@ -666,12 +660,15 @@ function StrategiesView({
   spot,
   expiry,
   ivCurrent,
+  rate,
   now,
   colors,
 }: {
   strategies: Strategy[];
   spot: number;
   expiry: string;
+  /** The short rate, continuous (`useOptionTerms`). */
+  rate: number;
   /** The moment of a saved chain; undefined = now. */
   now?: Date;
   /** The chain's ATM IV, a fraction (0.28 = 28%); 0 = none. */
@@ -689,8 +686,8 @@ function StrategiesView({
   const payoff = useMemo(() => (strat ? buildPayoff(strat, spot) : []), [strat, spot]);
   const sigma = atmIvSigma(ivCurrent, FALLBACK_SIGMA);
   const greeks = useMemo(
-    () => (strat ? buildGreeks(strat, spot, T, sigma) : []),
-    [strat, spot, T, sigma]
+    () => (strat ? buildGreeks(strat, spot, T, sigma, rate) : []),
+    [strat, spot, T, sigma, rate]
   );
 
   const outlooks: OutlookFilter[] = ["ALL", "BULLISH", "BEARISH", "NEUTRAL", "VOLATILE", "INCOME"];
@@ -1044,12 +1041,15 @@ function GreeksView({
   spot,
   expiry,
   ivCurrent,
+  rate,
   now,
   colors,
 }: {
   strategies: Strategy[];
   spot: number;
   expiry: string;
+  /** The short rate, continuous (`useOptionTerms`). */
+  rate: number;
   /** The moment of a saved chain; undefined = now. */
   now?: Date;
   /** The chain's ATM IV, a fraction (0.28 = 28%); 0 = none. */
@@ -1061,7 +1061,9 @@ function GreeksView({
 
   const T = daysToExpiry(expiry, now) / 365;
   const strat = strategies.find((s) => s.id === gs) ?? strategies[0];
-  const gData = strat ? buildGreeks(strat, spot, T, atmIvSigma(ivCurrent, FALLBACK_SIGMA)) : [];
+  const gData = strat
+    ? buildGreeks(strat, spot, T, atmIvSigma(ivCurrent, FALLBACK_SIGMA), rate)
+    : [];
 
   const panel = { backgroundColor: colors.surface, borderColor: colors.border };
   const sec = { color: colors.textSecondary };
@@ -1248,6 +1250,9 @@ export function OptionsTab({
         error?: string;
       })
     | undefined;
+  const priced = subView === "strategies" || subView === "builder" || subView === "greeks";
+  const terms = useOptionTerms(symbol, priced, saved);
+  const rate = terms.data?.rate.continuous;
   const asOf = data?.asOf;
   const now = useMemo(() => asOfDate(asOf), [asOf]);
 
@@ -1261,7 +1266,6 @@ export function OptionsTab({
     [data]
   );
 
-  const panel = { backgroundColor: colors.surface, borderColor: colors.border };
   const sec = { color: colors.textSecondary };
 
   if (query.isLoading)
@@ -1404,18 +1408,25 @@ export function OptionsTab({
         />
       )}
 
-      {subView === "strategies" && (
+      {priced && rate == null && (
+        <div className="py-12 text-center text-xs" style={sec}>
+          {terms.error ? errorText(terms.error) : "Loading the short rate…"}
+        </div>
+      )}
+
+      {subView === "strategies" && rate != null && (
         <StrategiesView
           strategies={strategies}
           spot={data.spot}
           expiry={data.expiry}
           ivCurrent={data.ivCurrent}
+          rate={rate}
           now={now}
           colors={colors}
         />
       )}
 
-      {subView === "builder" && (
+      {subView === "builder" && rate != null && (
         <StrategyBuilder
           symbol={symbol}
           chainData={{
@@ -1427,17 +1438,19 @@ export function OptionsTab({
             ivCurrent: data.ivCurrent,
           }}
           saved={saved}
+          rate={rate}
           now={now}
           colors={colors}
         />
       )}
 
-      {subView === "greeks" && (
+      {subView === "greeks" && rate != null && (
         <GreeksView
           strategies={strategies}
           spot={data.spot}
           expiry={data.expiry}
           ivCurrent={data.ivCurrent}
+          rate={rate}
           now={now}
           colors={colors}
         />

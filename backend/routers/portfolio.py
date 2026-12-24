@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 import yaml
+import risk_free
 from fastapi import APIRouter, HTTPException, Query
 from sources import market_data
 from fastapi.responses import StreamingResponse
@@ -731,7 +732,7 @@ def db_backtest(benchmark: str = Query(default="SPY")):
     total_return = daily[-1]["portfolio_return"]
     cagr = ((1 + total_return / 100) ** (1 / n_years) - 1) * 100
 
-    rf_daily = 0.05 / 252
+    rf_daily = risk_free.short_rate("USD")["rate"] / 252
     excess = p_rets - rf_daily
     sharpe = float(excess.mean() / excess.std() * (252 ** 0.5)) if excess.std() > 0 else 0.0
 

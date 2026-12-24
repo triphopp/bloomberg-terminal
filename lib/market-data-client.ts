@@ -368,10 +368,6 @@ export async function fetchQuoteFirstPaint(
   }
   return { ...(prev ?? {}), ...lite } as StockQuote;
 }
-export const sparklineBatcher = new SymbolBatcher<number[]>(
-  "/api/watchlist/sparklines",
-  "sparklines"
-);
 export const quoteQueryOptions = (symbol: string) => ({
   queryKey: ["stock", "quote", symbol.trim().toUpperCase()],
   queryFn: ({ signal }: { signal: AbortSignal }) => fetchQuote(symbol, signal),

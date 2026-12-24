@@ -34,9 +34,11 @@ import {
   stockSearchSymbolAtom,
   tickerEnabledAtom,
 } from "../atoms";
+import { quickCashAtom } from "../atoms/quick-cash";
 import { systemStatusOpenAtom } from "../atoms/system-status";
 import { usePerpSymbols } from "../hooks/usePerps";
 import { apiGet, errorText } from "../lib/api";
+import { isQuickCash } from "../lib/quick-cash";
 import { resolveSymbol } from "../lib/resolve-symbol";
 import { recordSearchHit } from "../lib/search-stats";
 import { displayName, displaySymbol } from "../lib/symbol-display";
@@ -46,7 +48,6 @@ import { type PinTarget, usePinActions } from "../pins/usePinActions";
 import {
   ALL_COMMANDS,
   type CommandResult,
-  type ResultContent,
   type RowData,
   type Suggestion,
   type TerminalCtx,
@@ -56,6 +57,7 @@ import {
   parse,
   validate,
 } from "../terminal";
+import { QuickCashRow } from "./quick-cash";
 
 // ── Search result type (from /api/stock?type=search) ─────────────────────────
 
@@ -174,6 +176,10 @@ const HELP_ALSO: [string, string][] = [
     "Market heatmap: US TH JP HK CN KR TW IN UK DE FR SG AU CA · 1d 52w 50d 200d",
   ],
   ["c", "Open ASK (chat with the model, any view) — also the header icon"],
+  [
+    "แลก 2000 usd save 67800",
+    "Record money that moved: ฝาก · ถอน · โอน · แลก (deposit, withdraw, transfer, convert) — also key M",
+  ],
 ];
 
 const GROUP_COLORS: Record<string, string> = {
@@ -456,6 +462,7 @@ export function GlobalSearch() {
   const setShowYTD = useSetAtom(showYTDAtom);
   const setIsDarkMode = useSetAtom(isDarkModeAtom);
   const setStatusOpen = useSetAtom(systemStatusOpenAtom);
+  const setQuickCash = useSetAtom(quickCashAtom);
   const queryClient = useQueryClient();
   const colors = isDarkMode ? ceresColors.dark : ceresColors.light;
 
@@ -479,7 +486,10 @@ export function GlobalSearch() {
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   // ── Command / function mode ────────────────────────────────────────────────
-  const isCommandMode = isCommandInput(query) || /^[a-z]{2,8}_scaling$/i.test(query.trim());
+  // Money that moved ("ฝาก 50000 finansia"): read into its own form, never searched.
+  const isCash = isQuickCash(query);
+  const isCommandMode =
+    !isCash && (isCommandInput(query) || /^[a-z]{2,8}_scaling$/i.test(query.trim()));
   const suggestions = isCommandMode ? getSuggestions(query) : [];
   const upperQuery = query.trim().toUpperCase();
 
@@ -558,7 +568,7 @@ export function GlobalSearch() {
   // ones, so the list grows and what is on screen stays put. Superseded requests
   // are aborted so an old reply never overwrites a newer one.
   useEffect(() => {
-    if (!query.trim() || isCommandMode) {
+    if (!query.trim() || isCommandMode || isCash) {
       setResults([]);
       setLoading(false);
       setSearchError(null);
@@ -614,7 +624,7 @@ export function GlobalSearch() {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [query, market, isCommandMode]);
+  }, [query, market, isCommandMode, isCash]);
 
   // ── Clear result when query changes ───────────────────────────────────────
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed on query only
@@ -639,6 +649,11 @@ export function GlobalSearch() {
     },
     [setStockSymbol, setCurrentView, setIsOpen]
   );
+
+  const openQuickCash = useCallback(() => {
+    setQuickCash({ text: query });
+    setIsOpen(false);
+  }, [query, setQuickCash, setIsOpen]);
 
   const runCommand = useCallback(
     async (completion?: string) => {
@@ -749,6 +764,14 @@ export function GlobalSearch() {
         return;
       }
 
+      if (isCash) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          openQuickCash();
+        }
+        return;
+      }
+
       // Tab — apply first suggestion
       if (e.key === "Tab" && isCommandMode && suggestions.length > 0) {
         e.preventDefault();
@@ -831,6 +854,8 @@ export function GlobalSearch() {
       results,
       activeIdx,
       pickerFor,
+      isCash,
+      openQuickCash,
       isCommandMode,
       suggestions,
       query,
@@ -878,7 +903,7 @@ export function GlobalSearch() {
             ref={inputRef}
             className="flex-1 bg-transparent outline-none text-sm font-mono"
             style={{ color: colors.text }}
-            placeholder="Search stocks, ETFs…  or type  corr(AAPL, MSFT)  MKT  HELP"
+            placeholder="Search stocks, ETFs…  or type  corr(AAPL, MSFT)  MKT  ฝาก 5000  HELP"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -895,7 +920,7 @@ export function GlobalSearch() {
         </div>
 
         {/* ── Market filter ── */}
-        {!isCommandMode && query.trim() && (
+        {!isCommandMode && !isCash && query.trim() && (
           <div className="flex items-center gap-4 px-4 py-1.5 text-xs font-mono font-bold">
             {MARKETS.map(([code, label]) => (
               <button
@@ -916,6 +941,8 @@ export function GlobalSearch() {
 
         {/* ── Results ── */}
         <div ref={listRef} className="overflow-y-auto" style={{ maxHeight: "min(65vh, 480px)" }}>
+          {isCash && <QuickCashRow text={query} onOpen={openQuickCash} />}
+
           {/* ── Error from execution ── */}
           {execResult?.kind === "error" && (
             <div className="px-4 py-3 border-b font-mono" style={{ borderColor: colors.border }}>
@@ -1031,7 +1058,7 @@ export function GlobalSearch() {
           )}
 
           {/* ── Stock search mode ── */}
-          {!isCommandMode && !execResult && (
+          {!isCommandMode && !isCash && !execResult && (
             <>
               {!query.trim() && (
                 <div className="py-10 text-center" style={{ color: colors.textSecondary }}>

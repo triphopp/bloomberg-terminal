@@ -461,8 +461,8 @@ def _inputs(symbol: str) -> dict:
 
     out: dict[str, Any] = {}
     try:
-        from routers.risk import _risk_free
-        out["rate"] = dict(_risk_free("USD"))
+        import risk_free
+        out["rate"] = risk_free.short_rate("USD")
     except Exception as exc:  # noqa: BLE001
         logger.info("chain store %s: no short rate (%s)", symbol, type(exc).__name__)
     if not option_market_inputs.is_european(symbol):

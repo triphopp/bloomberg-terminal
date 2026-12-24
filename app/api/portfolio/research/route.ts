@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { backendError } from "@/lib/ask-proxy";
 import { PYTHON_API } from "@/lib/constants";
 
 export async function POST(request: Request) {
@@ -9,10 +10,12 @@ export async function POST(request: Request) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      // No AbortSignal timeout — SSE stream can be long
+      // No timeout: the stream can be long. A closed page ends the model run.
+      signal: request.signal,
     });
     if (!res.ok || !res.body) {
-      return NextResponse.json({ error: `Backend ${res.status}` }, { status: res.status });
+      const error = backendError(await res.text(), res.status);
+      return NextResponse.json({ error }, { status: res.ok ? 502 : res.status });
     }
     // Pass the SSE stream through unchanged
     return new Response(res.body, {

@@ -24,6 +24,14 @@ pub fn format_iso(days: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// The same day `months` later; a day the month lacks becomes its last one.
+pub fn add_months(s: &str, months: i64) -> Option<String> {
+    let (y, m, d) = civil_from_days(parse_iso(s)?);
+    let total = y * 12 + (m - 1) + months;
+    let (y, m) = (total.div_euclid(12), total.rem_euclid(12) + 1);
+    Some(format!("{y:04}-{m:02}-{:02}", d.min(days_in_month(y, m))))
+}
+
 /// Monday = 0 … Sunday = 6, like Python's `date.weekday()`.
 pub fn weekday(days: i64) -> u32 {
     // 1970-01-01 was a Thursday (3).
@@ -66,7 +74,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -94,6 +102,15 @@ mod tests {
         assert_eq!(format_iso(parse_iso("2025-02-28").unwrap() + 1), "2025-03-01");
         assert_eq!(parse_iso("2026-02-30"), None);
         assert_eq!(parse_iso("2026-01-15 10:30:00"), parse_iso("2026-01-15"));
+    }
+
+    #[test]
+    fn months_later_keeps_the_day_or_takes_the_last() {
+        assert_eq!(add_months("2026-01-31", 1).as_deref(), Some("2026-02-28"));
+        assert_eq!(add_months("2026-01-31", 2).as_deref(), Some("2026-03-31"));
+        assert_eq!(add_months("2024-02-29", 12).as_deref(), Some("2025-02-28"));
+        assert_eq!(add_months("2026-11-05", 3).as_deref(), Some("2027-02-05"));
+        assert_eq!(add_months("nope", 1), None);
     }
 
     #[test]

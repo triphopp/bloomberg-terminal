@@ -102,10 +102,19 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                     "only when the price itself is falling too — 3-month return < 0 and below the 200-day average "
                     "(falling: null = under 200 sessions, kept unchecked); not_falling = how many were left out "
                     "because RS fell while the price did not. Weakness as context — never a put / sell call"),
+        "rs_th": ("/api/rs/list", {"market": "TH", "sort": "rs", "liquid": "true", "limit": 100},
+                  "MKT → RS → TH: SET shares ranked by the same relative strength rule against TDEX (the SET50 ETF); "
+                  "RS percentile 0–99 among all SET shares (no funds / REITs, no mai), listed: the liquid ones (market "
+                  "cap ≥ 3 billion baht and ≥ 10 million baht traded a day). Money in baht, sector = SET industry "
+                  "group, industry = SET sector. A Thai RS and a US RS are different rankings — never compare the "
+                  "two numbers. Momentum as context — never a buy / sell call"),
+        "rs_th_fall": ("/api/rs/list", {"market": "TH", "sort": "fall", "liquid": "true", "limit": 100},
+                       "MKT → RS → TH → FALL: the same Thai shares, RS dropping fastest first, only those whose price "
+                       "is falling too (as rs_fall)"),
         "rs_symbol": ("/api/rs/symbol/{symbol}", {"history": 20},
-                      "RS Rating of one S&P 500 member: its row (as in rs), its industry (median member "
+                      "RS Rating of one S&P 500 member or SET share (PTT.BK), in its own market: its row (as in rs), its industry (median member "
                       "percentile, rank among industries, top names) and the last 20 sessions of its RS "
-                      "percentile; ranked: false = not a member (or under 120 sessions)"),
+                      "percentile; ranked: false = not in that ranking (or under 120 sessions)"),
         "rs_industries": ("/api/rs/industries", {},
                           "RS by industry inside the S&P 500: Yahoo industries with ≥ 3 members — median RS "
                           "percentile, the same 3 months ago, rank among industries, strongest names"),
@@ -136,6 +145,13 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                        "RISK → down-tilted paths: the book held as is through random paths with more losing days than "
                        "winning ones at 3 / 5 / 7 / 21 / 42 trading days — median, worst 5%, chance of ending down, "
                        "drawdown on the way, the neutral run beside it, which holdings cost most. A stress, not a forecast"),
+        "subscriptions": ("/api/v2/portfolio/subscriptions", {},
+                          "CASH → investing costs: subscriptions and things paid once (cycle_months 0, status paid) — price, how often, since when, next charge, "
+                          "renew_on (paid up, waiting for the user to renew), paid so far, cost per month and year in THB. Paid from their own pocket: not in cash, NAV or P&L"),
+        "loans": ("/api/v2/portfolio/loans", {},
+                  "CASH → loans: money the user borrowed — owed, rate and the rate with fees, next payment, arrears, what "
+                  "was paid split into principal / interest / fees, the payments to come. A debt, not in NAV; never "
+                  "advise borrowing"),
         "decisions": ("/api/v2/portfolio/risk/decisions", {"limit": 60},
                       "RISK → decision journal: why a stop-loss or a rebalance was held, followed or changed — the "
                       "reason typed, the numbers at that moment, the review date, whether the hold is still live"),
@@ -204,7 +220,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                 "position); per expiry ATM IV, 25-delta call / put IV, skew (call - put) and the +-1 sigma move. "
                 "IVs and shares are fractions; money in USD of underlying per 1% move"),
         "tape": ("/api/tape/{symbol}/hedge-test", {},
-                 "OPT TAPE · HEDGE CHECK: does the stock's recorded Webull tape show the hedging the GEX sign "
+                 "OPT TAPE · HEDGE CHECK: do the stock's own prints (every SIP print) show the hedging the GEX sign "
                  "assumes — next-bar order flow on the last move (b) on long- vs short-gamma days, short − long "
                  "with its t, whether there are enough days (20 a group), per-day rows (newest first). A check on "
                  "an assumption, never a direction"),
@@ -225,7 +241,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                       "lambda is mostly noise: it explained < 1% of the next hour's price response, the usual one "
                       "~7%; neither was found to predict volatility); lambdaNorm = "
                       "lambda ÷ sigma (sd of the same bars' returns, takes out the day's volatility); lambdaQuote = "
-                      "lambda on Webull-sided prints only (the tick rule lifts lambda — trust lambda less the "
+                      "lambda on quote-sided prints only (the tick rule lifts lambda — trust lambda less the "
                       "further the two are apart); lambdaOpen / lambdaRest = lambda over the first openMinutes / "
                       "the rest of the session (impact is 2–4× higher after the open; compare days on lambdaRest); "
                       "lambda is per unit of flow share, so it grows with the bar and one day's value is only a "

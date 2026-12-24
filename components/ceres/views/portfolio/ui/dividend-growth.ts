@@ -20,6 +20,8 @@
  * put in. Reading the two apart is the point of the card.
  */
 
+import type { components } from "@/lib/api-types.gen";
+
 export interface DividendRow {
   asset: string;
   ex_date: string;
@@ -420,83 +422,47 @@ export function rollingTtm(rows: DividendRow[], asOf: string): TtmPoint[] {
 
 export type DivPeriod = "M" | "Q" | "Y";
 
-export interface PeriodPayout {
-  asset: string;
-  amount: number;
-  /** Native currency per unit, summed over the period's payouts. */
-  dps: number;
-  currency: string;
-  payments: number;
-  lastPay: string;
-}
+/** One period of `/dividends/totals`: the sums are the server's (backend/dividend_core.py). */
+export type DividendPeriod = components["schemas"]["DividendPeriod"];
 
-export interface PeriodBar {
-  period: string;
-  total: number;
-  /** Amount per stacked key (a top asset, or OTHER). */
+export interface PeriodBar extends DividendPeriod {
+  /** Amount per stacked key (a top asset, OTHER, or PENDING). */
   stack: Record<string, number>;
-  payouts: PeriodPayout[];
 }
 
 export const OTHER_KEY = "OTHER";
+/** Declared and not paid yet: a band of its own, whoever pays it. */
+export const PENDING_KEY = "รอรับ";
 
-export function periodKey(date: string, period: DivPeriod): string | null {
-  if (!date || date.length < 7) return null;
-  if (period === "Y") return date.slice(0, 4);
-  if (period === "Q") {
-    const m = Number.parseInt(date.slice(5, 7), 10);
-    return m ? `${date.slice(0, 4)}-Q${Math.ceil(m / 3)}` : null;
-  }
-  return date.slice(0, 7);
-}
+/** What of a payout belongs to a band: the awaited part, or the received part. */
+export const bandAmount = (p: DividendPeriod["payouts"][number], key: string) =>
+  key === PENDING_KEY ? p.pending : p.amount - p.pending;
 
-/** Dividends per period, each bar split by asset. The `top` assets by total
- *  paid get a band of their own, the rest share OTHER — a stack of 20 colours
- *  cannot be read. Every period also carries its payouts for the drill-down. */
-export function dividendsByPeriod(
-  rows: DividendRow[],
-  period: DivPeriod,
+/** Each period split into bands. The `top` assets by money received get one of
+ *  their own and the rest share OTHER — a stack of 20 colours cannot be read. */
+export function stackPeriods(
+  periods: readonly DividendPeriod[],
   top = 8
 ): { bars: PeriodBar[]; keys: string[] } {
-  const byPeriod = new Map<string, Map<string, PeriodPayout>>();
   const totals = new Map<string, number>();
-  for (const r of rows) {
-    const key = periodKey(r.pay_date, period);
-    if (!key || !(r.total_received > 0)) continue;
-    const v = baseOf(r);
-    totals.set(r.asset, (totals.get(r.asset) ?? 0) + v);
-    const m = byPeriod.get(key) ?? new Map<string, PeriodPayout>();
-    const p = m.get(r.asset) ?? {
-      asset: r.asset,
-      amount: 0,
-      dps: 0,
-      currency: r.currency,
-      payments: 0,
-      lastPay: r.pay_date,
-    };
-    p.amount += v;
-    p.dps += r.amount_per_unit || 0;
-    p.payments += 1;
-    if (r.pay_date > p.lastPay) p.lastPay = r.pay_date;
-    m.set(r.asset, p);
-    byPeriod.set(key, m);
-  }
-  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const named = ranked.slice(0, top).map(([a]) => a);
-  const keys = ranked.length > top ? [...named, OTHER_KEY] : named;
+  for (const b of periods)
+    for (const p of b.payouts) {
+      const got = bandAmount(p, p.asset);
+      if (got > 0) totals.set(p.asset, (totals.get(p.asset) ?? 0) + got);
+    }
+  const byTotal = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const named = byTotal.slice(0, top).map(([a]) => a);
+  const keys = byTotal.length > top ? [...named, OTHER_KEY] : [...named];
+  if (periods.some((b) => b.pending > 0)) keys.push(PENDING_KEY);
   const inTop = new Set(named);
-  const bars = [...byPeriod.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([key, m]) => {
-      const payouts = [...m.values()].sort(
-        (a, b) => b.amount - a.amount || a.asset.localeCompare(b.asset)
-      );
-      const stack: Record<string, number> = {};
-      for (const p of payouts) {
-        const k = inTop.has(p.asset) ? p.asset : OTHER_KEY;
-        stack[k] = (stack[k] ?? 0) + p.amount;
+  const bars = periods.map((b) => {
+    const stack: Record<string, number> = {};
+    for (const p of b.payouts)
+      for (const k of [inTop.has(p.asset) ? p.asset : OTHER_KEY, PENDING_KEY]) {
+        const v = bandAmount(p, k);
+        if (v > 0) stack[k] = (stack[k] ?? 0) + v;
       }
-      return { period: key, total: payouts.reduce((t, p) => t + p.amount, 0), stack, payouts };
-    });
+    return { ...b, stack };
+  });
   return { bars, keys };
 }

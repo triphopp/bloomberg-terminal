@@ -5,7 +5,8 @@
 //!
 //!   GET  /api/stream/quotes?symbols=…[&focus=…][&mounted=…][&session=<id>]
 //!        `retry: 3000`, `event: ready`, `event: coverage`, data frames of
-//!        ticks (≤ 1 a second, only symbols that ticked), `: ping` every 15 s idle
+//!        ticks (≤ 1 a second, only symbols that ticked), `event: overnight` with the
+//!        ticks of the overnight session, `: ping` every 15 s idle
 //!   POST /api/stream/interest {session, symbols, focus?, mounted?} → {ok, symbols}; 404 unknown
 //!   GET  /api/stream/status
 //!
@@ -18,7 +19,8 @@
 //!
 //!   ceres-stream [--port 9319] [--max-symbols 900]   (env STREAM_PORT, QUOTE_STREAM_MAX_SYMBOLS)
 //!                [--yahoo-url ws://…]                tests only: a local fake of Yahoo's socket
-//!   ceres-stream --decode    stdin frames → stdout `[sym, price, change, change_pct, ts]` | null
+//!   ceres-stream --decode    stdin frames → stdout `[sym, price, change, change_pct, ts]` | null,
+//!                            with `"overnight"` appended for a tick of that session
 //!                            (the decode twin check, tests/test_stream_sidecar_contract.py)
 //!   ceres-stream --feed-gate the same for the feed gate (tests/test_feed_engine.py)
 //!                [--feed-test-host 127.0.0.1:<port>]  tests only: a local fake news site
@@ -43,6 +45,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
+use decode::Session;
 use hub::{Hub, Refs};
 use sessions::Registry;
 
@@ -153,20 +156,30 @@ async fn quotes(State(app): State<App>, Query(q): Query<HashMap<String, String>>
                     yield Ok(sse(Some("coverage"), &json!({"live": live.len(), "denied": denied, "connected": up})));
                 }
             }
-            let (since_new, mut ticks) = app.hub.snapshot(&syms, since);
+            let (since_new, mut ticks) = app.hub.snapshot(&syms, since, Session::Regular);
+            // Read after `since_new`: a tick landing in between is sent twice, never skipped.
+            let (_, mut night) = app.hub.snapshot(&syms, since, Session::Overnight);
             // Yahoo sends nothing on subscribe: the hub's last tick is the only
             // price a newly watched symbol (or a reconnect) can show.
             let fresh = app.sessions.take_snapshot_symbols(&sid);
             if !fresh.is_empty() {
-                let (_, snap) = app.hub.snapshot(&fresh, 0);
-                for (k, v) in snap {
-                    ticks.entry(k).or_insert(v);
+                for (session, out) in [(Session::Regular, &mut ticks), (Session::Overnight, &mut night)] {
+                    let (_, snap) = app.hub.snapshot(&fresh, 0, session);
+                    for (k, v) in snap {
+                        out.entry(k).or_insert(v);
+                    }
                 }
             }
             since = since_new;
+            let quiet = ticks.is_empty() && night.is_empty();
             if !ticks.is_empty() {
-                idle = 0.0;
                 yield Ok(sse(None, &Value::Object(ticks)));
+            }
+            if !night.is_empty() {
+                yield Ok(sse(Some("overnight"), &Value::Object(night)));
+            }
+            if !quiet {
+                idle = 0.0;
             } else {
                 idle += TICK_S;
                 if idle >= PING_S {
@@ -262,7 +275,8 @@ async fn map_stdin(convert: fn(&str) -> Value) {
 
 fn decode_line(line: &str) -> Value {
     match decode::decode(line.as_bytes()) {
-        Some((s, t)) => json!([s, t.price, t.change, t.change_pct, t.ts]),
+        Some((s, t, Session::Regular)) => json!([s, t.price, t.change, t.change_pct, t.ts]),
+        Some((s, t, Session::Overnight)) => json!([s, t.price, t.change, t.change_pct, t.ts, "overnight"]),
         None => Value::Null,
     }
 }

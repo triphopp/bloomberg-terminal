@@ -214,7 +214,7 @@ interface WedgeProps {
 }
 
 function WedgeGeometryView({ data, svgW, svgH, compact, colors }: WedgeProps) {
-  const { abbrs, sectors, positions_2d, variance_explained, regime_score, regime_color } = data;
+  const { abbrs, sectors, positions_2d, variance_explained, regime_color } = data;
 
   if (!positions_2d?.length) return null;
 

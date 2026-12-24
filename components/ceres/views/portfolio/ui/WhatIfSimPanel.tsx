@@ -37,6 +37,7 @@ import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/Lazy
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx, fmtQty } from "../helpers";
 import type { RebalTrade } from "./RebalancePanel";
+import { Card } from "./Section";
 
 // ── types ────────────────────────────────────────────────────────────────────
 
@@ -790,20 +791,15 @@ export function Shell({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      className="rounded p-2 flex flex-col gap-1.5 font-mono"
-      style={{ border: `1px solid ${colors.border}`, fontSize: 10 }}
+    <Card
+      colors={colors}
+      title={title}
+      right={
+        <div className="flex items-baseline gap-3 flex-wrap text-[9px] font-mono">{right}</div>
+      }
     >
-      <div className="flex items-baseline gap-3 flex-wrap">
-        <span className="font-bold" style={{ color: colors.accent, letterSpacing: "0.08em" }}>
-          {title}
-        </span>
-        <div className="flex items-baseline gap-3 flex-wrap ml-auto" style={{ fontSize: 9 }}>
-          {right}
-        </div>
-      </div>
-      {children}
-    </div>
+      <div className="flex flex-col gap-1.5 font-mono text-[10px]">{children}</div>
+    </Card>
   );
 }
 

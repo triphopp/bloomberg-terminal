@@ -16,6 +16,7 @@ from ledger_engine import dec
 CASH_ADJUSTMENT_CATEGORIES = frozenset({
     "FX_REVALUATION", "FEE", "TAX", "INTEREST", "MISSING_DEPOSIT",
     "MISSING_WITHDRAWAL", "MISSING_TRADE", "DATA_FIX", "UNKNOWN",
+    "BROKER_OPENING",  # written by broker_opening.py only
 })
 
 

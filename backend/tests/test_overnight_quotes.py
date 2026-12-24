@@ -7,6 +7,7 @@ overnight); every refusal turns the source off without raising, and while it is
 off no request goes out; a quote outside the window asks nothing.
 """
 import json
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -51,6 +52,13 @@ def fake(monkeypatch):
     monkeypatch.setattr(oq, "_quotes", oq.TTLCache(ttl=15, maxsize=64))
     monkeypatch.setattr(oq, "_state", {"source": None, "status": "idle", "reason": None,
                                        "off_until": 0.0, "checked_at": None})
+    # Yahoo stream stand-in: no socket; `fake.ticks` is what the stream has heard.
+    F.ticks, F.acquired, F.released = {}, [], []
+    monkeypatch.setattr(oq.qs, "acquire", lambda syms, tier=None: F.acquired.append((list(syms), tier)))
+    monkeypatch.setattr(oq.qs, "release", lambda syms, tier=None: F.released.append((list(syms), tier)))
+    monkeypatch.setattr(oq.qs, "overnight", lambda syms: {s: F.ticks[s] for s in syms if s in F.ticks})
+    monkeypatch.setattr(oq, "_leases", {})
+    monkeypatch.setattr(oq, "_sweeper", object())   # no sweeper thread in tests
     return F
 
 
@@ -135,3 +143,62 @@ def test_entitled_answer_is_used_and_batched(fake, monkeypatch):
     assert oq.quotes(["NVDA", "AAPL"]) == got       # cached, AAPL's "none" included
     assert len(fake.calls) == 1
     assert oq.status()["status"] == "on"
+
+
+# ── Yahoo stream (market_hours == 4) ─────────────────────────────────────────
+
+def test_stream_tick_wins_and_webull_gets_only_the_rest(fake, monkeypatch):
+    start = datetime.now(ET) - timedelta(hours=1)
+    monkeypatch.setattr(oq, "window_start", lambda now=None: start)
+    t = ms(datetime.now(ET)) - 30_000
+    fake.ticks = {"NVDA": {"price": 143.78, "change": 2.56, "change_pct": 1.8128, "ts": t}}
+    got = oq.quotes(["NVDA", "AAPL"])
+    assert got["NVDA"] == {"overnightPrice": 143.78, "overnightChange": 2.56,
+                           "overnightChangePercent": 1.8128, "overnightTime": t,
+                           "overnightSource": "Yahoo"}
+    assert [c["symbols"] for c in fake.calls] == ["AAPL"]       # NVDA never asked of Webull
+
+
+def test_stream_tick_from_an_earlier_session_is_not_shown(fake, monkeypatch):
+    start = datetime.now(ET) - timedelta(hours=1)
+    monkeypatch.setattr(oq, "window_start", lambda now=None: start)
+    fake.ticks = {"NVDA": {"price": 140.0, "change": 1.0, "change_pct": 0.7, "ts": ms(start) - 1}}
+    assert "NVDA" not in oq.quotes(["NVDA"])
+
+
+def test_stream_lease_subscribes_once_at_the_lowest_tier_and_ends(fake, monkeypatch):
+    start = datetime.now(ET) - timedelta(hours=1)
+    monkeypatch.setattr(oq, "window_start", lambda now=None: start)
+    oq.quotes(["NVDA", "^GSPC"])
+    oq.quotes(["NVDA", "AAPL"])
+    assert fake.acquired == [(["NVDA"], oq.qs.MOUNTED), (["AAPL"], oq.qs.MOUNTED)]
+    assert oq.status()["stream"] == {"source": "Yahoo", "leased": 2}
+
+    oq._sweep(time.time() + oq._LEASE_S + 1)               # nobody asked for 10 min
+    assert sorted(fake.released[0][0]) == ["AAPL", "NVDA"] and fake.released[0][1] == oq.qs.MOUNTED
+    assert oq._leases == {}
+
+
+def test_session_end_releases_every_lease(fake, monkeypatch):
+    monkeypatch.setattr(oq, "window_start", lambda now=None: datetime.now(ET) - timedelta(hours=1))
+    oq.quotes(["NVDA"])
+    monkeypatch.setattr(oq, "window_start", lambda now=None: None)
+    assert oq.quotes(["NVDA"]) == {}
+    assert fake.released == [(["NVDA"], oq.qs.MOUNTED)]
+
+
+def test_a_print_survives_a_backend_restart(fake, monkeypatch):
+    start = datetime.now(ET) - timedelta(hours=2)
+    monkeypatch.setattr(oq, "window_start", lambda now=None: start)
+    fake.reply = Reply(403, {"error_code": "MARKET_DATA_NOT_SUBSCRIBED"})
+    t = ms(datetime.now(ET)) - 60_000
+    fake.ticks = {"META": {"price": 729.5, "change": -0.72, "change_pct": -0.1, "ts": t}}
+    before = oq.quotes(["META", "SGOV"])
+    assert before["META"]["overnightPrice"] == 729.5 and "SGOV" not in before
+    fake.ticks = {}                                      # the new process has heard nothing yet
+    assert oq.quotes(["META", "SGOV"]) == before
+    fake.ticks = {"META": {"price": 731.0, "change": 0.78, "change_pct": 0.11, "ts": t + 30_000}}
+    assert oq.quotes(["META"])["META"]["overnightPrice"] == 731.0   # the next trade takes over
+    monkeypatch.setattr(oq, "window_start", lambda now=None: datetime.now(ET) - timedelta(seconds=5))
+    fake.ticks = {}
+    assert oq.quotes(["META"]) == {}                     # another session: the old print is not shown

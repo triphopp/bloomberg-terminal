@@ -24,7 +24,7 @@ use pyo3::types::PyDict;
 
 /// Bumped whenever this module's Python-facing calls change
 /// (sip_prints.py `SIP_KERNEL_VERSION`).
-pub const KERNEL_VERSION: u32 = 3; // 2: minute_mids · 3: candles, levels (2026-12-18)
+pub const KERNEL_VERSION: u32 = 5; // 2: minute_mids · 3: candles, levels (2026-12-18) · 4: levels carry the unsigned volume (2026-12-22) · 5: clean (2026-12-23)
 
 const MINUTE_NS: i64 = 60_000_000_000;
 
@@ -597,27 +597,107 @@ pub fn candles_run(minute: &[i16], c: &[&[f64]; CANDLE_IN], mid: &[f64], m: i64)
     (ids, out)
 }
 
+/// Most an off-exchange print may stand from the exchanges' own range, as a share of the
+/// price; in a quiet stock its usual one-minute range is the tighter bound (`clean_run`).
+const STRAY_SHARE: f64 = 0.003;
+
+/// Off-exchange reports far from the market, taken out of the candles: a trade on an
+/// exchange cannot leave the NBBO, one reported by a dealer may carry the price of another
+/// moment. A grid row traded off-exchange only is dropped when it lies further from the
+/// exchanges' range over the minute and its two neighbours than min(0.3 % of the price, the
+/// session's median range over such three minutes). Returns 1 per kept grid row, and open,
+/// high, low, close of the minute bars without what was dropped. No range there = kept.
+pub fn clean_run(
+    minute: &[i16],
+    k: &[i64],
+    vol: &[&[f64]; 4], // buy, sell, neutral, off
+    bar_minute: &[i16],
+    bars: &[&[f64]; 4], // open, high, low, close
+    tick: f64,
+) -> (Vec<u8>, [Vec<f64>; 4]) {
+    let n = minute.last().map_or(0, |&m| m as usize + 1);
+    let (mut lo, mut hi) = (vec![i64::MAX; n + 2], vec![i64::MIN; n + 2]);
+    for i in 0..k.len() {
+        if vol[0][i] + vol[1][i] + vol[2][i] - vol[3][i] > 1e-6 {
+            let m = minute[i] as usize + 1;
+            lo[m] = lo[m].min(k[i]);
+            hi[m] = hi[m].max(k[i]);
+        }
+    }
+    let around: Vec<(i64, i64)> =
+        (1..=n).map(|m| (lo[m - 1].min(lo[m]).min(lo[m + 1]), hi[m - 1].max(hi[m]).max(hi[m + 1]))).collect();
+    let mut spans: Vec<i64> = around.iter().filter(|r| r.0 <= r.1).map(|r| r.1 - r.0).collect();
+    spans.sort_unstable();
+    let usual = match spans.len() {
+        0 => 0.0,
+        c => (spans[(c - 1) / 2] + spans[c / 2]) as f64 / 2.0,
+    };
+    let keep: Vec<u8> = (0..k.len())
+        .map(|i| {
+            let (a, b) = around[minute[i] as usize];
+            let lit = vol[0][i] + vol[1][i] + vol[2][i] - vol[3][i] > 1e-6;
+            let room = (STRAY_SHARE * k[i] as f64).min(usual);
+            (lit || a > b || (k[i] as f64 >= a as f64 - room && k[i] as f64 <= b as f64 + room)) as u8
+        })
+        .collect();
+    let mut out: [Vec<f64>; 4] = std::array::from_fn(|j| bars[j].to_vec());
+    for (b, &m) in bar_minute.iter().enumerate() {
+        let r0 = minute.partition_point(|&x| x < m);
+        let r1 = minute.partition_point(|&x| x <= m);
+        let rows = r0..r1;
+        if rows.clone().all(|i| keep[i] == 1) {
+            continue;
+        }
+        let first = rows.clone().find(|&i| keep[i] == 1);
+        let (low, high) = match first {
+            // The grid is sorted by tick inside a minute.
+            Some(f) => {
+                let l = rows.clone().rev().find(|&i| keep[i] == 1).unwrap_or(f);
+                (
+                    if f > r0 { round_to(k[f] as f64 * tick, 1e8) } else { bars[2][b] },
+                    if l + 1 < r1 { round_to(k[l] as f64 * tick, 1e8) } else { bars[1][b] },
+                )
+            }
+            // Nothing but strays: the edge of the market nearest to them.
+            None => {
+                let (a, z) = around[m as usize];
+                let at = round_to(k[r0].max(a).min(z) as f64 * tick, 1e8);
+                (at, at)
+            }
+        };
+        out[0][b] = bars[0][b].max(low).min(high);
+        out[1][b] = high;
+        out[2][b] = low;
+        out[3][b] = bars[3][b].max(low).min(high);
+    }
+    (keep, out)
+}
+
 /// `np.round(x, d)`: scale = 10^d.
 fn round_to(x: f64, scale: f64) -> f64 {
     (x * scale).round_ties_even() / scale
 }
 
+/// Grid columns `levels_run` adds up, in this order: buy, sell, off, neutral.
+const LEVEL_IN: usize = 4;
+
 /// Levels of the candles from minute `from_min` on: the session's grid (sorted by
 /// minute, then tick) added up per candle and per `ratio` ticks. Returns the candle
-/// id of each level and priceLow, priceHigh (8 decimals), buy, sell, off (4), sorted
-/// by candle, then price.
+/// id of each level and priceLow, priceHigh (8 decimals), buy, sell, off, neutral (4),
+/// sorted by candle, then price. Neutral = no side (the auction crosses): a volume
+/// profile without it misses the open and the close.
 #[allow(clippy::too_many_arguments)]
 pub fn levels_run(
     minute: &[i16],
     k: &[i64],
-    vol: &[&[f64]; 3],
+    vol: &[&[f64]; LEVEL_IN],
     from_min: i64,
     m: i64,
     ratio: i64,
     step: f64,
-) -> (Vec<i64>, [Vec<f64>; 5]) {
+) -> (Vec<i64>, [Vec<f64>; LEVEL_IN + 2]) {
     let mut ids: Vec<i64> = Vec::new();
-    let mut out: [Vec<f64>; 5] = std::array::from_fn(|_| Vec::new());
+    let mut out: [Vec<f64>; LEVEL_IN + 2] = std::array::from_fn(|_| Vec::new());
     let mut rows: Vec<(i64, usize)> = Vec::new();
     let mut lo = minute.partition_point(|&x| (x as i64) < from_min);
     while lo < minute.len() {
@@ -629,7 +709,7 @@ pub fn levels_run(
         let mut a = 0;
         while a < rows.len() {
             let kk = rows[a].0;
-            let mut sums = [0.0f64; 3];
+            let mut sums = [0.0f64; LEVEL_IN];
             while a < rows.len() && rows[a].0 == kk {
                 for (s, v) in sums.iter_mut().zip(vol) {
                     *s += v[rows[a].1];
@@ -693,7 +773,7 @@ fn candles<'py>(
     Ok((ids.into_pyarray(py), out.into_iter().map(|v| v.into_pyarray(py)).collect()))
 }
 
-/// Price levels of those candles (see `levels_run`): (candle id of each level, 5 columns).
+/// Price levels of those candles (see `levels_run`): (candle id of each level, 6 columns).
 #[pyfunction]
 #[pyo3(signature = (grid_minute, grid_k, cols, from_min, interval, ratio, step))]
 #[allow(clippy::too_many_arguments)]
@@ -714,12 +794,40 @@ fn levels<'py>(
     sorted_minutes(&minute)?;
     let k = grid_k.as_slice()?.to_vec();
     same_len(&[minute.len(), k.len()])?;
-    let owned = owned_cols(&cols, 3, minute.len())?;
+    let owned = owned_cols(&cols, LEVEL_IN, minute.len())?;
     let (ids, out) = py.allow_threads(|| {
-        let refs: [&[f64]; 3] = std::array::from_fn(|i| owned[i].as_slice());
+        let refs: [&[f64]; LEVEL_IN] = std::array::from_fn(|i| owned[i].as_slice());
         levels_run(&minute, &k, &refs, from_min, interval, ratio, step)
     });
     Ok((ids.into_pyarray(py), out.into_iter().map(|v| v.into_pyarray(py)).collect()))
+}
+
+/// Off-exchange strays out of a session (see `clean_run`): (1 per kept grid row, [open, high, low, close]).
+#[pyfunction]
+#[pyo3(signature = (grid_minute, grid_k, grid, bar_minute, bars, tick))]
+fn clean<'py>(
+    py: Python<'py>,
+    grid_minute: PyReadonlyArray1<'py, i16>,
+    grid_k: PyReadonlyArray1<'py, i64>,
+    grid: Vec<PyReadonlyArray1<'py, f64>>,
+    bar_minute: PyReadonlyArray1<'py, i16>,
+    bars: Vec<PyReadonlyArray1<'py, f64>>,
+    tick: f64,
+) -> PyResult<(Bound<'py, numpy::PyArray1<u8>>, Vec<Bound<'py, numpy::PyArray1<f64>>>)> {
+    let minute = grid_minute.as_slice()?.to_vec();
+    let bm = bar_minute.as_slice()?.to_vec();
+    sorted_minutes(&minute)?;
+    sorted_minutes(&bm)?;
+    let k = grid_k.as_slice()?.to_vec();
+    same_len(&[minute.len(), k.len()])?;
+    let g = owned_cols(&grid, 4, minute.len())?;
+    let b = owned_cols(&bars, 4, bm.len())?;
+    let (keep, out) = py.allow_threads(|| {
+        let gr: [&[f64]; 4] = std::array::from_fn(|i| g[i].as_slice());
+        let br: [&[f64]; 4] = std::array::from_fn(|i| b[i].as_slice());
+        clean_run(&minute, &k, &gr, &bm, &br, tick)
+    });
+    Ok((keep.into_pyarray(py), out.into_iter().map(|v| v.into_pyarray(py)).collect()))
 }
 
 /// Adds this module's functions and version to the `sip` submodule.
@@ -731,5 +839,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(minute_mids, m)?)?;
     m.add_function(wrap_pyfunction!(candles, m)?)?;
     m.add_function(wrap_pyfunction!(levels, m)?)?;
+    m.add_function(wrap_pyfunction!(clean, m)?)?;
     Ok(())
 }

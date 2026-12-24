@@ -11,18 +11,20 @@
  * the line to grey until either ends it), and the REPORT shows whether
  * following the rules has paid, in R-multiples.
  *
- * Layout: light → KPI strip → actions on one grid (● · CODE · SYMBOL · three
- * readings · next step · buttons) grouped ACT NOW / WATCH / HELD, so the eye
- * reads down fixed columns instead of hunting numbers inside sentences.
+ * Layout (2026-12-22, an ANALYTICS section): left, the actions on one grid
+ * (● · rule · symbol · three readings · next step · buttons), what is held on
+ * purpose folded; right, each rule as a bar of how much of its limit is used.
  * Backend: /api/v2/portfolio/risk/guard[/override|/report] (backend/trade_guard.py).
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { ANALYTICS_SIDE_COLS } from "../constants";
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx } from "../helpers";
 import { NumInput } from "./NumInput";
+import { Card, LedgerRow } from "./Section";
 
 type Light = "GREEN" | "YELLOW" | "RED";
 
@@ -226,9 +228,23 @@ const NEXT_STEP: Record<string, string> = {
 
 /** Section heading per level — the list reads top-down by urgency. */
 const SECTION: Record<GuardAction["level"], string> = {
-  RED: "ACT NOW",
-  YELLOW: "WATCH",
-  INFO: "HELD",
+  RED: "ทำตอนนี้",
+  YELLOW: "จับตา",
+  INFO: "ตั้งใจถือต่อ",
+};
+
+/** What each rule is called on the row — the code itself is in the tooltip. */
+const CODE_TH: Record<string, string> = {
+  STOP_HIT: "หลุด stop",
+  NEAR_STOP: "ใกล้ stop",
+  TIME: "ถือนาน ไม่ไปไหน",
+  OVERWEIGHT: "ตัวใหญ่เกิน",
+  SECTOR: "กลุ่มใหญ่เกิน",
+  DAY_LOSS: "วันนี้ลงแรง",
+  DD_STOP: "ลงจากยอดสูงสุด",
+  DD_HALF: "ลงจากยอดสูงสุด",
+  STREAK: "แพ้ติดกัน",
+  DATA: "ข้อมูลไม่ครบ",
 };
 
 const SCAN_LABEL: Record<GuardScan["state"], { text: string; color: string; title: string }> = {
@@ -243,12 +259,12 @@ const SCAN_LABEL: Record<GuardScan["state"], { text: string; color: string; titl
   OFF: { text: "OFF", color: "#FF4444", title: "TRADE_GUARD_SCAN_INTERVAL=0 — ปิดตัวเตือน" },
 };
 
-/** Row grid: ● · CODE · SYMBOL · three readings · next step · buttons. */
-const ROW_GRID = "8px 76px 64px 96px 96px 96px minmax(120px,1fr) auto";
+/** Row grid: ● · rule · symbol · three readings · next step · buttons. */
+const ROW_GRID = "8px 92px 76px 104px 92px 124px minmax(120px,1fr) auto";
 
 const fmtR = (r: number | null) => (r == null ? "—" : `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`);
 
-const signed = (v: number | null | undefined, d = 1) =>
+const signed = (v: number | null | undefined, d = 2) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(d)}%`;
 
 const shortDate = (iso: string | null | undefined) => {
@@ -280,10 +296,10 @@ function readingsOf(
     case "NEAR_STOP":
       return row
         ? [
-            { label: "LAST", value: fmtPx(row.price) },
-            { label: "STOP", value: fmtPx(row.stop), color: LEVEL_COLOR.RED },
+            { label: "ราคา", value: fmtPx(row.price) },
+            { label: "stop", value: fmtPx(row.stop), color: LEVEL_COLOR.RED },
             {
-              label: a.code === "STOP_HIT" ? "UNDER" : "GAP",
+              label: a.code === "STOP_HIT" ? "ต่ำกว่า" : "ห่าง",
               value: signed(row.to_stop_pct),
               color: a.code === "STOP_HIT" ? LEVEL_COLOR.RED : LEVEL_COLOR.YELLOW,
             },
@@ -292,9 +308,9 @@ function readingsOf(
     case "TIME":
       return row
         ? [
-            { label: "DAYS", value: String(row.days_held ?? "—") },
-            { label: "P&L", value: signed(row.return_pct), color: tone(row.return_pct) },
-            { label: "LAST", value: fmtPx(row.price) },
+            { label: "ถือ (วัน)", value: String(row.days_held ?? "—") },
+            { label: "กำไร", value: signed(row.return_pct), color: tone(row.return_pct) },
+            { label: "ราคา", value: fmtPx(row.price) },
           ]
         : [];
     case "OVERWEIGHT": {
@@ -302,36 +318,36 @@ function readingsOf(
       const cap = d.rules.max_weight_pct;
       const trim = ((row.weight_pct - cap) / 100) * d.invested_value;
       return [
-        { label: "WEIGHT", value: `${row.weight_pct.toFixed(1)}%`, color: FLAG_COLOR.OVERWEIGHT },
-        { label: "CAP", value: `${cap}%` },
-        { label: "TRIM", value: `${sym}${fmtAmt(Math.max(trim, 0))}` },
+        { label: "น้ำหนัก", value: `${row.weight_pct.toFixed(2)}%`, color: FLAG_COLOR.OVERWEIGHT },
+        { label: "เพดาน", value: `${cap}%` },
+        { label: "ลดราว", value: `${sym}${fmtAmt(Math.max(trim, 0))}` },
       ];
     }
     case "SECTOR":
       return [
-        { label: "WEIGHT", value: `${(a.weight_pct ?? 0).toFixed(1)}%`, color: LEVEL_COLOR.YELLOW },
-        { label: "CAP", value: `${d.rules.max_sector_pct}%` },
+        { label: "น้ำหนัก", value: `${(a.weight_pct ?? 0).toFixed(2)}%`, color: LEVEL_COLOR.YELLOW },
+        { label: "เพดาน", value: `${d.rules.max_sector_pct}%` },
       ];
     case "DAY_LOSS":
       return [
-        { label: "TODAY", value: signed(d.day_pnl_pct, 2), color: tone(d.day_pnl_pct) },
-        { label: "CAP", value: `−${d.rules.day_loss_limit_pct}%` },
+        { label: "วันนี้", value: signed(d.day_pnl_pct, 2), color: tone(d.day_pnl_pct) },
+        { label: "เพดาน", value: `−${d.rules.day_loss_limit_pct}%` },
       ];
     case "DD_STOP":
     case "DD_HALF":
       return [
-        { label: "NAV DD", value: signed(d.nav_drawdown_pct), color: tone(d.nav_drawdown_pct) },
+        { label: "ตอนนี้", value: signed(d.nav_drawdown_pct), color: tone(d.nav_drawdown_pct) },
         {
-          label: "CAP",
+          label: "เพดาน",
           value: `−${a.code === "DD_STOP" ? d.rules.dd_stop_pct : d.rules.dd_half_pct}%`,
         },
-        { label: "SIZE", value: `×${d.size_multiplier}` },
+        { label: "ไม้ใหม่", value: `×${d.size_multiplier}` },
       ];
     case "STREAK":
       return [
-        { label: "STREAK", value: String(d.loss_streak) },
-        { label: "CAP", value: String(d.rules.loss_streak) },
-        { label: "SIZE", value: `×${d.size_multiplier}` },
+        { label: "แพ้", value: String(d.loss_streak) },
+        { label: "เพดาน", value: String(d.rules.loss_streak) },
+        { label: "ไม้ใหม่", value: `×${d.size_multiplier}` },
       ];
     default:
       return [];
@@ -341,7 +357,7 @@ function readingsOf(
 function subjectOf(a: GuardAction): string {
   if (a.symbol) return a.symbol;
   if (a.code === "SECTOR") return a.sector ?? "SECTOR";
-  return "PORT";
+  return "ทั้งพอร์ต";
 }
 
 /** What to do next, including why a HOLD stopped covering the line. */
@@ -364,12 +380,19 @@ export function TradeGuardCard({
   accountId,
   currency,
   colors,
+  before,
+  after,
 }: {
   accountId: string;
   currency: "THB" | "USD";
   colors: Colors;
+  /** Unread alerts, above the list. */
+  before?: React.ReactNode;
+  /** What the other RISK pages want looked at, under the list. */
+  after?: React.ReactNode;
 }) {
   const qc = useQueryClient();
+  const [showHeld, setShowHeld] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [holding, setHolding] = useState<string | null>(null); // action key being held
@@ -391,6 +414,7 @@ export function TradeGuardCard({
       return r.json();
     },
     staleTime: 60_000,
+    gcTime: 60 * 60_000,
     refetchInterval: 5 * 60_000,
   });
 
@@ -500,58 +524,6 @@ export function TradeGuardCard({
     letterSpacing: "0.1em",
   } as const;
 
-  const kpis: Reading[] = data
-    ? [
-        {
-          label: "TODAY",
-          value: signed(data.day_pnl_pct, 2),
-          color:
-            data.day_pnl_pct == null
-              ? colors.textSecondary
-              : data.day_pnl_pct >= 0
-                ? colors.positive
-                : colors.negative,
-        },
-        { label: "NAV DD", value: signed(data.nav_drawdown_pct) },
-        {
-          label: "STREAK",
-          value: String(data.loss_streak),
-          color: data.loss_streak >= data.rules.loss_streak ? LEVEL_COLOR.YELLOW : undefined,
-        },
-        {
-          label: "HEAT",
-          value: data.heat_pct == null ? "—" : `${data.heat_pct.toFixed(1)}%`,
-        },
-        {
-          label: "SIZE",
-          value: `×${data.size_multiplier}`,
-          color:
-            data.size_multiplier === 1
-              ? undefined
-              : data.size_multiplier === 0
-                ? LEVEL_COLOR.RED
-                : LEVEL_COLOR.YELLOW,
-        },
-        {
-          label: "ALERTS",
-          value: data.scan ? SCAN_LABEL[data.scan.state].text : "—",
-          color: data.scan ? SCAN_LABEL[data.scan.state].color : undefined,
-        },
-      ]
-    : [];
-  const kpiTitle: Record<string, string> = data
-    ? {
-        TODAY: "พอร์ตวันนี้เทียบราคาปิดเมื่อวาน",
-        "NAV DD": "NAV จริง (time-weighted) เทียบจุดสูงสุดใน 1 ปี — −5% ครึ่งไซซ์, −10% หยุด",
-        STREAK: `ไม้ที่ปิดล่าสุดเสียติดกันกี่ไม้ — ครบ ${data.rules.loss_streak} ครึ่งไซซ์`,
-        HEAT: `เงินที่จะเสียเพิ่มจากราคาตอนนี้ ถ้าทุกตัวลงไปถึง stop: ${sym}${fmtAmt(data.heat_value)}`,
-        SIZE: data.size_multiplier_why.join(" · ") || "ไซซ์ปกติ",
-        ALERTS: data.scan
-          ? `${SCAN_LABEL[data.scan.state].title}${data.scan.last_ok_at ? `\nสแกนสำเร็จล่าสุด ${new Date(data.scan.last_ok_at).toLocaleString("en-GB")}` : ""}${data.scan.last_error ? `\n${data.scan.last_error}` : ""}`
-          : "",
-      }
-    : {};
-
   const groups = data
     ? (["RED", "YELLOW", "INFO"] as const)
         .map((lv) => ({ lv, items: data.actions.filter((a) => a.level === lv) }))
@@ -559,400 +531,466 @@ export function TradeGuardCard({
     : [];
 
   return (
-    <div
-      className="p-2 mb-2 flex flex-col gap-2 font-mono"
-      style={{ border: `1px solid ${colors.border}` }}
+    <Card
+      title="ต้องจัดการตอนนี้"
+      sub="TRADE GUARD · กติกาตัดขาดทุนและขนาดไม้"
+      colors={colors}
+      right={
+        data && (
+          <span
+            className="text-[9px] font-mono font-bold"
+            style={{ color: LIGHT_COLOR[data.light] }}
+          >
+            ● {LIGHT_LABEL[data.light]}
+          </span>
+        )
+      }
+      note={data && <RulesNote rules={data.rules} />}
     >
-      {/* Header: name + light */}
-      <div className="flex items-baseline gap-2">
-        <span style={{ ...labelStyle, fontSize: 10, color: colors.textSecondary }}>
-          TRADE GUARD
-        </span>
-        {data && (
-          <>
-            <span style={{ color: LIGHT_COLOR[data.light], fontSize: 12, fontWeight: 700 }}>
-              ● {data.light}
-            </span>
-            <span style={{ color: LIGHT_COLOR[data.light], fontSize: 10 }}>
-              {LIGHT_LABEL[data.light]}
-            </span>
-          </>
-        )}
-      </div>
-
-      {/* KPI strip — same cell as the alert modal's readings */}
-      {data && (
-        <div
-          className="grid border"
-          style={{
-            gridTemplateColumns: `repeat(${kpis.length}, minmax(0, 1fr))`,
-            borderColor: colors.border,
-            background: colors.surfaceDeep,
-          }}
-        >
-          {kpis.map((k, i) => (
-            <div
-              key={k.label}
-              className="px-2 py-1"
-              style={{ borderLeft: i ? `1px solid ${colors.border}` : undefined }}
-              title={kpiTitle[k.label]}
-            >
-              <div style={labelStyle}>{k.label}</div>
-              <div
-                className="tabular-nums"
-                style={{ color: k.color ?? colors.text, fontSize: 12, fontWeight: 700 }}
-              >
-                {k.value}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
       {isLoading ? (
-        <span style={{ color: colors.textSecondary, fontSize: 10 }}>loading…</span>
+        <span className="text-[10px] text-bb-text-sec">กำลังตรวจกติกา…</span>
       ) : error || !data ? (
-        <span style={{ color: colors.negative, fontSize: 10 }}>
-          unavailable — {String(error ?? "no data")}
+        <span className="text-[10px]" style={{ color: colors.negative }}>
+          โหลดไม่ได้ — {String(error ?? "no data")}
         </span>
       ) : (
-        <>
-          {groups.length === 0 ? (
-            <span style={{ color: colors.textSecondary, fontSize: 10 }}>
-              ไม่มีอะไรต้องทำ — ทุกตัวอยู่เหนือ stop, ไม่มีตัวค้างนาน, ขนาดไม่เกินเพดาน
-            </span>
-          ) : (
-            <div className="overflow-x-auto">
-              <div
-                className="grid items-baseline gap-x-3"
-                style={{ gridTemplateColumns: ROW_GRID, fontSize: 10, minWidth: 720 }}
-              >
-                {groups.map((g) => (
-                  <div key={g.lv} className="contents">
-                    <div
-                      className="pt-1.5 pb-0.5 border-b"
-                      style={{
-                        gridColumn: "1 / -1",
-                        borderColor: colors.border,
-                        ...labelStyle,
-                        color: LEVEL_COLOR[g.lv],
-                      }}
-                    >
-                      {SECTION[g.lv]} · {g.items.length}
-                    </div>
-                    {g.items.map((a, i) => {
-                      const k = a.yf_symbol ? actionKey(a) : null;
-                      const row = a.yf_symbol ? rowOf(a) : undefined;
-                      const canHold = a.level !== "INFO" && HOLDABLE.has(a.code) && !!k;
-                      const readings = readingsOf(a, row, data, sym, colors);
-                      const dim = a.level === "INFO";
-                      return (
-                        <div key={`${a.code}-${a.symbol}-${a.sector}-${i}`} className="contents">
-                          <span style={{ color: LEVEL_COLOR[a.level] }}>●</span>
-                          <span
-                            className="font-bold whitespace-nowrap"
-                            style={{
-                              color: dim ? colors.textSecondary : LEVEL_COLOR[a.level],
-                              letterSpacing: "0.04em",
-                            }}
+        <div className={ANALYTICS_SIDE_COLS}>
+          <div className="min-w-0 flex flex-col gap-4 font-mono">
+            {before}
+            {groups.length === 0 ? (
+              <span style={{ color: colors.textSecondary, fontSize: 10 }}>
+                ไม่มีอะไรต้องทำ — ทุกตัวอยู่เหนือ stop ไม่มีตัวค้างนาน ขนาดไม่เกินเพดาน
+              </span>
+            ) : (
+              <div className="overflow-x-auto">
+                <div
+                  className="grid items-baseline gap-x-4 gap-y-1"
+                  style={{ gridTemplateColumns: ROW_GRID, fontSize: 10, minWidth: 700 }}
+                >
+                  {groups.map((g) => (
+                    <div key={g.lv} className="contents">
+                      <div
+                        className="pt-2 pb-1 text-[9px]"
+                        style={{ gridColumn: "1 / -1", color: LEVEL_COLOR[g.lv] }}
+                      >
+                        {g.lv === "INFO" ? (
+                          <button
+                            type="button"
+                            aria-pressed={showHeld}
+                            onClick={() => setShowHeld((v) => !v)}
+                            className="text-bb-text-sec"
                           >
-                            {a.code.replace("_", " ")}
-                          </span>
-                          <span
-                            className="font-bold truncate"
-                            style={{ color: dim ? colors.textSecondary : colors.text }}
-                          >
-                            {subjectOf(a)}
-                          </span>
-                          {[0, 1, 2].map((n) => {
-                            const r = readings[n];
-                            return (
-                              <span
-                                key={n}
-                                className="flex justify-between gap-1 tabular-nums whitespace-nowrap"
-                              >
-                                {r && (
-                                  <>
-                                    <span style={labelStyle}>{r.label}</span>
-                                    <span
-                                      style={{
-                                        color: dim
-                                          ? colors.textSecondary
-                                          : (r.color ?? colors.text),
-                                      }}
-                                    >
-                                      {r.value}
-                                    </span>
-                                  </>
-                                )}
-                              </span>
-                            );
-                          })}
-                          <span
-                            className="truncate"
-                            style={{ color: colors.textSecondary }}
-                            title={a.text}
-                          >
-                            {nextOf(a, row)}
-                          </span>
-                          <span className="text-right whitespace-nowrap" style={{ fontSize: 9 }}>
-                            {canHold && holding !== k && (
-                              <button
-                                type="button"
-                                onClick={() => openHold(a, k)}
-                                style={{ color: colors.accent, fontWeight: 700 }}
-                                title="บันทึกว่าตั้งใจถือต่อ พร้อมเหตุผล วันทบทวน และ floor — ครบกำหนดหรือหลุด floor จะกลับมาเตือน"
-                              >
-                                HOLD
-                              </button>
-                            )}
-                            {dim && a.override_id && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => a.override_id && undoHold(a.override_id)}
-                                style={{ color: colors.textSecondary }}
-                                title="ยกเลิก HOLD (กดผิด) — กลับมาเตือนตามปกติ"
-                              >
-                                UNDO
-                              </button>
-                            )}
-                          </span>
-                          {canHold && holding === k && (
-                            <div
-                              className="flex items-baseline gap-3 flex-wrap py-1 pl-4"
-                              style={{ gridColumn: "1 / -1", fontSize: 9 }}
+                            {showHeld ? "▾" : "▸"} {SECTION[g.lv]} {g.items.length}
+                          </button>
+                        ) : (
+                          `${SECTION[g.lv]} ${g.items.length}`
+                        )}
+                      </div>
+                      {(g.lv === "INFO" && !showHeld ? [] : g.items).map((a, i) => {
+                        const k = a.yf_symbol ? actionKey(a) : null;
+                        const row = a.yf_symbol ? rowOf(a) : undefined;
+                        const canHold = a.level !== "INFO" && HOLDABLE.has(a.code) && !!k;
+                        const readings = readingsOf(a, row, data, sym, colors);
+                        const dim = a.level === "INFO";
+                        return (
+                          <div key={`${a.code}-${a.symbol}-${a.sector}-${i}`} className="contents">
+                            <span style={{ color: LEVEL_COLOR[a.level] }}>●</span>
+                            <span
+                              className={`whitespace-nowrap ${dim ? "text-bb-text-sec" : "text-bb-text"}`}
+                              title={a.code}
                             >
-                              <input
-                                // biome-ignore lint/a11y/noAutofocus: opened by an explicit click
-                                autoFocus
-                                value={reason}
-                                onChange={(e) => setReason(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" && reason.trim()) submitHold(a);
-                                  if (e.key === "Escape") setHolding(null);
-                                }}
-                                placeholder="เหตุผลที่ถือต่อ (บังคับ)"
-                                className="px-1 flex-1"
-                                style={{
-                                  minWidth: 200,
-                                  background: "transparent",
-                                  color: colors.text,
-                                  borderBottom: `1px solid ${colors.border}`,
-                                }}
-                              />
-                              <label className="flex items-baseline gap-1">
-                                <span style={labelStyle}>REVIEW</span>
-                                <select
-                                  value={reviewDays}
-                                  onChange={(e) => setReviewDays(Number(e.target.value))}
-                                  style={{ color: colors.text, fontSize: 9 }}
+                              {CODE_TH[a.code] ?? a.code}
+                            </span>
+                            <span
+                              className="font-bold truncate"
+                              style={{ color: dim ? colors.textSecondary : colors.text }}
+                            >
+                              {subjectOf(a)}
+                            </span>
+                            {[0, 1, 2].map((n) => {
+                              const r = readings[n];
+                              return (
+                                <span
+                                  key={n}
+                                  className="flex justify-between gap-1 tabular-nums whitespace-nowrap"
                                 >
-                                  {REVIEW_CHOICES.map((n) => (
-                                    <option key={n} value={n}>
-                                      {n} วัน
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                              <span
-                                className="flex items-baseline gap-1"
-                                title="ถ้าราคาลงถึงระดับนี้ HOLD จบ และกลับมาเตือนแดง — ค่าเริ่มต้น = ต่ำกว่าราคาตอนนี้อีก 1R"
+                                  {r && (
+                                    <>
+                                      <span className="text-[9px] text-bb-text-dim">{r.label}</span>
+                                      <span
+                                        style={{
+                                          color: dim
+                                            ? colors.textSecondary
+                                            : (r.color ?? colors.text),
+                                        }}
+                                      >
+                                        {r.value}
+                                      </span>
+                                    </>
+                                  )}
+                                </span>
+                              );
+                            })}
+                            <span
+                              className="truncate"
+                              style={{ color: colors.textSecondary }}
+                              title={a.text}
+                            >
+                              {nextOf(a, row)}
+                            </span>
+                            <span className="text-right whitespace-nowrap" style={{ fontSize: 9 }}>
+                              {canHold && holding !== k && (
+                                <button
+                                  type="button"
+                                  onClick={() => openHold(a, k)}
+                                  style={{ color: colors.accent, fontWeight: 700 }}
+                                  title="บันทึกว่าตั้งใจถือต่อ พร้อมเหตุผล วันทบทวน และ floor — ครบกำหนดหรือหลุด floor จะกลับมาเตือน"
+                                >
+                                  HOLD
+                                </button>
+                              )}
+                              {dim && a.override_id && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => a.override_id && undoHold(a.override_id)}
+                                  style={{ color: colors.textSecondary }}
+                                  title="ยกเลิก HOLD (กดผิด) — กลับมาเตือนตามปกติ"
+                                >
+                                  UNDO
+                                </button>
+                              )}
+                            </span>
+                            {canHold && holding === k && (
+                              <div
+                                className="flex items-baseline gap-3 flex-wrap py-1 pl-4"
+                                style={{ gridColumn: "1 / -1", fontSize: 9 }}
                               >
-                                <span style={labelStyle}>FLOOR</span>
-                                <NumInput
-                                  aria-label="HOLD floor price"
-                                  value={floor}
-                                  onChange={(e) => setFloor(e.target.value)}
-                                  className="px-1 tabular-nums"
+                                <input
+                                  // biome-ignore lint/a11y/noAutofocus: opened by an explicit click
+                                  autoFocus
+                                  value={reason}
+                                  onChange={(e) => setReason(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" && reason.trim()) submitHold(a);
+                                    if (e.key === "Escape") setHolding(null);
+                                  }}
+                                  placeholder="เหตุผลที่ถือต่อ (บังคับ)"
+                                  className="px-1 flex-1"
                                   style={{
-                                    width: 84,
+                                    minWidth: 200,
                                     background: "transparent",
                                     color: colors.text,
                                     borderBottom: `1px solid ${colors.border}`,
                                   }}
                                 />
-                              </span>
-                              <button
-                                type="button"
-                                disabled={busy || !reason.trim()}
-                                onClick={() => submitHold(a)}
-                                style={{
-                                  color: reason.trim() ? colors.accent : colors.textDimmed,
-                                  fontWeight: 700,
-                                }}
-                              >
-                                SAVE
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setHolding(null)}
-                                style={{ color: colors.textSecondary }}
-                              >
-                                CANCEL
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
+                                <label className="flex items-baseline gap-1">
+                                  <span style={labelStyle}>REVIEW</span>
+                                  <select
+                                    value={reviewDays}
+                                    onChange={(e) => setReviewDays(Number(e.target.value))}
+                                    style={{ color: colors.text, fontSize: 9 }}
+                                  >
+                                    {REVIEW_CHOICES.map((n) => (
+                                      <option key={n} value={n}>
+                                        {n} วัน
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <span
+                                  className="flex items-baseline gap-1"
+                                  title="ถ้าราคาลงถึงระดับนี้ HOLD จบ และกลับมาเตือนแดง — ค่าเริ่มต้น = ต่ำกว่าราคาตอนนี้อีก 1R"
+                                >
+                                  <span style={labelStyle}>FLOOR</span>
+                                  <NumInput
+                                    aria-label="HOLD floor price"
+                                    value={floor}
+                                    onChange={(e) => setFloor(e.target.value)}
+                                    className="px-1 tabular-nums"
+                                    style={{
+                                      width: 84,
+                                      background: "transparent",
+                                      color: colors.text,
+                                      borderBottom: `1px solid ${colors.border}`,
+                                    }}
+                                  />
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={busy || !reason.trim()}
+                                  onClick={() => submitHold(a)}
+                                  style={{
+                                    color: reason.trim() ? colors.accent : colors.textDimmed,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  SAVE
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setHolding(null)}
+                                  style={{ color: colors.textSecondary }}
+                                >
+                                  CANCEL
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-          {actErr && <span style={{ color: colors.negative, fontSize: 9 }}>{actErr}</span>}
-
-          {/* Footer controls — one line, one separator */}
-          <div
-            className="flex items-baseline gap-4 flex-wrap pt-1.5 border-t"
-            style={{ fontSize: 9, borderColor: colors.border }}
-          >
-            <button
-              aria-pressed={showTable}
-              type="button"
-              onClick={() => setShowTable((v) => !v)}
-              style={{ color: colors.accent }}
-            >
-              {showTable ? "▾ HIDE STOPS" : `▸ STOPS (${data.positions.length})`}
-            </button>
-            <button
-              aria-pressed={showReport}
-              type="button"
-              onClick={() => setShowReport((v) => !v)}
-              style={{ color: colors.accent }}
-            >
-              {showReport ? "▾ HIDE REPORT" : "▸ REPORT"}
-            </button>
-            {(data.counts.manual_stops ?? 0) < (data.counts.positions ?? 0) && !stopPlan && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => runStops(true)}
-                style={{ color: colors.accent }}
-                title="เขียน stop อัตโนมัติ (ATR) ลงช่อง S/L ของไม้ที่ยังไม่มี — ดูรายการก่อนยืนยัน"
-              >
-                WRITE STOPS
-              </button>
             )}
-            <span className="ml-auto tabular-nums" style={{ color: colors.textSecondary }}>
-              S/L {data.counts.manual_stops ?? 0}/{data.counts.positions ?? 0}
-              {" · "}HOLD {data.counts.overrides ?? 0}
-              {data.atr_pending.length > 0 && (
-                <span
-                  style={{ color: "#B06000" }}
-                  title="ประวัติราคายังโหลดไม่เสร็จ — ใช้ stop 8% ชั่วคราว"
-                >
-                  {" · "}ATR pending {data.atr_pending.join(", ")}
-                </span>
-              )}
-              {data.skipped.length > 0 && (
-                <span title={data.skipped.map((s) => `${s.symbol}: ${s.reason}`).join("\n")}>
-                  {" · "}skipped {data.skipped.length}
-                </span>
-              )}
-            </span>
-          </div>
+            {actErr && <span style={{ color: colors.negative, fontSize: 9 }}>{actErr}</span>}
 
-          {stopPlan && (
-            <div
-              className="flex flex-col gap-0.5 pt-1"
-              style={{ borderTop: `1px solid ${colors.border}`, fontSize: 9 }}
-            >
-              {stopPlan.dry_run ? (
-                stopPlan.lots === 0 ? (
-                  <span style={{ color: colors.textSecondary }}>ไม่มีไม้ที่ต้องเขียน stop</span>
-                ) : (
-                  <>
-                    <span style={{ color: colors.text }}>
-                      จะเขียน S/L ลง {stopPlan.lots} ไม้ ({stopPlan.plan.length} ตัว) — สำรอง DB
-                      ก่อนเขียน, ไม้ที่มี S/L อยู่แล้วไม่แตะ:
-                    </span>
-                    <span className="tabular-nums" style={{ color: colors.textSecondary }}>
-                      {stopPlan.plan
-                        .map(
-                          (p) =>
-                            `${p.symbol} ${fmtPx(p.stop)} (−${p.stop_distance_pct.toFixed(1)}%${p.below_stop ? ", หลุดแล้ว" : ""})`
-                        )
-                        .join(" · ")}
-                    </span>
-                  </>
-                )
-              ) : (
-                <span style={{ color: colors.positive }}>
-                  เขียน S/L แล้ว {stopPlan.lots} ไม้ · backup {stopPlan.backup?.split(/[\\/]/).pop()}
-                </span>
-              )}
-              {stopPlan.skipped.length > 0 && (
-                <span style={{ color: colors.textSecondary }}>
-                  ข้าม: {stopPlan.skipped.map((s) => `${s.symbol} (${s.reason})`).join(", ")}
-                </span>
-              )}
-              <span className="flex gap-3">
-                {stopPlan.dry_run && stopPlan.lots > 0 && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => runStops(false)}
-                    style={{ color: colors.accent }}
-                  >
-                    CONFIRM WRITE
-                  </button>
-                )}
+            <div className="flex items-baseline gap-5 flex-wrap text-[9px]">
+              <button
+                aria-pressed={showTable}
+                type="button"
+                onClick={() => setShowTable((v) => !v)}
+                style={{ color: colors.accent }}
+              >
+                {showTable ? "▾" : "▸"} จุดตัดขาดทุนทุกตัว {data.positions.length}
+              </button>
+              <button
+                aria-pressed={showReport}
+                type="button"
+                onClick={() => setShowReport((v) => !v)}
+                style={{ color: colors.accent }}
+              >
+                {showReport ? "▾" : "▸"} ผลของการทำตามกติกา
+              </button>
+              {(data.counts.manual_stops ?? 0) < (data.counts.positions ?? 0) && !stopPlan && (
                 <button
                   type="button"
-                  onClick={() => setStopPlan(null)}
-                  style={{ color: colors.textSecondary }}
+                  disabled={busy}
+                  onClick={() => runStops(true)}
+                  style={{ color: colors.accent }}
+                  title="เขียน stop อัตโนมัติ (ATR) ลงช่อง S/L ของไม้ที่ยังไม่มี — ดูรายการก่อนยืนยัน"
                 >
-                  {stopPlan.dry_run ? "CANCEL" : "CLOSE"}
+                  เขียน stop ให้ตัวที่ยังไม่มี
                 </button>
+              )}
+              <span className="ml-auto tabular-nums" style={{ color: colors.textSecondary }}>
+                ตั้ง stop แล้ว {data.counts.manual_stops ?? 0}/{data.counts.positions ?? 0}
+                {data.atr_pending.length > 0 && (
+                  <span
+                    style={{ color: "#B06000" }}
+                    title="ประวัติราคายังโหลดไม่เสร็จ — ใช้ stop 8% ชั่วคราว"
+                  >
+                    {" · "}ATR pending {data.atr_pending.join(", ")}
+                  </span>
+                )}
+                {data.skipped.length > 0 && (
+                  <span title={data.skipped.map((s) => `${s.symbol}: ${s.reason}`).join("\n")}>
+                    {" · "}skipped {data.skipped.length}
+                  </span>
+                )}
               </span>
             </div>
-          )}
 
-          {showTable && <StopsTable rows={data.positions} colors={colors} />}
-          {showReport && (
-            <ReportPanel
-              data={report.data}
-              loading={report.isLoading}
-              error={report.error}
-              colors={colors}
-            />
-          )}
+            {stopPlan && (
+              <div
+                className="flex flex-col gap-0.5 pt-1"
+                style={{ borderTop: `1px solid ${colors.border}`, fontSize: 9 }}
+              >
+                {stopPlan.dry_run ? (
+                  stopPlan.lots === 0 ? (
+                    <span style={{ color: colors.textSecondary }}>ไม่มีไม้ที่ต้องเขียน stop</span>
+                  ) : (
+                    <>
+                      <span style={{ color: colors.text }}>
+                        จะเขียน S/L ลง {stopPlan.lots} ไม้ ({stopPlan.plan.length} ตัว) — สำรอง DB
+                        ก่อนเขียน, ไม้ที่มี S/L อยู่แล้วไม่แตะ:
+                      </span>
+                      <span className="tabular-nums" style={{ color: colors.textSecondary }}>
+                        {stopPlan.plan
+                          .map(
+                            (p) =>
+                              `${p.symbol} ${fmtPx(p.stop)} (−${p.stop_distance_pct.toFixed(2)}%${p.below_stop ? ", หลุดแล้ว" : ""})`
+                          )
+                          .join(" · ")}
+                      </span>
+                    </>
+                  )
+                ) : (
+                  <span style={{ color: colors.positive }}>
+                    เขียน S/L แล้ว {stopPlan.lots} ไม้ · backup {stopPlan.backup?.split(/[\\/]/).pop()}
+                  </span>
+                )}
+                {stopPlan.skipped.length > 0 && (
+                  <span style={{ color: colors.textSecondary }}>
+                    ข้าม: {stopPlan.skipped.map((s) => `${s.symbol} (${s.reason})`).join(", ")}
+                  </span>
+                )}
+                <span className="flex gap-3">
+                  {stopPlan.dry_run && stopPlan.lots > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => runStops(false)}
+                      style={{ color: colors.accent }}
+                    >
+                      CONFIRM WRITE
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStopPlan(null)}
+                    style={{ color: colors.textSecondary }}
+                  >
+                    {stopPlan.dry_run ? "CANCEL" : "CLOSE"}
+                  </button>
+                </span>
+              </div>
+            )}
 
-          {/* Rules — label/value pairs on a grid instead of one run-on line */}
-          <div
-            className="grid gap-x-4 gap-y-0.5 pt-1.5 border-t tabular-nums"
-            style={{
-              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
-              borderColor: colors.border,
-              fontSize: 8.5,
-              color: colors.textSecondary,
-            }}
-          >
-            {[
-              ["STOP", "S/L เอง · 2×ATR 5–12%"],
-              ["TIME", `≥${data.rules.time_stop_days}ว · <+${data.rules.time_stop_min_gain_pct}%`],
-              ["ต่อตัว", `≤${data.rules.max_weight_pct}%`],
-              ["ต่อกลุ่ม", `≤${data.rules.max_sector_pct}%`],
-              ["ต่อวัน", `−${data.rules.day_loss_limit_pct}%`],
-              ["NAV DD", `−${data.rules.dd_half_pct}% ×0.5 · −${data.rules.dd_stop_pct}% ×0`],
-              ["STREAK", `${data.rules.loss_streak} ไม้ ×0.5`],
-              ["HOLD", `ทบทวน ${data.rules.hold_review_days ?? 14}ว · floor`],
-            ].map(([k, v]) => (
-              <span key={k} className="flex justify-between gap-2">
-                <span style={labelStyle}>{k}</span>
-                <span>{v}</span>
-              </span>
-            ))}
-            <span style={{ gridColumn: "1 / -1", opacity: 0.7 }}>
-              ระบบแค่เตือน ไม่ส่งคำสั่งขาย · STOP HIT เตือนซ้ำวันละครั้งจนกว่าจะขายหรือ HOLD · ตัวเลขเป็นค่าตั้งต้น
-              ไม่ได้ผ่าน backtest
+            {showTable && <StopsTable rows={data.positions} colors={colors} />}
+            {showReport && (
+              <ReportPanel
+                data={report.data}
+                loading={report.isLoading}
+                error={report.error}
+                colors={colors}
+              />
+            )}
+
+            {after}
+          </div>
+          <Limits data={data} colors={colors} sym={sym} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Each rule as a bar: how much of its limit is used up now. */
+function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym: string }) {
+  const big = d.positions.reduce<GuardRow | null>(
+    (m, p) => (!m || p.weight_pct > m.weight_pct ? p : m),
+    null
+  );
+  const sectors = new Map<string, number>();
+  for (const p of d.positions)
+    sectors.set(p.sector, (sectors.get(p.sector) ?? 0) + Math.max(p.weight_pct, 0));
+  const sector = [...sectors].sort((a, b) => b[1] - a[1])[0];
+  const R = d.rules;
+  const rows: { label: string; now: string; cap: string; used: number; mark?: number }[] = [
+    {
+      label: "ขาดทุนวันนี้",
+      now: signed(d.day_pnl_pct, 2),
+      cap: `−${R.day_loss_limit_pct}%`,
+      used: Math.max(0, -(d.day_pnl_pct ?? 0)) / R.day_loss_limit_pct,
+    },
+    {
+      label: "ลงจากยอดสูงสุด",
+      now: signed(d.nav_drawdown_pct),
+      cap: `−${R.dd_stop_pct}%`,
+      used: Math.max(0, -(d.nav_drawdown_pct ?? 0)) / R.dd_stop_pct,
+      mark: R.dd_half_pct / R.dd_stop_pct,
+    },
+    {
+      label: "แพ้ติดกัน",
+      now: `${d.loss_streak} ไม้`,
+      cap: `${R.loss_streak} ไม้`,
+      used: d.loss_streak / R.loss_streak,
+    },
+    ...(big
+      ? [
+          {
+            label: `ตัวใหญ่สุด · ${big.symbol}`,
+            now: `${big.weight_pct.toFixed(2)}%`,
+            cap: `${R.max_weight_pct}%`,
+            used: big.weight_pct / R.max_weight_pct,
+          },
+        ]
+      : []),
+    ...(sector
+      ? [
+          {
+            label: `กลุ่มใหญ่สุด · ${sector[0]}`,
+            now: `${sector[1].toFixed(2)}%`,
+            cap: `${R.max_sector_pct}%`,
+            used: sector[1] / R.max_sector_pct,
+          },
+        ]
+      : []),
+  ];
+  return (
+    <div className="min-w-0 grid content-start gap-x-10 gap-y-3 font-mono sm:grid-cols-2 xl:grid-cols-1">
+      <h4 className="col-span-full text-[9px] text-bb-text-sec">ใช้เพดานไปแค่ไหนแล้ว</h4>
+      {rows.map((r) => (
+        <div key={r.label}>
+          <div className="flex items-baseline justify-between gap-2 text-[9px]">
+            <span className="text-bb-text-sec truncate">{r.label}</span>
+            <span className="whitespace-nowrap">
+              <b className={r.used >= 1 ? "text-bb-down-soft" : "text-bb-text"}>{r.now}</b>
+              <span className="text-bb-text-dim"> / {r.cap}</span>
             </span>
           </div>
-        </>
-      )}
+          <svg width="100%" height={6} className="block mt-1" aria-hidden="true">
+            <rect y={1} width="100%" height={4} rx={1.5} className="fill-bb-border-mid" />
+            <rect
+              y={1}
+              width={`${Math.min(1, r.used) * 100}%`}
+              height={4}
+              rx={1.5}
+              className={
+                r.used >= 1
+                  ? "fill-bb-down-soft"
+                  : r.used >= (r.mark ?? 0.75)
+                    ? "fill-bb-warn"
+                    : "fill-bb-blue"
+              }
+            />
+            {r.mark != null && (
+              <line
+                x1={`${r.mark * 100}%`}
+                x2={`${r.mark * 100}%`}
+                y1={0}
+                y2={6}
+                className="stroke-bb-text"
+                strokeWidth={1}
+              />
+            )}
+          </svg>
+        </div>
+      ))}
+      <div className="pt-1">
+        <LedgerRow
+          colors={colors}
+          rule
+          label="ถ้าทุกตัวลงไปถึง stop จะเสียอีก"
+          value={`${sym}${fmtAmt(d.heat_value)}`}
+          title="เงินที่จะเสียเพิ่มจากราคาตอนนี้"
+        />
+        {d.scan && (
+          <LedgerRow
+            colors={colors}
+            label="ตัวเตือนอัตโนมัติ"
+            value={SCAN_LABEL[d.scan.state].text}
+            color={SCAN_LABEL[d.scan.state].color}
+            title={`${SCAN_LABEL[d.scan.state].title}${d.scan.last_ok_at ? `\nสแกนสำเร็จล่าสุด ${new Date(d.scan.last_ok_at).toLocaleString("en-GB")}` : ""}${d.scan.last_error ? `\n${d.scan.last_error}` : ""}`}
+          />
+        )}
+      </div>
     </div>
+  );
+}
+
+function RulesNote({ rules: R }: { rules: Record<string, number> }) {
+  return (
+    <>
+      หลุด stop: ราคาต่ำกว่า S/L ที่ตั้งเอง หรือ 2×ATR (5–12%) ถ้ายังไม่ตั้ง · ถือนานไม่ไปไหน: ตั้งแต่{" "}
+      {R.time_stop_days} วัน แต่กำไรไม่ถึง {R.time_stop_min_gain_pct}% · เพดานต่อตัว {R.max_weight_pct}%
+      ต่อกลุ่ม {R.max_sector_pct}% · ขาดทุนวันเดียว {R.day_loss_limit_pct}% หยุดเปิดไม้ใหม่ · ลงจากยอดสูงสุด{" "}
+      {R.dd_half_pct}% ไม้ใหม่ครึ่งไซซ์ (ขีดในแถบ) {R.dd_stop_pct}% หยุดเปิดไม้ใหม่ · แพ้ติดกัน {R.loss_streak}{" "}
+      ไม้ ครึ่งไซซ์ · HOLD ทบทวนทุก {R.hold_review_days ?? 14} วัน · ระบบแค่เตือน ไม่ส่งคำสั่งขาย หลุด stop
+      เตือนซ้ำวันละครั้งจนกว่าจะขายหรือ HOLD · ตัวเลขเป็นค่าตั้งต้น ไม่ได้ผ่าน backtest
+    </>
   );
 }
 
@@ -981,7 +1019,7 @@ function StopsTable({ rows, colors }: { rows: GuardRow[]; colors: Colors }) {
         <div key={`${r.account_id}-${r.symbol}`} className="contents">
           <span
             style={{ color: colors.text }}
-            title={`${r.sector}${r.strategy ? ` · ${r.strategy}` : ""} · ${r.weight_pct.toFixed(1)}% of book${r.override ? `\nHOLD: ${r.override.reason}` : ""}`}
+            title={`${r.sector}${r.strategy ? ` · ${r.strategy}` : ""} · ${r.weight_pct.toFixed(2)}% of book${r.override ? `\nHOLD: ${r.override.reason}` : ""}`}
           >
             {r.symbol}
             {r.override && (
@@ -1004,7 +1042,7 @@ function StopsTable({ rows, colors }: { rows: GuardRow[]; colors: Colors }) {
             style={{ textAlign: "right", color: colors.textSecondary, fontSize: 8.5 }}
             title={
               r.stop_source === "ATR"
-                ? `2×ATR ${r.atr_pct?.toFixed(2)}% ตอนเข้า → stop ห่าง ${r.stop_distance_pct.toFixed(1)}%`
+                ? `2×ATR ${r.atr_pct?.toFixed(2)}% ตอนเข้า → stop ห่าง ${r.stop_distance_pct.toFixed(2)}%`
                 : r.stop_source === "MANUAL"
                   ? "S/L ที่ใส่เอง"
                   : "ไม่มีประวัติราคา — ใช้ 8%"
@@ -1013,7 +1051,7 @@ function StopsTable({ rows, colors }: { rows: GuardRow[]; colors: Colors }) {
             {r.stop_source === "MANUAL"
               ? "S/L"
               : r.stop_source === "ATR"
-                ? `-${r.stop_distance_pct.toFixed(0)}%`
+                ? `-${r.stop_distance_pct.toFixed(2)}%`
                 : "8%"}
           </span>
           <span
@@ -1024,10 +1062,10 @@ function StopsTable({ rows, colors }: { rows: GuardRow[]; colors: Colors }) {
             }}
           >
             {r.return_pct >= 0 ? "+" : ""}
-            {r.return_pct.toFixed(1)}%
+            {r.return_pct.toFixed(2)}%
           </span>
           <span className="tabular-nums" style={{ textAlign: "right", color: colors.text }}>
-            {r.to_stop_pct == null ? "—" : `${r.to_stop_pct.toFixed(1)}%`}
+            {r.to_stop_pct == null ? "—" : `${r.to_stop_pct.toFixed(2)}%`}
           </span>
           <span
             className="tabular-nums"
@@ -1080,7 +1118,7 @@ function StatCell({ label, s, colors }: { label: string; s: RStats; colors: Colo
         {fmtR(s.expectancy_r)}
       </span>
       <span className="tabular-nums" style={{ color: colors.textSecondary, fontSize: 8.5 }}>
-        n {s.n} · win {s.win_pct == null ? "—" : `${s.win_pct}%`}
+        n {s.n} · win {s.win_pct == null ? "—" : `${s.win_pct.toFixed(2)}%`}
       </span>
     </div>
   );
@@ -1155,7 +1193,7 @@ function ReportPanel({
       <span style={{ color: colors.textSecondary, fontSize: 9 }}>
         เสียเกิน stop {data.break_counts.LOSS_PAST_STOP ?? 0} · ถือตัวขาดทุนนาน{" "}
         {data.break_counts.HELD_LOSER ?? 0} · ใส่ S/L เอง{" "}
-        {data.manual_stop_pct == null ? "—" : `${data.manual_stop_pct}%`} ของไม้
+        {data.manual_stop_pct == null ? "—" : `${data.manual_stop_pct.toFixed(2)}%`} ของไม้
         {data.atr_pending.length > 0 && ` · ATR pending ${data.atr_pending.length} ตัว (ใช้ 8%)`}
       </span>
 
@@ -1177,7 +1215,7 @@ function ReportPanel({
             <div key={m.month} className="contents">
               <span style={{ color: colors.text }}>{m.month}</span>
               {num(String(m.n))}
-              {num(m.win_pct == null ? "—" : `${m.win_pct}%`)}
+              {num(m.win_pct == null ? "—" : `${m.win_pct.toFixed(2)}%`)}
               {num(fmtR(m.expectancy_r), rColor(m.expectancy_r))}
               {num(String(m.breaks), m.breaks ? "#FFB300" : colors.textSecondary)}
             </div>
@@ -1202,7 +1240,7 @@ function ReportPanel({
                 {s.strategy}
               </span>
               {num(String(s.n))}
-              {num(s.win_pct == null ? "—" : `${s.win_pct}%`)}
+              {num(s.win_pct == null ? "—" : `${s.win_pct.toFixed(2)}%`)}
               {num(fmtR(s.expectancy_r), rColor(s.expectancy_r))}
               {num(String(s.breaks), s.breaks ? "#FFB300" : colors.textSecondary)}
             </div>
@@ -1227,13 +1265,13 @@ function ReportPanel({
                 {t.symbol}
               </span>
               {num(fmtR(t.r), rColor(t.r))}
-              {num(`${t.return_pct.toFixed(1)}%`, rColor(t.return_pct))}
-              {num(t.mae_pct == null ? "—" : `${t.mae_pct.toFixed(1)}%`)}
-              {num(t.mfe_pct == null ? "—" : `${t.mfe_pct.toFixed(1)}%`)}
+              {num(`${t.return_pct.toFixed(2)}%`, rColor(t.return_pct))}
+              {num(t.mae_pct == null ? "—" : `${t.mae_pct.toFixed(2)}%`)}
+              {num(t.mfe_pct == null ? "—" : `${t.mfe_pct.toFixed(2)}%`)}
               {t.entry_mismatch
                 ? num("AVCO?", "#B06000")
                 : num(
-                    t.cf_return_pct == null ? "—" : `${t.cf_return_pct.toFixed(1)}%`,
+                    t.cf_return_pct == null ? "—" : `${t.cf_return_pct.toFixed(2)}%`,
                     t.cf_return_pct == null ? undefined : rColor(t.cf_return_pct)
                   )}
               {num(t.days_held == null ? "—" : String(t.days_held))}
@@ -1294,17 +1332,16 @@ function CounterfactualBlock({
         </span>
         <span>
           <span style={{ color: colors.textSecondary }}>ไม้แย่สุด </span>
-          <span style={{ color: colors.negative }}>{pc(cf.actual_worst_pct, 1)}</span>
+          <span style={{ color: colors.negative }}>{pc(cf.actual_worst_pct)}</span>
           <span style={{ color: colors.textSecondary }}> → </span>
-          <span style={{ color: colors.negative, fontWeight: 700 }}>
-            {pc(cf.stop_worst_pct, 1)}
-          </span>
+          <span style={{ color: colors.negative, fontWeight: 700 }}>{pc(cf.stop_worst_pct)}</span>
         </span>
         <span style={{ color: colors.textSecondary }}>
-          win {cf.actual_win_pct}% → {cf.stop_win_pct}% · โดน stop {cf.stopped_pct}% ของไม้ ·
-          ไม้ชนะที่ถูกตัด <span style={{ color: "#FFB300" }}>{cf.winners_cut}</span> · ไม้ที่ stop ช่วย{" "}
+          win {cf.actual_win_pct?.toFixed(2)}% → {cf.stop_win_pct?.toFixed(2)}% · โดน stop{" "}
+          {cf.stopped_pct?.toFixed(2)}% ของไม้ · ไม้ชนะที่ถูกตัด{" "}
+          <span style={{ color: "#FFB300" }}>{cf.winners_cut}</span> · ไม้ที่ stop ช่วย{" "}
           <span style={{ color: colors.positive }}>{cf.losses_saved}</span> · n {cf.n} (
-          {cf.coverage_pct}% ของไม้)
+          {cf.coverage_pct.toFixed(2)}% ของไม้)
         </span>
       </div>
       {cf.entry_mismatch.length > 0 && (
@@ -1312,7 +1349,7 @@ function CounterfactualBlock({
           เล่นซ้ำไม่ได้ {cf.entry_mismatch.length} ไม้ — ราคาเข้าไม่ตรงกับราคาตลาดวันนั้น (น่าจะเป็นต้นทุนเฉลี่ย AVCO
           จากไม้ก่อนหน้า):{" "}
           {cf.entry_mismatch
-            .map((m) => `${m.symbol} ${m.date_entry} (${m.return_pct.toFixed(1)}%)`)
+            .map((m) => `${m.symbol} ${m.date_entry} (${m.return_pct.toFixed(2)}%)`)
             .join(", ")}
         </span>
       )}
@@ -1337,10 +1374,10 @@ function CounterfactualBlock({
               {pc(cf.actual_avg_pct)}
             </span>
             <span className="tabular-nums" style={{ textAlign: "right" }}>
-              {pc(cf.actual_sum_pct, 1)}
+              {pc(cf.actual_sum_pct)}
             </span>
             <span className="tabular-nums" style={{ textAlign: "right" }}>
-              {pc(cf.actual_worst_pct, 1)}
+              {pc(cf.actual_worst_pct)}
             </span>
             <span />
             <span />
@@ -1362,16 +1399,16 @@ function CounterfactualBlock({
                 {pc(r.stop_avg_pct)}
               </span>
               <span className="tabular-nums" style={{ textAlign: "right" }}>
-                {pc(r.stop_sum_pct, 1)}
+                {pc(r.stop_sum_pct)}
               </span>
               <span className="tabular-nums" style={{ textAlign: "right" }}>
-                {pc(r.stop_worst_pct, 1)}
+                {pc(r.stop_worst_pct)}
               </span>
               <span
                 className="tabular-nums"
                 style={{ textAlign: "right", color: colors.textSecondary }}
               >
-                {r.stopped_pct?.toFixed(0)}%
+                {r.stopped_pct?.toFixed(2)}%
               </span>
               <span className="tabular-nums" style={{ textAlign: "right", color: "#FFB300" }}>
                 {r.winners_cut}

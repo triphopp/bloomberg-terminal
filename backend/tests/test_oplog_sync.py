@@ -294,7 +294,7 @@ def test_between_two_post_close_readings_the_later_one_wins_everywhere(pair):
 
 
 def test_an_edited_row_in_another_table_still_opens_a_conflict(pair):
-    """The reading rule is for iv_snapshots only — a user edit keeps its review."""
+    """The reading rule is for machine readings only — a user edit keeps its review."""
     a, b, root, aid = pair
     tid = _trade(a, aid, vol=100)
     _round(a, b, root)
@@ -302,3 +302,158 @@ def test_an_edited_row_in_another_table_still_opens_a_conflict(pair):
     _set(b, tid, volume=300)
     _round(a, b, root)
     assert _open(a) == _open(b) == 1
+
+
+# ── option_greeks_snapshots: two machines read one lot on one day ───────────
+
+_GREEKS = dict(iv=0.17, delta=-0.65, gamma=0.01, theta=-0.2, vega=0.5)
+_NONE = dict.fromkeys(_GREEKS)
+
+
+def _greek(c, mark, spot, at, key="2026-12-15", greeks=_GREEKS, created=None):
+    """One reading taken at `at` (UTC), rewriting the row when the day has one already."""
+    row = dict(greeks, mark=mark, spot=spot, updated_at=at)
+    with _w(c):
+        if c.execute(f"UPDATE option_greeks_snapshots SET {', '.join(f'{k}=?' for k in row)} "
+                     "WHERE position_id='p1' AND snapshot_date=?", (*row.values(), key)).rowcount == 0:
+            row.update(position_id="p1", snapshot_date=key, created_at=created or at[:19])
+            c.execute(f"INSERT INTO option_greeks_snapshots ({', '.join(row)}) "
+                      f"VALUES ({', '.join('?' for _ in row)})", tuple(row.values()))
+        # The stamp triggers write the test's own clock; the reading's hour is the point here.
+        c.execute("UPDATE _sync_guard SET active=1")
+        c.execute("UPDATE option_greeks_snapshots SET updated_at=? WHERE position_id='p1' AND snapshot_date=?", (at, key))
+        c.execute("UPDATE _sync_guard SET active=0")
+
+
+def _marks(c):
+    return [r[0] for r in c.execute("SELECT mark FROM option_greeks_snapshots ORDER BY snapshot_date")]
+
+
+# key, better, worse — a reading is (mark, spot, UTC stamp, greeks)
+_READINGS = {
+    "after the close beats mid-session": ("2026-12-14", (30.24, 512.40, "2026-12-15 05:40:00.000", _GREEKS),
+                                          (22.10, 511.20, "2026-12-14 17:03:00.000", _GREEKS)),
+    "no greeks after the close": ("2026-12-14", (30.00, 510.0, "2026-12-14 17:10:00.000", _GREEKS),
+                                  (30.24, 512.40, "2026-12-15 05:40:00.000", _NONE)),
+    "no market mark": ("2026-12-14", (30.00, 510.0, "2026-12-14 17:10:00.000", _GREEKS),
+                       (None, 512.40, "2026-12-15 05:40:00.000", _GREEKS)),
+    "seconds apart": ("2026-12-14", (2.06, 61.250, "2026-12-14 17:07:19.000", _GREEKS),
+                      (2.07, 61.275, "2026-12-14 17:07:15.000", _GREEKS)),
+    # Older code files a reading under the Bangkok date: key 12-15 then holds session 12-14.
+    "the key's own session beats a late-dated one": ("2026-12-15", (38.70, 505.10, "2026-12-15 17:00:00.000", _GREEKS),
+                                                     (30.24, 512.40, "2026-12-15 05:40:00.000", _GREEKS)),
+    "but not without greeks (a put with no quote)": ("2026-12-15", (30.24, 512.40, "2026-12-15 05:40:00.000", _GREEKS),
+                                              (14.50, None, "2026-12-15 14:45:00.000", _NONE)),
+}
+
+
+@pytest.mark.parametrize("better_first", [True, False])
+@pytest.mark.parametrize("name", _READINGS)
+def test_two_readings_of_one_option_day_keep_the_better_one_everywhere(pair, name, better_first):
+    a, b, root, _ = pair
+    key, better, worse = _READINGS[name]
+    first, second = (better, worse) if better_first else (worse, better)
+    for c, (mark, spot, at, greeks) in ((a, first), (b, second)):   # B's op is always the newer one
+        _greek(c, mark, spot, at, key=key, greeks=greeks)
+    _round(a, b, root)
+    assert _marks(a) == _marks(b) == [better[0]]
+    assert _open(a) == _open(b) == 0
+
+
+def test_a_reading_rewritten_in_place_is_ranked_by_its_last_stamp(pair):
+    """A's row was created at noon and read again after the close: that is its hour."""
+    a, b, root, _ = pair
+    _greek(a, 11.06, 141.0, "2026-12-14 17:00:00.622", key="2026-12-14")
+    _greek(a, 11.30, 141.5, "2026-12-15 03:00:00.000", key="2026-12-14")
+    _greek(b, 11.20, 141.2, "2026-12-14 19:30:00.000", key="2026-12-14")   # created later, still in the session
+    _round(a, b, root)
+    assert _marks(a) == _marks(b) == [11.30]
+    assert _open(a) == _open(b) == 0
+
+
+@pytest.fixture()
+def capture(pair, monkeypatch):
+    """capture(conn, "MM-DD HH:MM" UTC, mark) = that machine's own capture at that hour."""
+    import portfolio_options as po
+    import price_bars
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+    a, _, root, _ = pair
+    with _w(a):
+        a.execute("INSERT INTO portfolio_accounts(id,name,currency) VALUES('us','US','USD')")
+        a.execute("INSERT INTO option_contracts (contract_id, occ_symbol, underlying, expiry, strike, option_type,"
+                  " multiplier, currency) VALUES ('k1','TXXX  270115C00200000','TXXX','2027-01-15',200,'call',100,'USD')")
+        a.execute("INSERT INTO option_trades (trade_id, contract_id, account_id, trade_date, action, side, quantity,"
+                  " price, fees) VALUES ('p1','k1','us','2026-12-14','OPEN','BUY',3,15.4,0)")
+
+    def run(c, at, mark, **kw):
+        @contextmanager
+        def get_db():
+            with _w(c):
+                yield c
+        lot = {"id": "p1", "account_id": "us", "underlying": "TXXX", "expiry": "2027-01-15", "strike": 200.0,
+               "option_type": "call", "quantity": 3, "multiplier": 100, "currency": "USD", "spot": 198.0,
+               "implied_volatility": 0.3, "iv_source": "crr_american", "mark": mark, "mark_stale": False,
+               "delta": 0.5, "gamma": 0.01, "theta": -0.1, "vega": 0.2, "market_value_usd": mark * 300, **kw}
+        monkeypatch.setattr(po, "get_db", get_db)
+        monkeypatch.setattr(po, "open_option_positions", lambda *a, **k: [dict(lot)])
+        now = datetime.strptime(f"2026-{at}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        monkeypatch.setattr(price_bars, "_utcnow", lambda: now)
+        return po.capture_daily_greeks()
+    return run
+
+
+def _days(c):
+    return [tuple(r) for r in c.execute("SELECT snapshot_date, mark, updated_at FROM option_greeks_snapshots ORDER BY 1")]
+
+
+def test_either_machine_alone_records_the_session(pair, capture):
+    a, b, root, _ = pair
+    _round(a, b, root)
+    assert capture(a, "12-15 03:00", 11.0) == 1     # B is off: the 14th, read from Bangkok on the 15th
+    _round(a, b, root)
+    assert capture(b, "12-15 05:00", 11.0) == 0     # B comes on: that session is already final
+    assert capture(b, "12-16 03:00", 12.0) == 1     # A is off: the 15th
+    _round(a, b, root)
+    assert _days(a) == _days(b) == [("2026-12-14", 11.0, "2026-12-15 03:00:00.000"),
+                                    ("2026-12-15", 12.0, "2026-12-16 03:00:00.000")]
+    assert _open(a) == _open(b) == 0
+
+
+def test_one_machine_mid_session_and_the_other_after_the_close(pair, capture):
+    a, b, root, _ = pair
+    _round(a, b, root)
+    assert capture(a, "12-14 17:05", 15.0) == 1     # noon in New York, then A is switched off
+    assert capture(a, "12-14 19:00", 14.0) == 0     # one stand-in a session is enough
+    assert capture(a, "12-14 21:10", 14.0) == 0     # after the bell, marks not settled yet
+    _round(a, b, root)
+    assert capture(b, "12-15 02:00", 11.0) == 1     # B reads the close in its place
+    _round(a, b, root)
+    assert _days(a) == _days(b) == [("2026-12-14", 11.0, "2026-12-15 02:00:00.000")]
+    # both, before either has seen the other: no review, one row
+    assert capture(a, "12-15 17:00", 12.0) == 1 and capture(b, "12-16 02:00", 13.0) == 1
+    _round(a, b, root)
+    assert _days(a) == _days(b) and _days(a)[-1][:2] == ("2026-12-15", 13.0)
+    assert _open(a) == _open(b) == 0
+
+
+def test_rows_dated_a_day_late_move_to_their_session_and_none_is_lost(pair, capture):
+    """Keys a day late: 21 = mid 21, 22 = close of 21, 23 = close of 22."""
+    a, b, root, _ = pair
+    _greek(a, 15.40, 198.0, "2026-12-21 15:36:00.000", key="2026-12-21")
+    _greek(a, 11.70, 197.0, "2026-12-22 12:54:00.000", key="2026-12-22")
+    _greek(a, 11.30, 198.9, "2026-12-23 02:04:00.000", key="2026-12-23")
+    _round(a, b, root)
+    assert capture(a, "12-23 16:30", 12.5) == 1
+    _round(a, b, root)
+    assert _days(a) == _days(b) == [("2026-12-21", 11.70, "2026-12-22 12:54:00.000"),
+                                    ("2026-12-22", 11.30, "2026-12-23 02:04:00.000"),
+                                    ("2026-12-23", 12.50, "2026-12-23 16:30:00.000")]
+    assert _open(a) == _open(b) == 0
+
+
+def test_a_failed_chain_never_displaces_a_late_dated_reading(pair, capture):
+    a, b, root, _ = pair
+    _greek(a, 11.30, 198.9, "2026-12-23 02:04:00.000", key="2026-12-23")
+    assert capture(a, "12-23 16:30", 15.4, mark_stale=True, iv_source="mark") == 0
+    assert _days(a) == [("2026-12-23", 11.30, "2026-12-23 02:04:00.000")]

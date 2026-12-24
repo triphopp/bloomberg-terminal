@@ -205,8 +205,8 @@ def client(tmp_path, monkeypatch):
     ticker = FlowTicker()
     from sources import market_data
     monkeypatch.setattr(market_data, "get_ticker", lambda symbol: ticker)
-    import routers.risk as risk
-    monkeypatch.setattr(risk, "_risk_free", lambda ccy: {"rate": 0.04, "source": "test", "as_of": None})
+    import risk_free
+    monkeypatch.setattr(risk_free, "short_rate", lambda ccy="USD": {"rate": 0.04, "source": "test", "series": "T", "as_of": None})
     monkeypatch.setattr(options_router.option_inputs, "time_to_expiry", lambda exp, now=None: 20 / 365)
     options_router._gex_cache.clear()
     app = FastAPI()

@@ -33,6 +33,8 @@ import {
 import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/LazyResponsiveContainer";
 import type { Colors } from "../helpers";
 import { fmtAmt } from "../helpers";
+import { netEquity } from "../own-money";
+import { useBorrowed } from "../useBorrowed";
 import { Shell } from "./WhatIfSimPanel";
 
 interface BearHorizon {
@@ -99,6 +101,8 @@ const HORIZON_LABEL: Record<number, string> = {
 
 const pct = (v: number, d = 1) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(d)}%`;
 const money = (v: number, sym: string) => `${v >= 0 ? "+" : "−"}${sym}${fmtAmt(Math.abs(v))}`;
+
+const amount = (v: number, sym: string) => `${v < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(v))}`;
 
 function loadTilt(): number {
   if (typeof window === "undefined") return 0.6;
@@ -171,99 +175,6 @@ function TiltPicker({
   );
 }
 
-// ── compact strip for the summary page ───────────────────────────────────────
-
-export function BearPathStrip({
-  accountId,
-  currency,
-  colors,
-  tilt,
-  onTilt,
-  onOpen,
-}: {
-  accountId: string;
-  currency: "THB" | "USD";
-  colors: Colors;
-  tilt: number;
-  onTilt: (v: number) => void;
-  onOpen?: () => void;
-}) {
-  const { data, error, isFetching } = useBearPaths(accountId, currency, tilt);
-  const sym = currency === "THB" ? "฿" : "$";
-  const TAIL = colors.bg === "#000000" ? "#c77700" : "#b86e00";
-
-  return (
-    <Shell
-      colors={colors}
-      title="ถ้าตลาดลงมากกว่าขึ้นติดต่อกัน"
-      right={
-        <>
-          <TiltPicker tilt={tilt} onTilt={onTilt} colors={colors} />
-          {onOpen && (
-            <button type="button" onClick={onOpen} style={{ color: colors.accent }}>
-              รายละเอียด →
-            </button>
-          )}
-        </>
-      }
-    >
-      {error ? (
-        <span style={{ color: colors.negative }}>คำนวณไม่ได้ — {String(error)}</span>
-      ) : !data ? (
-        <span style={{ color: colors.textSecondary }}>กำลังจำลองเส้นทางขาลง…</span>
-      ) : !data.horizons?.length ? (
-        <span style={{ color: colors.textSecondary }}>
-          {data.note ?? data.error ?? "ไม่มีสถานะให้จำลอง"}
-        </span>
-      ) : (
-        <>
-          <div
-            className="grid gap-x-4 gap-y-2"
-            style={{
-              gridTemplateColumns: "repeat(auto-fit, minmax(118px, 1fr))",
-              opacity: isFetching ? 0.6 : 1,
-            }}
-          >
-            {data.horizons.map((h) => (
-              <div
-                key={h.days}
-                className="min-w-0"
-                title={`${HORIZON_LABEL[h.days] ?? `${h.days} วัน`}\nกลางๆ ${pct(h.p50)} · แย่ 5% ${pct(h.p5)} · ดี 5% ${pct(h.p95)}\nโอกาสจบติดลบ ${h.p_loss.toFixed(0)}% · ระหว่างทางลงลึกสุด (กลางๆ) ${pct(h.max_dd_p50)}\nถ้าไม่เอียง: กลางๆ ${pct(h.base.p50)}`}
-              >
-                <div style={{ color: colors.textSecondary, fontSize: 8.5 }}>
-                  {HORIZON_LABEL[h.days] ?? `${h.days} วัน`}
-                </div>
-                <div
-                  className="tabular-nums font-bold whitespace-nowrap"
-                  style={{ color: h.p50 < 0 ? colors.negative : colors.text, fontSize: 13 }}
-                >
-                  {pct(h.p50)}
-                </div>
-                <div
-                  className="tabular-nums whitespace-nowrap"
-                  style={{ color: colors.text, fontSize: 9 }}
-                >
-                  {money(h.amount_p50, sym)}
-                </div>
-                <div
-                  className="tabular-nums whitespace-nowrap"
-                  style={{ color: TAIL, fontSize: 9 }}
-                >
-                  แย่ 5% {pct(h.p5)}
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ color: colors.textSecondary, opacity: 0.8, fontSize: 8.5 }}>
-            ตัวใหญ่ = ผลกลางๆ ของพอร์ตที่ถืออยู่ตอนนี้ ถ้าช่วงนั้นวันลงมากกว่าวันขึ้น (สุ่มจากวันจริงในอดีต{" "}
-            {data.window_days} วัน) · ไม่ใช่การพยากรณ์ · ไม่รวม stop / การขาย
-          </div>
-        </>
-      )}
-    </Shell>
-  );
-}
-
 // ── full panel ───────────────────────────────────────────────────────────────
 
 export function BearPathPanel({
@@ -281,6 +192,7 @@ export function BearPathPanel({
 }) {
   const { data, error, isFetching } = useBearPaths(accountId, currency, tilt);
   const [showModel, setShowModel] = useState(false);
+  const borrowed = useBorrowed(accountId, currency);
   const sym = currency === "THB" ? "฿" : "$";
   const dark = colors.bg === "#000000";
   const C_BASE = dark ? "#3b8fd9" : "#2a7bc4";
@@ -366,6 +278,11 @@ export function BearPathPanel({
               {th("เป็นเงิน", "ผลกลางๆ เป็นเงิน")}
               {th("แย่ 5%", "1 ใน 20 เส้นทางจบแย่กว่านี้")}
               {th("เป็นเงิน ", "ผลแย่ 5% เป็นเงิน")}
+              {borrowed &&
+                th(
+                  "เงินเราเองเหลือ",
+                  `NET EQUITY ถ้าจบแบบแย่ 5% = มูลค่าพอร์ตตอนนั้น − เงินกู้ที่ยังค้าง ${sym}${fmtAmt(borrowed.owed)} (หนี้ไม่ลดตามพอร์ต)`
+                )}
               {th("ดี 5%", "1 ใน 20 เส้นทางจบดีกว่านี้ — แม้วันลงจะมากกว่า")}
               {th("จบติดลบ", "ส่วนของเส้นทางที่จบต่ำกว่าวันนี้")}
               {th("< −10%", "โอกาสที่พอร์ตจบต่ำกว่าวันนี้เกิน 10%")}
@@ -400,6 +317,13 @@ export function BearPathPanel({
                   <td className="px-1 text-right" style={{ color: colors.text }}>
                     {money(h.amount_p5, sym)}
                   </td>
+                  {borrowed && (
+                    <td className="px-1 text-right font-bold text-bb-text">
+                      {data.nav == null
+                        ? "—"
+                        : amount(netEquity(data.nav + h.amount_p5, borrowed.owed).equity, sym)}
+                    </td>
+                  )}
                   <td
                     className="px-1 text-right"
                     style={{ color: h.p95 >= 0 ? colors.positive : colors.negative }}

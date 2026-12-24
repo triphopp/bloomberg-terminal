@@ -155,7 +155,8 @@ def lots_and_marks(conn) -> tuple[list[dict], dict[str, list[tuple[str, Optional
 
     for pid, snap, mark, created, updated in conn.execute(
             """SELECT position_id, snapshot_date, mark, created_at, updated_at
-               FROM option_greeks_snapshots WHERE mark IS NOT NULL"""):
+               FROM option_greeks_snapshots WHERE mark IS NOT NULL
+               ORDER BY COALESCE(updated_at, created_at)"""):   # the latest read of a session stands
         key = key_of(pid)
         if key in prices:  # only positions that are lots here
             put(key, mark_session(_day(snap), updated or created), _f(mark), _MARK)

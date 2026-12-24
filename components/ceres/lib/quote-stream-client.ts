@@ -72,7 +72,11 @@ export function createQuoteStreamClient(deps: QuoteStreamDeps) {
   const retryMs = deps.retryMs ?? 3_000;
   const freshnessMs = deps.freshnessMs ?? 15_000;
 
-  const listeners = new Set<{ symbols: Set<string>; cb: TickHandler }>();
+  const listeners = new Set<{
+    symbols: Set<string>;
+    cb: TickHandler;
+    onOvernight?: TickHandler;
+  }>();
   let es: EventSourceLike | null = null;
   /** Union the backend session is known to hold (by URL or confirmed interest). */
   let openKey = "";
@@ -108,6 +112,25 @@ export function createQuoteStreamClient(deps: QuoteStreamDeps) {
     const all = new Set<string>();
     for (const l of listeners) for (const s of l.symbols) all.add(s);
     return [...all].sort().join(",");
+  }
+
+  /** Split a batch back out to whoever watches its symbols. */
+  function deliver(
+    ticks: Record<string, QuoteTick>,
+    handlerOf: (l: { cb: TickHandler; onOvernight?: TickHandler }) => TickHandler | undefined
+  ) {
+    for (const l of listeners) {
+      const handler = handlerOf(l);
+      if (!handler) continue;
+      let mine: Record<string, QuoteTick> | null = null;
+      for (const s of l.symbols) {
+        const tick = ticks[s];
+        if (!tick) continue;
+        mine ??= {};
+        mine[s] = tick;
+      }
+      if (mine) handler(mine);
+    }
   }
 
   function closeStream() {
@@ -173,15 +196,17 @@ export function createQuoteStreamClient(deps: QuoteStreamDeps) {
       const t = now();
       for (const s of Object.keys(ticks)) lastTickAt.set(s, t);
       emit();
-      for (const l of listeners) {
-        let mine: Record<string, QuoteTick> | null = null;
-        for (const s of l.symbols) {
-          const tick = ticks[s];
-          if (!tick) continue;
-          mine ??= {};
-          mine[s] = tick;
-        }
-        if (mine) l.cb(mine);
+      deliver(ticks, (l) => l.cb);
+    });
+    // Overnight session (20:00–04:00 ET): another number than the regular price,
+    // so only a listener that asked gets it. It does not count as "ticked" for
+    // the poll cadence — the poll is what notices the session has ended.
+    stream.addEventListener("overnight", (e) => {
+      if (es !== stream) return;
+      try {
+        deliver(JSON.parse(e.data) as Record<string, QuoteTick>, (l) => l.onOvernight);
+      } catch {
+        /* malformed frame */
       }
     });
   }
@@ -263,9 +288,10 @@ export function createQuoteStreamClient(deps: QuoteStreamDeps) {
   }
 
   return {
-    /** Watch `symbols`; returns the unsubscribe. */
-    listen(symbols: Iterable<string>, cb: TickHandler): () => void {
-      const l = { symbols: new Set(symbols), cb };
+    /** Watch `symbols`; returns the unsubscribe. `onOvernight` gets the
+     *  overnight session's trades, which never reach `cb`. */
+    listen(symbols: Iterable<string>, cb: TickHandler, onOvernight?: TickHandler): () => void {
+      const l = { symbols: new Set(symbols), cb, onOvernight };
       listeners.add(l);
       scheduleSync();
       return () => {

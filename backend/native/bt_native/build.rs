@@ -7,8 +7,9 @@
 //!   BT_NATIVE_SOURCE_HASH   every file in src/, then bt_core's sources as
 //!                           "bt_core/<name>" — the whole build (SOURCE_HASH).
 //!   BT_NATIVE_KERNEL_HASHES "name:hash,…" — one per kernel: src/<name>.rs alone,
-//!                           plus bt_core's sources for `acct` (the crate it
-//!                           re-exports). A kernel is refused only when ITS
+//!                           plus the bt_core sources it uses (`core_uses`):
+//!                           all of them for `acct` and `book`, the option
+//!                           model alone for `iv`. A kernel is refused only when ITS
 //!                           sources changed, so an edit to one kernel (or to
 //!                           lib.rs, which only registers them) does not send
 //!                           every other kernel to numpy.
@@ -49,6 +50,15 @@ fn rs_files(dir: &str) -> Vec<PathBuf> {
     v
 }
 
+/// Which bt_core sources a kernel is built from; native_ext.py `_core_uses` is the same.
+fn core_uses(kernel: &str, file: &Path) -> bool {
+    match kernel {
+        "acct" | "book" => true,
+        "iv" => file.file_name().is_some_and(|f| f == "option_model.rs"),
+        _ => false,
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../bt_core/src");
@@ -75,10 +85,8 @@ fn main() {
         }
         let mut h = Fnv::new();
         h.file("", p);
-        if name == "acct" {
-            for c in &core_files {
-                h.file("bt_core/", c);
-            }
+        for c in core_files.iter().filter(|c| core_uses(&name, c)) {
+            h.file("bt_core/", c);
         }
         kernels.push(format!("{name}:{:016x}", h.0));
     }

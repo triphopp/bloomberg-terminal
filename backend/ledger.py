@@ -46,6 +46,9 @@ POSITION_TYPES = ("OPTION_EXPIRE", "ASSIGN", "EXERCISE", "SPLIT")
 PROJECTED_SOURCES = ("SHADOW", "BACKFILL", "BACKFILL_ESTIMATE")
 ADJUST_CATEGORIES = ("DATA_FIX", "FEE", "FX_REVALUATION", "INTEREST", "BROKER_CORRECTION",
                      "OPENING_DIFF", "OTHER")
+#: A wallet's balance set from the broker (broker_opening.py): `gross` = what the
+#: broker showed, `net_cash` = what the journal lacked. Posted only from there.
+OPENING_CATEGORY = "BROKER_OPENING"
 
 
 class LedgerError(ValueError):
@@ -63,6 +66,10 @@ class LedgerError(ValueError):
 
 class PeriodClosed(LedgerError):
     status = 409
+
+
+class InOpening(PeriodClosed):
+    """Dated inside a balance set from the broker: no reason books it today."""
 
 
 class CloseMismatch(LedgerError):
@@ -310,12 +317,30 @@ def closed_through(conn, account_id: str, wallet: str) -> Optional[str]:
     return row["closed_through"] if row and row["closed_through"] else None
 
 
+def opening_day(conn, account_id: str) -> Optional[str]:
+    """The latest day the account's balances were set from the broker."""
+    try:
+        row = conn.execute("SELECT day FROM v_broker_opening WHERE account_id = ?", (account_id,)).fetchone()
+    except sqlite3.OperationalError:      # a DB from before the view
+        return None
+    return row[0] if row else None
+
+
 def _book_date(conn, account_id: str, wallet: str, trade_date: str,
                reason: Optional[str]) -> tuple[str, Optional[str]]:
     """(book_date, correction note). Raises PeriodClosed without a reason."""
     ct = closed_through(conn, account_id, wallet)
     if not ct or trade_date > ct:
         return trade_date, None
+    start = opening_day(conn, account_id)
+    if start and trade_date <= start:
+        raise InOpening(
+            "PERIOD_LOCKED",
+            f"{account_id} was set from the broker's balance on {start}, which already holds everything up to "
+            f"that day; a change dated {trade_date} would count twice. Unlock it first (PORT → CASH → "
+            "broker balance), make the change, then set the balance again",
+            {"account_id": account_id, "wallet": wallet, "closed_through": ct, "opening": start,
+             "trade_date": trade_date})
     if not reason:
         raise PeriodClosed(
             "LEDGER_PERIOD_CLOSED",
@@ -500,17 +525,18 @@ def post_dividend(conn, *, account_id: str, symbol: str, gross, trade_date: str,
 
 def post_transfer(conn, *, from_account: str, to_account: str, amount, trade_date: str, currency: str,
                   from_wallet: Optional[str] = None, to_wallet: Optional[str] = None,
-                  evidence_ref: Optional[str] = None, note: str = "") -> list[dict]:
+                  evidence_ref: Optional[str] = None, note: str = "",
+                  link_id: Optional[str] = None) -> list[dict]:
     a = _positive(amount, "amount")
     if from_account == to_account and (from_wallet or currency) == (to_wallet or currency):
         raise LedgerError("LEDGER_BAD_TRANSFER", "transfer needs two different wallets")
-    link = str(uuid.uuid4())
+    link = link_id or str(uuid.uuid4())
     out = _base(conn, from_account, currency, from_wallet, trade_date)
     inn = _base(conn, to_account, currency, to_wallet, trade_date)
     return [
-        _insert(conn, {**out, "type": "TRANSFER_OUT", "net_cash": -money(a, currency), "link_id": link,
+        _insert(conn, {**out, "id": _leg_id(link, "out"), "type": "TRANSFER_OUT", "net_cash": -money(a, currency), "link_id": link,
                        "evidence_ref": evidence_ref, "note": _note(out, note)}),
-        _insert(conn, {**inn, "type": "TRANSFER_IN", "net_cash": money(a, currency), "link_id": link,
+        _insert(conn, {**inn, "id": _leg_id(link, "in"), "type": "TRANSFER_IN", "net_cash": money(a, currency), "link_id": link,
                        "evidence_ref": evidence_ref, "note": _note(inn, note)}),
     ]
 
@@ -569,24 +595,38 @@ def _cutover_baseline(conn, account_id: str) -> Optional[dict]:
 
 def move_between_wallets(conn, *, account_id: str, from_wallet: str, to_wallet: str, amount,
                          trade_date: str, to_amount=None, fee=0, broker_ref: Optional[str] = None,
-                         evidence_ref: Optional[str] = None, note: str = "") -> list[dict]:
+                         evidence_ref: Optional[str] = None, note: str = "",
+                         request_id: Optional[str] = None) -> list[dict]:
     """Move cash between two wallets of one account.
 
     Same currency → a TRANSFER_OUT/IN pair (Dime! USD → Dime! FCD).
     Different currencies → an FX conversion, and `to_amount` (what actually
     arrived, from the slip) is required: the rate is whatever the broker gave,
-    never a market quote."""
+    never a market quote.
+
+    `request_id` (a UUID the form made) becomes the link of the legs: sending the
+    same move again answers with the rows already booked, and books nothing."""
     fw, tw = (from_wallet or "").strip().upper(), (to_wallet or "").strip().upper()
     if not fw or not tw or fw == tw:
         raise LedgerError("LEDGER_BAD_TRANSFER", "choose two different wallets")
     fc, tc = wallet_currency(conn, account_id, fw), wallet_currency(conn, account_id, tw)
+    link = None
+    if request_id:
+        try:
+            link = str(uuid.UUID(request_id))
+        except ValueError as exc:
+            raise LedgerError("LEDGER_BAD_REQUEST_ID", "request_id must be a UUID") from exc
+        booked = _booked_move(conn, link, account_id=account_id, day=_day(trade_date), legs={
+            fw: -money(amount, fc), tw: money(amount if fc == tc else to_amount, tc)})
+        if booked:
+            return booked
     if fc == tc:
         if D(to_amount) is not None and money(to_amount, tc) != money(amount, fc):
             raise LedgerError("LEDGER_BAD_TRANSFER",
                               f"{fw} and {tw} are both {fc}: the amount out must equal the amount in")
         rows = post_transfer(conn, from_account=account_id, to_account=account_id, amount=amount,
                              trade_date=trade_date, currency=fc, from_wallet=fw, to_wallet=tw,
-                             evidence_ref=evidence_ref, note=note or f"{fw} → {tw}")
+                             evidence_ref=evidence_ref, note=note or f"{fw} → {tw}", link_id=link)
         if Z(fee) > 0:
             rows.append(post_cash(conn, account_id=account_id, type="FEE", amount=fee, trade_date=trade_date,
                                   currency=fc, wallet=fw, link_id=rows[0]["link_id"],
@@ -598,28 +638,49 @@ def move_between_wallets(conn, *, account_id: str, from_wallet: str, to_wallet: 
     return post_fx_convert(conn, account_id=account_id, trade_date=trade_date, from_currency=fc,
                            from_amount=amount, to_currency=tc, to_amount=to_amount, from_wallet=fw,
                            to_wallet=tw, fee=fee, broker_ref=broker_ref, evidence_ref=evidence_ref,
-                           note=note or f"{fw} → {tw}")
+                           note=note or f"{fw} → {tw}", link_id=link)
+
+
+def _leg_id(link: str, leg: str) -> str:
+    """Named from the link, so two presses at one moment cannot both be booked."""
+    return str(uuid.uuid5(uuid.UUID(link), leg))
+
+
+def _booked_move(conn, link: str, *, account_id: str, day: str, legs: dict) -> list[dict]:
+    """The rows a request already booked, [] when it is new. Other figures under
+    the same id are refused: the first press was saved, and must not be lost sight of."""
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM ledger_events WHERE link_id = ? AND type <> 'REVERSAL' ORDER BY created_at", (link,))]
+    if not rows:
+        return []
+    have = {r["wallet"]: Z(r["net_cash"]) for r in rows if r["type"] != "FEE"}
+    if have != {w: Z(v) for w, v in legs.items()} or any(
+            r["account_id"] != account_id or r["trade_date"] != day for r in rows):
+        raise LedgerError("LEDGER_REQUEST_USED", "Already saved with the earlier figures. Close this form and "
+                                                 "check the entry before adding another.")
+    return rows
 
 
 def post_fx_convert(conn, *, account_id: str, trade_date: str, from_currency: str, from_amount,
                     to_currency: str, to_amount, from_wallet: Optional[str] = None,
                     to_wallet: Optional[str] = None, fee=0, broker_ref: Optional[str] = None,
-                    evidence_ref: Optional[str] = None, note: str = "") -> list[dict]:
+                    evidence_ref: Optional[str] = None, note: str = "",
+                    link_id: Optional[str] = None) -> list[dict]:
     """Two legs, one link: `from_amount` leaves one wallet, `to_amount` lands in
     another. A fee (in the from-currency) is its own FEE event on the same link."""
     fa, ta = _positive(from_amount, "from_amount"), _positive(to_amount, "to_amount")
     fc, tc = (from_currency or "").upper(), (to_currency or "").upper()
     if fc == tc:
         raise LedgerError("LEDGER_BAD_FX", "an FX conversion needs two currencies")
-    link = str(uuid.uuid4())
+    link = link_id or str(uuid.uuid4())
     rate = ta / fa  # to-currency units per from-currency unit, as the slip shows it
     out = _base(conn, account_id, fc, from_wallet, trade_date)
     inn = _base(conn, account_id, tc, to_wallet, trade_date)
     rows = [
-        _insert(conn, {**out, "type": "FX_CONVERT", "net_cash": -money(fa, fc), "gross": fa,
+        _insert(conn, {**out, "id": _leg_id(link, "out"), "type": "FX_CONVERT", "net_cash": -money(fa, fc), "gross": fa,
                        "fx_rate": rate, "link_id": link, "broker_ref": broker_ref,
                        "evidence_ref": evidence_ref, "note": _note(out, note or f"{fc}→{tc}")}),
-        _insert(conn, {**inn, "type": "FX_CONVERT", "net_cash": money(ta, tc), "gross": ta,
+        _insert(conn, {**inn, "id": _leg_id(link, "in"), "type": "FX_CONVERT", "net_cash": money(ta, tc), "gross": ta,
                        "fx_rate": rate, "link_id": link, "broker_ref": broker_ref,
                        "evidence_ref": evidence_ref, "note": _note(inn, note or f"{fc}→{tc}")}),
     ]
@@ -719,6 +780,9 @@ def reverse(conn, event_id: str, reason: str, *, evidence_ref: Optional[str] = N
     if not (reason or "").strip():
         raise LedgerError("LEDGER_NEEDS_REASON", "a reversal needs a reason")
     orig = get_event(conn, event_id)
+    if orig.get("category") == OPENING_CATEGORY:
+        raise LedgerError("LEDGER_OPENING_EVENT",
+                          "this is a balance set from the broker — take it back in PORT → CASH → broker balance")
     if orig["source"] in PROJECTED_SOURCES and mode(conn, orig["account_id"]) == "SHADOW":
         raise LedgerError("LEDGER_SHADOW_EVENT",
                           "this event mirrors a legacy row — edit or delete that row in PORT instead")
@@ -947,6 +1011,9 @@ def desired_events(conn, account_id: str) -> tuple[list[dict], list[dict]]:
         "SELECT id, category FROM cash_adjustments WHERE account_id = ?", (account_id,))}
     out = []
     for e in evs:
+        # The opening's own events are already in the journal, wallet by wallet.
+        if e.type == "ADJUST" and any(adj_cat.get(i) == OPENING_CATEGORY for i in e.source_ref):
+            continue
         ccy = (e.currency or "THB").upper()
         if e.type in ("BUY", "FEE"):
             stored = next((trades[i]["wallet_entry"] for i in e.source_ref
@@ -1045,20 +1112,27 @@ def project(conn, account_id: str, *, correction_reason: Optional[str] = None,
 
     # Plan every booking date before writing anything.
     blocked = []
+    start = opening_day(conn, account_id)
+    inside: Optional[InOpening] = None
     plan_rev, plan_post = [], []
     for r in to_reverse:
         try:
             book, corr = _book_date(conn, account_id, r["wallet"], r["trade_date"], reason)
             plan_rev.append((r, book, corr))
         except PeriodClosed as exc:
+            inside = exc if isinstance(exc, InOpening) else inside
             blocked.append({"action": "reverse", "event_id": r["id"], "type": r["type"],
                             "symbol": r.get("symbol"), "trade_date": r["trade_date"], **exc.evidence})
     for w in to_post:
         try:
-            day = after_cut if cut and w["trade_date"] <= cut else w["trade_date"]
+            # Dated before the journal but typed later → its first day, unless that
+            # day is past a broker balance which already holds the entry.
+            late = cut and w["trade_date"] <= cut and not (start and after_cut > start)
+            day = after_cut if late else w["trade_date"]
             book, corr = _book_date(conn, account_id, w["wallet"], day, reason)
             plan_post.append((w, book, corr))
         except PeriodClosed as exc:
+            inside = exc if isinstance(exc, InOpening) else inside
             blocked.append({"action": "post", "source_key": w["source_key"], "type": w["type"],
                             "symbol": w.get("symbol"), "trade_date": w["trade_date"], **exc.evidence})
     summary = {"account_id": account_id, "unchanged": unchanged, "reverse": len(to_reverse),
@@ -1070,6 +1144,8 @@ def project(conn, account_id: str, *, correction_reason: Optional[str] = None,
             + [{"action": "post", "type": w["type"], "symbol": w.get("symbol"), "trade_date": w["trade_date"],
                 "net_cash": txt(w["net_cash"])} for w in to_post])[:50]
         return summary
+    if inside:
+        raise inside
     if blocked:
         raise PeriodClosed(
             "LEDGER_PERIOD_CLOSED",
@@ -1236,6 +1312,20 @@ def check(conn, account_id: Optional[str] = None, *, stale_fee_days: int = 7,
             if r["type"] == "OPENING" and not (r.get("evidence_ref") or "").strip():
                 add("L5_OPENING_NO_EVIDENCE", "warn", acc,
                     f"opening balance on {r['trade_date']} cites no statement", {"id": r["id"]}, wallet=r["wallet"])
+
+        # L11 — a balance set from the broker, and the journal changed under it
+        opened = [r for r in live if r.get("category") == OPENING_CATEGORY]
+        last_open = max((r["trade_date"] for r in opened), default=None)
+        for r in opened:
+            if r["trade_date"] != last_open:
+                continue
+            have = sum((Z(x["net_cash"]) for x in rows if x["wallet"] == r["wallet"]
+                        and x["book_date"] <= last_open), Decimal(0))
+            if have != Z(r["gross"]) or (closed_through(conn, acc, r["wallet"]) or "") < last_open:
+                add("L11_OPENING_NOT_AGREED", "warn", acc,
+                    f"{r['wallet']} was set to {txt(r['gross'])} {r['currency']} on {last_open}, the journal now says "
+                    f"{txt(have)} or the period is open — set the broker balance again to close it",
+                    {"broker": txt(r["gross"]), "journal": txt(have)}, wallet=r["wallet"])
 
         # L6 — legacy rows the SHADOW journal has not caught up with
         if mode(conn, acc) == "SHADOW":

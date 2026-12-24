@@ -15,6 +15,7 @@ import {
   showYTDAtom,
   stockSearchSymbolAtom,
 } from "../atoms";
+import { quickCashAtom } from "../atoms/quick-cash";
 import {
   addWatchlistAtom,
   closeConfirmModalAtom,
@@ -22,9 +23,7 @@ import {
   confirmModalPropsAtom,
   isConfirmModalOpenAtom,
   isWatchlistOpenAtom,
-  openConfirmModalAtom,
 } from "../atoms/terminal-ui";
-import { resetFiltersAtom } from "../atoms/terminal-ui";
 import { ChartWindowLayer } from "../chart/ChartWindowLayer";
 import { BackendStatusBanner } from "../core/backend-status-banner";
 import { ConfirmationModal } from "../core/confirmation-modal";
@@ -54,7 +53,6 @@ import {
 } from "../layout/view-navigation";
 import { renderMode } from "../lib/render-mode";
 import { ceresColors } from "../lib/theme-config";
-import type { MarketItem } from "../types";
 import { ErrorBoundary } from "./error-boundary";
 import { SystemStatus } from "./system-status";
 
@@ -115,7 +113,6 @@ function CeresTerminal() {
     setIsShortcutsHelpOpen,
     handleMarketView,
     handleNewsView,
-    handleStockView,
     handlePortfolioView,
     handleTailView,
     handleBondView,
@@ -187,13 +184,13 @@ function CeresTerminal() {
   const [isConfirmModalOpen] = useAtom(isConfirmModalOpenAtom);
   const [confirmModalProps] = useAtom(confirmModalPropsAtom);
   const [isWatchlistOpen, setIsWatchlistOpen] = useAtom(isWatchlistOpenAtom);
-  const [, resetFilters] = useAtom(resetFiltersAtom);
-  const [, openConfirmModal] = useAtom(openConfirmModalAtom);
   const [, closeConfirmModal] = useAtom(closeConfirmModalAtom);
   const [, confirmAndCloseModal] = useAtom(confirmAndCloseModalAtom);
   const [, addWatchlist] = useAtom(addWatchlistAtom);
   const [, setIsGlobalSearchOpen] = useAtom(isGlobalSearchOpenAtom);
-  const [showYTD, setShowYTD] = useAtom(showYTDAtom);
+  const setQuickCash = useSetAtom(quickCashAtom);
+  const openQuickCash = () => setQuickCash({ text: "" });
+  const [, setShowYTD] = useAtom(showYTDAtom);
   const [, setGlobalChartType] = useAtom(chartTypeAtom);
   const [, signalHeatmapSearch] = useAtom(focusHeatmapSearchAtom);
   const [, setShowHeatmapSettings] = useAtom(showHeatmapSettingsAtom);
@@ -204,7 +201,7 @@ function CeresTerminal() {
   const setAskOpen = useSetAtom(askOpenAtom);
 
   // Market data
-  const { marketData: data, refreshData, isLoading } = useMarketDataQuery();
+  const { marketData: data, refreshData } = useMarketDataQuery();
   const [stockSymbol] = useAtom(stockSearchSymbolAtom);
   const mktChartSymbol = useAtomValue(mktChartSymbolAtom);
   const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
@@ -353,6 +350,11 @@ function CeresTerminal() {
     { key: "b", action: handleBondView, description: "Bond Monitor (price vs supply)" },
     { key: "c", action: handleAsk, description: "Ask (chat)" },
     {
+      key: "m",
+      action: openQuickCash,
+      description: "Record money (deposit · withdraw · transfer · convert)",
+    },
+    {
       key: "O",
       shiftKey: true,
       action: openOptionsView,
@@ -410,6 +412,7 @@ function CeresTerminal() {
           onSearchClick={() => setIsGlobalSearchOpen(true)}
           onHelpClick={handleHelpClick}
           onAskClick={handleAsk}
+          onCashClick={openQuickCash}
           centerSlot={
             VIEW_SUBTITLES[currentView] ? (
               <span

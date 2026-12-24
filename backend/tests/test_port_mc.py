@@ -201,7 +201,7 @@ def risk_book(monkeypatch):
     monkeypatch.setattr(
         risk, "_open_positions_priced",
         lambda acc: [p for p in positions if acc in (None, "all") or p["account_id"] == acc])
-    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (500.0, {}))
+    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (500.0, []))
     monkeypatch.setattr(risk, "_mc_book_stamp", lambda acc: f"{acc}:{len(positions)}")
     import routers.portfolio_v2 as pv2
     monkeypatch.setattr(pv2, "get_summary", lambda base_currency="THB": {})
@@ -231,6 +231,17 @@ def test_inputs_recover_a_lost_symbol_and_backfill_a_new_listing(risk_book):
     assert not np.isnan(inp["Z"]).any()
     assert set(inp["groups"]) == {"dime", "finansia"}
     assert inp["groups"]["dime"].tolist() == [1000.0, 500.0, 0.0]
+
+
+def test_nav_counts_what_options_are_worth_not_their_delta(risk_book, monkeypatch):
+    risk, _ = risk_book
+    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (
+        500.0, [{"underlying": "OLD", "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
+                 "delta": 0.5, "delta_notional_base": 4000.0, "market_value_base": 200.0}]))
+    inp = risk._mc_inputs(None, "THB")
+    assert inp["nav"] == pytest.approx(1000 + 500 + 1000 + 500 + 200)   # premium 200, not delta 4000
+    assert inp["option_delta_value"] == 4000
+    assert inp["exposure"][0] == pytest.approx(1000 + 4000)             # delta is in the exposure
 
 
 def test_endpoint_scopes_to_one_account(risk_book):

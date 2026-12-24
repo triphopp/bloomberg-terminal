@@ -25,7 +25,8 @@ from native_ext import load_logged
 
 logger = logging.getLogger(__name__)
 
-KERNEL_VERSION = 2  # bt_core::CORE_VERSION (2: + perf)
+KERNEL_VERSION = 6  # bt_core::CORE_VERSION (2: + perf, 3: + subscriptions, 4: + loans, 5: loans share, what-if,
+#                     6: mark takes its day, a dividend paid later is not in it)
 _native, ENGINE = load_logged("acct", KERNEL_VERSION)
 
 LOT_TEXT = ("currency", "market", "resolved_symbol", "acc_currency",
@@ -194,29 +195,28 @@ def _replay_twin(books, lots, closes, usd_thb_close, start, end) -> dict:
 def mark(conn, accounts: list[dict], closed_rows: list[dict], open_rows: list[dict],
          open_prices: list[Optional[float]], options_open: list[dict], options_closed: list[dict],
          dividend_rows: list[dict], invested: dict[str, float], live_usd_thb: float,
-         *, force_twin: bool = False) -> dict:
+         *, today: str, force_twin: bool = False) -> dict:
     """{"rows": [{account_id, total_value, open_cost_basis, unrealized_pnl, realized_pnl,
     invested_capital, dividends}], "positions": [{lot_id, account_id, cost_thb, market_thb}],
-    "engine": ...}. `accounts` = [{"id", "fund_id"}] in capture order."""
+    "engine": ...}. `accounts` = [{"id", "fund_id"}] in capture order; `today` = the day
+    of the snapshot (a dividend paid later is not in it, dividend_core.py)."""
+    import dividend_core
     if _native is not None and not force_twin:
         payload = {
+            "today": today,
             "accounts": [{"id": a["id"], "fund_id": a.get("fund_id")} for a in accounts],
             "closed": [lot_json(t, None) for t in closed_rows],
             "open": [lot_json(t, None) for t in open_rows],
             "open_prices": [_num(p) for p in open_prices],
             "options_open": options_open, "options_closed": options_closed,
-            "dividends": [{"account_id": d["account_id"], "total_received": _num(d.get("total_received")),
-                           "currency": d.get("currency"), "acc_currency": d.get("acc_currency"),
-                           "pay_date": None if d.get("pay_date") is None else str(d.get("pay_date")),
-                           "ex_date": None if d.get("ex_date") is None else str(d.get("ex_date"))}
-                          for d in dividend_rows],
+            "dividends": [dividend_core.row_json(d) for d in dividend_rows],
             "invested": invested,
         }
         res = json.loads(call_native(_native.mark_nav, payload, conn, live_usd_thb))
         res["engine"] = "rust"
         return res
     return _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, options_closed,
-                      dividend_rows, invested)
+                      dividend_rows, invested, today)
 
 
 def _f0(v) -> float:
@@ -227,10 +227,11 @@ def _f0(v) -> float:
 
 
 def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, options_closed,
-               dividend_rows, invested) -> dict:
+               dividend_rows, invested, today) -> dict:
     """The capture's arithmetic as it was inline in `_maybe_capture_nav`."""
     import account_scope
-    from portfolio_currency import (convert_amount, entry_fee_in_report, realized_pnl_in_report,
+    import dividend_core
+    from portfolio_currency import (entry_fee_in_report, realized_pnl_in_report,
                                     trade_value_in_report)
 
     active = {a["id"]: a for a in accounts}
@@ -241,12 +242,8 @@ def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, opti
         realized_map[row["account_id"]] -= entry_fee_in_report(row, "THB")
     div_map: dict = defaultdict(float)
     for row in dividend_rows:
-        div_map[row["account_id"]] += convert_amount(
-            _f0(row.get("total_received")),
-            row.get("currency") or row.get("acc_currency"),
-            "THB",
-            date=row.get("pay_date") or row.get("ex_date"),
-        )
+        if dividend_core.received_by(row, today):
+            div_map[row["account_id"]] += dividend_core.value_in(row, "THB")
     unreal: dict = defaultdict(float)
     cost: dict = defaultdict(float)
     positions = []

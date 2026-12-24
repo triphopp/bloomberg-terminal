@@ -11,7 +11,8 @@ runs, when it is:
   * not installed                  -> build it (scripts/setup.sh step 4)
   * of another KERNEL_VERSION      -> the call changed; rebuild
   * older than its sources         -> KERNEL_SOURCE_HASHES[kernel] (build.rs:
-                                      src/<kernel>.rs, + bt_core for acct)
+                                      src/<kernel>.rs, + the bt_core sources
+                                      it uses, `_core_uses`)
                                       differs from the checkout's; rebuild.
                                       Per kernel: an edit to one kernel, or
                                       to lib.rs, leaves the others on Rust.
@@ -79,19 +80,26 @@ def _fnv_files(entries: list[tuple[bytes, Path]]) -> str:
     return f"{h:016x}"
 
 
+def _core_uses(kernel: str, file_name: str) -> bool:
+    """Which bt_core sources a kernel is built from — build.rs `core_uses`."""
+    if kernel in ("acct", "book"):
+        return True
+    return kernel == "iv" and file_name == "option_model.rs"
+
+
 def kernel_hash(kernel: str, src_dir: Optional[Path] = None, core_dir: Optional[Path] = None) -> Optional[str]:
-    """The hash build.rs stamps for one kernel: src/<kernel>.rs, then for
-    `acct` bt_core's sources as `bt_core/<name>`. None when the file is absent."""
+    """The hash build.rs stamps for one kernel: src/<kernel>.rs, then the
+    bt_core sources it uses as `bt_core/<name>`. None when the file is absent."""
     if src_dir is None:
         src_dir = SOURCES
-    if core_dir is None and kernel == "acct" and src_dir.resolve() == (CRATE / "src").resolve():
+    if core_dir is None and src_dir.resolve() == (CRATE / "src").resolve():
         core_dir = CORE_SOURCES
     own = src_dir / f"{kernel}.rs"
     if not own.is_file():
         return None
     entries = [(b"", own)]
-    if kernel == "acct" and core_dir is not None and core_dir.is_dir():
-        entries += [(b"bt_core/", p) for p in sorted(core_dir.glob("*.rs"))]
+    if core_dir is not None and core_dir.is_dir():
+        entries += [(b"bt_core/", p) for p in sorted(core_dir.glob("*.rs")) if _core_uses(kernel, p.name)]
     return _fnv_files(entries)
 
 

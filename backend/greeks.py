@@ -15,9 +15,8 @@ from datetime import date, datetime
 import numpy as np
 from scipy.stats import norm
 
+from risk_free import FALLBACK_USD_CONTINUOUS
 
-# ── Risk-free rate proxy (US 10Y approximation — update periodically) ─────────
-_RISK_FREE_RATE = 0.0525
 
 
 def _days_to_expiry(expiry_str: str) -> float:
@@ -117,7 +116,7 @@ def compute_greeks(
     implied_vol: float,
     skew: float = 0.0,
     kurt: float = 0.0,
-    risk_free: float = _RISK_FREE_RATE,
+    risk_free: float = FALLBACK_USD_CONTINUOUS,
 ) -> dict:
     """
     Returns both BS and GC-adjusted Greeks for one contract.

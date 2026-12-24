@@ -174,9 +174,9 @@ export async function saveMarginSettings(
   return d as MarginSettings;
 }
 
-/** 0.3333 → "33.3%"; null → "—". */
-export const pct1 = (v: number | null | undefined) =>
-  v == null ? "—" : `${(v * 100).toFixed(1)}%`;
+/** 0.3333 → "33.33%"; null → "—". */
+export const marginPct = (v: number | null | undefined) =>
+  v == null ? "—" : `${(v * 100).toFixed(2)}%`;
 
 /**
  * `${account_id}|${UNDERLYING}` → that underlying's margin colour, for every

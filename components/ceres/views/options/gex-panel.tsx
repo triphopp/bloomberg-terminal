@@ -284,7 +284,8 @@ export function GexPanel({
   const d = q.data;
   const flow = d?.sign === "flow" ? d.flow : undefined;
   // Whether the stock's tape shows the hedging the sign assumes (TAPE panel).
-  const tape = verdict(useHedgeTest(symbol).data);
+  const hedge = useHedgeTest(symbol);
+  const tape = verdict(hedge.data, hedge);
   const sec = { color: colors.textSecondary };
   const spot = liveSpot ?? d?.spot ?? null;
   // Spot's tag goes on the side away from zero Γ (and zero Γ's the other way).

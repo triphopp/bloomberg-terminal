@@ -5,7 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { BookOpen, FlaskConical, Loader2, MoreHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type WriteMethod, apiSend, errorText } from "../../../../lib/api";
+import { type WriteMethod, apiSend, errorText, readJson } from "../../../../lib/api";
+import { sseJson } from "../../../../lib/sse";
 import type { Colors } from "../../helpers";
 import { fmtAmt, fmtQty, pnlColor } from "../../helpers";
 import { ConfirmDeleteModal } from "../../modals/ConfirmDeleteModal";
@@ -393,25 +394,20 @@ export function ThesesTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ symbol: thesis.symbol, provider: "claude" }),
       });
-      const reader = r.body?.getReader();
-      if (!reader) return;
-      const decoder = new TextDecoder();
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        for (const line of decoder.decode(value).split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          try {
-            const ev = JSON.parse(line.slice(5));
-            if (ev.token) setStreamText((t) => t + ev.token);
-            if (ev.done) break;
-          } catch {
-            /* ignore */
-          }
+      if (!r.ok || !r.body)
+        await readJson(r); // throws with the reason
+      else {
+        for await (const ev of sseJson<{ token?: string; error?: string; done?: boolean }>(
+          r.body
+        )) {
+          if (ev.error) throw new Error(ev.error);
+          if (ev.token) setStreamText((t) => t + ev.token);
+          if (ev.done) break;
         }
       }
-    } catch {
-      /* ignore */
+    } catch (e) {
+      // What was written so far stays; the reason goes under it.
+      setStreamText((t) => `${t ? `${t}\n\n` : ""}**ไม่สำเร็จ** — ${errorText(e)}`);
     } finally {
       setStreaming(false);
     }

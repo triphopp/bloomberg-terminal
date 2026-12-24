@@ -118,10 +118,10 @@ function snapshotLine(d: RiskDecision): string {
   const target = num(s.target_pct);
   if (weight != null)
     parts.push(
-      `น้ำหนัก ${weight.toFixed(1)}%${target != null ? ` → เป้า ${target.toFixed(1)}%` : ""}`
+      `น้ำหนัก ${weight.toFixed(2)}%${target != null ? ` → เป้า ${target.toFixed(2)}%` : ""}`
     );
   const gain = num(s.growth_pct);
-  if (gain != null) parts.push(`กำไร ${gain >= 0 ? "+" : ""}${gain.toFixed(1)}%`);
+  if (gain != null) parts.push(`กำไร ${gain >= 0 ? "+" : ""}${gain.toFixed(2)}%`);
   const sell = num(s.sell_value);
   if (sell != null && sell > 0) parts.push(`แผนขาย ฿${fmtAmt(sell)}`);
   const from = num(s.stop_from);

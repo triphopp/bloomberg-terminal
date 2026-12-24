@@ -127,7 +127,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Default> Ordered<K, V> {
 
 fn win_rate(wins: i64, cnt: i64) -> f64 {
     let cnt = if cnt == 0 { 1 } else { cnt };
-    py_round(wins as f64 / cnt as f64 * 100.0, 1)
+    py_round(wins as f64 / cnt as f64 * 100.0, 2)
 }
 
 #[derive(Serialize, Debug)]
@@ -317,7 +317,7 @@ fn trade_stats(rows: &[&StatRow], fx: &FxTable, base: Ccy) -> TradeStats {
         closed,
         wins,
         losses,
-        win_rate: win_rate.map(|v| py_round(v, 1)),
+        win_rate: win_rate.map(|v| py_round(v, 2)),
         wl_ratio: (losses > 0).then(|| py_round(wins as f64 / losses as f64, 2)),
         avg_win: r2(avg_win),
         avg_loss: r2(avg_loss),

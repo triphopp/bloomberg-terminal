@@ -29,7 +29,7 @@ same ids, same bodies — but a machine whose database has not caught up yet
 deletes what the other just added until sync brings it level.
 
 What goes up is the user's choice per category (settings.json beside the
-token). PORT — option expiries, HOLD reviews — is off until switched on: it is
+token). PORT — option expiries, HOLD reviews, loan payments — is off until switched on: it is
 the book, and it would sit in Google.
 """
 from __future__ import annotations

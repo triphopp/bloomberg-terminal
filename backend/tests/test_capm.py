@@ -291,39 +291,6 @@ def test_index_return_is_translated_to_the_report_currency(risk, monkeypatch):
 # THB–USD rate differential as negative alpha; a 10y yield against daily returns
 # charges the book for duration it does not hold.
 
-def test_rf_is_currency_matched(risk, monkeypatch):
-    risk._rf_cache.clear()
-    monkeypatch.setattr(
-        "routers.bot.get_policy_rate", lambda: {"rate": 1.75, "effective_datetime": "2026-06-24"}
-    )
-    monkeypatch.setattr(
-        "routers.global_yields._fred_fetch",
-        lambda series, limit=10, obs_start=None: [{"date": "2026-08-13", "value": 4.25}],
-    )
-    thb = risk._risk_free("THB")
-    assert thb["rate"] == pytest.approx(0.0175)
-    assert thb["currency"] == "THB"
-    assert "BOT" in thb["source"]
-
-    risk._rf_cache.clear()
-    usd = risk._risk_free("USD")
-    assert usd["rate"] == pytest.approx(0.0425)
-    assert usd["series"] == "DGS3MO"
-    assert usd["as_of"] == "2026-08-13"
-
-
-def test_rf_falls_back_without_hiding_it(risk, monkeypatch):
-    """A silent default is worse than a stated one — the source says so."""
-    risk._rf_cache.clear()
-    def boom(*a, **k):
-        raise RuntimeError("provider down")
-    monkeypatch.setattr("routers.bot.get_policy_rate", boom)
-    out = risk._risk_free("THB")
-    assert out["rate"] == pytest.approx(risk.RF_FALLBACK["THB"])
-    assert "fallback" in out["source"]
-    assert out["series"] is None
-
-
 def test_rf_moves_the_hurdle_in_the_right_direction(risk):
     """β < 1: a higher risk-free rate raises the hurdle, so alpha falls.
     β > 1: the same rise LOWERS the hurdle, because the equity premium it is

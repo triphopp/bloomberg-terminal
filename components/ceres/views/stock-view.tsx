@@ -41,13 +41,14 @@ import {
   useChartIndicators,
   useChartTimeframe,
 } from "../chart";
-import type { IndicatorRegistryEntry, OhlcvBar } from "../chart";
+import type { OhlcvBar } from "../chart";
 import { FearGreedPane } from "../chart/FearGreedPane";
 import { OIProfileControls } from "../chart/OIProfileControls";
 import { OptionLevelsButton, useOptionLevels } from "../chart/OptionLevels";
 import { OrderFlowToggles } from "../chart/OrderFlowToggles";
 import { PriceRangeControls } from "../chart/PriceRangeControls";
 import { TrendLineControls } from "../chart/TrendLineControls";
+import { VPControls } from "../chart/VPControls";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { useSdBands } from "../chart/useSdBands";
@@ -56,6 +57,7 @@ import {
   ExtendedHoursPrice,
   MarketSessionBadge,
   extendedHoursPriceLine,
+  sessionStateOf,
 } from "../core/market-session";
 import { cotKeyFor } from "../hooks/useCot";
 import { useStockQuality } from "../hooks/useMarketQuality";
@@ -98,7 +100,6 @@ import type {
 // ─── Types ──────────────────────────────────────────────────────────────────────
 
 type TimePeriod = import("../chart").TimePeriod;
-type BarInterval = import("../chart").BarInterval;
 type FinancialMetric = "revenue" | "netIncome" | "eps" | "freeCashFlow" | "grossMargin";
 type PeriodMode = "annual" | "quarterly";
 type AnalysisTab =
@@ -1702,8 +1703,6 @@ function StrategyFitTab({
 
   const { H, SR_adj, rho1, sigmaAnn, theta, skew, exKurt } = metrics;
   const primary = scores[0];
-
-  const sec = { color: colors.textSecondary, fontFamily: "monospace" };
 
   // Regime Map coordinate mapping (static geometry — no useMemo needed)
   const mapW = 240;
@@ -4384,8 +4383,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
     setOIMaxDte,
     showVolumeEvents,
     toggleVolumeEvents,
-    vpConfig,
-    setVPConfig,
+    volumeProfileStatus,
     showPE,
     togglePE,
     peData,
@@ -4765,7 +4763,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                     {quote.fullExchangeName ?? quote.exchange}
                     {quote.currency ? ` · ${quote.currency}` : ""}
                   </span>
-                  <MarketSessionBadge state={quote?.marketState} />
+                  <MarketSessionBadge state={sessionStateOf(quote)} />
 
                   {/* ── PIN button ── */}
                   <div className="relative ml-2">
@@ -4947,7 +4945,7 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                 <h3 className="text-xs font-bold tracking-widest" style={{ color: colors.accent }}>
                   PRICE HISTORY
                 </h3>
-                <MarketSessionBadge state={quote?.marketState} />
+                <MarketSessionBadge state={sessionStateOf(quote)} />
                 {(quote?.marketState === "PRE" || quote?.marketState === "PREPRE") &&
                   quote?.preMarketPrice && (
                     <span className="text-[9px] font-mono" style={{ color: "#f59e0b" }}>
@@ -5019,21 +5017,15 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                       border={colors.border}
                       muted={colors.textSecondary}
                     />
-                    {/* Volume Profile toggle */}
                     {ohlcvData.some((d) => (d.volume ?? 0) > 0) && (
-                      <button
-                        type="button"
-                        onClick={toggleVolumeProfile}
-                        title="Toggle Volume Profile"
-                        className="px-1.5 py-0.5 border font-mono text-[9px] transition-colors"
-                        style={{
-                          borderColor: showVolumeProfile ? colors.accent : colors.border,
-                          backgroundColor: showVolumeProfile ? `${colors.accent}22` : "transparent",
-                          color: showVolumeProfile ? colors.accent : colors.textSecondary,
-                        }}
-                      >
-                        VP
-                      </button>
+                      <VPControls
+                        colors={colors}
+                        size="md"
+                        available
+                        shown={showVolumeProfile}
+                        onToggle={toggleVolumeProfile}
+                        status={volumeProfileStatus}
+                      />
                     )}
                     {oiEligible && (
                       <OIProfileControls
@@ -5061,34 +5053,6 @@ export default function StockView({ onBack, defaultSymbol }: StockViewProps) {
                         VEVT
                       </button>
                     )}
-                    {/* VP display-option chips — only when VP is active */}
-                    {showVolumeProfile &&
-                      ohlcvData.some((d) => (d.volume ?? 0) > 0) &&
-                      (
-                        [
-                          ["deltaMode", "Δ", "Buy/sell split per level"],
-                          ["showNakedPoc", "nPOC", "Extend untested prior-session POCs"],
-                          ["showHvnLvn", "HVN", "Mark high/low volume nodes"],
-                        ] as const
-                      ).map(([field, label, tip]) => {
-                        const on = vpConfig[field];
-                        return (
-                          <button
-                            key={field}
-                            type="button"
-                            onClick={() => setVPConfig({ ...vpConfig, [field]: !on })}
-                            title={tip}
-                            className="px-1 py-0.5 border font-mono text-[9px] transition-colors"
-                            style={{
-                              borderColor: on ? colors.accent : colors.border,
-                              backgroundColor: on ? `${colors.accent}22` : "transparent",
-                              color: on ? colors.accent : colors.textSecondary,
-                            }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
                     {/* Regression Channel — click two bars to set the range */}
                     <button
                       type="button"

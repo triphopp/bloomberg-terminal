@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PORT → RISK → BUDGET · FACTOR (upper panel): how much of the book's risk each bucket uses, against
+ * PORT → RISK → REBALANCE · BUDGET (middle panel): how much of the book's risk each bucket uses, against
  * the share the user allows it.
  *
  * Risk in use = the bucket's contribution to the book's volatility (size ×
@@ -167,13 +167,10 @@ export function RiskBudgetPanel({
   };
 
   const shell = (body: React.ReactNode) => (
-    <div
-      className="rounded p-2 flex flex-col gap-2 font-mono"
-      style={{ border: `1px solid ${colors.border}`, fontSize: 10 }}
-    >
-      <div className="flex items-baseline gap-3 flex-wrap">
+    <div className="flex flex-col gap-2.5 font-mono text-[10px]">
+      <div className="flex items-baseline gap-3 flex-wrap pb-1.5 border-b border-bb-border-mid">
         <span className="font-bold" style={{ color: colors.accent, letterSpacing: "0.08em" }}>
-          RISK BUDGET · ความเสี่ยงที่ใช้ เทียบงบ
+          แต่ละกองใช้ความเสี่ยงไปเท่าไร
         </span>
         <div className="flex items-baseline gap-2" style={{ fontSize: 9 }}>
           <span style={{ color: colors.textSecondary }}>จัดกอง</span>
@@ -438,7 +435,7 @@ export function RiskBudgetPanel({
             <thead>
               <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
                 {th("กอง", false)}
-                {th("เงิน", true, "น้ำหนักเทียบ NAV")}
+                {th("ขนาด", true, "ขนาดที่ถือเทียบ NAV · ออปชันนับตาม delta จึงรวมกันเกิน 100% ได้")}
                 {th("ความเสี่ยงที่ใช้", true, "ส่วนของความผันผวนพอร์ตที่มาจากกองนี้ · ลบ = ช่วยลดความเสี่ยง")}
                 {th("งบ", true, "% ของความเสี่ยงรวมที่ยอมให้ใช้")}
                 {th("", false)}
@@ -599,7 +596,7 @@ export function RiskBudgetPanel({
 
       <div style={{ color: colors.textSecondary, opacity: 0.75, fontSize: 8.5, lineHeight: 1.5 }}>
         ความเสี่ยง = ส่วนแบ่งความผันผวน จากราคา {data.lookback_days} วันล่าสุด (น้ำหนักและ covariance ชุดเดียวกับ
-        เชิงลึก ท้ายหน้า สรุป) · "ลด / เพิ่ม" แก้สมการจริง: ขายกองหนึ่ง ความผันผวนทั้งพอร์ตลดด้วย
+        "ใครแบกความเสี่ยง" ท้ายหน้า สรุป) · "ลด / เพิ่ม" แก้สมการจริง: ขายกองหนึ่ง ความผันผวนทั้งพอร์ตลดด้วย
         ส่วนแบ่งจึงลดช้ากว่าขนาด · งบเก็บในเครื่องนี้ แยกตามมุมมองบัญชี · ระบบไม่ส่งคำสั่งซื้อขาย · ณ {data.as_of}
         {data.excluded.length > 0 &&
           ` · ไม่รวม ${data.excluded.map((e) => e.symbol).join(", ")} (ประวัติราคาสั้น)`}

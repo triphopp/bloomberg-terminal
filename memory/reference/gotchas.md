@@ -405,6 +405,10 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | Every historical event piles onto the first candle of a short chart (one giant `···120` chip at the left edge) | Resolving an event forward to "the first bar at or after its date" is right for a holiday, but unbounded it drags 20 years of dividends onto bar 0 of a 3M window. The old `createSeriesMarkers` path hid this because it matched bar dates exactly | ✅ FIXED 2026-08-04 — `findEventBarIndex()` drops anything more than `MAX_BACKFILL_DAYS` (4) before the first bar, so a long weekend still resolves but pre-history does not. Verified on COST 3M: 122 markers → 3 placed |
 | Canvas drawing cannot be observed from the Browser pane's `javascript_tool` | It evaluates in an **isolated world** — the DOM is shared but prototype patches are not, so hooking `CanvasRenderingContext2D.prototype.fillText` records nothing from the page's own canvases (a full chart rebuild registers zero `beginPath` calls). Synthetic `MouseEvent`s dispatched from there also never reach lightweight-charts | Don't try to verify canvas output this way. Test the pure geometry/labelling functions with `node --test`, drive real clicks with `computer` against a `pointer-events:none` probe element placed at a computed coordinate, and fall back to a screenshot for anything genuinely visual |
 | Measuring an earnings reaction from the report day's own bar | Yahoo stamps most US reports `16:00` — after the close. That day's bar priced nothing; the move lands on the next one. Anchoring on the report bar reports the *previous* day's unrelated move as the earnings reaction | Read the hour off `ChartEventMarker.reportedAt` (`earningsSession()` in `chart/event-reaction.ts`): `AMC` shifts the whole window one bar right and takes the report day's close as the baseline. `BMO`/unknown stay on the report bar |
+| Buy / sell volume guessed from a bar's colour | Against SIP prints (2026-12-22, 169 sessions, 23 symbols) the sign was right on 56 % of the volume, correlation ≈ 0 — a coin flip drawn as a fact | Show Δ only where prints exist (`vp-profile.ts`, `SIP`); never bring back a bar-based delta |
+| A price range taken min → max from prints | A few off-exchange reports carry a price far from the market (0.0001 % of the volume) and stretch the rows up to fourfold | Take the span of 99.9 % of the volume + room (`tradedSpan` in `chart/vp-profile.ts`) |
+| A candle's high / low taken from every print | The same reports gave FP candles a wick nobody traded (one report 5 % above a stock that moved 0.2 % in the minute) | `sip_prints.without_strays` (2026-12-23): a price row traded off-exchange only is dropped when it is further than min(0.3 %, the session's usual one-minute range) from what the exchanges traded in the minute and its two neighbours. `footprint` only — the stored session, DARK, PATTERN and TAPE keep every print |
+| A saved chart setting that opens an EventSource | It is on in every pane and window; a browser allows 6 connections a host, so the rest of the app stops loading | Poll, or share the stream another tool already holds (VP does with FP's) |
 | Grouping intraday bars into sessions by browser-local date (`new Date(t*1000)` → `getFullYear()-...`) | US session (21:30–04:00 ICT) splits across two Thai dates → wrong per-session aggregates (VP POC/VA) | ✅ FIXED 2026-07-05 — `volume-profile.ts` `groupBySession()` ใช้ time-gap (`SESSION_GAP_SEC = 4h`) แทน date-key; crypto 24/7 ใช้ `MAX_SESSION_SPAN_SEC` guard. ดู `plans/vp-indicator-upgrade.md` |
 
 ---
@@ -501,7 +505,7 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `MACRO_THEMES=off` | MACRO themes never call DeepSeek (weekly run and RUN NOW refused); the tab's own ON/OFF switch is the everyday way. Without `DEEPSEEK_API_KEY` nothing runs (RUN NOW → 409). `NEWS_ARCHIVE=off` also starves it (no headlines to send, no daily counts) |
 | `RS_RATING=off` / `never` | The MKT RS tab and CHECK's RS block show the last file only (or "no RS session yet"). `never` still reads the other machine's files on the Drive; `off` stops the loop. A run is ~505 Yahoo history requests (S&P 500; batches of 100, waits out `upstream_cooldown`) plus one State Street GET — when that GET fails the saved `members.json` (≤ 7 days) is used, older = the run fails. The first version ranked the whole market: ~5,700 requests in 9 min drew 146 Yahoo rate-limit refusals on quote / quoteSummary for the rest of the app (2026-12-12) — do not widen the universe without pacing the download. A session whose SPY candle Yahoo has not published yet fails with that reason and is retried an hour later. Tests set `RS_RATING=off` in `conftest.py` |
 | `SYMBOL_LISTING=off` | The search box asks Yahoo for every text (~700 ms, Yahoo's order — no PTT for "pt"); the TH / US / JP filter still works on Yahoo's rows. Also the state of a new machine for its first ~3 minutes, until the first listing is read |
-| `TAPE_INTERVAL=0` | Webull time-and-sales recorder off (default 20 s per symbol, `tape_store.py`) → no new days in `backend/cache/tape/`, `/api/tape/*/hedge-test` stops gaining days. **The gap is permanent**: Webull's list holds only the last ≤1000 prints and takes no start time. Also off while the Webull token is missing (status `waiting_token`) or the keys are unset. `TAPE_SYMBOLS` (added first) · `TAPE_MAX_SYMBOLS` (8) · `TAPE_CALLS_PER_MIN` (100 of Webull's 300 / 60 s) · `TAPE_KEEP_DAYS` (90). Tests set `TAPE_INTERVAL=0` in `conftest.py`. **Shared via Drive** (`tape_drive.py`, `<SYNC_DIR>/tape`): one machine records — lease `recorder.json`, stale after 180 s; `TAPE_RECORDER=never` = read only; status `drive.state` writer / reader / local_only. Pieces `<start>-<end>-<device>.bin.gz` every `TAPE_DRIVE_CHUNK_S` (60), joined into `<day>.bin.gz` after the close. **Two machines with the same hostname** both think they hold the lease → set `SYNC_DEVICE_ID`. A machine whose local copy no longer continues the Drive's chain (another took over) never uploads it — `drive.lastUpload.skipped` says so; `TAPE_DRIVE=off` = local only |
+| `SIP_ARCHIVE=off` / `read` | OPT → TAPE stops gaining days on this machine: `off` = no GEX log, no Drive copies (read or written); `read` = GEX still filed, nothing pulled ahead (another machine's sessions are read). **A session's GEX cannot be made later** except from a kept chain (`chain_store.py`, 20 sessions) — Yahoo shows today's OI only; the prints can (`sip_prints.py`). Without Alpaca keys → state `no_keys`, only sessions already on the Drive are read. Lease = `<SYNC_DIR>/sip-prints/recorder.json`, stale after 180 s; two machines with one hostname → set `SYNC_DEVICE_ID`. A `TAPE: NONE` for a stock whose tape "was on the Drive" (2026-12-24) was the old recorder's cap of 8 names, not a Drive fault. Tests set `SIP_ARCHIVE=off` in `conftest.py` |
 | `IV_SNAPSHOT_INTERVAL=0` | ATM IV recorder off → SD heatmap stops gaining columns. **The gap is permanent**: the provider exposes only the CURRENT IV of a chain, so a day nobody recorded can never be back-filled |
 
 ## Anti-pattern: SQLite `.db` on a cloud drive
@@ -719,7 +723,7 @@ NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" be
 ตาราง CAPM ตอนนี้: `β HEDGE` (ของที่ถือวันนี้ — ใช้ sizing hedge) · `HEDGE` (β × MV = notional ดัชนีที่ต้อง short) · `β REAL` · `vs IDX` · `α CAPM` · `t` · `R²` · `N`. TWR ANN ถอดออกจากจอแล้ว (ยังคำนวณอยู่เบื้องหลังเพราะ α ต้องใช้)
 
 **รอบที่ 4 (rf)** — rf ใน CAPM ต้อง (1) **สกุลเดียวกับผลตอบแทน** และ (2) **อายุสั้นตรงกับความถี่รายวัน** ใส่ US Treasury กับอนุกรม THB = บันทึกส่วนต่างดอกเบี้ย THB–USD (1.00% vs 3.87%) เป็น α ติดลบ; ใช้ yield 10 ปีกับผลตอบแทนรายวัน = คิดค่า duration ที่พอร์ตไม่ได้ถือ
-`_risk_free()` ดึงสด: THB → BOT policy rate, USD → FRED `DGS3MO`, cache 12 ชม., ล้มเหลว → `RF_FALLBACK` และ **ระบุว่าเป็น fallback**. `rf_annual` เป็น optional param (ไม่ส่ง = auto), response มี `rf_source`/`rf_series`/`rf_as_of`/`rf_currency` และแสดงบนหัวการ์ด
+`risk_free.short_rate()` (`backend/risk_free.py`; เดิม `routers.risk._risk_free`) ดึงสด: THB → BOT policy rate, USD → FRED `DGS3MO`, cache 12 ชม., ล้มเหลว → `FALLBACK` (ถามใหม่ใน 10 นาที) และ **ระบุว่าเป็น fallback**. `rf_annual` เป็น optional param (ไม่ส่ง = auto), response มี `rf_source`/`rf_series`/`rf_as_of`/`rf_currency` และแสดงบนหัวการ์ด
 ⚠️ ตาราง Damodaran ctryprem = **ERP + country default spread** สำหรับ cost-of-equity มองไปข้างหน้า **ไม่ใช่ rf** และอัปเดตปีละ 2 ครั้ง
 
 **รอบที่ 5 (2026-08-16) — ยุบเหลือ identity เดียว** `α = Rp − [rf + β(Rm − rf)]`
@@ -997,6 +1001,14 @@ Chrome จำขนาด/ตำแหน่งของ popup **ตามชื
 
 อีกข้อ: `window.open` ต้องมี **transient user activation** → detach ต้องมาจาก click เท่านั้น
 reload หน้าแล้วเปิดหน้าต่างเดิมอัตโนมัติไม่ได้ — ต้อง dock กลับเป็น in-page popup แล้วให้ผู้ใช้กด detach เอง
+
+## หน้าต่าง `window.open` — ก๊อป stylesheet อย่างเดียวไม่พอ ต้องก๊อป class ของ `<html>` / `<body>` ด้วย (2026-12-21)
+
+อาการ: กราฟที่ detach (POP → ↗) ตัวเลขราคา PRE / AH เป็นสีดำบนพื้นดำ มองไม่เห็น
+สาเหตุ: theme อยู่ที่ class `body.dark` (สีตัวอักษร + ตัวแปร `.dark` ที่ `text-foreground` ใช้) — document ใหม่มี `<body>` เปล่า
+→ span ที่ไม่ได้ตั้งสีเอง (`ExtendedHoursPrice` ตัวราคา) ได้ `rgb(10,10,10)` ของ theme สว่าง
+วิธีแก้: `mirrorRootAttributes` ใน `DetachedChartWindow.tsx` ก๊อป `className` + `data-*` ของ `<html>` / `<body>` และตามด้วย
+`MutationObserver` เมื่อสลับ theme ระหว่างเปิด — document ใหม่ที่ render ด้วย portal ทุกตัวต้องทำแบบนี้
 
 ## `seed_symbol_lists()` รันแค่ตอนตารางว่าง — เพิ่ม symbol ใน config.py แล้วของเก่าไม่เห็น
 
@@ -1927,7 +1939,34 @@ z ของ **ระดับ** จึงตอบว่า "sector นี้ใ
 หลังจากมันขยับครั้งเดียวเมื่อหลายเดือนก่อน. สิ่งที่แผงถามคือ "การขยับรอบนี้ผิดปกติไหม"
 = distribution ของ `series.diff(window)` ย้อน 1 ปี → `_delta_z()`
 
-## Yahoo/yfinance ไม่มีข้อมูล overnight session (20:00–04:00 ET) — ตรวจแล้ว 2026-09-14
+## Overnight session (20:00–04:00 ET): Yahoo **WebSocket** มีแล้ว (2026-12-21), REST ยังไม่มี
+
+**อัปเดต 2026-12-21 03:25 ET — ข้อสรุปเดิมด้านล่างล้าสมัยบางส่วน:** finance.yahoo.com แสดง
+"Overnight: 3:25 AM EST" ("NasdaqGS - BOATS Real Time Price" = Blue Ocean) และ **Yahoo pricing WebSocket
+ส่ง tick หุ้นตลอดคืนแล้ว** โดย `market_hours == 4` (NVDA 143.78, change +2.56 เทียบ regular close 141.22;
+ได้ 10 tick NVDA/TSLA ใน 20 วิ). REST ยังไม่มี: v7 `quote` ไม่มี field overnight (มีแค่ post*, `marketState=PREPRE`),
+chart API ก็ไม่มี. ก่อนแก้ `quote_stream._decode` ทิ้งทุก tick ที่ไม่ใช่ `market_hours == 1` → ราคา overnight หาย.
+**แก้แล้ว:** `quote_stream._on_frame` เก็บ tick `market_hours == 4` ไว้แยกใน `_overnight` (ไม่เข้า `_latest`/SSE),
+`quote_stream.overnight(symbols)`; `overnight_quotes.quotes()` อ่าน stream ก่อน (`overnightSource: "Yahoo"`),
+subscribe symbol ที่ถูกถามเองที่ tier `MOUNTED` (ต่ำสุด, lease 10 นาที, sweeper ปล่อยเมื่อหมด lease/จบ session),
+ที่เหลือค่อยถาม Webull เหมือนเดิม. ครั้งแรกที่ถามได้ว่าง — poll ถัดไปจะมีเมื่อมีการซื้อขายจริงในคืนนั้น.
+UI ที่มีอยู่แล้วแสดงเลย (WATCH: `143.83ᴼ` + tooltip "OVERNIGHT …", PORT `ovn_price`). ถ้า overnight หายอีก
+ให้ฟัง stream ช่วง 20:00–04:00 ET แล้วดูค่า `market_hours` ก่อน — Yahoo อาจเปลี่ยนเลข.
+**ราคา OVN ช้า ~3 นาที (แก้ 2026-12-23):** tick มาถึง backend สด แต่หน้าจอได้จาก REST เท่านั้น — ช่วงนี้ `marketState` = `POSTPOST`
+→ cadence "quiet" (poll 120 วิ) + cache quote 60 วิ. ตอนนี้ทั้งสอง hub (Python + `ceres-stream`) ส่ง `event: overnight` แยกจาก `message`;
+`useStockQuote` ใส่ผ่าน `patchOvernight` (แตะเฉพาะ `overnight*` ไม่แตะราคาปิด/แท่งเทียน) และใส่ tick ล่าสุดซ้ำหลัง REST ตอบ เพราะ REST เก่ากว่าได้ 1 นาที.
+hub เก็บ tick ของคืนก่อนไว้ → ผู้รับต้องเช็ก `ts` กับรอบปัจจุบัน (`overnightStart`). WATCH/PORT ของ symbol อื่นยังได้ราคาจาก poll.
+sidecar build เก่าไม่มี event นี้: ไม่พัง แค่กลับไปช้าเหมือนเดิม → build ใหม่ + restart.
+**Badge ขึ้น CLOSED ข้างราคา OVN (แก้ 2026-12-21):** `marketState` ของ Yahoo ช่วง overnight ยังเป็น `PREPRE`/`POSTPOST`
+→ `MarketSessionBadge state={quote.marketState}` = CLOSED ทั้งที่ราคายังซื้อขาย. ส่ง **`sessionStateOf(quote)`** แทนเสมอ
+(คืน `"OVERNIGHT"` เมื่อมี `overnightPrice` — state ของเราเองใน `SESSION_CONFIG`); สีราคา extended ใช้ `extendedSessionMove(q).color`
+ไม่ใช่ `sessionConfig(marketState)` (เทาแบบ CLOSED) — `core/market-session.tsx`.
+
+**OVN กลับเป็น POST หลัง backend reload (แก้ 2026-12-24):** stream ส่ง tick เมื่อมีการซื้อขายครั้งใหม่เท่านั้น และ `_overnight` อยู่ในหน่วยความจำ → ทุก reload
+หุ้นที่ซื้อขายน้อย (META, SGOV) หายไปหลายนาที. ตอนนี้ `overnight_quotes._kept` (`backend/cache/overnight_quotes.json`) เก็บราคาล่าสุดของรอบคืนนี้ไว้; รอบก่อนไม่ถูกแสดง.
+ยังเห็น POST = ตั้งแต่ 20:00 ET ยังไม่มีราคา overnight ของตัวนั้นเข้ามาเลย (ไม่ใช่ bug).
+
+### ข้อสรุปเดิม (2026-09-14 / 2026-10-21) — Yahoo/yfinance ไม่มีข้อมูล overnight
 
 ถามซ้ำได้บ่อย ("เพิ่มราคา overnight ใน WATCHLIST/PORT ได้ไหม") คำตอบคือ **แหล่งข้อมูลไม่มีให้**
 ไม่ใช่เรื่อง UI:
@@ -2348,6 +2387,17 @@ the observer fired again → endless re-render (screen shook, memory climbed). F
 inline-size` wrapper INSIDE the scroll box and `width: calc(100cqw − 28px)` (1px slack). Not on the scroll box itself:
 its `cqw` includes the scrollbar and overflows by ~14px. Rule: never size content from a measurement of the box it sits in.
 
+## Backend dead after a save: `trigger trg_…_oplog_… already exists` (fixed for the op log 2026-12-19)
+**Symptom:** the reloader is up, `:9317` answers nothing, `logs/backend.log` ends at `init_oplog_layer()` with that error; touching any
+backend file brings it back.
+**Cause:** `oplog.install()` dropped and re-created its triggers one statement at a time, and another process did the same on the same
+file. That process was **pytest**: `tests/test_upstream_rate_limit.py` does `import main`, `tests/conftest.py` does not set
+`PORTFOLIO_DB`, so from `backend/` it runs every `init_*` on the real `portfolio.db` — right after the save that reloaded the app.
+**Fix:** `install()` swaps the triggers in one `BEGIN IMMEDIATE` (`_txn`); a write during start-up is now always captured too.
+Test: `tests/test_oplog_install_race.py`.
+**Still open:** the other start-up DROP/CREATE blocks (`db.py` ledger-dirty, ledger events, sync, audit, zettel FTS; `period_lock.py`)
+have the same gap. Until then run pytest with `PORTFOLIO_DB=<temp file>`. A new trigger block at start-up goes in one `BEGIN IMMEDIATE`.
+
 ## Sync says CATCHING UP while a peer's money rows really differ (found 2026-12-18)
 `oplog.status()` compares fingerprints only when both machines have applied exactly the same ops; two machines that both
 write are rarely there, so `trades` / `ledger_events` differed from alvis for a month with no DIVERGED. To see which rows:
@@ -2531,7 +2581,7 @@ mount effect; a view swap triggered from a click should go through `startTransit
 **Follow-up same day — MKT:** entering MKT was a 313 ms click task (dev). Now `ceres-terminal.tsx` renders the view
 from `useDeferredValue(currentView)` with a memoised element → every nav path (links, keys, search, ribbons) swaps
 views as interruptible background work (click task 13 ms, no long task). Also: `AlertPickerDialog` mounts only while
-open (it was mounted closed in every watchlist row via `SymbolContextMenu` / `AlertBellCell`, ~30 ms of each MKT
+open (it was mounted closed in every watchlist row via `SymbolContextMenu` / the since-removed `AlertBellCell`, ~30 ms of each MKT
 mount), `HeatmapSVG` is `memo`. Left: `MarketView` itself (~2,300 lines of JSX in one component) costs 25–35 ms dev
 per re-render on any in-view click — the fix there is splitting it into memoised panels.
 **How it was measured:** a temporary `__REACT_DEVTOOLS_GLOBAL_HOOK__` stub in `app/layout.tsx` (dev React then fills
@@ -2849,9 +2899,9 @@ close. Seeded quotes are therefore invalidated (`alwaysRefetch`) so the lite fet
 **Follow-up — WATCHLIST data by visibility (2026-10-21).** Every row stays rendered (ASK's `read_screen` reads the DOM
 text; Ctrl+F; group drag-and-drop), so no virtualization: at 34 rows the list was 230 of 1,721 DOM nodes with no long
 task. What scales with the list is per-symbol data, so only rows on screen ±12 (`useVisibleSymbols`) get stream ticks
-and the 60 s poll; the rest poll every 5 min (sort by LAST/CHG/VOL still reads them). Polymarket summaries are fetched
-only when shown — TABLE view or sort by PM (it used to search for every symbol in every view, 1.4–4 s per 10) — and
-then only for rows on screen unless sorting by PM. Two traps hit while building it: rows are REMOUNTED when the table's
+and the 60 s poll; the rest poll every 5 min (sort by LAST/CHG/VOL still reads them). Polymarket summaries were
+fetched only when shown (they used to search for every symbol in every view, 1.4–4 s per 10); the PM column went with
+the TABLE view on 2026-12-21. Two traps hit while building it: rows are REMOUNTED when the table's
 shape changes, so the observer must find rows with a MutationObserver (an observer on a detached row reports "off
 screen"); and an explicit scroll-container root picked at mount went stale — use the viewport root (it clips by
 scrolling ancestors) and buffer by rows, not `rootMargin`. The Claude Browser pane stops rendering when hidden
@@ -3410,3 +3460,197 @@ differs from its own written recursion in the last bits (≤ 6e-14 on a price of
   price; where pandas does not fuse it stays bit for bit. Do not loosen it by platform name or for every machine, and do not put `mul_add` in the kernel.
 - A MACD histogram that is 0 but for rounding (a straight line) has no real sign: `barsSinceCross` read 11 on one engine and 1 on the other.
 - CI (Linux) does not build `bt_native`, so every `needs_build` test is skipped there: run them on the machine after touching a kernel.
+
+## Yahoo Thai daily candles: days nobody traded, and shares that stopped but go on (2026-12-21)
+
+Found building the SET ranking of `rs_rating.py`. (1) Some days have candles with **zero volume across the whole SET**
+(2025-10-07: 2 of 640 traded; 2026-12-16: 0) — a calendar taken from any one symbol's index counts them as sessions.
+(2) A suspended or merged-away share (BANPU, TTCL, INGRS …) goes on printing a flat **zero-volume candle every day**, so
+"has a recent close" does not mean it trades. Test `volume > 0`, not `close.notna()`: `rs_rating.traded_days` /
+`drop_after_last_trade`. There is no SET holiday list in the app: ask a few large shares for their last day with volume.
+
+## Proxy routes: one helper, `lib/backend-proxy.ts` (2026-12-21)
+
+A new `app/api/**/route.ts` is one line around `backendProxy(req, path, opts)` (or `backendCatchAll(base)`), not a `fetch` of
+its own. The 342 handlers had 179 different shapes, and many hid why a request failed. The helper's rules: a refusal keeps
+the backend's status and reason (also as `error`), no connection = 503, no answer in time = 504, and a write that timed out
+says it may already be saved. `lib/__tests__/backend-proxy.test.ts` fails on a hand-written `fetch` without a timeout and a
+catch, and when the count of hand-written routes rises (`BY_HAND_MAX`, only goes down).
+Mutations are not retried (`mutations.retry: false`): a retry after a lost answer sends the write twice.
+
+## Plot jitters sideways on one cheap stock only: an axis label sets the axis width (2026-12-21)
+
+DCON.BK (0.15) shook under the pointer, other symbols did not. lightweight-charts makes the price axis as wide as its longest
+label, and a primitive's `priceAxisViews` counts: the volume figure (`271.58K` / `59.80M` / `1.93M`) was longer than `0.15`, so
+the plot went 696 / 700 / 706 px from bar to bar. A price of 6+ characters hid it. A figure that changes with the pointer or a
+tick is painted with `priceAxisPaneViews` (not measured) by a primitive on a series of the `right` scale — an overlay scale has
+no axis and paints nothing. Check chart work on a stock below 1.00 too. In a hidden Browser pane no frame is drawn and
+nothing seems to move: set `requestAnimationFrame` to a timer in the page before measuring.
+
+## USD account cash: an EDIT hides the FX drift and breaks the wallet ledger (found 2026-12-21, open)
+
+`/summary` cash = deposits (THB) / today's rate + USD P&L - USD cost, so a USD account's cash moves with USD/THB and no trade.
+A year simulated with a reference broker: trades, fees and AVCO agree to the cent at a fixed rate; with a moving rate only this
+term is off, while the SHADOW wallets stay exact. `POST /cash/reconcile` then books the offset as ADJUST in the wallet too, so
+the correct ledger becomes wrong and the screen drifts again at the next rate. Do not cancel FX drift with a cash EDIT; the fix
+is summary cash read from the wallets. Also open: `/nav-history` returns a sold lot's cost to cash at its ENTRY rate, so
+cost x (exit rate - entry rate) is missing from THB NAV and from TWR (`cash_fx.py` covers only idle cash).
+
+## Option delta is exposure, not NAV (found and fixed 2026-12-22)
+
+`/risk/metrics`, `/risk/budget` and `/risk/factors` added option delta notional to the value they divide by, so with a call worth
+more notional than the book every % (volatility, VaR, CVaR, `weight_pct`, betas) read about half; amounts in money and shares of
+risk were right. Monte Carlo and ขาลง left the delta out but the premium with it (NAV too low). All four now use one function,
+`_book_nav` (stocks + cash + premium; since 2026-12-23 the book engine's `risk_nav`, `book_core.py`); TRADE GUARD's `nav_value` (size of a new trade) had left the premium out too and counts it now —
+its concentration caps stay on the stocks held. What follows from it: weights may add up to more than 100% (never assume Σw ≤ 1 — the
+Monte Carlo CVaR had pushed the book's mean through the weights), and a linear delta can put a past day below −100%, floored at
+`_WORST_DAY` before the log. Rows of `risk_snapshots` and `var_forecasts` written before that day keep the old basis: a forecast is
+scored against its own weights, so its verdict stands, but do not compare its % with a later one.
+
+## A page that jumps while it loads (2026-12-22)
+
+PORT → RISK asked five endpoints and each block grew from one line to full height when its own answer came (measured: content
+below moved ~470 px within 2 s). Put a loading block in `ui/StableSlot.tsx` (holds its last height), fetch with React Query (a plain
+`fetch` + `useState` starts empty on every visit), and give text that arrives later a `\u00a0` line, not a plain space.
+
+## A noon price stored as the day's close (2026-12-23)
+
+Past midnight in Bangkok New York is still trading, and "before today" by this machine's date called that session
+finished: MSFT was kept as 455.64 (12:03 ET) for a close of 458.91, the day was marked as checked, and nothing read it
+again until the next session. A near-the-money option three weeks from expiry then read too low a Δ, and RISK → สรุป
+said a smaller multiple of NAV than POSITIONS.
+- `price_bars.final_at(day, symbol)` = when that market's close is final; `last_session(symbol=…)` waits for it, a day
+  checked before it is asked again, and a blank Yahoo bar takes the quote's regular-session price (`source = 'quote'`)
+  until the bar comes. Never decide "the session is over" from `date.today()`.
+- `portfolio_options.capture_daily_greeks` had the same fault (the first capture after midnight is a mid-session mark):
+  it is taken again after the close (since the same day through `oplog.put_reading`; see Option greeks snapshots below).
+- NAV had been two figures as well: the restated history counted the FX gain on foreign cash, the live book did not. Since
+  the same day `/summary` adds it (`cash_fx_base`, next entry).
+
+## Dollars in a wallet were worth their old baht in the live NAV (2026-12-23)
+
+`/summary` derives cash in THB from amounts converted on their own days, so USD that then sat in a wallet never moved with
+the rate; the NAV history had added that move since 2026-11-26 (`cash_fx.py`) and POSITIONS / RISK / GUARD had not.
+`cash_base` = derived + edits + `cash_fx_base` now (`cash_fx.live_revaluation`, at the live rate; THB reports only — a USD
+report derives cash from dollars already). Only accounts with a cash ledger (SHADOW / PRIMARY) have it.
+- Double counting with a cash EDIT made before that day is NOT ruled out: the check compared restated cash with the ledger
+  wallets, and the broker's figure given on 2026-12-23 showed those wallets too high themselves. The new cash was above the
+  broker, the old one further below it. An EDIT made since then includes the FX gain, so it cannot be counted twice.
+- A cash EDIT is mirrored into the ledger as an ADJUST on the THB wallet. An EDIT that fixed the DERIVED figure (the wallets
+  were right) therefore makes that wallet too large: compare the ledger wallet with the app after such an EDIT.
+- ANALYTICS → CAPITAL showed the whole book's cash beside one account's holdings; it sums the accounts shown now.
+- `sed -i` in Git Bash rewrites a CRLF file as LF, and a `\r$` pattern then matches nothing: edit such files with Python or the editor.
+
+## Delta ของออปชันต่างกันระหว่าง POSITIONS กับ RISK (แก้ 2026-12-23)
+
+**อาการ:** call ตัวเดียวกัน ราคาหุ้นเดียวกัน: POSITIONS กับ RISK → ออปชัน (ตัวหนา) แสดง Δ คนละค่า
+**สาเหตุ:** `/api/options/greeks/portfolio` คิดเองอีกชุด: Black-Scholes + ปรับหางอ้วน (Gram-Charlier) บน IV ของสัญญา
+ซึ่งรวมมุมมองตลาดเรื่องหางไว้แล้ว และคูณ 100 ตายตัว
+**แก้:** หน้า RISK อ่าน lot ของ `/open-positions` (React Query cache เดียวกับ POSITIONS); route เดิมถอดออก
+**กฎ:** greeks ของไม้ที่ถือมาจาก `portfolio_options.open_option_positions` ที่เดียว — ห้ามเรียก `greeks.compute_greeks`
+กับไม้ที่ถือ. greeks ตอนบันทึกไม้ (`option_trade_greeks`) และ `/positions/{id}/greeks` ย้ายมา engine แล้ววันเดียวกัน
+**วันเดียวกัน:** ทั้งพอร์ต (ไม้ออปชัน, ไม้หุ้น, NAV, exposure, × NAV, `/summary`) คิดที่ `book_core.py` → Rust `bt_native.book` ที่เดียว;
+`tests/test_book_engine_rule.py` fail เมื่อมีสูตร NAV หรือ greeks ชุดที่สอง. ค่าใหม่ของพอร์ต = field ใหม่ใน `bt_core::book` + twin ไม่ใช่บวกเองในหน้า
+
+## ดอกเบี้ยหกค่า และ SPX ถูกนับเป็น American (แก้ 2026-12-23)
+
+**อาการ:** ออปชันสัญญาเดียวกันได้ delta / theta ต่างกันตามหน้า; ไม้ `SPX` / `SPXW` ใช้ tree แบบ American ทั้งที่ใช้สิทธิก่อนกำหนดไม่ได้
+**สาเหตุ:** แต่ละไฟล์เขียนดอกเบี้ยเอง: 5.25% (`greeks.py`, payoff), 5% (หน้าเว็บ 4 จุด, backtest เก่า), 4% (`risk_line.py`), 4.3% (Sharpe),
+4.25% สำรองใน `routers/options.py`, อัตราจริงเฉพาะใน CRR. แบบการใช้สิทธิเดาจาก `^` นำหน้า แต่ slip ให้ root เปล่า (`SPXW`)
+**แก้:** `risk_free.py` ที่เดียว + `useOptionTerms` ให้หน้าเว็บ; `option_contracts.exercise_style` (ตั้งจาก `option_contract.py`, เติมแถวเก่าตอน start
+ใต้ `_sync_guard` จึงไม่เป็น edit ไปอีกเครื่อง); ราคา / chain ของ `SPX`, `SPXW` อ่านจาก `^SPX` และแยก series ด้วย `contractSymbol`
+**กฎ:** ห้ามเขียนอัตราดอกเบี้ยระยะสั้นเป็นตัวเลข (`tests/test_risk_free.py`). ผลตอบแทน 10 ปีเป็นคนละตัว อย่ารวม
+**จับ greeks ตอนบันทึกไม้ต้องทำหลัง commit:** อ่าน chain แล้วเขียน `iv_snapshots` ด้วย connection อื่น ถ้ายังถือ transaction อยู่ = "database is locked"
+
+## Cash set from the broker: what must stay true (2026-12-23)
+
+`backend/broker_opening.py`. From the opening day O an account's cash = the broker's balances + `ledger_events` booked after O.
+- **Every machine must run this code before the first opening is saved.** A peer on older code reads the `BROKER_OPENING` row of
+  `cash_adjustments` as an ordinary edit and tries to project it into the closed period.
+- The gap on O is a flow, never a return. `/nav-history` takes it against the NAV layer on screen, not the stored amount: a later buy
+  re-averages the cost of old lots in `trades` (AVCO), which moves the rebuilt cash of every day before O.
+- An observed snapshot is written once, soon after midnight. A trade typed after that has no shares in it, so its cash is left out of that
+  day too (`typed` against the snapshot's `created_at`) — compared by day only, daily returns jumped by up to 48 % on a copy of the book.
+- An account whose journal is started by an opening set for a past day: the snapshots between that day and today cannot tell which trades
+  were typed late, so one can show a one-day blip that reverses. Set it soon after the day.
+- Dated on or before O = already in the broker's figure: no correction reason books it. Unlock → fix → set the same day again.
+- `ledger check` L11 = the journal changed under an opening, or its period is open.
+- The journal is append-only, so the same day set on two machines before they sync leaves two live entries per wallet. `openings()` takes the
+  later one; summed, the account's cash doubled (found and fixed 2026-12-23 by the two-machine tests). Setting the day again reverses both.
+`pytest tests/test_broker_opening.py`.
+
+## Closing a form crashed PORT: `i is not a function` (2026-12-23)
+
+**Symptom:** a view stops with "i is not a function" when a component unmounts; opening it is fine.
+**Cause:** `useEffect(() => ref.current?.scrollIntoView(…), [])`. Newer Chrome's scroll methods return a promise; the arrow hands it to
+React as the cleanup, and React calls it.
+**Fix:** put the body in braces. An effect returns a cleanup function or nothing.
+
+## Subscriptions: what must stay true (2026-12-23)
+
+- **Every machine must run this code before the first subscription is entered** — a peer on older code drops ops for a table it does not know. Code of an earlier 2026-12-23 build reads `cycle_months` 0 (paid once) as monthly.
+- No charge is stored. A price rise is a new entry in `prices`, never an edit of the old one, or what was already paid changes.
+- `resume` clears `cancelled_on`, so it is refused once a charge would have come since (`can_resume`). Starting again later = a new row.
+- Renewing (2026-12-24) makes `months` one cycle longer; the charge falls on `renew_on`, not on the day the button was pressed. After a break = a new row, or the break is counted as paid.
+- They are paid from the user's own pocket: never in cash, NAV or a return.
+
+## ปันผล: วันจ่าย = วัน XD (fixed 2026-12-23)
+
+Yahoo มีแค่วัน XD กับจำนวนเงิน → ชิป "ปันผลที่ยังไม่ได้บันทึก" และ AUTO DIV ใส่วัน XD เป็นวันจ่าย (DMT XD 22 พ.ค. จ่ายจริง 11 มิ.ย.; AOT XD 8 ธ.ค. จ่าย 4 ก.พ. ปีถัดไป).
+ตอนนี้วันจ่ายมาจาก `backend/dividend_dates.py` (หุ้นไทย SETTRADE, US Alpaca, สำรอง Yahoo calendar ที่ห่าง XD ≤ 60 วัน). ไม่มีใครประกาศ = ว่าง ห้ามใส่วัน XD แทนในฟอร์ม.
+แถวที่บันทึกไว้ก่อนหน้าไม่ถูกแก้เอง: เปิดแก้ไข → "ใช้วันนี้". `/summary` นับปันผลเป็นเงินสดทันทีที่มีแถว ไม่รอวันจ่าย; `/nav-history` นับตามวันจ่าย.
+
+## Two siblings with the same React `key` = the second one is drawn twice (fixed 2026-12-23)
+
+`<LoanWhatIf key={loan.id}>` beside `<Rows key={loan.id}>` in one parent: after a re-render two copies of the panel stood on
+the page, one of them dead (typed amounts went nowhere). A production build says nothing about it.
+**Fix:** a prefix per sibling (`what-if-${id}`).
+
+## Loans: a new instalment is worked out without what is late (fixed 2026-12-23)
+
+When the rate changes on an overdue loan, the late instalment is still added to the next payment. Spreading its principal
+over the rest as well paid it twice, and a dearer loan "ended a month sooner". `bt_core::loan::follow` and the twin leave it out.
+
+## Option greeks snapshots: ranked across machines, never the entry price (fixed 2026-12-23)
+
+**Symptom:** open sync conflicts in `option_greeks_snapshots` that nobody edited; a day of RESTATED NAV or the risk line on a wrong
+option mark or IV (a held put: less than half its real IV).
+**Cause:** both machines capture the same (position, day) at different hours and the last write won. And with no quote the book holds a lot
+at its entry price (`mark_stale`), which the capture stored as a market mark, with an IV and greeks solved from it.
+**Rules:**
+- A synced table of machine readings needs a rank in `_READING_RANK` (`sync/oplog.py`). `snapshot_date` = the US session since
+  2026-12-23; older rows hold the Bangkok date, a day late: date a reading by its own stamp (`nav_options.mark_session`), never by the key.
+- Anything that stores `lot["mark"]` checks `mark_stale` first, and `iv_source == "mark"` for the IV and greeks. NULL = not read.
+- Every machine captures; `sync.oplog.greeks_reading_class` alone says which reading is better, for the local write and the sync.
+- Write a reading with `oplog.put_reading`: a plain UPDATE lets the trigger date it by the write, and a moved row changes session.
+Details: `reports/option-greeks-snapshot-risk-report.md`.
+
+## PORT empty for 3-13 s on the first open — the market inputs were asked for one after another (fixed 2026-12-24)
+The table waits for `/open-positions` alone. Cold and alone it took 2.7 s: `probe_session` asked `.info` once per exchange, in
+series (1.3 s), then the option inputs (1.0 s), then the rest; with other pages asking Yahoo at the same time 6-13 s
+(`logs/latency.jsonl`). Now 1.1 s: the session comes from the batched v7 row the price fetch has just pulled, FX + prices +
+option inputs run together, and one chain pull serves `/open-positions`, `/summary` and the guard. The page does not wait for it
+either: `/open-positions/last` (`backend/book_last.py`) paints the last book with `PRICES hh:mm`.
+- **Only prices may be old, never the book**: an entry is served only when the hash of the tables behind it matches. A new table
+  that feeds the lots or the cash goes into `book_last.TABLES`.
+- The sell form is never pre-filled from a saved price; ROT's tint and sigma wait for the live book so they do not take its Yahoo slots.
+
+## Dividends counted as cash before they were paid — one sum per page (fixed 2026-12-24)
+**Symptom:** cash in `/summary` above the cash of `/nav-history` by exactly one dividend (AOT, XD 2026-12-08, paid 2027-02-04).
+**Cause:** five places added up `total_received` themselves; only NAV history looked at the pay date, and `dividend_auto.py` books a
+row on the XD date with a pay date weeks ahead.
+**Rules:**
+- Totals come from `dividend_core.compute` (Rust `bt_core::dividend`) only; `tests/test_dividend_core.py` fails on a new sum in Python.
+- Cash now depends on the day, not only on the tables: whatever caches a book by a table hash must include it (`book_last.fingerprint`).
+
+## Cash in /summary: one amount at two rates (fixed 2026-12-24)
+**Symptom:** an account with baht in hand read a negative cash in the USD view, and its NAV was some % off; cash of an account with
+USD offsets drifted from `/nav-history` as the dollar moved.
+**Cause:** (1) a USD report added deposits at the live rate to share costs at the rate of the buy: the gap between the rates read as
+money. (2) USD offsets were valued at the live rate, though `cash_fx` already carries what the dollar did since. A reconcile made
+meanwhile stored that error in its own row.
+**Rules:**
+- Cash is summed once, in THB, each amount at the rate of its own day (`bt_core::summary`, twin `book_core._summary_twin`); a USD report
+  shows it ÷ the live rate. Never sum cash in USD. `cash_fx` goes into the kernel in THB whatever the report is.
+- What is left between `/summary` and `/nav-history` is the live rate against the last stored close (`cash_fx_base` − `cash_fx_reval`).
+- Offsets written before are not repaired by this: set the balances from the broker (PORT → CASH → Set from broker), per currency.

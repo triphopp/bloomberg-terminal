@@ -117,7 +117,6 @@ export {
   createFearGreed,
   fearGreedZoneColor,
   fearGreedZoneName,
-  createVolumeProfileOverlay,
   createSessionVPOverlay,
   createCompositeVPOverlay,
 } from "./indicators";

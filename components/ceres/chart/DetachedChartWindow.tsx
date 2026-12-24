@@ -56,6 +56,29 @@ function cloneStyles(target: Document) {
   }
 }
 
+/**
+ * Mirror the parent's `<html>` / `<body>` attributes into the child document.
+ *
+ * The stylesheets alone are not enough: the theme lives in classes on those two
+ * elements — `body.dark` sets the text colour and the `.dark` CSS variables
+ * behind `text-foreground`, `<html>` carries the font variables and
+ * `data-render`. Without them every span with no colour of its own (the PRE /
+ * AH price, for one) inherits the light theme's black text and vanishes on the
+ * black background.
+ */
+function mirrorRootAttributes(target: Document) {
+  const pairs: Array<[HTMLElement, HTMLElement]> = [
+    [document.documentElement, target.documentElement],
+    [document.body, target.body],
+  ];
+  for (const [from, to] of pairs) {
+    to.className = from.className;
+    for (const { name, value } of Array.from(from.attributes)) {
+      if (name.startsWith("data-") || name === "lang") to.setAttribute(name, value);
+    }
+  }
+}
+
 function featureString(bounds: NativeBounds | undefined): string {
   const w = bounds?.width ?? 760;
   const h = bounds?.height ?? 520;
@@ -126,6 +149,15 @@ function DetachedChartWindowInner({ win, bounds }: Props) {
 
     child.document.title = `${win.symbol} — chart`;
     cloneStyles(child.document);
+    mirrorRootAttributes(child.document);
+    // The theme can be switched while the window is open (dark ↔ light toggles
+    // the body class): follow it.
+    const rootObserver = new MutationObserver(() => {
+      if (!child.closed) mirrorRootAttributes(child.document);
+    });
+    for (const el of [document.documentElement, document.body]) {
+      rootObserver.observe(el, { attributes: true });
+    }
     child.document.body.style.margin = "0";
     child.document.body.style.background = "#050505";
     child.document.body.style.overflow = "hidden";
@@ -176,6 +208,7 @@ function DetachedChartWindowInner({ win, bounds }: Props) {
     window.addEventListener("beforeunload", onParentUnload);
 
     return () => {
+      rootObserver.disconnect();
       for (const t of restoreTimers) window.clearTimeout(t);
       window.clearInterval(poll);
       window.clearInterval(boundsTimer);

@@ -9,6 +9,7 @@ import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import { SplitDivider, type SplitSpec, useSplitShare } from "../../options/split-divider";
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx, pnlColor } from "../helpers";
+import { LegsLeverage } from "./OptionLeverage";
 import { PayoffChart } from "./PayoffChart";
 import {
   type CalcState,
@@ -61,10 +62,16 @@ const num = (v: string) => {
 
 export function PayoffCalculator({
   colors,
+  accountId,
+  held = false,
   fill,
   onClear,
 }: {
   colors: Colors;
+  /** Whose NAV the legs are measured against. */
+  accountId: string;
+  /** The legs shown are a lot already in the book. */
+  held?: boolean;
   /** When this changes (a new object), the calculator is replaced by it and
    *  opened. `null` = empty calculator. `undefined` = leave it alone. */
   fill?: PayoffCalcFill | null;
@@ -469,6 +476,15 @@ export function PayoffCalculator({
                 </span>
               )}
             </div>
+            {legs.length > 0 && (
+              <LegsLeverage
+                accountId={accountId}
+                payoff={payoff}
+                netPremium={netPremium}
+                underlying={underlying}
+                held={held}
+              />
+            )}
             {legs.length < st.legs.length && underlying && (
               <div className="text-[8px] mt-1" style={{ color: "#f59e0b" }}>
                 {st.legs.length - legs.length} leg ยังกรอกไม่ครบ (strike, expiry, premium) —

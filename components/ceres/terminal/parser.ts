@@ -94,7 +94,6 @@ export function parse(raw: string): ParseResult {
 export function isCommandLike(raw: string): boolean {
   const upper = raw.trim().toUpperCase();
   if (!upper) return false;
-  const first = upper.split(/[\s(]/)[0];
   return (
     NAV_NAMES.has(upper) ||
     SETTING_NAMES.has(upper) ||

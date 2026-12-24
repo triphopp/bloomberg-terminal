@@ -39,10 +39,17 @@ Shape:
     browser and a burst of trades collapses into one message per second.
     There is deliberately no tick queue: a price is latest-wins.
 
-Only regular-session ticks (`market_hours == 1`) are kept. Pre/post prices are
+Only regular-session ticks (`market_hours == 1`) feed `_latest`. Pre/post prices are
 a different number — PORT shows them in its own PRE/POST column from
 /premarket — and folding them into the regular price would move P&L on a
 print the regular session has not made.
+
+Overnight ticks (`market_hours == 4`, 20:00–04:00 ET, Blue Ocean "BOATS" on
+finance.yahoo.com) are kept apart in `_overnight` and never reach `_latest` or
+the SSE `message` ticks, for the same reason. overnight_quotes.py reads them for
+REST, and the SSE route sends them as an event of their own (`event: overnight`,
+2026-12-23), so the overnight price moves on the trade, not on the next poll.
+Seen live 2026-12-21 03:25 ET: NVDA price 143.78, change +2.56 vs the regular close.
 
 Unofficial endpoint: if Yahoo changes it the stream goes quiet and every panel
 keeps working off its REST poll, exactly as before the stream existed.
@@ -88,6 +95,7 @@ _seq_next = 0
 _live: frozenset[str] = frozenset()  # symbols given a slot by the last _reconcile
 _considered: frozenset[str] = frozenset()  # symbols the last _reconcile allocated over
 _latest: dict[str, dict[str, Any]] = {}
+_overnight: dict[str, dict[str, Any]] = {}  # symbol -> last market_hours == 4 tick
 _version = 0
 _last_msg_at: float | None = None
 
@@ -127,14 +135,21 @@ def _allocate(demand: dict[str, tuple[int, int]], held: set[str], budget: int) -
 
 _pb = PricingData()  # reused; only the loop thread decodes
 
+REGULAR, OVERNIGHT = 1, 4  # PricingData.market_hours (0 pre, 2 post)
 
-def _decode(raw: str | bytes) -> tuple[str, float, float | None, float | None, int] | None:
-    """(symbol, price, change, change_pct, ts_ms) for a regular-session tick, else None."""
-    try:
-        _pb.ParseFromString(base64.b64decode(json.loads(raw)["message"]))
-    except (ValueError, KeyError, TypeError, binascii.Error, DecodeError):
-        return None
-    if _pb.market_hours != 1 or not _pb.id or not _pb.price:
+
+def _decode(raw: str | bytes, session: int = REGULAR) -> tuple[str, float, float | None, float | None, int] | None:
+    """(symbol, price, change, change_pct, ts_ms) for a tick of this session, else None.
+
+    Without `session` the frame is parsed; with it, the frame `_pb` already
+    holds is read again for another session (no second parse)."""
+    if session == REGULAR:
+        try:
+            _pb.ParseFromString(base64.b64decode(json.loads(raw)["message"]))
+        except (ValueError, KeyError, TypeError, binascii.Error, DecodeError):
+            _pb.Clear()
+            return None
+    if _pb.market_hours != session or not _pb.id or not _pb.price:
         return None
     ch, pct = _pb.change, _pb.change_percent
     return (
@@ -151,6 +166,12 @@ def _on_frame(raw: str | bytes) -> None:
     _last_msg_at = time.time()
     t = _decode(raw)
     if t is None:
+        if (n := _decode(raw, OVERNIGHT)) is not None:
+            sym, price, change, pct, ts = n
+            with _lock:
+                _version += 1
+                _overnight[sym] = {"price": price, "change": change, "change_pct": pct, "ts": ts,
+                                   "v": _version}
         return
     sym, price, change, pct, ts = t
     q: dict[str, Any] = {"price": price, "change": change, "change_pct": pct, "ts": ts}
@@ -370,15 +391,25 @@ def connected() -> bool:
     return bool(shards) and all(sh.ws is not None for sh in shards)
 
 
-def snapshot(symbols: list[str], since: int = 0) -> tuple[int, dict[str, dict[str, Any]]]:
-    """Ticks for `symbols` newer than version `since`, and the current version."""
+def snapshot(symbols: list[str], since: int = 0, night: bool = False) -> tuple[int, dict[str, dict[str, Any]]]:
+    """Ticks for `symbols` newer than version `since`, and the current version.
+
+    `night` reads the overnight ticks instead; both share the version counter."""
     with _lock:
+        src = _overnight if night else _latest
         out = {
             s: {k: v for k, v in q.items() if k != "v"}
             for s in symbols
-            if (q := _latest.get(s)) is not None and q["v"] > since
+            if (q := src.get(s)) is not None and q["v"] > since
         }
         return _version, out
+
+
+def overnight(symbols: list[str]) -> dict[str, dict[str, Any]]:
+    """Last overnight tick (price, change, change_pct, ts ms) for the symbols that
+    have one. The caller checks the tick's time against the session in progress:
+    a tick from last night stays here until a new one replaces it."""
+    return snapshot(symbols, night=True)[1]
 
 
 def status() -> dict[str, Any]:

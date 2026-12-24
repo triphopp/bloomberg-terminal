@@ -21,6 +21,9 @@ import yfinance as yf
 from fastapi import APIRouter, Query
 
 import account_scope
+import api_schemas
+import book_core
+import risk_free
 from pydantic import BaseModel, Field
 
 from cache import TTLCache
@@ -375,7 +378,9 @@ def _monte_carlo_cvar(
         L = np.diag(np.sqrt(np.maximum(np.diag(cov), 1e-10)))
     mu = port_returns.mean()
     Z = rng.standard_normal((n_sim, n))
-    port_sim = (Z @ L.T + mu) @ weights
+    # `mu` is already the BOOK's mean: added once, not through the weights,
+    # which sum to more than 1 when options carry exposure past NAV.
+    port_sim = (Z @ L.T) @ weights + mu
     threshold = float(np.percentile(port_sim, (1 - confidence) * 100))
     var_mc = -threshold
     tail = port_sim[port_sim <= threshold]
@@ -531,77 +536,64 @@ def _kupiec_pvalue(n_exceptions: int, n_obs: int, confidence: float) -> float:
 
 # ── Core Risk Computations ───────────────────────────────────────────────────
 
+def _book_of(positions: list[dict], option_lots: list[dict], cash: Optional[float], base: str,
+             ) -> tuple[list[float], dict, list[dict]]:
+    """(each lot's value, the book's totals, its exposure per market symbol) from
+    the one engine PORT shows (`book_core`): NAV = stocks + cash + what the
+    options are worth. Their delta notional is exposure: in the weights, never in
+    NAV — counted there (until 2026-12-22) every risk percentage read about half.
+
+    `totals["risk_nav"]` is what weights divide by: NAV, or the gross exposure of
+    a book worth nothing or less. A holding without a provider symbol is in NAV
+    but not in the exposure rows — it has no price history to take risk from."""
+    out = book_core.value_book(
+        [book_core.stock_json(p, _position_yf_symbol(p), p.get("current_price")) for p in positions],
+        option_lots, cash, base)
+    totals = out["totals"]
+    return out["stock_values"], totals, [e for e in totals["exposure"] if e["quoted"]]
+
+
+# A linear delta can take a leveraged book below zero on a bad day of the past;
+# the real option stops at its premium, and log(1 + r) needs r > -1.
+_WORST_DAY = -0.99
+
+
 def _compute_portfolio_risk(
     positions: list[dict], lookback: int, confidence: float, base_currency: str = "THB",
-    cash_base: float = 0.0,
-    extra_exposure: Optional[dict[str, tuple[float, str, str]]] = None,
+    cash_base: Optional[float] = 0.0,
+    option_lots: Optional[list[dict]] = None,
 ):
     """
     Compute full risk metrics for a set of positions.
     Returns dict with all metrics.
 
-    Weights are on a NAV basis (2026-09-29): NAV = net market value + cash, so
-    cash dilutes risk instead of being ignored, a short lot (negative volume)
-    is a negative weight instead of being dropped, and `extra_exposure`
-    ({yf_symbol: (signed base value, currency, label)}) adds option legs as
-    delta-equivalent underlying exposure — linear, no gamma.
+    Weights are on a NAV basis (`_book_of`): cash dilutes risk instead of being
+    ignored, a short lot (negative volume) is a negative weight instead of being
+    dropped, and `option_lots` (portfolio_options rows) add delta-equivalent
+    underlying exposure — linear, no gamma — while only their premium is in NAV,
+    so the weights of a book holding calls add up to more than 100%.
     """
-    if not positions:
+    if not positions and not option_lots:
         return _empty_metrics()
 
-    # Build symbol list and weights — aggregate by yf_symbol to avoid
-    # duplicate rows (same symbol in multiple lots/accounts).
-    # Duplicate rows → sample corr = 1.0 → Ledoit-Wolf shrinks to < 1.0
-    # → correlation matrix shows e.g. MSFT/MSFT = 0.89 (wrong).
-    sym_value_map: dict[str, float] = {}
-    sym_price_map: dict[str, float] = {}       # yf_sym → latest market price
-    sym_entry_value_map: dict[str, float] = {} # yf_sym → sum(price_entry * volume) for avg cost
-    sym_volume_map: dict[str, float] = {}      # yf_sym → total shares held
-    sym_to_yf: dict[str, str] = {}             # yf_sym → display name
-
-    sym_ccy_map: dict[str, str] = {}           # yf_sym → instrument currency
-
-    for pos in positions:
-        yf_sym = _position_yf_symbol(pos)
-        if not yf_sym:
-            continue
-        price = pos.get("current_price") or pos.get("price_entry", 0)
-        vol = float(pos.get("volume", 0))
-        native_val = float(price or 0) * vol
-        val = convert_amount(native_val, trade_currency(pos), report_currency(base_currency))
-        sym_ccy_map.setdefault(yf_sym, trade_currency(pos))
-        if val != 0:
-            sym_value_map[yf_sym] = sym_value_map.get(yf_sym, 0.0) + val
-            if price:
-                sym_price_map[yf_sym] = float(price)
-            sym_to_yf[yf_sym] = pos["symbol"]  # last display name wins
-        entry_price = float(pos.get("price_entry") or 0)
-        if entry_price > 0 and vol > 0:
-            sym_entry_value_map[yf_sym] = sym_entry_value_map.get(yf_sym, 0.0) + entry_price * vol
-            sym_volume_map[yf_sym] = sym_volume_map.get(yf_sym, 0.0) + vol
-
-    option_value = 0.0
-    for yf_sym, (val, ccy, label) in (extra_exposure or {}).items():
-        if not val:
-            continue
-        sym_value_map[yf_sym] = sym_value_map.get(yf_sym, 0.0) + val
-        sym_ccy_map.setdefault(yf_sym, ccy)
-        sym_to_yf.setdefault(yf_sym, label)
-        option_value += val
-
-    if not sym_value_map:
+    # One row per market symbol: the same symbol in two lots or accounts must
+    # not become two columns — their sample correlation of 1.0 shrinks to < 1.0
+    # and the matrix shows e.g. MSFT/MSFT = 0.89.
+    _, totals, held = _book_of(positions, option_lots or [], cash_base, base_currency)
+    if not held:
         return _empty_metrics()
+    symbols = [e["key"] for e in held]
+    sym_value_map = {e["key"]: e["net"] for e in held}
+    sym_price_map = {e["key"]: e["price"] for e in held if e["price"]}
+    sym_entry_value_map = {e["key"]: e["entry_value"] for e in held}
+    sym_volume_map = {e["key"]: e["shares"] for e in held}
+    sym_to_yf = {e["key"]: e["label"] for e in held}       # yf_sym → display name
+    sym_ccy_map = {e["key"]: e["currency"] for e in held}  # yf_sym → instrument currency
 
-    symbols = list(sym_value_map.keys())
-    values  = [sym_value_map[s] for s in symbols]
-
-    net_value = sum(values)
-    gross_value = sum(abs(v) for v in values)
-    short_value = sum(v for v in values if v < 0)
-    total_value = net_value + float(cash_base or 0.0)      # NAV
-    if total_value <= 0:
-        total_value = gross_value                           # degenerate book: fall back to gross
-    weights = np.array(values) / total_value
+    net_value, gross_value, short_value = totals["net"], totals["gross"], totals["short"]
+    option_value = sum(e["options"] for e in held)
+    total_value = totals["risk_nav"]
+    weights = np.array([e["net"] for e in held]) / total_value
 
     # Date-aligned, base-currency return matrix. Symbols without enough history
     # are dropped and their weight redistributed — the old code instead cut every
@@ -631,7 +623,7 @@ def _compute_portfolio_risk(
     # directly (`R @ w`) understates by the Jensen gap — small per day, but it
     # compounds: it put the annualized figure 53 percentage points low on this
     # book, and pushed Jensen's alpha down by 16.
-    port_simple = np.expm1(R) @ w
+    port_simple = np.maximum(np.expm1(R) @ w, _WORST_DAY)
     port_returns = np.log1p(port_simple)
     port_returns_dated = pd.Series(port_returns, index=returns_df.index)
 
@@ -768,13 +760,15 @@ def _compute_portfolio_risk(
     return {
         "portfolio_value": round(total_value, 2),
         "base_currency": report_currency(base_currency),
-        # NAV basis (cash in the denominator, shorts negative, options by delta)
+        # NAV = stocks (shorts negative) + cash + option premium; the exposure
+        # percentages count options by delta, so they can pass 100
         "nav_value": round(total_value, 2),
         "cash_value": round(float(cash_base or 0.0), 2),
         "gross_exposure_pct": round(gross_value / total_value * 100, 2) if total_value else None,
         "net_exposure_pct": round(net_value / total_value * 100, 2) if total_value else None,
         "short_value": round(short_value, 2),
         "option_delta_value": round(option_value, 2),
+        "option_market_value": round(totals["options"], 2),
         "n_positions": len(valid_syms),
         "lookback_days": int(T),
         "confidence": confidence,
@@ -1489,30 +1483,20 @@ def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
     return positions
 
 
-def _option_exposure(account_id: Optional[str], base: str) -> dict[str, tuple[float, str, str]]:
-    """Open option lots as delta-equivalent underlying value in `base`:
-    {underlying: (signed value, currency, label)}. Lots without a delta
-    (no quote) are left out — `option_unpriced` in the metrics says so."""
-    out: dict[str, tuple[float, str, str]] = {}
+def _option_lots(account_id: Optional[str], base: str) -> list[dict]:
+    """The open option lots as PORT values them; [] (logged) when they cannot be had."""
     try:
-        from portfolio_options import open_option_positions, option_currency
-        lots = open_option_positions(account_id, base)
+        from portfolio_options import open_option_positions
+        return open_option_positions(account_id, base)
     except Exception:
-        return out
-    for lot in lots:
-        v = lot.get("delta_notional_base")
-        u = str(lot.get("underlying") or "").upper()
-        if v is None or not u:
-            continue
-        prev = out.get(u, (0.0, option_currency(lot), f"{u} (options Δ)"))
-        out[u] = (prev[0] + float(v), prev[1], prev[2])
-    return out
+        logger.warning("risk: option lots unavailable for %s", account_id or "all", exc_info=True)
+        return []
 
 
-def _risk_extras(account_id: Optional[str], base: str, summ: Optional[dict] = None):
-    """(cash, option exposure) for `_compute_portfolio_risk`'s NAV basis."""
-    cash = _guard_cash(account_id, base, summ)
-    return float(cash or 0.0), _option_exposure(account_id, base)
+def _risk_extras(account_id: Optional[str], base: str,
+                 summ: Optional[dict] = None) -> tuple[Optional[float], list[dict]]:
+    """(cash, open option lots) — what `_book_of` needs beside the stock lots."""
+    return _guard_cash(account_id, base, summ), _option_lots(account_id, base)
 
 
 @router.get("/metrics")
@@ -1533,7 +1517,7 @@ def get_risk_metrics(
         summ = None
     cash, opt = _risk_extras(account_id, base_currency, summ)
     metrics = _compute_portfolio_risk(positions, lookback, confidence, base_currency,
-                                      cash_base=cash, extra_exposure=opt)
+                                      cash_base=cash, option_lots=opt)
 
     # Pop internal numpy/pandas series before JSON serialization
     port_returns_arr = metrics.pop("_port_returns", None)
@@ -1576,7 +1560,8 @@ def get_risk_metrics(
         for aid, group in acct_groups.items():
             a_cash, a_opt = _risk_extras(aid, base_currency, summ)
             acct_metrics = _compute_portfolio_risk(
-                group, lookback, confidence, base_currency, cash_base=a_cash, extra_exposure=a_opt
+                group, lookback, confidence, base_currency,
+                cash_base=a_cash, option_lots=a_opt,
             )
             account_breakdown[aid] = {
                 "portfolio_value": acct_metrics["portfolio_value"],
@@ -1769,107 +1754,9 @@ def _regress_capm(port_returns, bench_returns, rf_annual: float, lookback: int =
 
 
 # ── Risk-free rate ───────────────────────────────────────────────────────────
-# The rf in a CAPM regression has to be quoted in the SAME currency as the
-# returns being regressed, and at the SAME horizon as the return interval.
-#
-#   * Currency: these returns are translated to `base_currency`, so a THB report
-#     needs a THB risk-free rate. Plugging a US Treasury yield into a THB series
-#     silently books the whole THB–USD rate differential (≈2.5pp today) as
-#     negative alpha.
-#   * Horizon: the regression is on DAILY excess returns, so the right rate is a
-#     short one (policy / 3-month bill), not a 10-year bond yield. The 10y term
-#     premium is compensation for duration nobody in this book is holding.
-#
+# `risk_free.short_rate` decides it: same currency as the returns, short horizon.
 # Damodaran's country-premium table is NOT this number: it publishes equity risk
 # PREMIUMS and country default spreads for forward-looking cost-of-equity work.
-# It also states an rf only as an input convention, twice a year. Realized-alpha
-# regression wants today's actual short rate — hence live FRED / BOT below.
-
-def _rf_from_fred() -> Optional[dict]:
-    """US 3-month Treasury, constant maturity. Needs FRED_API_KEY."""
-    try:
-        from routers.global_yields import _fred_fetch
-        rows = _fred_fetch("DGS3MO", limit=10)
-    except Exception:
-        return None
-    if not rows:
-        return None
-    return {
-        "rate": round(float(rows[-1]["value"]) / 100, 6),
-        "source": "FRED DGS3MO — US 3-month Treasury (constant maturity)",
-        "series": "DGS3MO",
-        "as_of": rows[-1]["date"],
-    }
-
-
-def _rf_from_yf_tbill() -> Optional[dict]:
-    """13-week T-bill yield via yfinance (`^IRX`) — no API key, so it covers the
-    case where FRED_API_KEY is unset or the FRED call fails. Quoted in percent
-    already (3.70 = 3.70%). Slightly below DGS3MO because ^IRX is the discount
-    rate rather than the bond-equivalent yield; close enough for a hurdle."""
-    frame = _fetch_close_frame(["^IRX"], 30)
-    if frame.empty or "^IRX" not in frame.columns:
-        return None
-    series = frame["^IRX"].dropna()
-    if series.empty:
-        return None
-    return {
-        "rate": round(float(series.iloc[-1]) / 100, 6),
-        "source": "^IRX (yfinance) — US 13-week T-bill yield",
-        "series": "^IRX",
-        "as_of": str(series.index[-1].date()),
-    }
-
-
-_rf_cache: TTLCache = TTLCache(ttl=43200, maxsize=8)   # 12h — these move slowly
-
-RF_FALLBACK: dict[str, float] = {"THB": 0.0175, "USD": 0.0425}
-
-
-def _risk_free(base_currency: str) -> dict:
-    """Live short-term risk-free rate for the report currency, with provenance.
-
-    Returns {rate (decimal), source, series, as_of, currency}. Every field is
-    echoed to the UI: a rate whose origin is not shown is a rate nobody can
-    check.
-    """
-    ccy = report_currency(base_currency)
-    cached = _rf_cache.get(f"rf:{ccy}")
-    if cached is not None:
-        return cached
-
-    out: Optional[dict] = None
-    if ccy == "USD":
-        for probe in (_rf_from_fred, _rf_from_yf_tbill):
-            out = probe()
-            if out:
-                break
-    elif ccy == "THB":
-        try:
-            from routers.bot import get_policy_rate
-            pol = get_policy_rate() or {}
-            rate = pol.get("rate")
-            if rate is not None:
-                out = {
-                    "rate": round(float(rate) / 100, 6),
-                    "source": "BOT policy rate (1-day repurchase)",
-                    "series": "BOT/PolicyRate",
-                    "as_of": pol.get("effective_datetime") or pol.get("announcement_date"),
-                }
-        except Exception:
-            out = None
-
-    if out is None:
-        out = {
-            "rate": RF_FALLBACK.get(ccy, 0.02),
-            "source": f"fallback constant (live {ccy} rate unavailable)",
-            "series": None,
-            "as_of": None,
-        }
-    out["currency"] = ccy
-    _rf_cache.set(f"rf:{ccy}", out)
-    return out
-
 
 @router.get("/risk-free")
 def get_risk_free(base_currency: Optional[str] = Query(None)):
@@ -1879,18 +1766,18 @@ def get_risk_free(base_currency: Optional[str] = Query(None)):
     show what it is NOT using — a rate the user cannot compare is a rate they
     cannot sanity-check.
     """
-    rates = {ccy: _risk_free(ccy) for ccy in ("THB", "USD")}
+    rates = {ccy: risk_free.short_rate(ccy) for ccy in ("THB", "USD")}
     # Every source that answered, not just the one that won the race — a rate
     # the user cannot compare against an alternative is a rate they cannot
     # sanity-check.
-    alternatives = [r for r in (_rf_from_fred(), _rf_from_yf_tbill()) if r]
+    alternatives = [r for r in (risk_free.from_fred(), risk_free.from_tbill()) if r]
     for a in alternatives:
         a["currency"] = "USD"
     return {
         "rates": rates,
         "alternatives": alternatives,
         "active": report_currency(base_currency) if base_currency else None,
-        "fallback": RF_FALLBACK,
+        "fallback": risk_free.FALLBACK,
     }
 
 
@@ -2068,9 +1955,9 @@ def get_capm(
     base = report_currency(base_currency)
     bench_ccy = _benchmark_currency(benchmark)
 
-    # rf must be in the report currency — see _risk_free().
+    # rf must be in the report currency — see risk_free.py.
     if rf_annual is None:
-        rf_info = _risk_free(base)
+        rf_info = risk_free.short_rate(base)
         rf_annual = float(rf_info["rate"])
     else:
         rf_info = {
@@ -2339,27 +2226,18 @@ def get_risk_parity_allocation(
     except Exception:
         price_map = {}
 
-    def _px(yf_sym: str) -> Optional[float]:
-        snap = price_map.get(yf_sym)
-        v = snap.get("price") if isinstance(snap, dict) else snap
-        return float(v) if v else None
-
-    # Aggregate values by yf_symbol — fixes bug where duplicate positions were ignored
-    sym_value_map: dict[str, float] = {}
-    sym_name_map: dict[str, str] = {}
-    sym_currency_map: dict[str, str] = {}
     for pos in positions:
-        yf_sym = _position_yf_symbol(pos)
-        if yf_sym:
-            native_val = (_px(yf_sym) or float(pos["price_entry"])) * float(pos["volume"])
-            val = convert_amount(native_val, trade_currency(pos), "THB")
-            if val > 0:
-                sym_value_map[yf_sym] = sym_value_map.get(yf_sym, 0.0) + val
-                sym_name_map[yf_sym] = pos["symbol"]
-                sym_currency_map[yf_sym] = trade_currency(pos)
+        snap = price_map.get(_position_yf_symbol(pos))
+        pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
+    # Shares only: a rebalance trades the holdings, not what the options stand for.
+    held = [e for e in _book_of(positions, [], None, "THB")[2] if e["stock"] > 0]
+    sym_value_map = {e["key"]: e["stock"] for e in held}
+    sym_name_map = {e["key"]: e["label"] for e in held}
+    sym_currency_map = {e["key"]: e["currency"] for e in held}
+    sym_price_map = {e["key"]: e["price"] for e in held}
 
-    symbols = list(sym_value_map.keys())
-    values = [sym_value_map[s] for s in symbols]
+    symbols = list(sym_value_map)
+    values = list(sym_value_map.values())
     sym_names = [sym_name_map[s] for s in symbols]
 
     if len(symbols) < 2:
@@ -2394,7 +2272,7 @@ def get_risk_parity_allocation(
             action = "BUY" if drift > 0 else "TRIM"
             trade_val = drift * total
             yf_sym = valid_syms[i]
-            cur_price = _px(yf_sym)
+            cur_price = sym_price_map.get(yf_sym)
             price_base = convert_amount(
                 float(cur_price or 0), sym_currency_map.get(yf_sym, "THB"), "THB"
             )
@@ -2765,8 +2643,10 @@ def _guard_overrides(account_id: Optional[str], active_only: bool = True) -> lis
     return rows
 
 
-def _guard_cash(account_id: Optional[str], base: str, summ: Optional[dict] = None) -> Optional[float]:
-    """Cash in `base` from the same summary the header shows (None = unknown)."""
+def _summary_value(account_id: Optional[str], base: str, field: str,
+                   summ: Optional[dict] = None) -> Optional[float]:
+    """`field` (cash_base, options_mv_base) of the scope, in `base`, from the same
+    summary the header shows: the book's total, or one account's row. None = unknown."""
     if summ is None:
         try:
             from routers.portfolio_v2 import get_summary
@@ -2774,15 +2654,20 @@ def _guard_cash(account_id: Optional[str], base: str, summ: Optional[dict] = Non
         except Exception:
             return None
     if not account_scope.account_of(account_id):
-        v = summ.get("total_cash_base")
+        v = summ.get(f"total_{field}")
         return float(v) if v is not None else None
     for a in summ.get("accounts") or []:
         acct = a.get("account")
         acct_id = acct.get("id") if isinstance(acct, dict) else (acct or a.get("id") or a.get("account_id"))
         if str(acct_id or "") == account_id:
-            v = a.get("cash_base")
+            v = a.get(field)
             return float(v) if v is not None else None
     return None
+
+
+def _guard_cash(account_id: Optional[str], base: str, summ: Optional[dict] = None) -> Optional[float]:
+    """Cash in `base` from the same summary the header shows (None = unknown)."""
+    return _summary_value(account_id, base, "cash_base", summ)
 
 
 def _guard_nav_drawdown(account_id: Optional[str], base: str) -> Optional[float]:
@@ -2841,12 +2726,23 @@ def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
     }
     closed, _ = _guard_lots(account_id, open_only=False)
     nav_dd = _guard_nav_drawdown(account_id, base)
+    try:
+        from routers.portfolio_v2 import get_summary
+        summ = get_summary(base_currency=base, account_id=account_id)
+    except Exception:
+        logger.warning("guard: summary failed for %s", account_id or "all", exc_info=True)
+        summ = {}                                   # cash unknown → NAV unknown, sizes on stocks
+    # The NAV PORT and RISK show, every lot in it — not only the ones the rules judge.
+    cash, option_lots = _risk_extras(account_id, base, summ)
+    totals = _book_of(_open_positions_priced(account_id), option_lots, cash, base)[1]
     out = trade_guard.evaluate(
         positions, atr,
         overrides=overrides,
         nav_drawdown_pct=nav_dd,
         streak=trade_guard.loss_streak(closed),
-        cash_value=_guard_cash(account_id, base),
+        cash_value=cash,
+        option_value=totals["options"],
+        nav_value=totals["nav"] if totals["cash_known"] else None,
         # Holdings but no drawdown = unknown, which sizes as half (fail closed).
         nav_drawdown_unknown=nav_dd is None and bool(positions),
     )
@@ -2959,8 +2855,8 @@ def get_guard_size(
 ):
     """S / M / L volumes for a planned entry — pre-trade layer of the guard.
 
-    NAV = invested market value + cash of `account_id` (all accounts if none),
-    scaled by the guard's size multiplier (half after −5% NAV drawdown or a
+    NAV = invested market value + cash + option premium of `account_id` (all
+    accounts if none), scaled by the guard's size multiplier (half after −5% NAV drawdown or a
     losing streak, zero after −10%).
 
     With `risk` the response also carries `risk_plan` (trade_guard.risk_size):
@@ -3404,36 +3300,21 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     cash, opt = _risk_extras(account_id, base, summ)
 
     # Same book as /risk/metrics: one row per market symbol, base-currency value.
-    value: dict[str, float] = {}
-    label: dict[str, str] = {}
-    ccy: dict[str, str] = {}
+    lot_values, totals, held = _book_of(positions, opt, cash, base)
+    value = {e["key"]: e["net"] for e in held}
+    label = {e["key"]: e["label"] for e in held}
+    ccy = {e["key"]: e["currency"] for e in held}
+    option_value = sum(e["options"] for e in held)
+    nav = totals["risk_nav"]
     by_account: dict[str, dict[str, float]] = {}
-    for pos in positions:
+    for pos, v in zip(positions, lot_values):
         sym = _position_yf_symbol(pos)
-        if not sym:
-            continue
-        price = pos.get("current_price") or pos.get("price_entry", 0)
-        v = convert_amount(float(price or 0) * float(pos.get("volume", 0)), trade_currency(pos), base)
-        if not v:
-            continue
-        value[sym] = value.get(sym, 0.0) + v
-        label[sym] = pos["symbol"]
-        ccy.setdefault(sym, trade_currency(pos))
-        acct = by_account.setdefault(str(pos["account_id"]), {})
-        acct[sym] = acct.get(sym, 0.0) + v
-    nav = sum(value.values()) + cash
-    option_value = 0.0
-    for sym, (v, c, lab) in opt.items():
-        if not v:
-            continue
-        value[sym] = value.get(sym, 0.0) + v       # exposure only — not part of NAV
-        label.setdefault(sym, lab)
-        ccy.setdefault(sym, c)
-        option_value += v
-        acct = by_account.setdefault("options Δ", {})
-        acct[sym] = acct.get(sym, 0.0) + v
-    if nav <= 0:
-        nav = sum(abs(v) for v in value.values())   # degenerate book: fall back to gross
+        if sym and v:
+            acct = by_account.setdefault(str(pos["account_id"]), {})
+            acct[sym] = acct.get(sym, 0.0) + v
+    deltas = {e["key"]: e["options"] for e in held if e["options"]}
+    if deltas:
+        by_account["options Δ"] = deltas
     if not value or nav <= 0:
         return {"symbols": [], "note": "no open positions"}
 
@@ -3485,7 +3366,7 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     out = {
         "symbols": keep, "labels": [label[s] for s in keep],
         "factors": [_SIM_FACTOR_LABEL.get(factor_of[s], factor_of[s]) for s in keep],
-        "exposure": exposure * scale, "nav": float(nav), "cash": float(cash),
+        "exposure": exposure * scale, "nav": float(nav), "cash": float(cash or 0.0),
         "option_delta_value": float(option_value),
         "Z": Z, "s2": s2_all[:n], "lr": lr_all[:n], "groups": groups,
         "history_days": (~np.isnan(R[:, :n])).sum(axis=0).tolist(), "filled": filled.tolist(),
@@ -3861,7 +3742,7 @@ _FACTOR_COL = "F:"       # factor legs ride in the close frame under this prefix
 def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
     """The open book on the NAV basis `_compute_portfolio_risk` uses: value per
     yf symbol in `base_currency` (lots summed, shorts negative, options as
-    delta-equivalent underlying), cash in the denominator."""
+    delta-equivalent underlying) over the engine's NAV (`_book_of`)."""
     base = report_currency(base_currency)
     positions = _open_positions_priced(account_id)
     try:
@@ -3870,40 +3751,20 @@ def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
     except Exception:
         summ = None
     cash, opt = _risk_extras(account_id, base, summ)
+    lot_values, totals, held = _book_of(positions, opt, cash, base)
 
-    value: dict[str, float] = {}
-    ccy: dict[str, str] = {}
-    name: dict[str, str] = {}
     sector: dict[str, str] = {}
     lots: dict[str, list[tuple[str, str, float]]] = {}   # yf → (trade id, symbol, value)
-    for pos in positions:
+    for pos, val in zip(positions, lot_values):
         yf_sym = _position_yf_symbol(pos)
-        if not yf_sym:
+        if not yf_sym or val == 0:
             continue
-        price = pos.get("current_price") or pos.get("price_entry", 0)
-        val = convert_amount(float(price or 0) * float(pos.get("volume", 0)),
-                             trade_currency(pos), base)
-        ccy.setdefault(yf_sym, trade_currency(pos))
-        if val == 0:
-            continue
-        value[yf_sym] = value.get(yf_sym, 0.0) + val
-        name[yf_sym] = pos["symbol"]
         if str(pos.get("sector") or "").strip():
             sector.setdefault(yf_sym, str(pos["sector"]).strip())
         lots.setdefault(yf_sym, []).append((str(pos.get("id") or ""), str(pos["symbol"]), val))
-    for yf_sym, (val, c, label) in opt.items():
-        if not val:
-            continue
-        value[yf_sym] = value.get(yf_sym, 0.0) + val
-        ccy.setdefault(yf_sym, c)
-        name.setdefault(yf_sym, label)
-
-    value = {s: v for s, v in value.items() if v != 0}
-    nav = sum(value.values()) + cash
-    if nav <= 0:
-        nav = sum(abs(v) for v in value.values())
-    return {"base": base, "symbols": list(value), "value": value, "ccy": ccy, "name": name,
-            "sector": sector, "lots": lots, "nav": nav, "cash": cash}
+    return {"base": base, "symbols": [e["key"] for e in held], "value": {e["key"]: e["net"] for e in held},
+            "ccy": {e["key"]: e["currency"] for e in held}, "name": {e["key"]: e["label"] for e in held},
+            "sector": sector, "lots": lots, "nav": totals["risk_nav"], "cash": cash or 0.0}
 
 
 def _book_weights(book: dict, valid: list[str]) -> np.ndarray:
@@ -4148,7 +4009,8 @@ def _record_var_forecast(account_id: str = "all", confidence: float = 0.95) -> O
             return None
     positions = _open_positions_priced(account_id)
     cash, opt = _risk_extras(account_id, "THB")
-    m = _compute_portfolio_risk(positions, 252, confidence, "THB", cash_base=cash, extra_exposure=opt)
+    m = _compute_portfolio_risk(positions, 252, confidence, "THB",
+                                cash_base=cash, option_lots=opt)
     assets = m.get("assets") or []
     if not assets:
         return None
@@ -4254,4 +4116,36 @@ def get_var_backtest(account_id: str = Query("all")):
     rets, _ = _aligned_returns(sorted(ccy), days, ccy_map=ccy, base_currency="THB", min_history=1)
     out = _evaluate_var_forecasts(forecasts, rets)
     out["account_id"] = account_id
+    return out
+
+
+# ── Risk line: the risk the book carried on each past day ───────────────────
+
+_risk_line_cache = TTLCache(ttl=600, maxsize=20)
+
+
+@router.get("/line", responses={200: {"model": api_schemas.RiskLineOut}})
+def get_risk_line(
+    account_id: Optional[str] = Query(None),
+    days: int = Query(365, ge=30, le=1000),
+    fresh: bool = Query(False, description="Skip the 10-min cache"),
+):
+    """Ex-ante σ, CVaR and exposure of the book on every day behind its equity
+    curve, what each day's trades did to σ, and the risk added after gains and
+    in drawdowns. Model: backend/risk_line.py (Rust `bt_native.riskline`)."""
+    import nav_pipeline
+    import risk_line
+
+    # The deltas POSITIONS shows (its own chain cache), in the key too: when
+    # they move the answer is computed again, so the two pages agree.
+    live = risk_line.live_deltas(account_id)
+    marks = ",".join(f"{k}:{v:.4f}" for k, v in sorted(live.items()))
+    with get_db() as conn:
+        key = f"{account_scope.label(account_id)}|{days}|{nav_pipeline.inputs_fingerprint(conn)}|{marks}"
+        if not fresh:
+            hit = _risk_line_cache.get(key)
+            if hit is not None:
+                return hit
+        out = risk_line.build(conn, account_id, days, live_delta=live)
+    _risk_line_cache.set(key, out)
     return out

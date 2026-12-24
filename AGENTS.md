@@ -73,7 +73,7 @@ for a piece only where Rust cannot take its place — above all a library Rust h
 | New piece | Write it in | What stays in Python |
 |-----------|-------------|----------------------|
 | Compute: signing, reducing, bars, statistics, simulation, fitting, search, any loop over prints, bars, days, paths or contracts | **Rust** kernel `backend/native/bt_native/src/<name>.rs` | the call through `native_ext`, a twin, shaping the answer |
-| Money arithmetic: NAV, P&L, FX, performance | **Rust** `backend/native/bt_core` (no I/O), reached as `bt_native.acct` | reading the rows, handing them over, a twin |
+| Money arithmetic: NAV, P&L, FX, performance | **Rust** `backend/native/bt_core` (no I/O), reached as `bt_native.acct`, and `bt_native.book` for the open book (`backend/book_core.py`) | reading the rows, handing them over, a twin |
 | A long-running network job: live stream, socket, feed, shared request budget | **Rust** `backend/native/ceres_stream` (sidecar, port 9319) | a thin client, the fallback, `upstream_health.record` |
 | A route under `/api/**` | Python (FastAPI), thin: check input → fetch or read → call Rust → shape the answer | all of it; no arithmetic in the route |
 | UI | TypeScript (Next.js), unchanged by this rule | — |
@@ -134,7 +134,7 @@ Browser ── Next.js 9318 ──┬── app/api/** proxies ──> FastAPI 9
 | Folder | Language | Holds |
 |--------|----------|-------|
 | `backend/native/bt_native/` | Rust | compute kernels, one submodule each (PyO3) |
-| `backend/native/bt_core/` | Rust | portfolio accounting, no I/O |
+| `backend/native/bt_core/` | Rust | portfolio accounting and the open book, no I/O |
 | `backend/native/ceres_stream/` | Rust | sidecar: live quotes (SSE), news feeds |
 | `backend/routers/`, `backend/main.py` | Python | HTTP routes, thin |
 | `backend/*.py`, `backend/analytics/` | Python | fetching, caches, schedulers, kernel callers and their twins |

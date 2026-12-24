@@ -207,7 +207,7 @@ export function OptionTradeLog({ accountId, colors }: { accountId: string; color
                       {num(t.spot, 2)}
                     </td>
                     <td className="px-1.5 py-1 text-right" style={{ color: colors.textSecondary }}>
-                      {t.iv === null ? "—" : `${fmt(t.iv * 100, 1)}%`}
+                      {t.iv === null ? "—" : `${fmt(t.iv * 100)}%`}
                     </td>
                     <td className="px-1.5 py-1 text-right" style={{ color: colors.text }}>
                       {num(t.delta, 3)}

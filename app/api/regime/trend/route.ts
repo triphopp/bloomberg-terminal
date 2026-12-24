@@ -1,23 +1,6 @@
-import { PYTHON_API } from "@/lib/constants";
-import { type NextRequest, NextResponse } from "next/server";
+import { backendProxy, queryOf } from "@/lib/backend-proxy";
+import type { NextRequest } from "next/server";
 
-export async function GET(req: NextRequest) {
-  try {
-    const { searchParams } = req.nextUrl;
-    const qs = searchParams.toString();
-    const res = await fetch(`${PYTHON_API}/api/regime/trend${qs ? `?${qs}` : ""}`, {
-      signal: AbortSignal.timeout(45_000),
-      cache: "no-store",
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      return NextResponse.json(
-        { error: `Backend ${res.status}`, detail: text },
-        { status: res.status }
-      );
-    }
-    return NextResponse.json(await res.json());
-  } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 502 });
-  }
+export function GET(req: NextRequest) {
+  return backendProxy(req, `/api/regime/trend${queryOf(req)}`, { timeoutMs: 45_000 });
 }

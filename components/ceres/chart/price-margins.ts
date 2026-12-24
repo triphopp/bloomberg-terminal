@@ -21,3 +21,28 @@ export function bottomScaleMargin(base: number, stripPx: number, paneHeight: num
 export function marginChanged(applied: number, next: number): boolean {
   return Math.abs(applied - next) >= 0.002;
 }
+
+/** The volume bars' share of the price pane, and its limits in pixels. */
+export const VOLUME_BAND_SHARE = 0.16;
+const VOLUME_BAND_MIN_PX = 24;
+const VOLUME_BAND_MAX_PX = 110;
+
+/**
+ * Where the volume bars sit in the price pane: a band along the floor, on a
+ * scale of their own, above whatever already stands there (`floorPx` — the
+ * event rail, the footprint's strip). The candles keep their own scale and may
+ * reach into the band; the bars are drawn behind them. `centre` is the band's
+ * middle in pixels from the pane's top, for the figure on the axis.
+ */
+export function volumeBand(
+  paneHeight: number,
+  floorPx: number
+): { top: number; bottom: number; centre: number } {
+  const h = Math.max(1, paneHeight);
+  const band = Math.min(
+    h * 0.5,
+    Math.max(VOLUME_BAND_MIN_PX, Math.min(VOLUME_BAND_MAX_PX, h * VOLUME_BAND_SHARE))
+  );
+  const floor = Math.min(Math.max(0, floorPx), h - band);
+  return { top: (h - floor - band) / h, bottom: floor / h, centre: h - floor - band / 2 };
+}

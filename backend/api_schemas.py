@@ -26,7 +26,7 @@ generators. A frontend type for that response imports from
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -63,16 +63,16 @@ class ProvidersOut(_Shape):
 
 
 class RsRow(_Shape):
-    """One ranked US stock of a session. Percentiles are 0–99 over every ranked name."""
+    """One ranked share of a session. Percentiles are 0–99 over the ranked names of its own market."""
 
-    symbol: str = Field(description="Yahoo spelling (BRK-B)")
+    symbol: str = Field(description="Yahoo spelling (BRK-B, PTT.BK)")
     name: str | None
     sector: str | None
     industry: str | None
     exch: str | None
     mcap: float | None
     close: float | None = Field(description="last adjusted close of the session")
-    rs_raw: float | None = Field(description="(1+S_stock)/(1+S_SPY)*100 over the same dates")
+    rs_raw: float | None = Field(description="(1+S_stock)/(1+S_reference)*100 over the same dates")
     rs: int | None = Field(description="RS percentile today")
     rs_1m: int | None = Field(description="RS percentile with data cut 20 sessions back")
     rs_3m: int | None
@@ -81,12 +81,12 @@ class RsRow(_Shape):
     mom_pct: int | None
     from_high: float | None = Field(description="% from the 52-week high (≤ 0)")
     ret3m: float | None = Field(
-        None, description="price return over the last 63 sessions, %, NOT against SPY "
+        None, description="price return over the last 63 sessions, %, NOT against the reference "
         "(absent in files computed before 2026-12-15)")
     vs200: float | None = Field(
         None, description="% the last close is above (+) / below (−) its 200-session average; "
         "null under 200 sessions of history")
-    adv50: float | None = Field(description="average $ volume, 50 sessions")
+    adv50: float | None = Field(description="average traded value, 50 sessions, in the market's currency")
     liquid: bool
 
 
@@ -97,8 +97,14 @@ class RsListItem(RsRow):
         "average; null when one of them is unknown")
 
 
+class _RsMarket(_Shape):
+    market: str = Field(description="US · TH — each market is ranked on its own")
+    reference: str = Field(description="what every share is measured against: SPY · TDEX (SET50)")
+    currency: str = Field(description="USD · THB — of close, mcap and adv50")
+
+
 class RsUniverse(_Shape):
-    id: str = Field(description="sp500")
+    id: str = Field(description="sp500 · set")
     name: str
     source: str
     as_of: str | None = Field(description="date of the member list used")
@@ -122,7 +128,7 @@ class RsIndustry(_Shape):
     rs: int | None = Field(description="percentile among industries")
 
 
-class RsListOut(_Shape):
+class RsListOut(_RsMarket):
     """GET /api/rs/list — one session's rows, filtered and sorted."""
 
     session: str | None
@@ -149,7 +155,7 @@ class RsHistoryPoint(_Shape):
     rs_raw: float | None
 
 
-class RsSymbolOut(_Shape):
+class RsSymbolOut(_RsMarket):
     """GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not)."""
 
     symbol: str
@@ -164,13 +170,13 @@ class RsSymbolOut(_Shape):
     error: str | None = None
 
 
-class RsStatusOut(_Shape):
+class RsStatusOut(_RsMarket):
     """GET /api/rs/status — the nightly job on this machine and the latest file."""
 
     mode: str = Field(description="auto · never · off (RS_RATING)")
     root: str = Field(description="drive (shared folder) or local")
     device: str
-    expected_session: str = Field(description="the latest US session whose data should be out")
+    expected_session: str = Field(description="the latest session whose data should be out (TH: a weekday, holiday or not)")
     latest_session: str | None
     sessions: int
     universe: RsUniverse | None = None
@@ -179,10 +185,10 @@ class RsStatusOut(_Shape):
     computed_by: str | None
     claim: dict | None = Field(description="who is computing expected_session (device, heartbeat)")
     running: bool
-    phase: str | None = Field(description="universe · metadata · prices · compute")
+    phase: str | None = Field(description="session · universe · metadata · prices · compute")
     done: int
     total: int
-    waiting: str | None = Field(description="why the run is paused (Yahoo cooldown)")
+    waiting: str | None = Field(description="why the run is paused (Yahoo cooldown, or another market first)")
     last_error: str | None
     last_run: dict | None
     last_check: str | None
@@ -482,6 +488,23 @@ class SavedScenario(_Shape):
     why: str
 
 
+class OptionRate(_Shape):
+    """The short rate options are priced at (risk_free.py)."""
+
+    continuous: float
+    quoted: float
+    source: str | None
+    asOf: str | None
+
+
+class OptionTermsOut(_Shape):
+    """GET /api/options/{symbol}/terms"""
+
+    symbol: str
+    exercise: Literal["american", "european"]
+    rate: OptionRate
+
+
 class SavedSessionsOut(_Shape):
     """GET /api/options/{symbol}/saved-sessions"""
 
@@ -502,6 +525,7 @@ class FootprintLevel(_Shape):
     buyVol: float
     sellVol: float
     offVol: float | None = Field(description="US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto")
+    neutralVol: float | None = Field(description="US: volume without a side (auction crosses), on top of buyVol + sellVol; null for crypto")
 
 
 class FootprintCandle(_Shape):
@@ -653,7 +677,7 @@ class HedgeDay(_Shape):
     holes: int
     prints: int
     volume: float
-    quoteSidedShare: float | None = Field(description="share of volume the quote decided (Webull side / NBBO)")
+    quoteSidedShare: float | None = Field(description="share of volume the best bid / ask decided")
     retAutocorr: float | None
     hedgeSharesPer1Pct: float | None
     hedgeShareOfVolume: float | None
@@ -667,8 +691,8 @@ class HedgeTestOut(_Shape):
     flow: Literal["all", "quote"]
     gexBy: Literal["all", "0-1", "30-45"]
     engine: str
-    source: str = Field(description="sip (every print, Alpaca) | webull (the recorder)")
-    daysStored: int = Field(description="days the recorder kept (GEX readings)")
+    source: str = Field(description="sip (every print, Alpaca) | webull (prints recorded until 2026-12-24)")
+    daysStored: int = Field(description="days with a GEX reading")
     daysUsed: int
     groups: HedgeGroups
     difference: HedgeDifference | None
@@ -678,13 +702,656 @@ class HedgeTestOut(_Shape):
     model: str
     reading: str
     asOf: str
-    sipPending: int | None = Field(description="SIP sessions still to pull for the recorded days; null for webull")
+    sipPending: int | None = Field(description="SIP sessions still to pull for those days; null for webull")
     sipProgress: list[OrderflowProgress]
     sipErrors: list[OrderflowDayError]
 
 
+# ── /api/v2/portfolio/risk/line ─────────────────────────────────────────────
+
+RiskState = Literal["NORMAL", "AFTER_GAIN", "DRAWDOWN"]
+
+
+class RiskLinePoint(_Shape):
+    """One day of the book. Fractions of NAV unless named _thb; σ annualised."""
+
+    date: str
+    nav: float
+    gross: float | None = Field(description="Σ|exposure| ÷ NAV, options as delta × underlying")
+    net: float | None
+    top1: float | None
+    top5: float | None
+    eff_n: float | None = Field(description="(Σ|e|)² ÷ Σe² — how many equal positions the book is like")
+    options_share: float = Field(description="share of gross exposure that is option delta")
+    sigma: float | None = Field(description="ex-ante σ: today's weights × the last 60 days of returns")
+    sigma_hold: float | None = Field(description="σ of yesterday's quantities at today's prices")
+    decision: float | None = Field(description="sigma − sigma_hold: what that day's trades did to σ")
+    cvar: float | None = Field(description="1-day CVaR 95% from the last 250 days, fraction of NAV")
+    cvar_thb: float | None
+    gain_thb: float | None = Field(description="gain since the first day, net of flows")
+    cvar_of_gain: float | None = Field(description="cvar_thb ÷ gain_thb when the gain is positive")
+    bench_sigma: float | None = Field(description="the same σ of SPY in THB")
+    twr_index: float
+    drawdown: float | None
+    r_back: float | None = Field(description="TWR return of the last 20 days")
+    state: RiskState | None
+    iv_assumed: bool
+
+
+class RiskLineParams(_Shape):
+    vol_window: int
+    tail_window: int
+    alpha: float
+    lookback: int
+    ahead: int
+    gain_quantile: float
+    dd_cut: float
+    bench: str
+
+
+class RiskLineBehaviour(_Shape):
+    state: RiskState
+    days: int
+    mean_added: float | None = Field(description="mean σ the next 10 days' trades added")
+    share_added: float | None = Field(description="share of days after which trades added σ")
+    ratio_ahead: float | None = Field(description="σ 10 days later ÷ the book's median σ")
+
+
+class RiskLineTopDay(_Shape):
+    date: str
+    decision: float
+    sigma: float | None
+    state: RiskState | None
+    symbols: list[str]
+
+
+class RiskLineOut(_Shape):
+    """GET /api/v2/portfolio/risk/line — the book's own past, never a signal."""
+
+    scope: str | None = None
+    start: str | None = None
+    end: str | None = None
+    engine: str
+    params: RiskLineParams | None = None
+    sigma_median: float | None = None
+    gain_cut: float | None = None
+    latest: RiskLinePoint | None = None
+    behaviour: list[RiskLineBehaviour] = []
+    top_days: list[RiskLineTopDay] = []
+    points: list[RiskLinePoint]
+    warnings: list[str]
+    twr_pct: float | None = None
+    live_deltas: int = Field(0, description="option lots of the newest day priced with POSITIONS' delta")
+    note: str | None = None
+
+
+# ── GET /api/v2/portfolio/summary ────────────────────────────────────────────
+
+
+class PortfolioAccount(_Shape):
+    """A row of portfolio_accounts."""
+
+    id: str
+    name: str
+    broker: str | None = None
+    country: str
+    currency: str
+    account_type: str | None = None
+    is_active: int | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    markets: str | None = None
+    ledger_mode: str
+    ledger_cutover: str | None = None
+    ledger_cutover_baseline: str | None = None
+    ledger_cutover_at: str | None = None
+    fund_id: str | None = None
+
+
+class AccountStatOut(_Shape):
+    """One account. `*_base` is in the report currency, `*_native` in the account's own."""
+
+    account: PortfolioAccount
+    total_trades: int
+    open_count: int
+    wins: int
+    losses: int
+    win_rate: float
+    pnl_native: float
+    pnl_base: float = Field(description="realized P&L, closed options included")
+    pnl_economic_native: float
+    pnl_economic_base: float
+    ytd_realized_native: float
+    ytd_realized_base: float
+    ytd_economic_realized_native: float
+    ytd_economic_realized_base: float
+    ytd_closed: int
+    total_income: float
+    total_income_base: float
+    total_invested: float
+    total_invested_base: float
+    total_dividends: float
+    total_dividends_base: float = Field(description="received: its pay date has come")
+    pending_dividends: float
+    pending_dividends_base: float = Field(description="declared, not paid yet: in no cash, NAV or return")
+    options_open_count: int
+    options_mv_base: float = Field(description="what the options are worth; counts toward NAV")
+    options_cost_base: float
+    options_unrealized_base: float
+    options_realized_base: float
+    options_delta_notional_base: float = Field(description="what the options are exposed to; never NAV")
+    open_cost_base: float = Field(description="cost of everything still open, entry-date FX")
+    cash_base: float = Field(description="idle cash: derived + adjustment + fx, summed in THB (a USD report shows it at the "
+                             "live rate). An estimate, not a broker balance, "
+                             "until cash_opening_day is set: then the broker's balances + the entries since")
+    cash_derived_base: float = Field(description="invested + realized + dividends received - open cost")
+    entry_fees_base: float
+    cash_adjustment_base: float = Field(description="sum of the cash reconciliation offsets: in THB each at the FX "
+                                        "of its own day, in a USD report at today's")
+    cash_fx_base: float = Field(description="FX gain of foreign cash since the ledger cutover (cash_fx.py). In a USD report: "
+                                "what the THB cash at the live rate differs from its USD parts by. Set from the broker: whatever else the wallets hold (FX, conversion cost, fees)")
+    cash_reconciled_at: str | None = Field(description="date of the latest reconciliation, null if never")
+    cash_opening_day: str | None = Field(description="the day its cash was set from the broker (broker_opening.py)")
+
+
+class PortfolioSummaryOut(_Shape):
+    accounts: list[AccountStatOut]
+    total_pnl_base: float
+    total_economic_pnl_base: float
+    total_ytd_realized_base: float
+    total_ytd_economic_realized_base: float
+    total_options_mv_base: float
+    total_options_unrealized_base: float
+    total_options_realized_base: float
+    total_options_delta_notional_base: float
+    total_open_cost_base: float
+    total_cash_base: float
+    total_cash_derived_base: float
+    total_cash_adjustment_base: float
+    total_cash_fx_base: float
+    cash_is_estimate: bool = Field(description="false once every active account has been reconciled at least once")
+    ytd_year: int
+    global_win_rate: float
+    base_currency: str
+    thb_per_usd: float
+
+
+# ── /api/v2/portfolio/open-positions ────────────────────────────────────────
+# The totals of the book engine (bt_core::book, backend/book_core.py). The lots
+# themselves are `trades` / option rows with computed columns, not modelled yet.
+
+class BookExposureOut(_Shape):
+    key: str = Field(description="provider symbol, upper case")
+    quoted: bool = Field(description="false = the holding has no provider symbol, so no price history")
+    label: str
+    currency: str
+    stock: float = Field(description="market value of the shares, shorts negative")
+    options: float = Field(description="delta notional of its options")
+    net: float = Field(description="stock + options")
+    price: float | None = Field(description="last price of the shares, native")
+    entry_value: float = Field(description="entry price x shares of the long lots, native")
+    shares: float
+
+
+class BookLeverageOut(_Shape):
+    stocks: float
+    options: float
+    total: float = Field(description="shares and options of one symbol netted first")
+
+
+class NetDeltaOut(_Shape):
+    underlying: str
+    shares: float = Field(description="as if this many shares were held")
+    usd: float
+
+
+class OptionTotalsOut(_Shape):
+    lots: int
+    longs: int
+    shorts: int
+    short_calls: int
+    no_greeks: int = Field(description="lots without a delta: the delta figures leave them out")
+    delta_notional: float | None
+    known_value: float = Field(description="market value of the lots that have a delta")
+    long_value: float
+    delta_usd: float | None = Field(description="delta exposure")
+    gamma_usd: float | None = Field(description="delta exposure added per 1% move")
+    theta_usd: float | None = Field(description="per calendar day")
+    vega_usd: float | None = Field(description="per 1 point of IV")
+    long_premium_usd: float
+    net_delta: list[NetDeltaOut] = Field(description="per underlying, largest first")
+    delta_notional_up1: float | None = Field(description="after the one underlying rises 1%; null with several")
+
+
+class BookTotalsOut(_Shape):
+    base_currency: str
+    stocks: float = Field(description="market value, shorts negative; a lot without a quote at its entry price")
+    options: float = Field(description="market value (premium), short lots negative")
+    cash: float
+    cash_known: bool
+    nav: float = Field(description="stocks + options + cash; never delta notional")
+    unpriced: int = Field(description="stock lots carried at entry for want of a quote")
+    gross: float
+    net: float
+    short: float
+    risk_nav: float = Field(description="nav, or gross when nav <= 0: what risk weights divide by")
+    exposure: list[BookExposureOut]
+    leverage: BookLeverageOut | None = Field(description="multiples of NAV; null until the cash is known")
+    option_totals: OptionTotalsOut
+
+
+class OpenPositionsOut(_Shape):
+    positions: list[dict[str, Any]]
+    options: list[dict[str, Any]]
+    book: BookTotalsOut
+    thb_per_usd: float
+
+
+class OpenPositionsLastOut(_Shape):
+    """GET /api/v2/portfolio/open-positions/last (book_last.py)."""
+    as_of: str | None = Field(description="when these prices were read; null = nothing saved for today's book")
+    payload: OpenPositionsOut | None
+
+
+# ── /api/v2/ledger/broker-opening ────────────────────────────────────────────
+
+
+class BrokerWallet(_Shape):
+    wallet: str
+    currency: str
+    label: str | None = Field(description="the wallet's name in the broker's app")
+
+
+class BrokerBalance(_Shape):
+    wallet: str
+    currency: str
+    balance: str = Field(description="decimal string, as the broker showed it")
+
+
+class BrokerOpening(_Shape):
+    as_of: str
+    source_ref: str
+    note: str
+    adjustment_thb: float | None = Field(description="broker's total - the cash PORT had on that day; not a gain")
+    balances: list[BrokerBalance]
+
+
+class BrokerYearEnd(_Shape):
+    as_of: str
+    state: Literal["soon", "due"]
+
+
+class BrokerOpeningAccount(_Shape):
+    account_id: str
+    name: str
+    currency: str
+    wallets: list[BrokerWallet]
+    openings: list[BrokerOpening] = Field(description="newest first")
+    locked: bool = Field(description="the period up to the newest opening is closed")
+    year_end: BrokerYearEnd | None = Field(description="the year-end still to be set, 28 Dec to 31 Jan")
+
+
+class BrokerOpeningsOut(_Shape):
+    accounts: list[BrokerOpeningAccount]
+    suggested_as_of: str = Field(description="the last US session that has closed")
+
+
+class BrokerOpeningWallet(_Shape):
+    wallet: str
+    currency: str
+    broker: str
+    journal: str
+    difference: str
+
+
+class BrokerOpeningEntry(_Shape):
+    book_date: str
+    trade_date: str
+    type: str
+    symbol: str | None
+    wallet: str
+    currency: str
+    net_cash: str
+
+
+class BrokerOpeningResult(_Shape):
+    account_id: str
+    as_of: str
+    wallets: list[BrokerOpeningWallet]
+    replaces: bool = Field(description="the same day was set before")
+    starts_journal: bool = Field(description="the account kept no cash journal until now")
+    broker_total_thb: float
+    cash_before_thb: float = Field(description="PORT's cash at the end of that day before this")
+    adjustment_thb: float
+    entries_after: int = Field(description="entries dated later, which move the balance from there")
+    latest_after: list[BrokerOpeningEntry]
+
+
+# ── /api/v2/portfolio/subscriptions (backend/subscriptions.py) ───────────────
+
+
+class SubscriptionPrice(_Shape):
+    from_: str = Field(alias="from", description="the first charge at this price")
+    price: float
+
+
+class SubscriptionCostOut(_Shape):
+    id: str
+    status: Literal["upcoming", "active", "ended", "paid"] = Field(description="paid = paid once, done")
+    price: float = Field(description="today's price, in the subscription's currency")
+    charges: int = Field(description="how many times it has been charged")
+    paid_thb: float = Field(description="each charge at the rate of its own day")
+    paid_this_year_thb: float
+    per_month_thb: float = Field(description="0 once nothing more is charged for")
+    next_date: str | None
+    renew_on: str | None = Field(description="a term paid in full: the day of the next charge if the user renews; not counted until then")
+    next_price: float | None = Field(description="the price on next_date, or else on renew_on")
+    days_left: int | None = Field(description="days to next_date, or else to renew_on; below 0 = waiting to be renewed")
+    usable_until: str | None = Field(description="paid up to this day; only when no charge follows")
+    can_resume: bool = Field(description="cancelled, and undoing it adds no charge of a past day")
+
+
+class SubscriptionOut(SubscriptionCostOut):
+    name: str
+    currency: Literal["THB", "USD"]
+    cycle_months: int = Field(description="0 = paid once, on start_date")
+    start_date: str
+    months: int | None = Field(description="taken for this many months; null = until cancelled")
+    cancelled_on: str | None
+    prices: list[SubscriptionPrice] = Field(description="oldest first")
+    note: str
+
+
+class SubscriptionTotalsOut(_Shape):
+    active: int
+    per_month_thb: float
+    per_year_thb: float
+    paid_thb: float
+    paid_this_year_thb: float
+
+
+class SubscriptionsOut(_Shape):
+    as_of: str
+    items: list[SubscriptionOut] = Field(description="the soonest charge first")
+    totals: SubscriptionTotalsOut
+
+
+# ── /api/v2/portfolio/loans (backend/loans.py) ───────────────────────────────
+
+
+class LoanRate(_Shape):
+    from_: str = Field(alias="from", description="the first day at this rate")
+    rate: float = Field(description="percent a year")
+
+
+class LoanPlanned(_Shape):
+    date: str
+    amount: float
+    principal: float
+    interest: float
+    fees: float
+    balance: float = Field(description="principal owed after it")
+
+
+class LoanEntry(_Shape):
+    id: str
+    date: str
+    kind: Literal["DRAW", "PAYMENT", "FEE", "CHECK"] = Field(description="CHECK = the lender's own balance")
+    amount: float
+    fee: float = Field(description="DRAW: kept back by the lender")
+    book_amount: float = Field(description="how much of it went into or came out of the portfolio")
+    prepay_effect: Literal["SMALLER"] | None
+    paid_from: Literal["POCKET", "BOOK"] | None
+    account_id: str | None
+    note: str
+    reversed: bool = Field(description="undone: counted nowhere, the split is null")
+    principal: float | None
+    interest: float | None
+    fees: float | None
+    balance: float | None = Field(description="principal owed after it")
+    adjusted: float | None = Field(description="CHECK: the lender's figure less ours")
+
+
+class LoanCostOut(_Shape):
+    id: str
+    status: Literal["upcoming", "open", "overdue", "closed"]
+    principal: float
+    interest_due: float
+    fees_due: float
+    owed: float = Field(description="principal + interest + fees, today")
+    drawn: float
+    paid: float
+    paid_principal: float
+    paid_interest: float
+    paid_fees: float
+    interest_cost: float = Field(description="all interest so far, paid or not")
+    fee_cost: float
+    rate: float = Field(description="percent a year today, as a reducing rate")
+    effective_rate: float | None = Field(description="with the fees kept back, over the agreed plan")
+    installment: float | None
+    next_date: str | None
+    next_amount: float | None
+    days_left: int | None
+    arrears: float
+    overdue_since: str | None
+    payoff_date: str | None = Field(description="FLEXIBLE: an estimate from `pace`")
+    interest_left: float | None = Field(description="still to come until payoff_date")
+    interest_month: float = Field(description="a month's interest now: pay less and the debt grows")
+    paid_this_month: float
+    pace: float | None = Field(description="FLEXIBLE: paid a month lately; null = under 3 months of record")
+    needed_per_month: float | None = Field(description="FLEXIBLE with a due date: to be done by then")
+    available: float | None = Field(description="left of the credit limit")
+    overpaid: float = Field(description="paid above all that was owed: an entry must be wrong")
+    to_pay: float | None = Field(description="all the payments still to come until payoff_date")
+    whole_cost: float | None = Field(description="interest and fees from the first day to payoff_date")
+    share: float = Field(description="how much of the money received went into the portfolio, 0 to 1")
+    schedule: list[LoanPlanned] = Field(description="the payments still to come")
+
+
+class LoanOut(LoanCostOut):
+    name: str
+    lender: str
+    method: Literal["ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "BULLET", "FLEXIBLE"]
+    frequency_months: int
+    term_months: int | None
+    first_payment: str | None
+    rates: list[LoanRate] = Field(description="oldest first, as agreed (a flat rate stays flat here)")
+    rate_basis: Literal["REDUCING", "FLAT"]
+    day_count: Literal["ACTUAL", "MONTHLY"]
+    compound_unpaid: bool
+    contract_installment: float | None = Field(description="typed from the contract; null = worked out")
+    min_payment: float | None
+    credit_limit: float | None
+    due_date: str | None
+    note: str
+    entries: list[LoanEntry] = Field(description="oldest first")
+
+
+class LoanInvested(_Shape):
+    """The part of all loans that is in the portfolio, each by its `share`."""
+
+    principal: float
+    owed: float = Field(description="principal + interest + fees not paid yet")
+    cost: float = Field(description="interest and fees so far, paid or not")
+    rate: float | None = Field(description="percent a year with fees, weighted by principal; null = nothing owed")
+
+
+class LoanTotalsOut(_Shape):
+    open: int
+    owed: float
+    principal: float
+    interest_cost: float
+    fee_cost: float
+    invested: LoanInvested
+
+
+class LoansOut(_Shape):
+    as_of: str
+    items: list[LoanOut] = Field(description="late first, then the soonest payment, closed last")
+    totals: LoanTotalsOut
+
+
+class LoanCase(_Shape):
+    case: Literal["NOW", "ONCE", "ONCE_SMALLER", "EACH", "CLOSE", "RATE"] = Field(description="NOW = carrying on")
+    rate: float = Field(description="percent a year from tomorrow, as a reducing rate")
+    payment: float | None = Field(description="each payment after today; FLEXIBLE: a month")
+    payments: int
+    payoff_date: str | None
+    paid_now: float = Field(description="today, the penalty with it")
+    penalty: float
+    to_pay: float | None = Field(description="from today to the end, paid_now with it")
+    interest: float | None = Field(description="still to come")
+    saved: float | None = Field(description="interest and penalty less than NOW; negative = more")
+    months_sooner: int | None = Field(description="negative = later")
+
+
+class LoanWhatIfOut(_Shape):
+    items: list[LoanCase] = Field(description="NOW first")
+
+
+class LoanPaymentPreview(_Shape):
+    principal: float
+    interest: float
+    fees: float
+    overpaid: float
+    owed: float = Field(description="after it")
+    interest_due: float
+    arrears: float
+    payoff_date: str | None
+    payoff_before: str | None
+    interest_left: float | None
+    interest_left_before: float | None
+
+
+# ── /api/v2/portfolio/rotation, /themes (PORT → ANALYTICS → ROTATION) ────────
+
+
+class RotationSeries(_Shape):
+    key: str
+    values: list[float] = Field(description="open cost at each week-end")
+    latest: float
+    peak: float
+    flow_in: list[float] = Field(alias="in", description="cost of lots opened that week")
+    out: list[float] = Field(description="cost of lots closed that week")
+    open_symbols: list[str]
+
+
+class RotationFlows(_Shape):
+    flow_in: list[float] = Field(alias="in")
+    out: list[float]
+    switch: list[float] = Field(description="moved between rows, not in or out of the book")
+
+
+class RotationMarker(_Shape):
+    date: str
+    kind: Literal["cut"]
+    pct: float
+    value_from: float = Field(alias="from")
+    to: float
+    label: str
+
+
+class RotationOptions(_Shape):
+    premium_paid: list[float]
+    premium_received: list[float]
+    realized: list[float]
+    delta_notional: list[float]
+    delta_known: list[int] = Field(description="opens of the week whose greeks were captured")
+    opens: list[int]
+    closes: list[int]
+    keys: list[list[str]]
+    underlyings: list[list[str]]
+    outside: int
+
+
+class RotationPlacement(_Shape):
+    symbol: str
+    key: str = Field(description="the row it is drawn on")
+    placed: bool = Field(description="false = nobody has said where it belongs")
+    open: bool = Field(description="a lot of it is held now")
+
+
+class RotationOut(_Shape):
+    weeks: list[str]
+    series: list[RotationSeries]
+    total: list[float]
+    base: list[float]
+    base_key: str | None
+    base_open_symbols: list[str]
+    flows: RotationFlows
+    markers: list[RotationMarker]
+    options: RotationOptions
+    excluded: int
+    flat_since: str | None = Field(description="first week of a flat opening run cut from the chart")
+    base_currency: Literal["USD", "THB"]
+    group: Literal["theme", "sector", "account"]
+    base_mode: Literal["legacy", "none"]
+    basis: Literal["open_lot_entry_cost"]
+    views: dict[str, str] = Field(description="theme → the view it stands for; empty by sector / account")
+    placements: list[RotationPlacement] = Field(description="empty by account")
+    choices: list[str] = Field(description="rows a symbol can be put on")
+
+
+class RotationTheme(_Shape):
+    name: str
+    view: str
+
+
+class RotationThemesOut(_Shape):
+    v: int
+    updated: str
+    themes: list[RotationTheme]
+    symbols: dict[str, str] = Field(description="symbol → theme")
+    sectors: dict[str, str] = Field(description="ETF / future → what it holds")
+
+
+class DividendAmounts(_Shape):
+    """Received = the pay date has come; pending = declared, not paid yet."""
+
+    received: float
+    pending: float
+    received_native: dict[str, float] = Field(description="per currency paid in, never added together")
+    pending_native: dict[str, float]
+    pending_count: int
+    next_day: str | None = Field(description="the first day more money arrives")
+
+
+class DividendPayout(_Shape):
+    asset: str
+    amount: float = Field(description="received + pending")
+    pending: float
+    per_unit: float = Field(description="in `currency`, each ex-date once")
+    currency: str
+    payments: int
+    last_day: str
+
+
+class DividendPeriod(_Shape):
+    period: str = Field(description="2026-12 / 2026-Q4 / 2026")
+    total: float
+    received: float
+    pending: float
+    received_native: dict[str, float]
+    payouts: list[DividendPayout] = Field(description="largest first")
+
+
+class DividendTotalsOut(_Shape):
+    """/dividends/totals — bt_core::dividend, the one place dividends are added up."""
+
+    base_currency: str
+    today: str
+    total: DividendAmounts
+    accounts: dict[str, DividendAmounts]
+    months: list[DividendPeriod]
+    quarters: list[DividendPeriod]
+    years: list[DividendPeriod]
+
+
 SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
-    ResearchOut, GexPhaseOut, ChainOrigin, SavedSessionsOut, FootprintOut, DarkFlowOut,
-    HedgeTestOut,
+    ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
+    HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
+    BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
+    LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, RotationOut, RotationThemesOut,
+    DividendTotalsOut,
 ]

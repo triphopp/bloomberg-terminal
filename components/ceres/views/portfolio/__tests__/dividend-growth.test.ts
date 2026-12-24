@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  type DividendPeriod,
   type DividendRow,
   OTHER_KEY,
+  PENDING_KEY,
   dividendGrowth,
-  dividendsByPeriod,
   growthWindows,
   rollingTtm,
+  stackPeriods,
 } from "../ui/dividend-growth.ts";
 
 const row = (
@@ -178,26 +180,40 @@ test("organic growth counts only stocks paid in both windows, DPS only", () => {
   );
 });
 
-test("dividends by period stack the top assets and fold the rest into OTHER", () => {
-  const rows = [
-    row("A", "2026-01-10", 1, 100),
-    row("B", "2026-01-20", 1, 50),
-    row("C", "2026-02-05", 1, 10),
-    row("A", "2026-04-02", 1, 100),
-  ];
-  const { bars, keys } = dividendsByPeriod(rows, "Q", 2);
-  assert.deepEqual(keys, ["A", "B", OTHER_KEY]);
-  assert.deepEqual(
-    bars.map((b) => b.period),
-    ["2026-Q1", "2026-Q2"]
+test("a period's bands: the top payers, OTHER, and what is awaited on its own", () => {
+  const period = (name: string, payouts: [string, number, number][]): DividendPeriod => ({
+    period: name,
+    total: payouts.reduce((t, [, amount]) => t + amount, 0),
+    received: payouts.reduce((t, [, amount, pending]) => t + amount - pending, 0),
+    pending: payouts.reduce((t, [, , pending]) => t + pending, 0),
+    received_native: {},
+    payouts: payouts.map(([asset, amount, pending]) => ({
+      asset,
+      amount,
+      pending,
+      per_unit: 1,
+      currency: "THB",
+      payments: 1,
+      last_day: `${name}-01`,
+    })),
+  });
+  const { bars, keys } = stackPeriods(
+    [
+      period("2026-11", [
+        ["A", 100, 0],
+        ["B", 50, 0],
+        ["C", 10, 0],
+      ]),
+      period("2026-12", [
+        ["A", 80, 30],
+        ["D", 500, 500],
+      ]),
+    ],
+    2
   );
+  // D has paid nothing yet, so it has no band of its own.
+  assert.deepEqual(keys, ["A", "B", OTHER_KEY, PENDING_KEY]);
   assert.deepEqual(bars[0].stack, { A: 100, B: 50, [OTHER_KEY]: 10 });
-  assert.equal(bars[0].total, 160);
-  assert.deepEqual(
-    bars[0].payouts.map((p) => p.asset),
-    ["A", "B", "C"]
-  );
-  const monthly = dividendsByPeriod(rows, "M");
-  assert.equal(monthly.bars.length, 3);
-  assert.equal(monthly.keys.includes(OTHER_KEY), false);
+  assert.deepEqual(bars[1].stack, { A: 50, [PENDING_KEY]: 530 });
+  assert.deepEqual(stackPeriods([period("2026-11", [["A", 1, 0]])]).keys, ["A"]);
 });

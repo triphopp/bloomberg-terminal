@@ -4,9 +4,9 @@ import { PYTHON_API } from "@/lib/constants";
 
 // /api/rs/* — RS Rating (backend routers/rs_rating.py): nightly files, read only,
 // except POST /api/rs/run which starts the latest session's computation.
-//   GET list · industries · status · symbol/<SYM>      POST run
+//   GET list · industries · status · symbol/<SYM>      POST run      ?market=US|TH
 const GETS = new Set(["list", "industries", "status"]);
-const SYMBOL = /^[A-Za-z0-9.^=-]{1,15}$/;
+const SYMBOL = /^[A-Za-z0-9.^=&-]{1,15}$/; // & as in L&E.BK
 
 function target(path: string[]): string | null {
   if (path.length === 1 && GETS.has(path[0])) return path[0];
@@ -38,10 +38,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   return forward(`${PYTHON_API}/api/rs/${t}${qs ? `?${qs}` : ""}`, {});
 }
 
-export async function POST(_req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   if (path.length !== 1 || path[0] !== "run") {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  return forward(`${PYTHON_API}/api/rs/run`, { method: "POST" });
+  const market = req.nextUrl.searchParams.get("market") === "TH" ? "TH" : "US";
+  return forward(`${PYTHON_API}/api/rs/run?market=${market}`, { method: "POST" });
 }

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PORT → RISK → MONTE CARLO · ขาลง (lower panel; BearPathPanel sits above):
+ * PORT → RISK → STRESS (lower panel; BearPathPanel sits above):
  * the book exactly as it is held, run forward over
  * thousands of paths — nothing bought, nothing sold.
  *
@@ -39,6 +39,8 @@ import {
 import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/LazyResponsiveContainer";
 import type { Colors } from "../helpers";
 import { fmtAmt } from "../helpers";
+import { netEquity } from "../own-money";
+import { useBorrowed } from "../useBorrowed";
 import { Shell } from "./WhatIfSimPanel";
 
 // ── types ────────────────────────────────────────────────────────────────────
@@ -163,6 +165,7 @@ export function MonteCarloPanel({
   const [showModel, setShowModel] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const qc = useQueryClient();
+  const borrowed = useBorrowed(accountId, currency);
 
   const dark = colors.bg === "#000000";
   const C_MAIN = dark ? "#3b8fd9" : "#2a7bc4";
@@ -308,6 +311,11 @@ export function MonteCarloPanel({
   const scope =
     data.account_id === "all" ? "ALL (ทุกบัญชีรวมเป็นพอร์ตเดียว)" : data.account_id.toUpperCase();
   const noisy = data.se.var95_pct > NOISY_SE;
+  /** The user's own money when the book has moved by `p` percent. */
+  const left = (p: number) => {
+    const { equity } = netEquity(nav + ofNav(p, nav), borrowed?.owed ?? 0);
+    return `${equity < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(equity))}`;
+  };
 
   return (
     <Shell colors={colors} title="MONTE CARLO · ถือแบบนี้ต่อ จะไปได้ถึงไหน" right={controls}>
@@ -316,6 +324,15 @@ export function MonteCarloPanel({
         {fmtAmt(nav)} · {data.holdings.length} ตัว · {data.horizon} วันทำการข้างหน้า ·{" "}
         {data.n_paths.toLocaleString()} เส้นทาง · ไม่ซื้อไม่ขายระหว่างทาง
       </div>
+
+      {borrowed && (
+        <div className="text-bb-text-sec">
+          เงินกู้ที่ยังค้าง {sym}
+          {fmtAmt(borrowed.owed)} ไม่ลดตามพอร์ต — NET EQUITY วันนี้{" "}
+          <b className="text-bb-text">{left(0)}</b> · ถ้าจบแบบเฉลี่ยของ 5% ที่แย่สุดเหลือ{" "}
+          <b className="text-bb-text">{left(-data.cvar95_pct)}</b>
+        </div>
+      )}
 
       {data.excluded.length > 0 && (
         <div style={{ color: "#B06000" }}>

@@ -1,45 +1,23 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { backendProxy } from "@/lib/backend-proxy";
 
-import { PYTHON_API as BACKEND } from "@/lib/constants";
+const TYPES = new Set(["categories", "series", "search", "observations"]);
 
 // GET /api/bot/statistics?type=categories|series|search|observations
 //   &category=FM_RT_013
 //   &keyword=THOR
 //   &series_code=FMRTTHORD00003&start_period=2024-01-01&end_period=2024-12-31
-export async function GET(req: NextRequest) {
-  const { searchParams } = req.nextUrl;
-  const type = searchParams.get("type") ?? "categories";
-  const category = searchParams.get("category") ?? "";
-  const keyword = searchParams.get("keyword") ?? "";
-  const seriesCode = searchParams.get("series_code") ?? "";
-  const startPeriod = searchParams.get("start_period") ?? "";
-  const endPeriod = searchParams.get("end_period") ?? "";
-
-  const pathMap: Record<string, string> = {
-    categories: "/api/bot/statistics/categories",
-    series: "/api/bot/statistics/series",
-    search: "/api/bot/statistics/search",
-    observations: "/api/bot/statistics/observations",
-  };
-
-  const backendPath = pathMap[type] ?? pathMap.categories;
+export function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const asked = searchParams.get("type") ?? "";
+  const type = TYPES.has(asked) ? asked : "categories";
   const params = new URLSearchParams();
-  if (category) params.set("category", category);
-  if (keyword) params.set("keyword", keyword);
-  if (seriesCode) params.set("series_code", seriesCode);
-  if (startPeriod) params.set("start_period", startPeriod);
-  if (endPeriod) params.set("end_period", endPeriod);
-
-  const qs = params.toString();
-  const url = `${BACKEND}${backendPath}${qs ? `?${qs}` : ""}`;
-
-  const res = await fetch(url, { next: { revalidate: 3600 } });
-  const data = await res.json();
-  return NextResponse.json(data, { status: res.status });
+  for (const k of ["category", "keyword", "series_code", "start_period", "end_period"]) {
+    const v = searchParams.get(k);
+    if (v) params.set(k, v);
+  }
+  return backendProxy(req, `/api/bot/statistics/${type}?${params}`, { revalidate: 3600 });
 }
 
-export async function DELETE() {
-  const res = await fetch(`${BACKEND}/api/bot/cache`, { method: "DELETE" });
-  const data = await res.json();
-  return NextResponse.json(data, { status: res.status });
+export function DELETE(req: Request) {
+  return backendProxy(req, "/api/bot/cache");
 }

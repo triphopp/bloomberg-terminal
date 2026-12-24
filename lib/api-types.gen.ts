@@ -8,6 +8,370 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AccountStatOut
+         * @description One account. `*_base` is in the report currency, `*_native` in the account's own.
+         */
+        AccountStatOut: {
+            account: components["schemas"]["PortfolioAccount"];
+            /**
+             * Cash Adjustment Base
+             * @description sum of the cash reconciliation offsets: in THB each at the FX of its own day, in a USD report at today's
+             */
+            cash_adjustment_base: number;
+            /**
+             * Cash Base
+             * @description idle cash: derived + adjustment + fx, summed in THB (a USD report shows it at the live rate). An estimate, not a broker balance, until cash_opening_day is set: then the broker's balances + the entries since
+             */
+            cash_base: number;
+            /**
+             * Cash Derived Base
+             * @description invested + realized + dividends received - open cost
+             */
+            cash_derived_base: number;
+            /**
+             * Cash Fx Base
+             * @description FX gain of foreign cash since the ledger cutover (cash_fx.py). In a USD report: what the THB cash at the live rate differs from its USD parts by. Set from the broker: whatever else the wallets hold (FX, conversion cost, fees)
+             */
+            cash_fx_base: number;
+            /**
+             * Cash Opening Day
+             * @description the day its cash was set from the broker (broker_opening.py)
+             */
+            cash_opening_day: string | null;
+            /**
+             * Cash Reconciled At
+             * @description date of the latest reconciliation, null if never
+             */
+            cash_reconciled_at: string | null;
+            /** Entry Fees Base */
+            entry_fees_base: number;
+            /** Losses */
+            losses: number;
+            /**
+             * Open Cost Base
+             * @description cost of everything still open, entry-date FX
+             */
+            open_cost_base: number;
+            /** Open Count */
+            open_count: number;
+            /** Options Cost Base */
+            options_cost_base: number;
+            /**
+             * Options Delta Notional Base
+             * @description what the options are exposed to; never NAV
+             */
+            options_delta_notional_base: number;
+            /**
+             * Options Mv Base
+             * @description what the options are worth; counts toward NAV
+             */
+            options_mv_base: number;
+            /** Options Open Count */
+            options_open_count: number;
+            /** Options Realized Base */
+            options_realized_base: number;
+            /** Options Unrealized Base */
+            options_unrealized_base: number;
+            /** Pending Dividends */
+            pending_dividends: number;
+            /**
+             * Pending Dividends Base
+             * @description declared, not paid yet: in no cash, NAV or return
+             */
+            pending_dividends_base: number;
+            /**
+             * Pnl Base
+             * @description realized P&L, closed options included
+             */
+            pnl_base: number;
+            /** Pnl Economic Base */
+            pnl_economic_base: number;
+            /** Pnl Economic Native */
+            pnl_economic_native: number;
+            /** Pnl Native */
+            pnl_native: number;
+            /** Total Dividends */
+            total_dividends: number;
+            /**
+             * Total Dividends Base
+             * @description received: its pay date has come
+             */
+            total_dividends_base: number;
+            /** Total Income */
+            total_income: number;
+            /** Total Income Base */
+            total_income_base: number;
+            /** Total Invested */
+            total_invested: number;
+            /** Total Invested Base */
+            total_invested_base: number;
+            /** Total Trades */
+            total_trades: number;
+            /** Win Rate */
+            win_rate: number;
+            /** Wins */
+            wins: number;
+            /** Ytd Closed */
+            ytd_closed: number;
+            /** Ytd Economic Realized Base */
+            ytd_economic_realized_base: number;
+            /** Ytd Economic Realized Native */
+            ytd_economic_realized_native: number;
+            /** Ytd Realized Base */
+            ytd_realized_base: number;
+            /** Ytd Realized Native */
+            ytd_realized_native: number;
+        };
+        /** BookExposureOut */
+        BookExposureOut: {
+            /** Currency */
+            currency: string;
+            /**
+             * Entry Value
+             * @description entry price x shares of the long lots, native
+             */
+            entry_value: number;
+            /**
+             * Key
+             * @description provider symbol, upper case
+             */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Net
+             * @description stock + options
+             */
+            net: number;
+            /**
+             * Options
+             * @description delta notional of its options
+             */
+            options: number;
+            /**
+             * Price
+             * @description last price of the shares, native
+             */
+            price: number | null;
+            /**
+             * Quoted
+             * @description false = the holding has no provider symbol, so no price history
+             */
+            quoted: boolean;
+            /** Shares */
+            shares: number;
+            /**
+             * Stock
+             * @description market value of the shares, shorts negative
+             */
+            stock: number;
+        };
+        /** BookLeverageOut */
+        BookLeverageOut: {
+            /** Options */
+            options: number;
+            /** Stocks */
+            stocks: number;
+            /**
+             * Total
+             * @description shares and options of one symbol netted first
+             */
+            total: number;
+        };
+        /** BookTotalsOut */
+        BookTotalsOut: {
+            /** Base Currency */
+            base_currency: string;
+            /** Cash */
+            cash: number;
+            /** Cash Known */
+            cash_known: boolean;
+            /** Exposure */
+            exposure: components["schemas"]["BookExposureOut"][];
+            /** Gross */
+            gross: number;
+            /** @description multiples of NAV; null until the cash is known */
+            leverage: components["schemas"]["BookLeverageOut"] | null;
+            /**
+             * Nav
+             * @description stocks + options + cash; never delta notional
+             */
+            nav: number;
+            /** Net */
+            net: number;
+            option_totals: components["schemas"]["OptionTotalsOut"];
+            /**
+             * Options
+             * @description market value (premium), short lots negative
+             */
+            options: number;
+            /**
+             * Risk Nav
+             * @description nav, or gross when nav <= 0: what risk weights divide by
+             */
+            risk_nav: number;
+            /** Short */
+            short: number;
+            /**
+             * Stocks
+             * @description market value, shorts negative; a lot without a quote at its entry price
+             */
+            stocks: number;
+            /**
+             * Unpriced
+             * @description stock lots carried at entry for want of a quote
+             */
+            unpriced: number;
+        };
+        /** BrokerBalance */
+        BrokerBalance: {
+            /**
+             * Balance
+             * @description decimal string, as the broker showed it
+             */
+            balance: string;
+            /** Currency */
+            currency: string;
+            /** Wallet */
+            wallet: string;
+        };
+        /** BrokerOpening */
+        BrokerOpening: {
+            /**
+             * Adjustment Thb
+             * @description broker's total - the cash PORT had on that day; not a gain
+             */
+            adjustment_thb: number | null;
+            /** As Of */
+            as_of: string;
+            /** Balances */
+            balances: components["schemas"]["BrokerBalance"][];
+            /** Note */
+            note: string;
+            /** Source Ref */
+            source_ref: string;
+        };
+        /** BrokerOpeningAccount */
+        BrokerOpeningAccount: {
+            /** Account Id */
+            account_id: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Locked
+             * @description the period up to the newest opening is closed
+             */
+            locked: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Openings
+             * @description newest first
+             */
+            openings: components["schemas"]["BrokerOpening"][];
+            /** Wallets */
+            wallets: components["schemas"]["BrokerWallet"][];
+            /** @description the year-end still to be set, 28 Dec to 31 Jan */
+            year_end: components["schemas"]["BrokerYearEnd"] | null;
+        };
+        /** BrokerOpeningEntry */
+        BrokerOpeningEntry: {
+            /** Book Date */
+            book_date: string;
+            /** Currency */
+            currency: string;
+            /** Net Cash */
+            net_cash: string;
+            /** Symbol */
+            symbol: string | null;
+            /** Trade Date */
+            trade_date: string;
+            /** Type */
+            type: string;
+            /** Wallet */
+            wallet: string;
+        };
+        /** BrokerOpeningResult */
+        BrokerOpeningResult: {
+            /** Account Id */
+            account_id: string;
+            /** Adjustment Thb */
+            adjustment_thb: number;
+            /** As Of */
+            as_of: string;
+            /** Broker Total Thb */
+            broker_total_thb: number;
+            /**
+             * Cash Before Thb
+             * @description PORT's cash at the end of that day before this
+             */
+            cash_before_thb: number;
+            /**
+             * Entries After
+             * @description entries dated later, which move the balance from there
+             */
+            entries_after: number;
+            /** Latest After */
+            latest_after: components["schemas"]["BrokerOpeningEntry"][];
+            /**
+             * Replaces
+             * @description the same day was set before
+             */
+            replaces: boolean;
+            /**
+             * Starts Journal
+             * @description the account kept no cash journal until now
+             */
+            starts_journal: boolean;
+            /** Wallets */
+            wallets: components["schemas"]["BrokerOpeningWallet"][];
+        };
+        /** BrokerOpeningWallet */
+        BrokerOpeningWallet: {
+            /** Broker */
+            broker: string;
+            /** Currency */
+            currency: string;
+            /** Difference */
+            difference: string;
+            /** Journal */
+            journal: string;
+            /** Wallet */
+            wallet: string;
+        };
+        /** BrokerOpeningsOut */
+        BrokerOpeningsOut: {
+            /** Accounts */
+            accounts: components["schemas"]["BrokerOpeningAccount"][];
+            /**
+             * Suggested As Of
+             * @description the last US session that has closed
+             */
+            suggested_as_of: string;
+        };
+        /** BrokerWallet */
+        BrokerWallet: {
+            /** Currency */
+            currency: string;
+            /**
+             * Label
+             * @description the wallet's name in the broker's app
+             */
+            label: string | null;
+            /** Wallet */
+            wallet: string;
+        };
+        /** BrokerYearEnd */
+        BrokerYearEnd: {
+            /** As Of */
+            as_of: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "soon" | "due";
+        };
+        /**
          * ChainOrigin
          * @description The part every options answer shares: from which moment its quotes are.
          */
@@ -152,6 +516,101 @@ export interface components {
             /** Time */
             time: number;
         };
+        /**
+         * DividendAmounts
+         * @description Received = the pay date has come; pending = declared, not paid yet.
+         */
+        DividendAmounts: {
+            /**
+             * Next Day
+             * @description the first day more money arrives
+             */
+            next_day: string | null;
+            /** Pending */
+            pending: number;
+            /** Pending Count */
+            pending_count: number;
+            /** Pending Native */
+            pending_native: {
+                [key: string]: number;
+            };
+            /** Received */
+            received: number;
+            /**
+             * Received Native
+             * @description per currency paid in, never added together
+             */
+            received_native: {
+                [key: string]: number;
+            };
+        };
+        /** DividendPayout */
+        DividendPayout: {
+            /**
+             * Amount
+             * @description received + pending
+             */
+            amount: number;
+            /** Asset */
+            asset: string;
+            /** Currency */
+            currency: string;
+            /** Last Day */
+            last_day: string;
+            /** Payments */
+            payments: number;
+            /** Pending */
+            pending: number;
+            /**
+             * Per Unit
+             * @description in `currency`, each ex-date once
+             */
+            per_unit: number;
+        };
+        /** DividendPeriod */
+        DividendPeriod: {
+            /**
+             * Payouts
+             * @description largest first
+             */
+            payouts: components["schemas"]["DividendPayout"][];
+            /** Pending */
+            pending: number;
+            /**
+             * Period
+             * @description 2026-12 / 2026-Q4 / 2026
+             */
+            period: string;
+            /** Received */
+            received: number;
+            /** Received Native */
+            received_native: {
+                [key: string]: number;
+            };
+            /** Total */
+            total: number;
+        };
+        /**
+         * DividendTotalsOut
+         * @description /dividends/totals — bt_core::dividend, the one place dividends are added up.
+         */
+        DividendTotalsOut: {
+            /** Accounts */
+            accounts: {
+                [key: string]: components["schemas"]["DividendAmounts"];
+            };
+            /** Base Currency */
+            base_currency: string;
+            /** Months */
+            months: components["schemas"]["DividendPeriod"][];
+            /** Quarters */
+            quarters: components["schemas"]["DividendPeriod"][];
+            /** Today */
+            today: string;
+            total: components["schemas"]["DividendAmounts"];
+            /** Years */
+            years: components["schemas"]["DividendPeriod"][];
+        };
         /** FootprintCandle */
         FootprintCandle: {
             /** Close */
@@ -212,6 +671,11 @@ export interface components {
         FootprintLevel: {
             /** Buyvol */
             buyVol: number;
+            /**
+             * Neutralvol
+             * @description US: volume without a side (auction crosses), on top of buyVol + sellVol; null for crypto
+             */
+            neutralVol: number | null;
             /**
              * Offvol
              * @description US: off-exchange (FINRA ADF/TRF) volume in the row, either side; null for crypto
@@ -532,7 +996,7 @@ export interface components {
             prints: number;
             /**
              * Quotesidedshare
-             * @description share of volume the quote decided (Webull side / NBBO)
+             * @description share of volume the best bid / ask decided
              */
             quoteSidedShare: number | null;
             /** Retautocorr */
@@ -595,7 +1059,7 @@ export interface components {
             days: components["schemas"]["HedgeDay"][];
             /**
              * Daysstored
-             * @description days the recorder kept (GEX readings)
+             * @description days with a GEX reading
              */
             daysStored: number;
             /** Daysused */
@@ -626,18 +1090,644 @@ export interface components {
             sipErrors: components["schemas"]["OrderflowDayError"][];
             /**
              * Sippending
-             * @description SIP sessions still to pull for the recorded days; null for webull
+             * @description SIP sessions still to pull for those days; null for webull
              */
             sipPending: number | null;
             /** Sipprogress */
             sipProgress: components["schemas"]["OrderflowProgress"][];
             /**
              * Source
-             * @description sip (every print, Alpaca) | webull (the recorder)
+             * @description sip (every print, Alpaca) | webull (prints recorded until 2026-12-24)
              */
             source: string;
             /** Symbol */
             symbol: string;
+        };
+        /** LoanCase */
+        LoanCase: {
+            /**
+             * Case
+             * @description NOW = carrying on
+             * @enum {string}
+             */
+            case: "NOW" | "ONCE" | "ONCE_SMALLER" | "EACH" | "CLOSE" | "RATE";
+            /**
+             * Interest
+             * @description still to come
+             */
+            interest: number | null;
+            /**
+             * Months Sooner
+             * @description negative = later
+             */
+            months_sooner: number | null;
+            /**
+             * Paid Now
+             * @description today, the penalty with it
+             */
+            paid_now: number;
+            /**
+             * Payment
+             * @description each payment after today; FLEXIBLE: a month
+             */
+            payment: number | null;
+            /** Payments */
+            payments: number;
+            /** Payoff Date */
+            payoff_date: string | null;
+            /** Penalty */
+            penalty: number;
+            /**
+             * Rate
+             * @description percent a year from tomorrow, as a reducing rate
+             */
+            rate: number;
+            /**
+             * Saved
+             * @description interest and penalty less than NOW; negative = more
+             */
+            saved: number | null;
+            /**
+             * To Pay
+             * @description from today to the end, paid_now with it
+             */
+            to_pay: number | null;
+        };
+        /** LoanCostOut */
+        LoanCostOut: {
+            /** Arrears */
+            arrears: number;
+            /**
+             * Available
+             * @description left of the credit limit
+             */
+            available: number | null;
+            /** Days Left */
+            days_left: number | null;
+            /** Drawn */
+            drawn: number;
+            /**
+             * Effective Rate
+             * @description with the fees kept back, over the agreed plan
+             */
+            effective_rate: number | null;
+            /** Fee Cost */
+            fee_cost: number;
+            /** Fees Due */
+            fees_due: number;
+            /** Id */
+            id: string;
+            /** Installment */
+            installment: number | null;
+            /**
+             * Interest Cost
+             * @description all interest so far, paid or not
+             */
+            interest_cost: number;
+            /** Interest Due */
+            interest_due: number;
+            /**
+             * Interest Left
+             * @description still to come until payoff_date
+             */
+            interest_left: number | null;
+            /**
+             * Interest Month
+             * @description a month's interest now: pay less and the debt grows
+             */
+            interest_month: number;
+            /**
+             * Needed Per Month
+             * @description FLEXIBLE with a due date: to be done by then
+             */
+            needed_per_month: number | null;
+            /** Next Amount */
+            next_amount: number | null;
+            /** Next Date */
+            next_date: string | null;
+            /** Overdue Since */
+            overdue_since: string | null;
+            /**
+             * Overpaid
+             * @description paid above all that was owed: an entry must be wrong
+             */
+            overpaid: number;
+            /**
+             * Owed
+             * @description principal + interest + fees, today
+             */
+            owed: number;
+            /**
+             * Pace
+             * @description FLEXIBLE: paid a month lately; null = under 3 months of record
+             */
+            pace: number | null;
+            /** Paid */
+            paid: number;
+            /** Paid Fees */
+            paid_fees: number;
+            /** Paid Interest */
+            paid_interest: number;
+            /** Paid Principal */
+            paid_principal: number;
+            /** Paid This Month */
+            paid_this_month: number;
+            /**
+             * Payoff Date
+             * @description FLEXIBLE: an estimate from `pace`
+             */
+            payoff_date: string | null;
+            /** Principal */
+            principal: number;
+            /**
+             * Rate
+             * @description percent a year today, as a reducing rate
+             */
+            rate: number;
+            /**
+             * Schedule
+             * @description the payments still to come
+             */
+            schedule: components["schemas"]["LoanPlanned"][];
+            /**
+             * Share
+             * @description how much of the money received went into the portfolio, 0 to 1
+             */
+            share: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "upcoming" | "open" | "overdue" | "closed";
+            /**
+             * To Pay
+             * @description all the payments still to come until payoff_date
+             */
+            to_pay: number | null;
+            /**
+             * Whole Cost
+             * @description interest and fees from the first day to payoff_date
+             */
+            whole_cost: number | null;
+        };
+        /** LoanEntry */
+        LoanEntry: {
+            /** Account Id */
+            account_id: string | null;
+            /**
+             * Adjusted
+             * @description CHECK: the lender's figure less ours
+             */
+            adjusted: number | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Balance
+             * @description principal owed after it
+             */
+            balance: number | null;
+            /**
+             * Book Amount
+             * @description how much of it went into or came out of the portfolio
+             */
+            book_amount: number;
+            /** Date */
+            date: string;
+            /**
+             * Fee
+             * @description DRAW: kept back by the lender
+             */
+            fee: number;
+            /** Fees */
+            fees: number | null;
+            /** Id */
+            id: string;
+            /** Interest */
+            interest: number | null;
+            /**
+             * Kind
+             * @description CHECK = the lender's own balance
+             * @enum {string}
+             */
+            kind: "DRAW" | "PAYMENT" | "FEE" | "CHECK";
+            /** Note */
+            note: string;
+            /** Paid From */
+            paid_from: ("POCKET" | "BOOK") | null;
+            /** Prepay Effect */
+            prepay_effect: "SMALLER" | null;
+            /** Principal */
+            principal: number | null;
+            /**
+             * Reversed
+             * @description undone: counted nowhere, the split is null
+             */
+            reversed: boolean;
+        };
+        /**
+         * LoanInvested
+         * @description The part of all loans that is in the portfolio, each by its `share`.
+         */
+        LoanInvested: {
+            /**
+             * Cost
+             * @description interest and fees so far, paid or not
+             */
+            cost: number;
+            /**
+             * Owed
+             * @description principal + interest + fees not paid yet
+             */
+            owed: number;
+            /** Principal */
+            principal: number;
+            /**
+             * Rate
+             * @description percent a year with fees, weighted by principal; null = nothing owed
+             */
+            rate: number | null;
+        };
+        /** LoanOut */
+        LoanOut: {
+            /** Arrears */
+            arrears: number;
+            /**
+             * Available
+             * @description left of the credit limit
+             */
+            available: number | null;
+            /** Compound Unpaid */
+            compound_unpaid: boolean;
+            /**
+             * Contract Installment
+             * @description typed from the contract; null = worked out
+             */
+            contract_installment: number | null;
+            /** Credit Limit */
+            credit_limit: number | null;
+            /**
+             * Day Count
+             * @enum {string}
+             */
+            day_count: "ACTUAL" | "MONTHLY";
+            /** Days Left */
+            days_left: number | null;
+            /** Drawn */
+            drawn: number;
+            /** Due Date */
+            due_date: string | null;
+            /**
+             * Effective Rate
+             * @description with the fees kept back, over the agreed plan
+             */
+            effective_rate: number | null;
+            /**
+             * Entries
+             * @description oldest first
+             */
+            entries: components["schemas"]["LoanEntry"][];
+            /** Fee Cost */
+            fee_cost: number;
+            /** Fees Due */
+            fees_due: number;
+            /** First Payment */
+            first_payment: string | null;
+            /** Frequency Months */
+            frequency_months: number;
+            /** Id */
+            id: string;
+            /** Installment */
+            installment: number | null;
+            /**
+             * Interest Cost
+             * @description all interest so far, paid or not
+             */
+            interest_cost: number;
+            /** Interest Due */
+            interest_due: number;
+            /**
+             * Interest Left
+             * @description still to come until payoff_date
+             */
+            interest_left: number | null;
+            /**
+             * Interest Month
+             * @description a month's interest now: pay less and the debt grows
+             */
+            interest_month: number;
+            /** Lender */
+            lender: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "BULLET" | "FLEXIBLE";
+            /** Min Payment */
+            min_payment: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Needed Per Month
+             * @description FLEXIBLE with a due date: to be done by then
+             */
+            needed_per_month: number | null;
+            /** Next Amount */
+            next_amount: number | null;
+            /** Next Date */
+            next_date: string | null;
+            /** Note */
+            note: string;
+            /** Overdue Since */
+            overdue_since: string | null;
+            /**
+             * Overpaid
+             * @description paid above all that was owed: an entry must be wrong
+             */
+            overpaid: number;
+            /**
+             * Owed
+             * @description principal + interest + fees, today
+             */
+            owed: number;
+            /**
+             * Pace
+             * @description FLEXIBLE: paid a month lately; null = under 3 months of record
+             */
+            pace: number | null;
+            /** Paid */
+            paid: number;
+            /** Paid Fees */
+            paid_fees: number;
+            /** Paid Interest */
+            paid_interest: number;
+            /** Paid Principal */
+            paid_principal: number;
+            /** Paid This Month */
+            paid_this_month: number;
+            /**
+             * Payoff Date
+             * @description FLEXIBLE: an estimate from `pace`
+             */
+            payoff_date: string | null;
+            /** Principal */
+            principal: number;
+            /**
+             * Rate
+             * @description percent a year today, as a reducing rate
+             */
+            rate: number;
+            /**
+             * Rate Basis
+             * @enum {string}
+             */
+            rate_basis: "REDUCING" | "FLAT";
+            /**
+             * Rates
+             * @description oldest first, as agreed (a flat rate stays flat here)
+             */
+            rates: components["schemas"]["LoanRate"][];
+            /**
+             * Schedule
+             * @description the payments still to come
+             */
+            schedule: components["schemas"]["LoanPlanned"][];
+            /**
+             * Share
+             * @description how much of the money received went into the portfolio, 0 to 1
+             */
+            share: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "upcoming" | "open" | "overdue" | "closed";
+            /** Term Months */
+            term_months: number | null;
+            /**
+             * To Pay
+             * @description all the payments still to come until payoff_date
+             */
+            to_pay: number | null;
+            /**
+             * Whole Cost
+             * @description interest and fees from the first day to payoff_date
+             */
+            whole_cost: number | null;
+        };
+        /** LoanPaymentPreview */
+        LoanPaymentPreview: {
+            /** Arrears */
+            arrears: number;
+            /** Fees */
+            fees: number;
+            /** Interest */
+            interest: number;
+            /** Interest Due */
+            interest_due: number;
+            /** Interest Left */
+            interest_left: number | null;
+            /** Interest Left Before */
+            interest_left_before: number | null;
+            /** Overpaid */
+            overpaid: number;
+            /**
+             * Owed
+             * @description after it
+             */
+            owed: number;
+            /** Payoff Before */
+            payoff_before: string | null;
+            /** Payoff Date */
+            payoff_date: string | null;
+            /** Principal */
+            principal: number;
+        };
+        /** LoanPlanned */
+        LoanPlanned: {
+            /** Amount */
+            amount: number;
+            /**
+             * Balance
+             * @description principal owed after it
+             */
+            balance: number;
+            /** Date */
+            date: string;
+            /** Fees */
+            fees: number;
+            /** Interest */
+            interest: number;
+            /** Principal */
+            principal: number;
+        };
+        /** LoanRate */
+        LoanRate: {
+            /**
+             * From
+             * @description the first day at this rate
+             */
+            from: string;
+            /**
+             * Rate
+             * @description percent a year
+             */
+            rate: number;
+        };
+        /** LoanTotalsOut */
+        LoanTotalsOut: {
+            /** Fee Cost */
+            fee_cost: number;
+            /** Interest Cost */
+            interest_cost: number;
+            invested: components["schemas"]["LoanInvested"];
+            /** Open */
+            open: number;
+            /** Owed */
+            owed: number;
+            /** Principal */
+            principal: number;
+        };
+        /** LoanWhatIfOut */
+        LoanWhatIfOut: {
+            /**
+             * Items
+             * @description NOW first
+             */
+            items: components["schemas"]["LoanCase"][];
+        };
+        /** LoansOut */
+        LoansOut: {
+            /** As Of */
+            as_of: string;
+            /**
+             * Items
+             * @description late first, then the soonest payment, closed last
+             */
+            items: components["schemas"]["LoanOut"][];
+            totals: components["schemas"]["LoanTotalsOut"];
+        };
+        /** NetDeltaOut */
+        NetDeltaOut: {
+            /**
+             * Shares
+             * @description as if this many shares were held
+             */
+            shares: number;
+            /** Underlying */
+            underlying: string;
+            /** Usd */
+            usd: number;
+        };
+        /**
+         * OpenPositionsLastOut
+         * @description GET /api/v2/portfolio/open-positions/last (book_last.py).
+         */
+        OpenPositionsLastOut: {
+            /**
+             * As Of
+             * @description when these prices were read; null = nothing saved for today's book
+             */
+            as_of: string | null;
+            payload: components["schemas"]["OpenPositionsOut"] | null;
+        };
+        /** OpenPositionsOut */
+        OpenPositionsOut: {
+            book: components["schemas"]["BookTotalsOut"];
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            }[];
+            /** Positions */
+            positions: {
+                [key: string]: unknown;
+            }[];
+            /** Thb Per Usd */
+            thb_per_usd: number;
+        };
+        /**
+         * OptionRate
+         * @description The short rate options are priced at (risk_free.py).
+         */
+        OptionRate: {
+            /** Asof */
+            asOf: string | null;
+            /** Continuous */
+            continuous: number;
+            /** Quoted */
+            quoted: number;
+            /** Source */
+            source: string | null;
+        };
+        /**
+         * OptionTermsOut
+         * @description GET /api/options/{symbol}/terms
+         */
+        OptionTermsOut: {
+            /**
+             * Exercise
+             * @enum {string}
+             */
+            exercise: "american" | "european";
+            rate: components["schemas"]["OptionRate"];
+            /** Symbol */
+            symbol: string;
+        };
+        /** OptionTotalsOut */
+        OptionTotalsOut: {
+            /** Delta Notional */
+            delta_notional: number | null;
+            /**
+             * Delta Notional Up1
+             * @description after the one underlying rises 1%; null with several
+             */
+            delta_notional_up1: number | null;
+            /**
+             * Delta Usd
+             * @description delta exposure
+             */
+            delta_usd: number | null;
+            /**
+             * Gamma Usd
+             * @description delta exposure added per 1% move
+             */
+            gamma_usd: number | null;
+            /**
+             * Known Value
+             * @description market value of the lots that have a delta
+             */
+            known_value: number;
+            /** Long Premium Usd */
+            long_premium_usd: number;
+            /** Long Value */
+            long_value: number;
+            /** Longs */
+            longs: number;
+            /** Lots */
+            lots: number;
+            /**
+             * Net Delta
+             * @description per underlying, largest first
+             */
+            net_delta: components["schemas"]["NetDeltaOut"][];
+            /**
+             * No Greeks
+             * @description lots without a delta: the delta figures leave them out
+             */
+            no_greeks: number;
+            /** Short Calls */
+            short_calls: number;
+            /** Shorts */
+            shorts: number;
+            /**
+             * Theta Usd
+             * @description per calendar day
+             */
+            theta_usd: number | null;
+            /**
+             * Vega Usd
+             * @description per 1 point of IV
+             */
+            vega_usd: number | null;
         };
         /** OptionsLastVerified */
         OptionsLastVerified: {
@@ -692,6 +1782,116 @@ export interface components {
             pages: number;
             /** Prints */
             prints: number;
+        };
+        /**
+         * PortfolioAccount
+         * @description A row of portfolio_accounts.
+         */
+        PortfolioAccount: {
+            /**
+             * Account Type
+             * @default null
+             */
+            account_type: string | null;
+            /**
+             * Broker
+             * @default null
+             */
+            broker: string | null;
+            /** Country */
+            country: string;
+            /**
+             * Created At
+             * @default null
+             */
+            created_at: string | null;
+            /** Currency */
+            currency: string;
+            /**
+             * Fund Id
+             * @default null
+             */
+            fund_id: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Is Active
+             * @default null
+             */
+            is_active: number | null;
+            /**
+             * Ledger Cutover
+             * @default null
+             */
+            ledger_cutover: string | null;
+            /**
+             * Ledger Cutover At
+             * @default null
+             */
+            ledger_cutover_at: string | null;
+            /**
+             * Ledger Cutover Baseline
+             * @default null
+             */
+            ledger_cutover_baseline: string | null;
+            /** Ledger Mode */
+            ledger_mode: string;
+            /**
+             * Markets
+             * @default null
+             */
+            markets: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Updated At
+             * @default null
+             */
+            updated_at: string | null;
+        };
+        /** PortfolioSummaryOut */
+        PortfolioSummaryOut: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountStatOut"][];
+            /** Base Currency */
+            base_currency: string;
+            /**
+             * Cash Is Estimate
+             * @description false once every active account has been reconciled at least once
+             */
+            cash_is_estimate: boolean;
+            /** Global Win Rate */
+            global_win_rate: number;
+            /** Thb Per Usd */
+            thb_per_usd: number;
+            /** Total Cash Adjustment Base */
+            total_cash_adjustment_base: number;
+            /** Total Cash Base */
+            total_cash_base: number;
+            /** Total Cash Derived Base */
+            total_cash_derived_base: number;
+            /** Total Cash Fx Base */
+            total_cash_fx_base: number;
+            /** Total Economic Pnl Base */
+            total_economic_pnl_base: number;
+            /** Total Open Cost Base */
+            total_open_cost_base: number;
+            /** Total Options Delta Notional Base */
+            total_options_delta_notional_base: number;
+            /** Total Options Mv Base */
+            total_options_mv_base: number;
+            /** Total Options Realized Base */
+            total_options_realized_base: number;
+            /** Total Options Unrealized Base */
+            total_options_unrealized_base: number;
+            /** Total Pnl Base */
+            total_pnl_base: number;
+            /** Total Ytd Economic Realized Base */
+            total_ytd_economic_realized_base: number;
+            /** Total Ytd Realized Base */
+            total_ytd_realized_base: number;
+            /** Ytd Year */
+            ytd_year: number;
         };
         /**
          * ProviderStatus
@@ -855,6 +2055,406 @@ export interface components {
             sme: components["schemas"]["SmePart"];
             spf: components["schemas"]["SpfPart"];
         };
+        /** RiskLineBehaviour */
+        RiskLineBehaviour: {
+            /** Days */
+            days: number;
+            /**
+             * Mean Added
+             * @description mean σ the next 10 days' trades added
+             */
+            mean_added: number | null;
+            /**
+             * Ratio Ahead
+             * @description σ 10 days later ÷ the book's median σ
+             */
+            ratio_ahead: number | null;
+            /**
+             * Share Added
+             * @description share of days after which trades added σ
+             */
+            share_added: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "NORMAL" | "AFTER_GAIN" | "DRAWDOWN";
+        };
+        /**
+         * RiskLineOut
+         * @description GET /api/v2/portfolio/risk/line — the book's own past, never a signal.
+         */
+        RiskLineOut: {
+            /**
+             * Behaviour
+             * @default []
+             */
+            behaviour: components["schemas"]["RiskLineBehaviour"][];
+            /**
+             * End
+             * @default null
+             */
+            end: string | null;
+            /** Engine */
+            engine: string;
+            /**
+             * Gain Cut
+             * @default null
+             */
+            gain_cut: number | null;
+            /** @default null */
+            latest: components["schemas"]["RiskLinePoint"] | null;
+            /**
+             * Live Deltas
+             * @description option lots of the newest day priced with POSITIONS' delta
+             * @default 0
+             */
+            live_deltas: number;
+            /**
+             * Note
+             * @default null
+             */
+            note: string | null;
+            /** @default null */
+            params: components["schemas"]["RiskLineParams"] | null;
+            /** Points */
+            points: components["schemas"]["RiskLinePoint"][];
+            /**
+             * Scope
+             * @default null
+             */
+            scope: string | null;
+            /**
+             * Sigma Median
+             * @default null
+             */
+            sigma_median: number | null;
+            /**
+             * Start
+             * @default null
+             */
+            start: string | null;
+            /**
+             * Top Days
+             * @default []
+             */
+            top_days: components["schemas"]["RiskLineTopDay"][];
+            /**
+             * Twr Pct
+             * @default null
+             */
+            twr_pct: number | null;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** RiskLineParams */
+        RiskLineParams: {
+            /** Ahead */
+            ahead: number;
+            /** Alpha */
+            alpha: number;
+            /** Bench */
+            bench: string;
+            /** Dd Cut */
+            dd_cut: number;
+            /** Gain Quantile */
+            gain_quantile: number;
+            /** Lookback */
+            lookback: number;
+            /** Tail Window */
+            tail_window: number;
+            /** Vol Window */
+            vol_window: number;
+        };
+        /**
+         * RiskLinePoint
+         * @description One day of the book. Fractions of NAV unless named _thb; σ annualised.
+         */
+        RiskLinePoint: {
+            /**
+             * Bench Sigma
+             * @description the same σ of SPY in THB
+             */
+            bench_sigma: number | null;
+            /**
+             * Cvar
+             * @description 1-day CVaR 95% from the last 250 days, fraction of NAV
+             */
+            cvar: number | null;
+            /**
+             * Cvar Of Gain
+             * @description cvar_thb ÷ gain_thb when the gain is positive
+             */
+            cvar_of_gain: number | null;
+            /** Cvar Thb */
+            cvar_thb: number | null;
+            /** Date */
+            date: string;
+            /**
+             * Decision
+             * @description sigma − sigma_hold: what that day's trades did to σ
+             */
+            decision: number | null;
+            /** Drawdown */
+            drawdown: number | null;
+            /**
+             * Eff N
+             * @description (Σ|e|)² ÷ Σe² — how many equal positions the book is like
+             */
+            eff_n: number | null;
+            /**
+             * Gain Thb
+             * @description gain since the first day, net of flows
+             */
+            gain_thb: number | null;
+            /**
+             * Gross
+             * @description Σ|exposure| ÷ NAV, options as delta × underlying
+             */
+            gross: number | null;
+            /** Iv Assumed */
+            iv_assumed: boolean;
+            /** Nav */
+            nav: number;
+            /** Net */
+            net: number | null;
+            /**
+             * Options Share
+             * @description share of gross exposure that is option delta
+             */
+            options_share: number;
+            /**
+             * R Back
+             * @description TWR return of the last 20 days
+             */
+            r_back: number | null;
+            /**
+             * Sigma
+             * @description ex-ante σ: today's weights × the last 60 days of returns
+             */
+            sigma: number | null;
+            /**
+             * Sigma Hold
+             * @description σ of yesterday's quantities at today's prices
+             */
+            sigma_hold: number | null;
+            /** State */
+            state: ("NORMAL" | "AFTER_GAIN" | "DRAWDOWN") | null;
+            /** Top1 */
+            top1: number | null;
+            /** Top5 */
+            top5: number | null;
+            /** Twr Index */
+            twr_index: number;
+        };
+        /** RiskLineTopDay */
+        RiskLineTopDay: {
+            /** Date */
+            date: string;
+            /** Decision */
+            decision: number;
+            /** Sigma */
+            sigma: number | null;
+            /** State */
+            state: ("NORMAL" | "AFTER_GAIN" | "DRAWDOWN") | null;
+            /** Symbols */
+            symbols: string[];
+        };
+        /** RotationFlows */
+        RotationFlows: {
+            /** In */
+            in: number[];
+            /** Out */
+            out: number[];
+            /**
+             * Switch
+             * @description moved between rows, not in or out of the book
+             */
+            switch: number[];
+        };
+        /** RotationMarker */
+        RotationMarker: {
+            /** Date */
+            date: string;
+            /** From */
+            from: number;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "cut";
+            /** Label */
+            label: string;
+            /** Pct */
+            pct: number;
+            /** To */
+            to: number;
+        };
+        /** RotationOptions */
+        RotationOptions: {
+            /** Closes */
+            closes: number[];
+            /**
+             * Delta Known
+             * @description opens of the week whose greeks were captured
+             */
+            delta_known: number[];
+            /** Delta Notional */
+            delta_notional: number[];
+            /** Keys */
+            keys: string[][];
+            /** Opens */
+            opens: number[];
+            /** Outside */
+            outside: number;
+            /** Premium Paid */
+            premium_paid: number[];
+            /** Premium Received */
+            premium_received: number[];
+            /** Realized */
+            realized: number[];
+            /** Underlyings */
+            underlyings: string[][];
+        };
+        /** RotationOut */
+        RotationOut: {
+            /** Base */
+            base: number[];
+            /**
+             * Base Currency
+             * @enum {string}
+             */
+            base_currency: "USD" | "THB";
+            /** Base Key */
+            base_key: string | null;
+            /**
+             * Base Mode
+             * @enum {string}
+             */
+            base_mode: "legacy" | "none";
+            /** Base Open Symbols */
+            base_open_symbols: string[];
+            /**
+             * Basis
+             * @constant
+             */
+            basis: "open_lot_entry_cost";
+            /**
+             * Choices
+             * @description rows a symbol can be put on
+             */
+            choices: string[];
+            /** Excluded */
+            excluded: number;
+            /**
+             * Flat Since
+             * @description first week of a flat opening run cut from the chart
+             */
+            flat_since: string | null;
+            flows: components["schemas"]["RotationFlows"];
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "theme" | "sector" | "account";
+            /** Markers */
+            markers: components["schemas"]["RotationMarker"][];
+            options: components["schemas"]["RotationOptions"];
+            /**
+             * Placements
+             * @description empty by account
+             */
+            placements: components["schemas"]["RotationPlacement"][];
+            /** Series */
+            series: components["schemas"]["RotationSeries"][];
+            /** Total */
+            total: number[];
+            /**
+             * Views
+             * @description theme → the view it stands for; empty by sector / account
+             */
+            views: {
+                [key: string]: string;
+            };
+            /** Weeks */
+            weeks: string[];
+        };
+        /** RotationPlacement */
+        RotationPlacement: {
+            /**
+             * Key
+             * @description the row it is drawn on
+             */
+            key: string;
+            /**
+             * Open
+             * @description a lot of it is held now
+             */
+            open: boolean;
+            /**
+             * Placed
+             * @description false = nobody has said where it belongs
+             */
+            placed: boolean;
+            /** Symbol */
+            symbol: string;
+        };
+        /** RotationSeries */
+        RotationSeries: {
+            /**
+             * In
+             * @description cost of lots opened that week
+             */
+            in: number[];
+            /** Key */
+            key: string;
+            /** Latest */
+            latest: number;
+            /** Open Symbols */
+            open_symbols: string[];
+            /**
+             * Out
+             * @description cost of lots closed that week
+             */
+            out: number[];
+            /** Peak */
+            peak: number;
+            /**
+             * Values
+             * @description open cost at each week-end
+             */
+            values: number[];
+        };
+        /** RotationTheme */
+        RotationTheme: {
+            /** Name */
+            name: string;
+            /** View */
+            view: string;
+        };
+        /** RotationThemesOut */
+        RotationThemesOut: {
+            /**
+             * Sectors
+             * @description ETF / future → what it holds
+             */
+            sectors: {
+                [key: string]: string;
+            };
+            /**
+             * Symbols
+             * @description symbol → theme
+             */
+            symbols: {
+                [key: string]: string;
+            };
+            /** Themes */
+            themes: components["schemas"]["RotationTheme"][];
+            /** Updated */
+            updated: string;
+            /** V */
+            v: number;
+        };
         /** RsCounts */
         RsCounts: {
             /** Downloaded */
@@ -907,7 +2507,7 @@ export interface components {
         RsListItem: {
             /**
              * Adv50
-             * @description average $ volume, 50 sessions
+             * @description average traded value, 50 sessions, in the market's currency
              */
             adv50: number | null;
             /**
@@ -950,7 +2550,7 @@ export interface components {
             name: string | null;
             /**
              * Ret3M
-             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @description price return over the last 63 sessions, %, NOT against the reference (absent in files computed before 2026-12-15)
              * @default null
              */
             ret3m: number | null;
@@ -970,14 +2570,14 @@ export interface components {
             rs_6m: number | null;
             /**
              * Rs Raw
-             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             * @description (1+S_stock)/(1+S_reference)*100 over the same dates
              */
             rs_raw: number | null;
             /** Sector */
             sector: string | null;
             /**
              * Symbol
-             * @description Yahoo spelling (BRK-B)
+             * @description Yahoo spelling (BRK-B, PTT.BK)
              */
             symbol: string;
             /**
@@ -998,6 +2598,11 @@ export interface components {
             computed_at: string | null;
             counts: components["schemas"]["RsCounts"] | null;
             /**
+             * Currency
+             * @description USD · THB — of close, mcap and adv50
+             */
+            currency: string;
+            /**
              * Error
              * @default null
              */
@@ -1006,6 +2611,11 @@ export interface components {
             items: components["schemas"]["RsListItem"][];
             /** Liquid */
             liquid: boolean;
+            /**
+             * Market
+             * @description US · TH — each market is ranked on its own
+             */
+            market: string;
             /**
              * Not Falling
              * @description sort=fall only: names left out because their price is not falling
@@ -1020,6 +2630,11 @@ export interface components {
              * @default null
              */
             price_fields: boolean | null;
+            /**
+             * Reference
+             * @description what every share is measured against: SPY · TDEX (SET50)
+             */
+            reference: string;
             /** Returned */
             returned: number;
             /** Session */
@@ -1033,12 +2648,12 @@ export interface components {
         };
         /**
          * RsRow
-         * @description One ranked US stock of a session. Percentiles are 0–99 over every ranked name.
+         * @description One ranked share of a session. Percentiles are 0–99 over the ranked names of its own market.
          */
         RsRow: {
             /**
              * Adv50
-             * @description average $ volume, 50 sessions
+             * @description average traded value, 50 sessions, in the market's currency
              */
             adv50: number | null;
             /**
@@ -1070,7 +2685,7 @@ export interface components {
             name: string | null;
             /**
              * Ret3M
-             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @description price return over the last 63 sessions, %, NOT against the reference (absent in files computed before 2026-12-15)
              * @default null
              */
             ret3m: number | null;
@@ -1090,14 +2705,14 @@ export interface components {
             rs_6m: number | null;
             /**
              * Rs Raw
-             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             * @description (1+S_stock)/(1+S_reference)*100 over the same dates
              */
             rs_raw: number | null;
             /** Sector */
             sector: string | null;
             /**
              * Symbol
-             * @description Yahoo spelling (BRK-B)
+             * @description Yahoo spelling (BRK-B, PTT.BK)
              */
             symbol: string;
             /**
@@ -1124,13 +2739,18 @@ export interface components {
             /** Computed By */
             computed_by: string | null;
             counts: components["schemas"]["RsCounts"] | null;
+            /**
+             * Currency
+             * @description USD · THB — of close, mcap and adv50
+             */
+            currency: string;
             /** Device */
             device: string;
             /** Done */
             done: number;
             /**
              * Expected Session
-             * @description the latest US session whose data should be out
+             * @description the latest session whose data should be out (TH: a weekday, holiday or not)
              */
             expected_session: string;
             /** Last Check */
@@ -1144,15 +2764,25 @@ export interface components {
             /** Latest Session */
             latest_session: string | null;
             /**
+             * Market
+             * @description US · TH — each market is ranked on its own
+             */
+            market: string;
+            /**
              * Mode
              * @description auto · never · off (RS_RATING)
              */
             mode: string;
             /**
              * Phase
-             * @description universe · metadata · prices · compute
+             * @description session · universe · metadata · prices · compute
              */
             phase: string | null;
+            /**
+             * Reference
+             * @description what every share is measured against: SPY · TDEX (SET50)
+             */
+            reference: string;
             /**
              * Root
              * @description drive (shared folder) or local
@@ -1168,7 +2798,7 @@ export interface components {
             universe: components["schemas"]["RsUniverse"] | null;
             /**
              * Waiting
-             * @description why the run is paused (Yahoo cooldown)
+             * @description why the run is paused (Yahoo cooldown, or another market first)
              */
             waiting: string | null;
         };
@@ -1181,6 +2811,11 @@ export interface components {
             computed_at: string | null;
             counts: components["schemas"]["RsCounts"] | null;
             /**
+             * Currency
+             * @description USD · THB — of close, mcap and adv50
+             */
+            currency: string;
+            /**
              * Error
              * @default null
              */
@@ -1192,8 +2827,18 @@ export interface components {
             history: components["schemas"]["RsHistoryPoint"][] | null;
             /** @default null */
             industry: components["schemas"]["RsIndustry"] | null;
+            /**
+             * Market
+             * @description US · TH — each market is ranked on its own
+             */
+            market: string;
             /** Ranked */
             ranked: boolean;
+            /**
+             * Reference
+             * @description what every share is measured against: SPY · TDEX (SET50)
+             */
+            reference: string;
             /** @default null */
             row: components["schemas"]["RsRow"] | null;
             /** Session */
@@ -1212,7 +2857,7 @@ export interface components {
             as_of: string | null;
             /**
              * Id
-             * @description sp500
+             * @description sp500 · set
              */
             id: string;
             /** Name */
@@ -1420,6 +3065,188 @@ export interface components {
             rows: components["schemas"]["SpfRow"][];
             /** Title */
             title: string;
+        };
+        /** SubscriptionCostOut */
+        SubscriptionCostOut: {
+            /**
+             * Can Resume
+             * @description cancelled, and undoing it adds no charge of a past day
+             */
+            can_resume: boolean;
+            /**
+             * Charges
+             * @description how many times it has been charged
+             */
+            charges: number;
+            /**
+             * Days Left
+             * @description days to next_date, or else to renew_on; below 0 = waiting to be renewed
+             */
+            days_left: number | null;
+            /** Id */
+            id: string;
+            /** Next Date */
+            next_date: string | null;
+            /**
+             * Next Price
+             * @description the price on next_date, or else on renew_on
+             */
+            next_price: number | null;
+            /**
+             * Paid Thb
+             * @description each charge at the rate of its own day
+             */
+            paid_thb: number;
+            /** Paid This Year Thb */
+            paid_this_year_thb: number;
+            /**
+             * Per Month Thb
+             * @description 0 once nothing more is charged for
+             */
+            per_month_thb: number;
+            /**
+             * Price
+             * @description today's price, in the subscription's currency
+             */
+            price: number;
+            /**
+             * Renew On
+             * @description a term paid in full: the day of the next charge if the user renews; not counted until then
+             */
+            renew_on: string | null;
+            /**
+             * Status
+             * @description paid = paid once, done
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended" | "paid";
+            /**
+             * Usable Until
+             * @description paid up to this day; only when no charge follows
+             */
+            usable_until: string | null;
+        };
+        /** SubscriptionOut */
+        SubscriptionOut: {
+            /**
+             * Can Resume
+             * @description cancelled, and undoing it adds no charge of a past day
+             */
+            can_resume: boolean;
+            /** Cancelled On */
+            cancelled_on: string | null;
+            /**
+             * Charges
+             * @description how many times it has been charged
+             */
+            charges: number;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "THB" | "USD";
+            /**
+             * Cycle Months
+             * @description 0 = paid once, on start_date
+             */
+            cycle_months: number;
+            /**
+             * Days Left
+             * @description days to next_date, or else to renew_on; below 0 = waiting to be renewed
+             */
+            days_left: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Months
+             * @description taken for this many months; null = until cancelled
+             */
+            months: number | null;
+            /** Name */
+            name: string;
+            /** Next Date */
+            next_date: string | null;
+            /**
+             * Next Price
+             * @description the price on next_date, or else on renew_on
+             */
+            next_price: number | null;
+            /** Note */
+            note: string;
+            /**
+             * Paid Thb
+             * @description each charge at the rate of its own day
+             */
+            paid_thb: number;
+            /** Paid This Year Thb */
+            paid_this_year_thb: number;
+            /**
+             * Per Month Thb
+             * @description 0 once nothing more is charged for
+             */
+            per_month_thb: number;
+            /**
+             * Price
+             * @description today's price, in the subscription's currency
+             */
+            price: number;
+            /**
+             * Prices
+             * @description oldest first
+             */
+            prices: components["schemas"]["SubscriptionPrice"][];
+            /**
+             * Renew On
+             * @description a term paid in full: the day of the next charge if the user renews; not counted until then
+             */
+            renew_on: string | null;
+            /** Start Date */
+            start_date: string;
+            /**
+             * Status
+             * @description paid = paid once, done
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended" | "paid";
+            /**
+             * Usable Until
+             * @description paid up to this day; only when no charge follows
+             */
+            usable_until: string | null;
+        };
+        /** SubscriptionPrice */
+        SubscriptionPrice: {
+            /**
+             * From
+             * @description the first charge at this price
+             */
+            from: string;
+            /** Price */
+            price: number;
+        };
+        /** SubscriptionTotalsOut */
+        SubscriptionTotalsOut: {
+            /** Active */
+            active: number;
+            /** Paid Thb */
+            paid_thb: number;
+            /** Paid This Year Thb */
+            paid_this_year_thb: number;
+            /** Per Month Thb */
+            per_month_thb: number;
+            /** Per Year Thb */
+            per_year_thb: number;
+        };
+        /** SubscriptionsOut */
+        SubscriptionsOut: {
+            /** As Of */
+            as_of: string;
+            /**
+             * Items
+             * @description the soonest charge first
+             */
+            items: components["schemas"]["SubscriptionOut"][];
+            totals: components["schemas"]["SubscriptionTotalsOut"];
         };
     };
     responses: never;

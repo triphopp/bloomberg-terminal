@@ -4,12 +4,13 @@ import { QUERY_RETRY_ONCE } from "@/lib/constants";
 import { type StockQuote, marketJson, quoteQueryOptions } from "@/lib/market-data-client";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
+import { apiGet } from "../lib/api";
 import type { IvMinimumResponse } from "../lib/iv-minimum";
-import { patchQuote } from "../lib/live-quotes";
-import { SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
+import { patchOvernight, patchQuote } from "../lib/live-quotes";
+import { type OptionTerms, SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
 import { isOpenMarketState } from "../lib/stream-cadence";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
 
@@ -82,7 +83,27 @@ export function useStockQuote(symbol: string | null) {
     },
     [qc, streamSymbol, options.queryKey]
   );
-  useQuoteStream(streamSymbol ? [streamSymbol] : [], onTicks);
+  // Overnight trades (20:00–04:00 ET) move the OVN price in the header and the
+  // chart's OVN line; the candles are left alone. The last one is kept because
+  // a REST answer carries an overnight price up to a minute older, and for a
+  // thinly traded stock the next trade may be minutes away.
+  const lastNight = useRef<{ symbol: string; tick: QuoteTick } | null>(null);
+  const onOvernight = useCallback(
+    (ticks: Record<string, QuoteTick>) => {
+      const t = ticks[streamSymbol];
+      if (!t) return;
+      lastNight.current = { symbol: streamSymbol, tick: t };
+      qc.setQueryData<StockQuote>(options.queryKey, (prev) => patchOvernight(prev, t));
+    },
+    [qc, streamSymbol, options.queryKey]
+  );
+  useQuoteStream(streamSymbol ? [streamSymbol] : [], onTicks, true, onOvernight);
+  useEffect(() => {
+    const kept = lastNight.current;
+    if (!query.data || kept?.symbol !== streamSymbol) return;
+    const next = patchOvernight(query.data, kept.tick);
+    if (next !== query.data) qc.setQueryData<StockQuote>(options.queryKey, next);
+  }, [query.data, qc, streamSymbol, options.queryKey]);
 
   return query;
 }
@@ -314,6 +335,25 @@ export function useOptions(
     enabled: !!symbol,
     staleTime: 5 * 60_000,
     refetchInterval: refetchMs,
+    retry: QUERY_RETRY_ONCE,
+  });
+}
+
+/**
+ * What the page prices options with: exercise style and short rate, both the backend's
+ * (`option_contract.py`, `risk_free.py`; a saved chain's own rate). The page keeps neither —
+ * wait for the answer, never stand in a rate or test the symbol for a `^`.
+ */
+export function useOptionTerms(symbol: string | null, enabled = true, saved = SAVED_AUTO) {
+  return useQuery<OptionTerms>({
+    queryKey: ["options", "terms", symbol, saved],
+    queryFn: ({ signal }) =>
+      apiGet<OptionTerms>(
+        `/api/options/terms?${new URLSearchParams({ symbol: symbol as string, saved })}`,
+        signal
+      ),
+    enabled: !!symbol && enabled,
+    staleTime: 5 * 60_000,
     retry: QUERY_RETRY_ONCE,
   });
 }

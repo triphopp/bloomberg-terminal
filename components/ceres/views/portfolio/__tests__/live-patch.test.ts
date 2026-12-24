@@ -69,3 +69,10 @@ test("deltas chain across ticks", () => {
   payload = applyTicks(payload, { AAPL: { price: 111 } }, "THB");
   assert.equal(payload.positions[0].unrealized_pnl_base, 3330);
 });
+
+test("NAV moves with the rows, exposure waits for the refetch", () => {
+  const book = { stocks: 33_000, nav: 40_000, gross: 33_000 };
+  const payload = { positions: [usdPos], thb_per_usd: 33, book };
+  const out = applyTicks(payload, { AAPL: { price: 111 } }, "THB");
+  assert.deepEqual(out.book, { stocks: 33_330, nav: 40_330, gross: 33_000 });
+});

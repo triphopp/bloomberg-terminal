@@ -148,7 +148,7 @@ def test_candles_and_levels_equal_twin(m, monkeypatch):
     for from_min, step in ((0, 0.01), (0, 0.05), (387, 0.02), (391, 0.1)):
         (ri, rc), (ni, nc) = _twin_of(monkeypatch, lambda: sp._level_cols(sess, from_min // m * m, m, step))
         np.testing.assert_array_equal(ri, ni)
-        assert len(rc) == len(nc) == 5
+        assert len(rc) == len(nc) == len(sp.LEVEL_IN) + 2
         for a, b in zip(rc, nc):
             np.testing.assert_array_equal(a, b)
     empty = sp.Session("TEST", DAY, 0.01, START, False)
@@ -157,6 +157,70 @@ def test_candles_and_levels_equal_twin(m, monkeypatch):
     for call in (lambda: sp._candle_cols(empty, m), lambda: sp._level_cols(empty, 0, m, 0.01)):
         for ids, cols in _twin_of(monkeypatch, call):
             assert len(ids) == 0 and all(len(c) == 0 for c in cols)
+
+
+def _stray_session():
+    """100.00–100.05 on the exchanges for ten minutes, and off-exchange reports elsewhere."""
+    rows = []                                                       # minute, price, size, off
+    for m in range(10):
+        rows += [(m, 100.0 + c / 100, 100.0, False) for c in range(6)]
+        rows.append((m, 100.02, 50.0, True))
+    rows += [(3, 105.0, 7.0, True), (4, 97.0, 5.0, True),           # far away: strays
+             (5, 100.08, 9.0, True),                                # 3 ticks above the market: a trade
+             (6, 101.0, 11.0, False),                               # far, but on an exchange: a trade
+             (12, 103.0, 3.0, True)]                                # alone, no exchange print around it
+    rows.sort(key=lambda r: r[0])
+    minute = np.array([r[0] for r in rows], np.int64)
+    t = START + minute * 60 * 10**9 + np.arange(len(rows), dtype=np.int64) * 10**6
+    p, s = np.array([r[1] for r in rows]), np.array([r[2] for r in rows])
+    off, none = np.array([r[3] for r in rows]), np.zeros(len(rows), np.uint8)
+    sess = sp.Session("TEST", DAY, 0.01, START, False)
+    sp.merge(sess, sp._reduce_numpy(t.astype(np.int64), p, s, off.astype(np.uint8), none,
+                                    np.ones(len(rows), np.int8), none, START, 0.01))
+    return sess
+
+
+@pytest.mark.parametrize("engine", ["installed", "numpy"])
+def test_strays_leave_the_candle_and_trades_stay(engine, monkeypatch):
+    if engine == "numpy":
+        monkeypatch.setattr(sp, "_native", None)
+    sess = _stray_session()
+    c = {x["cid"]: x for x in sp.candles([sp.without_strays(sess)], 1)}
+    assert (c[3]["low"], c[3]["high"], c[3]["close"]) == (100.0, 100.05, 100.05)   # the stray came last
+    assert (c[4]["low"], c[4]["high"], c[4]["close"]) == (100.0, 100.05, 100.0)
+    assert c[5]["high"] == 100.08
+    assert c[6]["high"] == 101.0
+    assert c[12]["high"] == 103.0
+    assert c[3]["volume"] == 657.0                                  # every share still counts
+    levels = {x["openTime"]: x["levels"] for x in sp.footprint([sess], 1, 300, 12)["candles"]}
+    at3 = levels[int(sp.wall_ms(DAY, 3))]
+    assert max(lv["priceHigh"] for lv in at3) < 100.2
+    assert sess.bars["high"].max() == 105.0                         # what is stored is not touched
+
+
+@needs_build
+@pytest.mark.parametrize("seed", [41, 42, 43])
+def test_clean_equals_twin(seed, monkeypatch):
+    sess = _session_obj(seed)
+    rng = np.random.default_rng(seed)
+    only_off = rng.random(len(sess.grid_k)) < 0.2                   # rows no exchange traded at, some far away
+    sess.grid["off"] = np.where(only_off, sess.grid["buy"] + sess.grid["sell"] + sess.grid["neutral"], 0.0)
+    lone = np.isin(sess.grid_minute, [50, 51, 52, 53])              # minutes with no exchange print around
+    sess.grid["off"][lone] = (sess.grid["buy"] + sess.grid["sell"] + sess.grid["neutral"])[lone]
+    # The top row of some minutes and the bottom row of others go far from the market.
+    last = np.flatnonzero(np.diff(sess.grid_minute, append=-1))
+    first = np.r_[0, last[:-1] + 1]
+    total = sess.grid["buy"] + sess.grid["sell"] + sess.grid["neutral"]
+    for rows, jump in ((last[::5], 400), (first[2::7], -400)):
+        sess.grid_k[rows] += jump
+        sess.grid["off"][rows] = total[rows]
+        sess.bars["high" if jump > 0 else "low"][np.searchsorted(sess.bar_minute, sess.grid_minute[rows])] = sess.grid_k[rows] * 0.01
+    a, b = _twin_of(monkeypatch, lambda: sp.without_strays(sess))
+    assert 0 < len(a.grid_k) < len(sess.grid_k)
+    np.testing.assert_array_equal(a.grid_k, b.grid_k)
+    for c in ("open", "high", "low", "close"):
+        np.testing.assert_array_equal(a.bars[c], b.bars[c], err_msg=c)
+    assert (a.bars["low"] <= a.bars["high"]).all()
 
 
 def test_footprint_adds_up_and_its_tail_is_its_end(monkeypatch):
@@ -168,6 +232,8 @@ def test_footprint_adds_up_and_its_tail_is_its_end(monkeypatch):
     for c in whole["candles"]:
         assert sum(lv["buyVol"] for lv in c["levels"]) == pytest.approx(c["totalBuyVol"])
         assert sum(lv["offVol"] for lv in c["levels"]) == pytest.approx(c["offVol"])
+        # every share is on a level: what the volume profile adds up is the candle's volume
+        assert sum(lv["buyVol"] + lv["sellVol"] + lv["neutralVol"] for lv in c["levels"]) == pytest.approx(c["volume"])
         lows = [lv["priceLow"] for lv in c["levels"]]
         assert lows == sorted(set(lows)) and lows[0] <= c["low"] + 1e-9 and c["high"] < c["levels"][-1]["priceHigh"] + 1e-9
     tail = sp.footprint([sess], 5, 300, 12, tail=3)
@@ -228,7 +294,8 @@ def test_sip_day_bars_keep_the_recorders_gex_and_have_no_holes(monkeypatch):
     assert db.meta["holes"] == [] and db.meta["gex"][0]["net"] == 5.0 and db.meta["source"] == "sip"
     assert db.covered.all()
     assert tape_flow.days("TEST", "sip") == [DAY.isoformat()]        # 12-16 not held → left out
-    assert tape_flow.days("TEST", "webull") == [DAY.isoformat(), "2026-12-16"]
+    monkeypatch.setattr(tape_flow.tape_store, "print_days", lambda s: ["2026-12-16"])
+    assert tape_flow.days("TEST", "webull") == ["2026-12-16"]          # what the recorder left
     sess.complete, sess.until_ns = False, START + 100 * 60 * 10**9
     db = tape_flow.day_bars("TEST", DAY.isoformat(), 60, "sip")
     assert db.covered.sum() == 100                                     # bars after the pull are not covered

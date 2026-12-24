@@ -60,7 +60,6 @@
 
 import { BB_VOLUME_PARAMS } from "../bb-volume-overlay.ts";
 import { BOLLINGER_FIT_PARAMS } from "../bollinger-fit.ts";
-import { SUB_PANE_MIN } from "../pane-layout.ts";
 
 export { createEMA, calcEMA } from "./ema.ts";
 export { createSMA, calcSMA } from "./sma.ts";
@@ -106,7 +105,6 @@ export { createADX, adxColumns, ADX_COLORS } from "./adx.ts";
 export { createDrawdown, drawdownColumn, DRAWDOWN_COLOR } from "./drawdown.ts";
 export { createFearGreed, fearGreedZoneColor, fearGreedZoneName } from "./fear-greed.ts";
 export {
-  createVolumeProfileOverlay,
   createSessionVPOverlay,
   createCompositeVPOverlay,
 } from "./volume-profile.ts";
@@ -585,15 +583,12 @@ export const INDICATOR_REGISTRY: IndicatorRegistryEntry[] = [
     id: "volume",
     name: "Volume",
     category: "volume",
-    type: "pane",
-    description: "Volume histogram by candle direction",
+    // Read by its shape, not its axis: bars behind the candles, and one figure on
+    // the price axis — the last bar's, or the one under the crosshair (2026-12-21).
+    type: "overlay",
+    description: "Volume bars along the bottom of the chart, by candle direction",
     defaultParams: [],
     factory: createVolume,
-    // A histogram read by its shape, not its axis — the floor height is enough.
-    // It drew ~28px for a long time only because pane heights were applied
-    // through setHeight() before the first layout; now that the requested
-    // height is drawn exactly, this keeps the same thin strip (2026-12-02).
-    preferredPaneHeight: SUB_PANE_MIN,
   },
   {
     id: VOLUME_HEAT_ID,

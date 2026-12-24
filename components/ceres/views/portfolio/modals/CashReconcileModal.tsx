@@ -163,7 +163,7 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
 
         {stat && (
           <div
-            className="grid grid-cols-3 gap-2 mb-3 border p-2 text-[9px]"
+            className={`grid ${stat.cash_fx_base ? "grid-cols-4" : "grid-cols-3"} gap-2 mb-3 border p-2 text-[9px]`}
             style={{ borderColor: colors.border }}
           >
             <div title="invested + realized P&L + dividends − open cost basis">
@@ -171,11 +171,27 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
               <div style={{ color: colors.text }}>{money(stat.cash_derived_base ?? current)}</div>
             </div>
             <div title="Sum of your earlier edits">
-              <div style={{ color: colors.textSecondary }}>ADJUST</div>
+              <div className="text-bb-text-sec">ADJUST</div>
               <div style={{ color: pnlColor(stat.cash_adjustment_base ?? 0) }}>
                 {money(stat.cash_adjustment_base ?? 0)}
               </div>
             </div>
+            {stat.cash_fx_base ? (
+              <div
+                title={
+                  stat.cash_opening_day
+                    ? `Cash was set from the broker on ${stat.cash_opening_day}: FX on the wallets, conversion cost and fees the trades do not say`
+                    : currency === "USD"
+                      ? "Cash is counted in baht and shown at today's rate; deposits, costs and P&L here are at the rates of their own days"
+                      : "What the dollars in the wallets gained in baht since the cash ledger began"
+                }
+              >
+                <div className="text-bb-text-sec">
+                  {stat.cash_opening_day ? "FX + OTHER" : currency === "USD" ? "FX" : "FX GAIN"}
+                </div>
+                <div style={{ color: pnlColor(stat.cash_fx_base) }}>{money(stat.cash_fx_base)}</div>
+              </div>
+            ) : null}
             <div>
               <div style={{ color: colors.textSecondary }}>CASH NOW</div>
               <div className="font-bold" style={{ color: current >= 0 ? "#facc15" : "#f87171" }}>
@@ -326,15 +342,18 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
                 <span className="truncate flex-1" style={{ color: colors.textSecondary }}>
                   {h.category || "UNKNOWN"} · {h.note}
                 </span>
-                <button
-                  type="button"
-                  title="Undo this adjustment"
-                  onClick={() => undo(h.id)}
-                  disabled={saving}
-                  className="p-0.5 hover:opacity-70 disabled:opacity-40"
-                >
-                  <Undo2 className="h-3 w-3" style={{ color: "#f87171" }} />
-                </button>
+                {/* Set from the broker: taken back under "Set from broker". */}
+                {h.category !== "BROKER_OPENING" && (
+                  <button
+                    type="button"
+                    title="Undo this adjustment"
+                    onClick={() => undo(h.id)}
+                    disabled={saving}
+                    className="p-0.5 hover:opacity-70 disabled:opacity-40"
+                  >
+                    <Undo2 className="h-3 w-3" style={{ color: "#f87171" }} />
+                  </button>
+                )}
               </div>
             ))}
           </div>

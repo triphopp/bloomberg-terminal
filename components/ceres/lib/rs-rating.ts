@@ -2,7 +2,8 @@
  * RS Rating — pure helpers for the MKT left panel RS tab and CHECK's RS block.
  *
  * The numbers come from `/api/rs/*` (backend/rs_rating.py): percentiles 0–99 of every
- * ranked US stock, computed once per session. RS is momentum — context, never a
+ * ranked share of ONE market — the S&P 500 against SPY, or the SET against TDEX — computed
+ * once per session. The two are separate rankings, never one list. RS is momentum — context, never a
  * buy / sell call — so nothing here scores or combines it with anything else.
  */
 import type { components } from "../../../lib/api-types.gen.ts";
@@ -13,6 +14,22 @@ export type RsListOut = components["schemas"]["RsListOut"];
 export type RsSymbolOut = components["schemas"]["RsSymbolOut"];
 export type RsIndustry = components["schemas"]["RsIndustry"];
 export type RsStatusOut = components["schemas"]["RsStatusOut"];
+
+export type RsMarket = "US" | "TH";
+
+export const RS_MARKETS: { key: RsMarket; title: string; runNote: string }[] = [
+  {
+    key: "US",
+    title: "S&P 500 members against SPY, ranked among themselves",
+    runNote: "~505 Yahoo requests, about a minute",
+  },
+  {
+    key: "TH",
+    title:
+      "SET shares against TDEX (the SET50 ETF), ranked among themselves — no funds, REITs or mai",
+    runNote: "~640 Yahoo requests, about a minute",
+  },
+];
 
 export type RsSort = "rs" | "d3m" | "near_high" | "mom" | "fall";
 
@@ -51,15 +68,16 @@ export function rsCell(r: Pick<RsRow, "rs" | "rs_3m">): string {
   return `${r.rs}${t === "up" ? "▲" : t === "down" ? "▼" : ""}`;
 }
 
-/** Money with a unit suffix — market cap and $ volume are sizes, not prices. */
-export function fmtMoney(n: number | null | undefined): string {
+/** Money with a unit suffix — market cap and traded value are sizes, not prices. */
+export function fmtMoney(n: number | null | undefined, currency = "USD"): string {
+  const c = currency === "THB" ? "฿" : "$";
   if (n == null || !Number.isFinite(n)) return "—";
   const a = Math.abs(n);
-  if (a >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
-  if (a >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
-  if (a >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
-  if (a >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
-  return `$${n.toFixed(0)}`;
+  if (a >= 1e12) return `${c}${(n / 1e12).toFixed(2)}T`;
+  if (a >= 1e9) return `${c}${(n / 1e9).toFixed(1)}B`;
+  if (a >= 1e6) return `${c}${(n / 1e6).toFixed(0)}M`;
+  if (a >= 1e3) return `${c}${(n / 1e3).toFixed(0)}K`;
+  return `${c}${n.toFixed(0)}`;
 }
 
 function pctText(n: number | null | undefined): string {
@@ -73,7 +91,7 @@ export function rsPath(r: Pick<RsRow, "rs" | "rs_1m" | "rs_3m" | "rs_6m">): stri
 }
 
 /**
- * "3M −12.4% abs · −8.1% vs 200D" — the price on its own, not against SPY. null for a row
+ * "3M −12.4% abs · −8.1% vs 200D" — the price on its own, not against the market. null for a row
  * from a file computed before these fields existed (both absent).
  */
 export function priceLine(r: { ret3m?: number | null; vs200?: number | null }): string | null {
@@ -82,7 +100,10 @@ export function priceLine(r: { ret3m?: number | null; vs200?: number | null }): 
 }
 
 /** The row's tooltip: name, industry, RS path, 12-1, distance from high, the price alone, size. */
-export function rsTooltip(r: RsListItem | (RsRow & { industry_rs?: number | null })): string {
+export function rsTooltip(
+  r: RsListItem | (RsRow & { industry_rs?: number | null }),
+  currency = "USD"
+): string {
   return [
     r.name ?? r.symbol,
     [r.sector, r.industry].filter(Boolean).join(" · ") +
@@ -90,7 +111,7 @@ export function rsTooltip(r: RsListItem | (RsRow & { industry_rs?: number | null
     rsPath(r),
     `12-1 ${pctText(r.mom12_1)}${r.mom_pct != null ? ` (pct ${r.mom_pct})` : ""} · ${pctText(r.from_high)} from 52W high`,
     priceLine(r),
-    `cap ${fmtMoney(r.mcap)} · $vol 50d ${fmtMoney(r.adv50)}${r.liquid ? "" : " · below the liquid line"}`,
+    `cap ${fmtMoney(r.mcap, currency)} · traded/day 50d ${fmtMoney(r.adv50, currency)}${r.liquid ? "" : " · below the liquid line"}`,
   ]
     .filter((l) => l != null)
     .join("\n");
@@ -122,6 +143,24 @@ export function fallMark(
 ): { mark: string; title: string | null } {
   if (!priceFields || r.falling != null) return { mark: "", title: null };
   return { mark: "?", title: "? = under 200 sessions of history — kept, price trend not checked" };
+}
+
+/**
+ * "S&P 500 · RS vs SPY · close Dec 18 · 502 ranked": whose ranking this is. `total` = rows
+ * matching; when only the liquid ones are listed it says of how many they were ranked.
+ */
+export function rsHeadline(
+  d: Pick<
+    RsListOut,
+    "universe" | "reference" | "session" | "total_matching" | "sort" | "liquid" | "counts"
+  >
+): string {
+  const n = (x: number) => x.toLocaleString("en-US");
+  const what = d.sort === "fall" ? "kept" : d.liquid ? "liquid" : "ranked";
+  const of = d.liquid && d.counts ? ` of ${n(d.counts.ranked)} ranked` : "";
+  return `${d.universe?.name ?? "US"} · RS vs ${d.reference} · close ${sessionLabel(d.session)} · ${n(
+    d.total_matching
+  )} ${what}${of}`;
 }
 
 /** "Dec 11" for a session date "2026-12-11". */

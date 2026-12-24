@@ -186,9 +186,15 @@ def test_loss_streak_counts_from_newest_exit():
     assert tg.loss_streak(closed) == 2
 
 
-def test_nav_includes_cash():
-    out = tg.evaluate([_pos(price=100, volume=10)], {}, today=TODAY, cash_value=500)
-    assert out["nav_value"] == 1500
+def test_nav_and_option_premium_are_reported_and_the_weights_do_not_move():
+    # NAV is the book engine's (book_core), handed in; the rules never add it up.
+    rows = [_pos("A", price=100, volume=10), _pos("B", price=100, volume=30)]
+    plain = tg.evaluate(rows, {}, today=TODAY, cash_value=500, nav_value=4500)
+    held = tg.evaluate(rows, {}, today=TODAY, cash_value=500, option_value=300, nav_value=4800)
+    assert (plain["nav_value"], held["nav_value"], held["option_value"]) == (4500, 4800, 300)
+    assert held["invested_value"] == plain["invested_value"]
+    assert [r["weight_pct"] for r in held["positions"]] == [r["weight_pct"] for r in plain["positions"]]
+    assert tg.evaluate(rows, {}, today=TODAY, option_value=300)["nav_value"] is None   # cash unknown
 
 
 # ── Sizing ───────────────────────────────────────────────────────────────────

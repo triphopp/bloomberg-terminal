@@ -82,7 +82,7 @@ from analytics.regime_v2 import ensure_v2_fresh
 from contextlib import asynccontextmanager
 
 from analytics.bc_calibration import ensure_calibrated
-from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router
+from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, subscriptions as subscriptions_router, loans as loans_router, portfolio_themes as portfolio_themes_router
 from routers import health as upstream_health_router
 from routers import chart_drawings
 from routers import changes as changes_router
@@ -109,7 +109,7 @@ import system_status
 import iv_scheduler
 import chain_store
 import option_oi
-import tape_store
+import sip_archive
 import series_scheduler
 import fact_sheet_scheduler
 import tail_snapshots
@@ -225,9 +225,9 @@ option_oi.start_background_capture()
 # above), a second look after the close, and the live check (chain_canary.py).
 chain_store.start_background()
 
-# ── Time and sales: Webull lists only the last ≤1000 prints — kept day by day for the
-# dealer-hedging test (tape_store.py, analytics/tape_flow.py). TAPE_INTERVAL=0 disables.
-tape_store.start_background_recorder()
+# GEX of every session (gex_log.py) and the WATCHLIST's signed SIP prints on the shared Drive
+# (sip_archive.py), read by OPT → TAPE. Pulls only while the US market is shut. SIP_ARCHIVE=off disables.
+sip_archive.start_background()
 
 # Memory spot/contract prices and anything else added to series_sources. Same
 # reason as the IV recorder above: the publishers show only today's number and
@@ -296,6 +296,9 @@ app.include_router(circuit_breaker.router)
 app.include_router(listing_gate.router)
 app.include_router(sectors.router)
 app.include_router(portfolio_v2.router)
+app.include_router(subscriptions_router.router, tags=["Subscriptions"])
+app.include_router(portfolio_themes_router.router, tags=["Portfolio"])
+app.include_router(loans_router.router, tags=["Loans"])
 app.include_router(ledger_router.router, tags=["Ledger"])
 from routers import slip_ocr as slip_ocr_router  # noqa: E402  (engine in backend/slip_ocr/)
 app.include_router(slip_ocr_router.router, tags=["Slip OCR"])

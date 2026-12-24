@@ -46,7 +46,6 @@ import {
   PRICE_FIELDS,
   buildCustomRule,
   defaultParamsFor,
-  draftToOperand,
   emptyOperandDraft,
   indicatorsWithOutputs,
 } from "./customCondition";

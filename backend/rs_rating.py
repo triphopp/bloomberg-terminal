@@ -1,4 +1,4 @@
-"""RS Rating — IBD-style relative strength of every US stock, computed once per session.
+"""RS Rating — IBD-style relative strength inside one market, computed once per session.
 
 What it is
 ----------
@@ -7,6 +7,15 @@ percentile 0–99 among the S&P 500 (99 = stronger than 99% of its members):
 
     S      = 0.4·R3M + 0.2·R6M + 0.2·R9M + 0.2·R12M      (63-session quarters)
     RS raw = (1 + S_stock) / (1 + S_SPY) × 100
+
+Each market is a ranking of its own (`MARKETS`, 2026-12-21): the same formula, against
+that market's own reference and among that market's own shares. A Thai RS and a US RS
+are never in one list — 90 means "stronger than 90% of its own market".
+
+    US   the S&P 500 members, against SPY
+    TH   every share on the SET board (no property / infrastructure funds or REITs, no mai), against
+         TDEX.BK, the SET50 ETF — Yahoo keeps no history for ^SET.BK (one bar), and
+         TDEX is dividend-adjusted like the shares, as SPY is
 
 The method follows the open-source skyte → Fred6725 → lssee003 "relative-strength"
 project (Apache-2.0), reviewed 2026-12-12; this is our own code with the faults
@@ -37,8 +46,9 @@ Where
     <session>.claim     which machine is computing it (heartbeat)
     members.json        the S&P 500 members used (SPY holdings, State Street), daily
     meta.json           Yahoo screener metadata (sector, industry, cap), weekly
+    TH/                 the same session files and claims of the Thai market
 
-Universe = the S&P 500, read from State Street's daily SPY holdings file (one
+US universe = the S&P 500, read from State Street's daily SPY holdings file (one
 GET) — the user's call, 2026-12-12: index membership is accepted as a first
 fundamental screen, and a whole-market run (~5,700 Yahoo history requests in
 9 minutes) drew 146 rate-limit refusals on the rest of the app. A percentile
@@ -51,9 +61,17 @@ and resumes. Compute is one numpy pass (milliseconds) — the
 run is bound by the download, so there is no Rust kernel (CLAUDE.md "Rust first:
 measure first").
 
+TH: ~645 requests (35 s measured 2026-12-21). Members, industry group and sector are the
+SET's own (`reference_data/set_sectors.tsv`, refreshed by hand — a share listed since is
+not ranked until then); names and market caps come from the weekly symbol listing. The
+SET has no holiday list here, so a run first asks five large shares for the last day
+that really traded: no trade on the expected day = a holiday or Yahoo is late, and
+nothing else is downloaded. Yahoo also serves days nobody traded and goes on printing
+zero-volume candles for a suspended or merged share; `align` leaves both out.
+
 Env: RS_RATING = auto (compute when nobody else does; default) · never (read
 only) · off (no loop). RS_RATING_AFTER_ET = earliest New York time after a
-session to start (default 17:00).
+session to start (default 17:00; the US run only — the SET's starts after 18:00 Bangkok).
 """
 from __future__ import annotations
 
@@ -66,6 +84,7 @@ import re
 import threading
 import time
 import warnings
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -83,6 +102,33 @@ LOCAL_ROOT = Path(__file__).resolve().parent / "cache" / "rs_rating"
 REFERENCE = "SPY"
 UNIVERSE = {"id": "sp500", "name": "S&P 500", "source": "State Street SPY holdings"}
 
+
+@dataclass(frozen=True)
+class Market:
+    """What differs between two markets; the method (RULES) does not."""
+    key: str
+    tz: ZoneInfo
+    reference: str                     # the series every share is measured against
+    reference_name: str
+    currency: str                      # of price, market cap and traded value
+    universe: dict
+    liquid_mcap: float                 # liquid = market cap ≥ this …
+    liquid_adv: float                  # … and average traded value (50) ≥ this
+    folder: str = ""                   # under root(); "" = the root itself (US, as before)
+    after: tuple[int, int] = (17, 0)   # local time a session's data should be out
+    probes: tuple[str, ...] = ()       # no holiday list → who says the market traded
+
+
+MARKETS: dict[str, Market] = {
+    "US": Market("US", ET, REFERENCE, "SPY", "USD", UNIVERSE, 300e6, 2e6),
+    "TH": Market("TH", ZoneInfo("Asia/Bangkok"), "TDEX.BK", "TDEX (SET50)", "THB",
+                 {"id": "set", "name": "SET", "source": "SET sector composition, no funds / REITs"},
+                 3e9, 10e6, folder="TH", after=(18, 0),
+                 probes=("PTT.BK", "AOT.BK", "ADVANC.BK", "CPALL.BK", "KBANK.BK")),
+}
+PROBES_MIN = 3                         # probes that must have traded for the day to count
+SESSION_SHARE = 0.5                    # a day counts when ≥ this share of the usual number of shares traded
+
 RULES: dict[str, Any] = {
     "quarter": 63,                     # sessions per quarter
     "weights": [0.4, 0.2, 0.2, 0.2],   # R3M, R6M, R9M, R12M
@@ -95,8 +141,8 @@ RULES: dict[str, Any] = {
     "high_span": 252,
     "ma_span": 200,                    # vs200: close against its 200-session average
     "adv_span": 50,
-    "liquid_mcap": 300e6,              # liquid = market cap ≥ $300M …
-    "liquid_adv": 2e6,                 # … and average $ volume (50) ≥ $2M
+    "liquid_mcap": 300e6,              # US: liquid = market cap ≥ $300M …
+    "liquid_adv": 2e6,                 # … and average $ volume (50) ≥ $2M (TH: MARKETS)
     "industry_min": 3,                 # members for an industry RS
     "history_months": 18,
 }
@@ -120,9 +166,12 @@ EXCHANGES = ["NMS", "NYQ", "ASE", "NGM", "NCM", "BTS", "PCX"]
 _lock = threading.RLock()
 _run_lock = threading.Lock()
 _started = False
-_state: dict[str, Any] = {"running": False, "phase": None, "done": 0, "total": 0, "session": None,
-                          "last_error": None, "last_run": None, "last_check": None, "waiting": None}
-_file_cache: dict[str, tuple[float, dict]] = {}
+# the run going on (one at a time, whatever the market) …
+_state: dict[str, Any] = {"running": False, "market": None, "phase": None, "done": 0, "total": 0,
+                          "session": None, "last_check": None, "waiting": None}
+# … and how the last one of each market ended. `no_trade` = (expected session, when asked).
+_last: dict[str, dict[str, Any]] = {k: {"last_error": None, "last_run": None, "no_trade": None} for k in MARKETS}
+_file_cache: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
 # ── where + settings ──────────────────────────────────────────────────────────
@@ -160,8 +209,15 @@ def drive_root() -> Optional[Path]:
         return folder
 
 
-def root() -> Path:
-    return drive_root() or LOCAL_ROOT
+def root(market: str = "US") -> Path:
+    base = drive_root() or LOCAL_ROOT
+    folder = MARKETS[market].folder
+    return base / folder if folder else base
+
+
+def market_of(symbol: str) -> str:
+    """The market whose ranking a symbol belongs to, by its Yahoo suffix."""
+    return "TH" if symbol.strip().upper().endswith(".BK") else "US"
 
 
 def device() -> str:
@@ -187,18 +243,40 @@ def error_label(exc: BaseException) -> str:
 
 # ── sessions ──────────────────────────────────────────────────────────────────
 
-def latest_closed_session(now: Optional[datetime] = None) -> str:
-    """The latest US session whose data should be out: today after RS_RATING_AFTER_ET
-    on a trading day, else the trading day before."""
+def latest_closed_session(now: Optional[datetime] = None, market: str = "US") -> str:
+    """The latest session whose data should be out: today after the market's hour
+    (RS_RATING_AFTER_ET for the US) on a trading day, else the trading day before.
+    For the SET a weekday is taken for a trading day; `traded_session` corrects it."""
     from us_trading_days import is_us_trading_day
-    now = (now or datetime.now(ET)).astimezone(ET)
-    h, m = after_et()
+    mk = MARKETS[market]
+    is_day = is_us_trading_day if market == "US" else (lambda d: d.weekday() < 5)
+    now = (now or datetime.now(mk.tz)).astimezone(mk.tz)
     d = now.date()
-    if not (is_us_trading_day(d) and (now.hour, now.minute) >= (h, m)):
+    if not (is_day(d) and (now.hour, now.minute) >= (after_et() if market == "US" else mk.after)):
         d -= timedelta(days=1)
-        while not is_us_trading_day(d):
+        while not is_day(d):
             d -= timedelta(days=1)
     return d.isoformat()
+
+
+def traded_session(expected: str, market: str) -> str:
+    """The last day up to `expected` on which the market really traded: one small request
+    per probe share. A market with no probes keeps its own calendar's answer."""
+    mk = MARKETS[market]
+    if not mk.probes:
+        return expected
+    end = date.fromisoformat(expected) + timedelta(days=1)
+    _wait_cooldown()
+    frames = _download(list(mk.probes), end - timedelta(days=21), end)
+    votes: dict[str, int] = {}
+    for f in frames.values():
+        for d in f.index[f["volume"] > 0]:
+            key = d.date().isoformat()
+            votes[key] = votes.get(key, 0) + 1
+    days = [d for d, n in votes.items() if n >= PROBES_MIN]
+    if not days:
+        raise RuntimeError(f"Yahoo has no {market} candles for the probe shares")
+    return max(days)
 
 
 # ── universe ──────────────────────────────────────────────────────────────────
@@ -216,6 +294,27 @@ def load_members() -> Optional[dict]:
         return json.loads((root() / "members.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def set_members() -> tuple[dict, dict]:
+    """(members, metadata) of the SET board, from files on this machine: the SET's own
+    composition, with the weekly symbol listing's names and market caps where it has them."""
+    import sector_membership as sm
+    import symbol_listing
+    snap = sm.load_set_snapshot()
+    parts = (symbol_listing.load_file() or {}).get("parts") or {}
+    listed = {q["symbol"]: q for q in (parts.get("TH shares") or {}).get("rows") or []}
+    meta: dict[str, dict] = {}
+    for m in snap["members"]:
+        if m["sector"] == "PF&REIT" or m["name"].endswith(" FUND") or " FUND (" in m["name"]:
+            continue                    # DIF, TFFIF …: infrastructure funds sit in ordinary sectors
+        sym = sm.th_yahoo(m["symbol"])
+        q = listed.get(sym) or {}
+        meta[sym] = {"name": q.get("name") or m["name"], "sector": sm.SET_INDUSTRIES[m["industry"]],
+                     "industry": sm.SET_SECTORS[m["sector"]][1],
+                     "mcap": q.get("cap") or (m["cap"] * 1e6) or None, "exch": "SET"}
+    return ({"as_of": snap["as_of"], "symbols": sorted(meta)},
+            {"fetched": snap["as_of"], "symbols": meta})
 
 
 def ensure_members() -> dict:
@@ -334,9 +433,9 @@ def ensure_meta(force: bool = False) -> dict:
     return doc
 
 
-def universe(members: Iterable[str]) -> list[str]:
+def universe(members: Iterable[str], reference: str = REFERENCE) -> list[str]:
     """The index members, without the reference itself."""
-    return sorted(set(members) - {REFERENCE})
+    return sorted(set(members) - {reference})
 
 
 # ── download ──────────────────────────────────────────────────────────────────
@@ -380,12 +479,13 @@ def _download(symbols: list[str], start: date, end_exclusive: date) -> dict[str,
     return out
 
 
-def download_all(symbols: list[str], session: str, on_batch=None) -> dict[str, pd.DataFrame]:
-    """Daily candles of `symbols` + SPY up to and including `session`, in batches;
+def download_all(symbols: list[str], session: str, on_batch=None,
+                 reference: str = REFERENCE) -> dict[str, pd.DataFrame]:
+    """Daily candles of `symbols` + the reference up to and including `session`, in batches;
     the ones that came back empty are retried once in smaller batches."""
     end = date.fromisoformat(session) + timedelta(days=1)          # yfinance `end` is exclusive
     start = end - timedelta(days=int(RULES["history_months"] * 30.5))
-    todo = [REFERENCE] + [s for s in symbols if s != REFERENCE]
+    todo = [reference] + [s for s in symbols if s != reference]
     got: dict[str, pd.DataFrame] = {}
     batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
     _state.update(phase="prices", done=0, total=len(todo))
@@ -411,10 +511,37 @@ def download_all(symbols: list[str], session: str, on_batch=None) -> dict[str, p
 
 # ── compute (pure) ────────────────────────────────────────────────────────────
 
-def align(frames: dict[str, pd.DataFrame], symbols: list[str]) -> tuple[pd.DatetimeIndex, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """SPY's sessions, and close / high / volume of `symbols` on them (NaN = no candle),
-    plus SPY's close. Rows follow `symbols`."""
-    ref = frames[REFERENCE]["close"]
+def traded_days(frames: dict[str, pd.DataFrame], symbols: list[str]) -> pd.DatetimeIndex:
+    """The days a market really traded: at least SESSION_SHARE of the usual (median)
+    number of `symbols` had volume. Yahoo has days on which nobody did."""
+    vol = pd.DataFrame({s: frames[s]["volume"].loc[~frames[s].index.duplicated(keep="last")]
+                        for s in symbols if s in frames})
+    n = (vol > 0).sum(axis=1)
+    return pd.DatetimeIndex(n.index[n >= SESSION_SHARE * n[n > 0].median()]).sort_values()
+
+
+def drop_after_last_trade(frame: pd.DataFrame) -> pd.DataFrame:
+    """A share suspended or merged away goes on as zero-volume candles at its last
+    price: those are not closes, so it must read as stopped, not as flat."""
+    traded = frame.index[frame["volume"] > 0]
+    return frame.loc[: traded[-1]] if len(traded) else frame.iloc[:0]
+
+
+def align(frames: dict[str, pd.DataFrame], symbols: list[str], reference: str = REFERENCE,
+          own_calendar: bool = False) -> tuple[pd.DatetimeIndex, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The reference's sessions, and close / high / volume of `symbols` on them (NaN = no
+    candle), plus the reference's close. Rows follow `symbols`.
+
+    own_calendar: the sessions are the days the shares themselves traded (`traded_days`),
+    the reference's close is carried over a day it lacks, and a share that stopped trading
+    ends at its last trade."""
+    ref = frames[reference]["close"]
+    if own_calendar:
+        ref = ref[~ref.index.duplicated(keep="last")]
+        dates = traded_days(frames, symbols)
+        dates = dates[dates >= ref.index[0]]
+        ref = ref.reindex(dates.union(ref.index)).ffill().reindex(dates)
+        frames = {s: drop_after_last_trade(frames[s]) for s in symbols if s in frames}
     dates = pd.DatetimeIndex(ref.index)
     n, L = len(symbols), len(dates)
     C = np.full((n, L), np.nan)
@@ -486,8 +613,9 @@ def percentile(values: np.ndarray) -> np.ndarray:
 
 
 def compute(symbols: list[str], C: np.ndarray, H: np.ndarray, V: np.ndarray, ref: np.ndarray,
-            meta: dict[str, dict]) -> dict:
+            meta: dict[str, dict], market: str = "US") -> dict:
     """Every ranked row and the industry table. Pure: no I/O."""
+    mk = MARKETS[market]
     n, L = C.shape
     month = RULES["month"]
     have = ~np.isnan(C)
@@ -550,8 +678,8 @@ def compute(symbols: list[str], C: np.ndarray, H: np.ndarray, V: np.ndarray, ref
             "from_high": _num(hi_pct[i], 2),
             "ret3m": _num(ret3m[i] * 100, 2), "vs200": _num(vs200[i] * 100, 2),
             "adv50": _num(a, 0) if a is not None else None,
-            "liquid": bool(mcap is not None and mcap >= RULES["liquid_mcap"] and a is not None
-                           and a >= RULES["liquid_adv"]),
+            "liquid": bool(mcap is not None and mcap >= mk.liquid_mcap and a is not None
+                           and a >= mk.liquid_adv),
         })
     return {"rows": rows, "industries": industries(rows)}
 
@@ -602,31 +730,32 @@ def _int(x):
 
 # ── files ─────────────────────────────────────────────────────────────────────
 
-def session_path(session: str) -> Path:
-    return root() / f"{session}.json.gz"
+def session_path(session: str, market: str = "US") -> Path:
+    return root(market) / f"{session}.json.gz"
 
 
-def sessions() -> list[str]:
+def sessions(market: str = "US") -> list[str]:
     try:
-        return sorted(p.name[:10] for p in root().glob("????-??-??.json.gz"))
+        return sorted(p.name[:10] for p in root(market).glob("????-??-??.json.gz"))
     except OSError:
         return []
 
 
-def load_session(session: Optional[str] = None) -> Optional[dict]:
+def load_session(session: Optional[str] = None, market: str = "US") -> Optional[dict]:
     """One session's file (the latest when None), cached by mtime."""
     if session is None:
-        have = sessions()
+        have = sessions(market)
         if not have:
             return None
         session = have[-1]
-    path = session_path(session)
+    path = session_path(session, market)
+    key = (session, market)
     try:
         mtime = path.stat().st_mtime
     except OSError:
         return None
     with _lock:
-        hit = _file_cache.get(session)
+        hit = _file_cache.get(key)
         if hit and hit[0] == mtime:
             return hit[1]
     try:
@@ -636,24 +765,24 @@ def load_session(session: Optional[str] = None) -> Optional[dict]:
     doc["_by_symbol"] = {r["symbol"]: r for r in doc.get("rows", [])}
     doc["_by_industry"] = {t["industry"]: t for t in doc.get("industries", [])}
     with _lock:
-        _file_cache[session] = (mtime, doc)
-        for old in sorted(_file_cache)[:-70]:
+        _file_cache[key] = (mtime, doc)
+        for old in sorted(_file_cache)[:-70 * len(MARKETS)]:
             _file_cache.pop(old, None)
     return doc
 
 
-def write_session(session: str, payload: dict) -> Path:
-    path = session_path(session)
+def write_session(session: str, payload: dict, market: str = "US") -> Path:
+    path = session_path(session, market)
     _atomic_write(path, gzip.compress(json.dumps(payload, separators=(",", ":")).encode("utf-8")))
     return path
 
 
-def prune(keep: int = KEEP_FILES) -> int:
-    have = sessions()
+def prune(keep: int = KEEP_FILES, market: str = "US") -> int:
+    have = sessions(market)
     gone = 0
     for s in have[:-keep] if len(have) > keep else []:
         try:
-            session_path(s).unlink()
+            session_path(s, market).unlink()
             gone += 1
         except OSError:
             pass
@@ -662,110 +791,148 @@ def prune(keep: int = KEEP_FILES) -> int:
 
 # ── one machine computes ──────────────────────────────────────────────────────
 
-def read_claim(session: str) -> Optional[dict]:
+def read_claim(session: str, market: str = "US") -> Optional[dict]:
     try:
-        return json.loads((root() / f"{session}.claim").read_text(encoding="utf-8"))
+        return json.loads((root(market) / f"{session}.claim").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
-def hold_claim(session: str, me: str, now: Optional[float] = None) -> tuple[bool, Optional[dict]]:
+def hold_claim(session: str, me: str, now: Optional[float] = None,
+               market: str = "US") -> tuple[bool, Optional[dict]]:
     """(this machine may compute `session`, the claim as it stands). Takes a free or
     stale claim, renews its own, never takes a live one."""
     now = time.time() if now is None else now
-    cur = read_claim(session)
+    cur = read_claim(session, market)
     ours = cur is not None and cur.get("device") == me
     stale = cur is None or now - float(cur.get("heartbeat") or 0) > CLAIM_STALE_S
     if not ours and not stale:
         return False, cur
     claim = {"device": me, "heartbeat": now, "since": cur.get("since") if ours else now}
-    _atomic_write(root() / f"{session}.claim", json.dumps(claim).encode("utf-8"))
-    after = read_claim(session)          # two machines in the same second: the file says who won
+    _atomic_write(root(market) / f"{session}.claim", json.dumps(claim).encode("utf-8"))
+    after = read_claim(session, market)          # two machines in the same second: the file says who won
     return (after or {}).get("device") == me, after
 
 
-def drop_claim(session: str) -> None:
+def drop_claim(session: str, market: str = "US") -> None:
     try:
-        (root() / f"{session}.claim").unlink()
+        (root(market) / f"{session}.claim").unlink()
     except OSError:
         pass
 
 
 # ── a run ─────────────────────────────────────────────────────────────────────
 
-def run(session: Optional[str] = None, *, reason: str = "manual") -> dict:
-    """Compute one session and write its file. Returns a short status dict."""
-    session = session or latest_closed_session()
+def _members_and_meta(market: str) -> tuple[dict, dict]:
+    if market == "TH":
+        return set_members()
+    return ensure_members(), ensure_meta()
+
+
+def run(session: Optional[str] = None, *, reason: str = "manual", market: str = "US") -> dict:
+    """Compute one session of one market and write its file. Returns a short status dict."""
+    mk = MARKETS[market]
+    last = _last[market]
+    expected = session or latest_closed_session(market=market)
     if not _run_lock.acquire(blocking=False):
         return {"ok": False, "why": "already running"}
     me = device()
+    session = expected
+    claimed = False
     try:
-        ok, claim = hold_claim(session, me)
+        started = time.time()
+        _state.update(running=True, market=market, session=session, phase="session", done=0, total=0)
+        session = traded_session(expected, market)
+        if session != expected:
+            last["no_trade"] = (expected, time.time())
+            if _done(session, market):
+                last["last_error"] = None
+                return {"ok": False, "why": _no_trade_text(expected)}
+        ok, claim = hold_claim(session, me, market=market)
         if not ok:
             return {"ok": False, "why": f"{(claim or {}).get('device')} is computing {session}"}
-        started = time.time()
-        _state.update(running=True, session=session, last_error=None, phase="universe", done=0, total=0)
-        members = ensure_members()
-        meta_doc = ensure_meta()
+        claimed = True
+        last["last_error"] = None
+        _state.update(session=session, phase="universe")
+        members, meta_doc = _members_and_meta(market)
         meta = meta_doc["symbols"]
-        syms = universe(members["symbols"])
-        frames = download_all(syms, session, on_batch=lambda: hold_claim(session, me))
-        if REFERENCE not in frames:
-            raise RuntimeError(f"{REFERENCE} could not be downloaded — no rankings this run")
-        ref_last = frames[REFERENCE].index[-1].date().isoformat()
-        if ref_last != session:
-            raise RuntimeError(f"Yahoo has no {session} candle for {REFERENCE} yet (last {ref_last})")
+        syms = universe(members["symbols"], mk.reference)
+        frames = download_all(syms, session, on_batch=lambda: hold_claim(session, me, market=market),
+                              reference=mk.reference)
+        if mk.reference not in frames:
+            raise RuntimeError(f"{mk.reference} could not be downloaded — no rankings this run")
         _state["phase"] = "compute"
-        dates, C, H, V, ref = align(frames, syms)
-        result = compute(syms, C, H, V, ref, meta)
+        dates, C, H, V, ref = align(frames, syms, mk.reference, own_calendar=bool(mk.probes))
+        got = dates[-1].date().isoformat() if len(dates) else None
+        if got != session:
+            who = "enough of its shares" if mk.probes else mk.reference
+            raise RuntimeError(f"Yahoo has no {session} candle for {who} yet (last {got})")
+        result = compute(syms, C, H, V, ref, meta, market)
         payload = {
-            "session": session, "computed_at": datetime.now(ET).isoformat(timespec="seconds"),
+            "session": session, "market": market,
+            "computed_at": datetime.now(mk.tz).isoformat(timespec="seconds"),
             "device": me, "reason": reason, "took_s": round(time.time() - started),
-            "universe": {**UNIVERSE, "as_of": members.get("as_of")},
-            "counts": {"members": len(members["symbols"]), "universe": len(syms), "downloaded": len(frames) - 1,
+            "universe": {**mk.universe, "as_of": members.get("as_of")},
+            "counts": {"members": len(members["symbols"]), "universe": len(syms),
+                       "downloaded": sum(s in frames for s in syms),
                        "ranked": len(result["rows"]),
                        "liquid": sum(r["liquid"] for r in result["rows"])},
-            "meta_fetched": meta_doc.get("fetched"), "rules": RULES,
+            "meta_fetched": meta_doc.get("fetched"),
+            "rules": {**RULES, "liquid_mcap": mk.liquid_mcap, "liquid_adv": mk.liquid_adv},
             "rows": result["rows"], "industries": result["industries"],
         }
-        write_session(session, payload)
-        prune()
-        _state.update(last_run={"session": session, "at": payload["computed_at"], "ok": True,
-                                "counts": payload["counts"], "took_s": payload["took_s"]})
-        logger.info("rs-rating: %s ranked %d of %d (%ds)", session, len(result["rows"]), len(syms),
-                    payload["took_s"])
+        write_session(session, payload, market)
+        prune(market=market)
+        last["last_run"] = {"session": session, "at": payload["computed_at"], "ok": True,
+                            "counts": payload["counts"], "took_s": payload["took_s"]}
+        logger.info("rs-rating: %s %s ranked %d of %d (%ds)", market, session, len(result["rows"]),
+                    len(syms), payload["took_s"])
         return {"ok": True, "session": session, "counts": payload["counts"]}
     except Exception as exc:  # noqa: BLE001
         label = error_label(exc) if not isinstance(exc, RuntimeError) else str(exc)
         label = f"{_state.get('phase') or 'start'}: {label}"
-        _state.update(last_error=label, last_run={"session": session, "ok": False, "error": label,
-                                                   "at": datetime.now(ET).isoformat(timespec="seconds")})
-        logger.warning("rs-rating: %s failed (%s)", session, label)
+        last.update(last_error=label, last_run={"session": expected, "ok": False, "error": label,
+                                                "at": datetime.now(mk.tz).isoformat(timespec="seconds")})
+        logger.warning("rs-rating: %s %s failed (%s)", market, session, label)
         return {"ok": False, "why": label}
     finally:
-        if (read_claim(session) or {}).get("device") == me:
-            drop_claim(session)
-        _state.update(running=False, phase=None, waiting=None)
+        if claimed and (read_claim(session, market) or {}).get("device") == me:
+            drop_claim(session, market)
+        _state.update(running=False, market=None, phase=None, waiting=None)
         _run_lock.release()
 
 
-def due(session: Optional[str] = None) -> tuple[bool, str]:
-    """(a run should start here now, why not)."""
+def _no_trade_text(expected: str) -> str:
+    return f"no trade on {expected} — a holiday, or Yahoo is late; asked again in an hour"
+
+
+def _done(session: str, market: str = "US") -> bool:
+    """The session's file exists and is of today's kind."""
+    if not session_path(session, market).exists():
+        return False
+    done = load_session(session, market) or {}
+    rows = done.get("rows") or []
+    # a file ranked over another universe (the whole market until 2026-12-12), or one
+    # computed before ret3m / vs200 existed (2026-12-15), is redone once
+    return ((done.get("universe") or {}).get("id") == MARKETS[market].universe["id"]
+            and (not rows or "ret3m" in rows[0]))
+
+
+def due(session: Optional[str] = None, market: str = "US") -> tuple[bool, str]:
+    """(a run should start here now, why not). Asks nobody: files and memory only."""
     if mode() != "auto":
         return False, f"RS_RATING={mode()}"
-    session = session or latest_closed_session()
-    if session_path(session).exists():
-        done = load_session(session) or {}
-        rows = done.get("rows") or []
-        if (done.get("universe") or {}).get("id") == UNIVERSE["id"] and (not rows or "ret3m" in rows[0]):
-            return False, f"{session} done"
-        # a file ranked over another universe (the whole market until 2026-12-12), or one
-        # computed before ret3m / vs200 existed (2026-12-15), is redone once
-    claim = read_claim(session)
+    session = session or latest_closed_session(market=market)
+    if _done(session, market):
+        return False, f"{session} done"
+    claim = read_claim(session, market)
     if claim and claim.get("device") != device() and \
             time.time() - float(claim.get("heartbeat") or 0) <= CLAIM_STALE_S:
         return False, f"{claim.get('device')} is computing {session}"
-    last = _state.get("last_run") or {}
+    quiet = _last[market]["no_trade"]
+    if quiet and quiet[0] == session and time.time() - quiet[1] < 3600:
+        return False, _no_trade_text(session)
+    last = _last[market]["last_run"] or {}
     if last.get("session") == session and not last.get("ok"):
         # a failed attempt: wait an hour before the next (Yahoo late, or throttled)
         try:
@@ -777,40 +944,50 @@ def due(session: Optional[str] = None) -> tuple[bool, str]:
     return True, ""
 
 
-def status() -> dict:
-    have = sessions()
-    latest = load_session(have[-1]) if have else None
-    expected = latest_closed_session()
+def status(market: str = "US") -> dict:
+    have = sessions(market)
+    latest = load_session(have[-1], market) if have else None
+    expected = latest_closed_session(market=market)
+    # another market's run is not this one's progress, only a reason to wait
+    running = bool(_state.get("running"))
+    mine = running and _state.get("market") == market
+    waiting = _state.get("waiting") if mine else \
+        f"{_state.get('market')} is being computed first" if running else None
     return {
+        **market_fields(market),
         "mode": mode(), "root": "drive" if drive_root() else "local", "device": device(),
         "expected_session": expected, "latest_session": have[-1] if have else None,
         "sessions": len(have), "universe": (latest or {}).get("universe"),
         "counts": (latest or {}).get("counts"),
         "computed_at": (latest or {}).get("computed_at"), "computed_by": (latest or {}).get("device"),
-        "claim": read_claim(expected),
-        **{k: _state.get(k) for k in ("running", "phase", "done", "total", "waiting", "last_error",
-                                      "last_run", "last_check")},
+        "claim": read_claim(expected, market),
+        "running": mine, "phase": _state.get("phase") if mine else None,
+        "done": _state["done"] if mine else 0, "total": _state["total"] if mine else 0,
+        "waiting": waiting, "last_error": _last[market]["last_error"],
+        "last_run": _last[market]["last_run"], "last_check": _state.get("last_check"),
     }
 
 
-def start_run_async(reason: str = "manual") -> dict:
+def start_run_async(reason: str = "manual", market: str = "US") -> dict:
     if _state.get("running"):
         return {"started": False, "why": "already running"}
-    threading.Thread(target=run, kwargs={"reason": reason}, daemon=True, name="rs-rating-run").start()
+    threading.Thread(target=run, kwargs={"reason": reason, "market": market}, daemon=True,
+                     name="rs-rating-run").start()
     return {"started": True}
 
 
 def _loop() -> None:
     time.sleep(STARTUP_DELAY_S)
     while True:
-        try:
-            _state["last_check"] = datetime.now(ET).isoformat(timespec="seconds")
-            go, _why = due()
-            if go:
-                run(reason="nightly")
-        except Exception as exc:  # noqa: BLE001
-            _state["last_error"] = error_label(exc)
-            logger.warning("rs-rating: check failed (%s)", _state["last_error"])
+        _state["last_check"] = datetime.now(ET).isoformat(timespec="seconds")
+        for market in MARKETS:
+            try:
+                go, _why = due(market=market)
+                if go:
+                    run(reason="nightly", market=market)
+            except Exception as exc:  # noqa: BLE001
+                _last[market]["last_error"] = error_label(exc)
+                logger.warning("rs-rating: %s check failed (%s)", market, error_label(exc))
         time.sleep(CHECK_EVERY_S)
 
 
@@ -850,6 +1027,12 @@ def price_falling(r: dict) -> Optional[bool]:
     return True
 
 
+def market_fields(market: str) -> dict:
+    """What a reader needs to name the market beside any answer."""
+    mk = MARKETS[market]
+    return {"market": market, "reference": mk.reference_name, "currency": mk.currency}
+
+
 def listing(doc: dict, *, sort: str = "rs", liquid: bool = True, sector: str | None = None,
             industry: str | None = None, min_rs: int | None = None, limit: int = 50,
             offset: int = 0) -> dict:
@@ -877,7 +1060,8 @@ def listing(doc: dict, *, sort: str = "rs", liquid: bool = True, sector: str | N
     by_ind = doc.get("_by_industry") or {t["industry"]: t for t in doc.get("industries", [])}
     items = [{**r, "industry_rs": (by_ind.get(r.get("industry")) or {}).get("rs"),
               "falling": price_falling(r)} for r in page]
-    return {"session": doc.get("session"), "computed_at": doc.get("computed_at"), "sort": sort,
+    return {"session": doc.get("session"), **market_fields(doc.get("market") or "US"),
+            "computed_at": doc.get("computed_at"), "sort": sort,
             "liquid": liquid, "total_matching": len(rows), "returned": len(items), "offset": offset,
             "complete": offset + len(items) >= len(rows), "universe": doc.get("universe"),
             "counts": doc.get("counts"), "price_fields": price_fields, "not_falling": not_falling,
@@ -885,13 +1069,17 @@ def listing(doc: dict, *, sort: str = "rs", liquid: bool = True, sector: str | N
 
 
 def for_symbol(symbol: str, history_sessions: int = 0) -> Optional[dict]:
-    """The latest row of one symbol with its industry, or None when not ranked."""
-    doc = load_session()
+    """The latest row of one symbol in its own market's ranking, with its industry;
+    None when that market has no file yet."""
+    market = market_of(symbol)
+    doc = load_session(market=market)
     if not doc:
         return None
-    sym = symbol.strip().upper().replace(".", "-")
+    sym = symbol.strip().upper()
+    if market == "US":
+        sym = sym.replace(".", "-")
     row = (doc.get("_by_symbol") or {}).get(sym)
-    out: dict[str, Any] = {"symbol": sym, "session": doc.get("session"), "computed_at": doc.get("computed_at"),
+    out: dict[str, Any] = {"symbol": sym, **market_fields(market), "session": doc.get("session"), "computed_at": doc.get("computed_at"),
                            "ranked": row is not None, "universe": doc.get("universe"), "counts": doc.get("counts")}
     if row is None:
         return out
@@ -899,8 +1087,8 @@ def for_symbol(symbol: str, history_sessions: int = 0) -> Optional[dict]:
     out.update({"row": row, "industry": ind})
     if history_sessions:
         hist = []
-        for s in sessions()[-history_sessions:]:
-            d = load_session(s)
+        for s in sessions(market)[-history_sessions:]:
+            d = load_session(s, market)
             r = (d or {}).get("_by_symbol", {}).get(sym)
             if r:
                 hist.append({"session": s, "rs": r["rs"], "rs_raw": r["rs_raw"]})

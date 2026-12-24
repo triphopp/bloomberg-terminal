@@ -1,15 +1,5 @@
-import { PYTHON_API } from "@/lib/constants";
-import { NextResponse } from "next/server";
-
+import { backendProxy } from "@/lib/backend-proxy";
 // Yahoo symbols that have a Polymarket perp — backend/routers/perps.py
-export async function GET() {
-  try {
-    const res = await fetch(`${PYTHON_API}/api/perps/symbols`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    });
-    return NextResponse.json(await res.json(), { status: res.status });
-  } catch {
-    return NextResponse.json({ error: "backend unavailable" }, { status: 503 });
-  }
+export function GET(req: Request) {
+  return backendProxy(req, "/api/perps/symbols", { timeoutMs: 15_000 });
 }

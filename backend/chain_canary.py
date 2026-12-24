@@ -98,7 +98,7 @@ def look(symbol: str, thin: bool = False) -> dict:
         out.update(expiry=expiry, fetchedAt=(chain.get("freshness") or {}).get("fetched_at"),
                    quotes=_near_quotes(chain))
 
-        if not symbol.startswith("^"):
+        if not options.option_inputs.is_european(symbol):
             iv = options.american_iv(symbol, expiry, options.american_iv_engine.DEFAULT_STEPS)
             quoted = len(options._quoted(chain["calls"])) + len(options._quoted(chain["puts"]))
             _check(rows, "contracts with an IV", iv["priced"] >= (0.2 if thin else 0.5) * max(1, quoted), f"{iv['priced']} of {quoted}")

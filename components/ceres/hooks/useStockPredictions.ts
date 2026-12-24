@@ -1,25 +1,15 @@
 "use client";
 
-import { useMarketQueryResults } from "./useMarketQueryResults";
-
 /**
  * useStockPredictions — Polymarket single-name equity markets as a live implied
  * distribution (price ladders + "close above ___" CDFs).
  *
- * Backend: `/api/polymarket/stock/{symbol}` (full ladders) and
- * `/api/polymarket/stocks?symbols=` (summary per symbol). Both are cached 90s
+ * Backend: `/api/polymarket/stock/{symbol}` (full ladders), cached 90s
  * server-side, so polling here at the same cadence keeps the panel live without
  * hammering Gamma.
  */
 
-import {
-  SymbolBatcher,
-  marketRetry,
-  marketRetryDelay,
-  slowDataQueue,
-} from "@/lib/market-data-client";
-import { type QueryObserverResult, useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 
 export type StrikeBasis = "close" | "touch";
 
@@ -92,47 +82,6 @@ export function useStockPrediction(symbol: string | null, company = "", enabled 
       return res.json();
     },
   });
-}
-
-const summaryBatcher = new SymbolBatcher<PredictionSummary | null>(
-  "/api/polymarket/stocks",
-  "summaries",
-  10,
-  null,
-  slowDataQueue
-);
-
-/** All symbols are accounted for; null means a successful search found no markets. */
-export function useStockPredictionSummaries(symbols: string[], enabled = true) {
-  const key = [...new Set(symbols)].sort().join(",");
-  const unique = useMemo(() => (key ? key.split(",") : []), [key]);
-  const options = useMemo(
-    () =>
-      unique.map((symbol) => ({
-        queryKey: ["pm-stocks", symbol],
-        enabled,
-        queryFn: ({ signal }: { signal: AbortSignal }) => summaryBatcher.request(symbol, signal),
-        staleTime: POLL_MS,
-        gcTime: 30 * 60_000,
-        refetchInterval: false as const,
-        retry: marketRetry,
-        retryDelay: marketRetryDelay,
-      })),
-    [unique, enabled]
-  );
-  const combine = useCallback(
-    (queries: QueryObserverResult<PredictionSummary | null>[]) => ({
-      summaries: Object.fromEntries(
-        queries.flatMap((q, i) => (q.data ? [[unique[i], q.data]] : []))
-      ),
-      errors: queries.flatMap((q, i) => (q.error ? [`${unique[i]}: ${q.error.message}`] : [])),
-      isLoading: queries.some((q) => q.isFetching),
-      asOf: "",
-    }),
-    [unique]
-  );
-  const results = useMarketQueryResults(options, enabled ? POLL_MS * 2 : false);
-  return useMemo(() => combine(results), [combine, results]);
 }
 
 /** Shared colour rule: above 55% reads long, below 45% reads short. */

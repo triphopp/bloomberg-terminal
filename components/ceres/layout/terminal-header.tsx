@@ -2,7 +2,7 @@
 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAtomValue, useSetAtom } from "jotai";
-import { MessageSquare, Search, Settings } from "lucide-react";
+import { ArrowRightLeft, MessageSquare, Search, Settings } from "lucide-react";
 import type React from "react";
 import { askBusyAtom, askDrawerShownAtom } from "../ask";
 import { mktHeaderSlotAtom } from "../atoms/header-slot";
@@ -26,6 +26,7 @@ type TerminalHeaderProps = {
   onSearchClick: () => void;
   onHelpClick: () => void;
   onAskClick: () => void;
+  onCashClick: () => void;
   centerSlot?: React.ReactNode;
   /** Just left of the status controls; gives way when the row is tight. */
   rightSlot?: React.ReactNode;
@@ -40,6 +41,7 @@ export function TerminalHeader({
   onSearchClick,
   onHelpClick,
   onAskClick,
+  onCashClick,
   centerSlot,
   rightSlot,
   onSettingsClick,
@@ -97,6 +99,14 @@ export function TerminalHeader({
           {active?.label ?? currentView.toUpperCase()}
         </span>
         <div className="ml-auto flex items-center">
+          <button
+            type="button"
+            onClick={onCashClick}
+            className="h-10 w-10 flex items-center justify-center"
+            aria-label="Record money"
+          >
+            <ArrowRightLeft className="h-4 w-4 text-bb-text-sec" />
+          </button>
           <button
             type="button"
             onClick={onAskClick}
@@ -225,6 +235,17 @@ export function TerminalHeader({
             ?
           </span>
           <span>HELP</span>
+        </button>
+
+        {/* Record money — the deposit / transfer / conversion form over any view */}
+        <button
+          type="button"
+          onClick={onCashClick}
+          className="flex items-center px-2 h-full transition-colors hover:opacity-70"
+          title="Record money (M)"
+          aria-label="Record money"
+        >
+          <ArrowRightLeft className="h-2.5 w-2.5 text-bb-text-sec" />
         </button>
 
         {/* Quick ASK — the NEWS chat as a drawer over the right edge of any view */}

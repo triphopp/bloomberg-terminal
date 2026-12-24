@@ -51,7 +51,7 @@ def run(doc: dict, saved: str) -> dict:
     from routers import options
 
     symbol, session = doc["symbol"], doc["session"]
-    european = symbol.startswith("^")
+    european = options.option_inputs.is_european(symbol)
     steps = options.american_iv_engine.DEFAULT_STEPS
 
     def call(fn, *args, **kw):

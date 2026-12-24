@@ -72,22 +72,15 @@ export function GuardInboxPanel({
   const quiet = rows.filter((r) => r.quiet).length;
 
   return (
-    <div className="border font-mono" style={{ borderColor: colors.border }}>
-      <div
-        className="flex items-center gap-2 px-2 py-1 border-b text-[9px]"
-        style={{ borderColor: colors.border }}
-      >
-        <span className="font-bold tracking-wide" style={{ color: colors.accent }}>
-          การแจ้งเตือน RISK
-        </span>
-        <span style={{ color: colors.textSecondary }}>
-          {rows.length} เรื่องยังไม่รับทราบ
-          {quiet > 0 && ` · ${quiet} เงียบแล้ว (เด้งครบ ${GUARD_POPUP_LIMIT} ครั้ง)`}
+    <div className="font-mono">
+      <div className="flex items-baseline gap-3 pb-1 text-[9px]">
+        <span className="text-bb-text-sec">
+          แจ้งเตือนที่ยังไม่กดรับทราบ {rows.length}
+          {quiet > 0 && ` · ${quiet} เรื่องเลิกเด้งแล้ว (ครบ ${GUARD_POPUP_LIMIT} ครั้ง)`}
         </span>
         <button
           type="button"
-          className="ml-auto font-bold hover:opacity-80"
-          style={{ color: colors.textSecondary }}
+          className="ml-auto text-bb-accent hover:opacity-80"
           disabled={ackEvents.isPending}
           onClick={() => ackEvents.mutate(allIds)}
         >
@@ -102,24 +95,14 @@ export function GuardInboxPanel({
           return (
             <div
               key={r.key}
-              className="grid items-baseline gap-x-2 px-2 py-1 border-b text-[9px]"
-              style={{
-                borderColor: colors.border,
-                gridTemplateColumns: "8px 64px 150px 1fr auto",
-              }}
+              className="grid grid-cols-[8px_64px_minmax(0,1fr)_auto] items-baseline gap-x-4 py-1 text-[10px]"
             >
               <span style={{ color: LEVEL_COLOR[r.level] }}>●</span>
-              <span className="font-bold" style={{ color: "#FFB13B" }}>
-                {e.symbol}
-              </span>
-              <span className="font-bold" style={{ color: LEVEL_COLOR[r.level] }}>
+              <span className="font-bold text-bb-text">{e.symbol}</span>
+              <span className="min-w-0 text-bb-text">
                 {headlineOf(e)}
-                {r.ids.length > 1 && (
-                  <span style={{ color: colors.textSecondary }}> ×{r.ids.length}</span>
-                )}
-              </span>
-              <span className="min-w-0" style={{ color: colors.text }}>
-                {describeGuard(e)}
+                {r.ids.length > 1 && <span className="text-bb-text-sec"> ×{r.ids.length}</span>}
+                <span className="text-bb-text-sec"> · {describeGuard(e)}</span>
                 <span style={{ color: colors.textSecondary }}>
                   {" · "}
                   {when(e.firedAt)}
@@ -135,11 +118,10 @@ export function GuardInboxPanel({
                 {target === "rebalance" && (
                   <button
                     type="button"
-                    className="font-bold hover:opacity-80"
-                    style={{ color: "#33DDFF" }}
+                    className="text-bb-accent hover:opacity-80"
                     onClick={() => onOpen("rebalance")}
                   >
-                    REBALANCE →
+                    ปรับสัดส่วน →
                   </button>
                 )}
                 <button

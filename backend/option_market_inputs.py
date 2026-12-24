@@ -2,8 +2,7 @@
 
 * Time to expiry: listed US equity options stop trading at 16:00 New York on the
   expiry date, so T runs to that instant (ACT/365), not to midnight.
-* Short rate: the risk router's USD rate (FRED DGS3MO, else ^IRX), converted to
-  continuous compounding. A rate a little off is absorbed by the residual yield.
+* Short rate: `risk_free.py` (FRED DGS3MO, else ^IRX), continuously compounded. A rate a little off is absorbed by the residual yield.
 * Dividends: a declared ex-date from Yahoo's calendar when there is one, then the
   issuer's own rhythm projected forward — the median gap of the last payments and
   the last amount — up to expiry. A payer that has missed its rhythm by more than
@@ -12,23 +11,21 @@
 """
 from __future__ import annotations
 
-import math
 from datetime import date, datetime, time, timedelta
 from statistics import median
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+import option_contract
 from analytics.american_iv import Dividend, Market
 
 NY = ZoneInfo("America/New_York")
 YEAR_SECONDS = 365 * 86400
-#: Index options at Cboe (and Yahoo's `^` symbols) are European and cash-settled.
-#: They take Black-76 on the parity forward, not a tree.
-EUROPEAN_PREFIXES = ("^",)
 
 
 def is_european(symbol: str) -> bool:
-    return symbol.upper().startswith(EUROPEAN_PREFIXES)
+    """European index options take Black-76 on the parity forward, not a tree."""
+    return option_contract.exercise_style(symbol) == option_contract.EUROPEAN
 
 
 def time_to_expiry(expiry: str, now: Optional[datetime] = None) -> float:
@@ -36,11 +33,6 @@ def time_to_expiry(expiry: str, now: Optional[datetime] = None) -> float:
     now = now or datetime.now(tz=NY)
     close = datetime.combine(date.fromisoformat(expiry), time(16, 0), tzinfo=NY)
     return (close - now).total_seconds() / YEAR_SECONDS
-
-
-def continuous_rate(rate_info: dict) -> float:
-    """DGS3MO / ^IRX are quoted annually; the tree wants continuous compounding."""
-    return math.log1p(float(rate_info["rate"]))
 
 
 def project_dividends(paid: list[dict], upcoming: list[dict], expiry: str,

@@ -14,7 +14,9 @@ from fastapi import APIRouter, Query, Depends
 from pydantic import BaseModel, Field
 
 import account_scope
+import api_schemas
 from book_guard import book_guard
+import broker_opening
 import ledger
 from db import get_db
 
@@ -167,6 +169,7 @@ class MoveIn(BaseModel):
     broker_ref: Optional[str] = None
     evidence_ref: Optional[str] = None
     note: str = ""
+    request_id: Optional[str] = None   # the form's own id: the same press twice books once
 
 
 class OpeningIn(BaseModel):
@@ -410,3 +413,50 @@ def project(account_id: str, body: ProjectIn):
             raise ledger.LedgerError("LEDGER_NOT_SHADOW", f"{account_id} is not in SHADOW mode")
         return ledger.project(c, account_id, correction_reason=body.correction_reason, dry_run=body.dry_run)
     return _write(run)
+
+
+# ── balances set from the broker (broker_opening.py) ─────────────────────────
+class BrokerBalanceIn(BaseModel):
+    wallet: str
+    currency: Optional[str] = None
+    balance: Num = None
+
+
+class BrokerOpeningIn(BaseModel):
+    account_id: str
+    as_of: str
+    balances: list[BrokerBalanceIn]
+    source_ref: str = ""
+    note: str = ""
+
+
+class BrokerOpeningUndoIn(BaseModel):
+    account_id: str
+    reason: str = ""
+
+
+@router.get("/broker-opening", responses={200: {"model": api_schemas.BrokerOpeningsOut}})
+def broker_openings(account_id: Optional[str] = None):
+    with get_db() as conn:
+        return broker_opening.overview(conn, account_id)
+
+
+@router.post("/broker-opening/preview", responses={200: {"model": api_schemas.BrokerOpeningResult}})
+def preview_broker_opening(body: BrokerOpeningIn):
+    """What setting it would change. Writes nothing."""
+    return _write(lambda c: broker_opening.preview(c, **body.model_dump()))
+
+
+@router.post("/broker-opening", status_code=201, responses={201: {"model": api_schemas.BrokerOpeningResult}})
+def set_broker_opening(body: BrokerOpeningIn):
+    return _write(lambda c: broker_opening.set_opening(c, **body.model_dump()))
+
+
+@router.post("/broker-opening/unlock")
+def unlock_broker_opening(body: BrokerOpeningUndoIn):
+    return _write(lambda c: broker_opening.unlock(c, **body.model_dump()))
+
+
+@router.post("/broker-opening/remove")
+def remove_broker_opening(body: BrokerOpeningUndoIn):
+    return _write(lambda c: broker_opening.remove(c, **body.model_dump()))

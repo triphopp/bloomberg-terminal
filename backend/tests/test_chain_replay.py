@@ -41,15 +41,15 @@ def _paths():
 def offline(monkeypatch):
     """Nothing but the file may answer: a replay that reached Yahoo would prove nothing."""
     monkeypatch.setenv("OPTIONS_CHAIN_STORE", "read")
-    from routers import options, risk, stock
+    import risk_free
+    from routers import stock
     from sources import market_data
 
     def refuse(*a, **k):
         raise AssertionError("a replay asked for live data")
     monkeypatch.setattr(market_data, "get_ticker", refuse)
     monkeypatch.setattr(stock, "stock_dividends", refuse)
-    monkeypatch.setattr(risk, "_risk_free", refuse)
-    monkeypatch.setattr(options, "_risk_free", refuse, raising=False)
+    monkeypatch.setattr(risk_free, "short_rate", refuse)
 
 
 def test_the_required_cases_are_there():

@@ -232,40 +232,13 @@ export const ALLOC_COLORS = [
   "#818cf8",
 ];
 
-export const SECTOR_COLORS: Record<string, string> = {
-  BANK: "#3b82f6",
-  FIN: "#3b82f6",
-  ENERG: "#ef4444",
-  PETRO: "#dc2626",
-  ICT: "#ff9900",
-  TECH: "#f97316",
-  CRYPTO: "#a855f7",
-  FOOD: "#22c55e",
-  AGRO: "#16a34a",
-  HELTH: "#06b6d4",
-  PROP: "#f59e0b",
-  CONS: "#ec4899",
-  SERVICE: "#db2777",
-  INDU: "#64748b",
-  TRANS: "#475569",
-  ETF: "#84cc16",
-  "ETF - Leveraged": "#facc15",
-  "ETF - Inverse": "#f43f5e",
-  GOLD: "#eab308",
-  BOND: "#60a5fa",
-  "Call Option": "#f97316",
-  "Put Option": "#fb923c",
-  Others: "#374151",
-  Other: "#374151",
-  Dime: "#a855f7",
-  InnovestX: "#ef4444",
-  finansia: "#3b82f6",
-  dime: "#a855f7",
-  innovestx: "#ef4444",
-};
-
 /** ANALYTICS page layout (2026-12-09): the one pattern every section follows —
  *  its picture on the left, its own figures in a fixed right column (the same
  *  width everywhere, so the right edges line up down the page). */
 export const ANALYTICS_SIDE_COLS =
   "grid grid-cols-1 gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_340px]";
+
+/** The column of a PORT page that reads as notes (ANALYTICS 2026-12-09, RISK 2026-12-22):
+ *  a margin each side, a width that stops growing, sections spaced instead of boxed. */
+export const PAGE_COLUMN =
+  "mx-auto w-full max-w-[1560px] px-4 md:px-8 xl:px-14 py-5 flex flex-col gap-9";

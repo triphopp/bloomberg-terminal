@@ -15,7 +15,6 @@ American IV of the contract's mid. What has to hold:
 """
 from datetime import date
 
-import numpy as np
 import pytest
 
 import greeks
@@ -32,7 +31,7 @@ from greeks import compute_greeks
 TODAY = date(2026, 12, 5)
 EXPIRY = "2027-03-19"
 T = (date.fromisoformat(EXPIRY) - TODAY).days / 365.0
-KEYS = ("delta", "gamma", "theta", "vega")
+KEYS = ("delta", "gamma", "theta", "vega", "rho")
 
 
 class _PinnedDate(date):
@@ -135,7 +134,6 @@ def market(monkeypatch):
     monkeypatch.setattr(po, "_chain_rows", lambda u, e: state["chain"])
     monkeypatch.setattr(po, "underlying_spot", lambda u: 100.0)
     monkeypatch.setattr(po, "american_inputs", lambda u, e: state["american"])
-    monkeypatch.setattr(po, "convert_amount", lambda v, *a, **k: v)
     return state
 
 
@@ -198,12 +196,3 @@ def test_yahoo_placeholder_iv_is_dropped_and_the_mark_gives_the_iv(market):
     assert lot["implied_volatility"] and lot["implied_volatility"] > 0.05
     assert lot["delta"] and lot["delta"] > 0.05
     assert lot["gamma_exp_usd"] and lot["gamma_exp_usd"] > 0
-
-
-def test_iv_from_mark_round_trips_black76():
-    from datetime import date as _d
-    from analytics.american_iv import black76
-    price = float(black76(100.0, 110.0, 31 / 365.0, 0.45, True))
-    iv = po._iv_from_mark(price, 100.0, 110.0, "2027-01-07", "call", on=_d(2026, 12, 8))
-    assert iv == pytest.approx(0.45, abs=1e-6)
-    assert po._iv_from_mark(0.0, 100.0, 110.0, "2027-01-07", "call") is None

@@ -14,6 +14,8 @@ import type { components } from "@/lib/api-types.gen";
 export type ChainOrigin = components["schemas"]["ChainOrigin"];
 export type SavedChainStamp = components["schemas"]["SavedChainStamp"];
 export type SavedSessions = components["schemas"]["SavedSessionsOut"];
+/** How a symbol's options are exercised and the short rate they are priced at. */
+export type OptionTerms = components["schemas"]["OptionTermsOut"];
 
 export const SAVED_AUTO = "auto";
 

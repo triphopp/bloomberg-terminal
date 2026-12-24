@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Area,
@@ -394,7 +394,7 @@ function bsPrice(
 
 // ── Payoff computation ───────────────────────────────────────────────────────
 
-function legPnl(leg: BuilderLeg, S: number, spot: number, evalExpiry: string): number {
+function legPnl(leg: BuilderLeg, S: number, spot: number, evalExpiry: string, r: number): number {
   const dir = leg.action === "BUY" ? 1 : -1;
   if (leg.kind === "SHARE") return dir * (S - spot) * (leg.qty / 100);
 
@@ -408,13 +408,12 @@ function legPnl(leg: BuilderLeg, S: number, spot: number, evalExpiry: string): n
   const remainingDays = (Date.parse(leg.expiry) - Date.parse(evalExpiry)) / 86_400_000;
   const T = Math.max(0.003, remainingDays / 365);
   const sig = leg.iv > 0 ? leg.iv : 0.3;
-  const r = 0.05;
   const type = leg.kind.toLowerCase() as "call" | "put";
   const currentValue = bsPrice(S, leg.strike, T, r, sig, type);
   return dir * (currentValue - leg.premium);
 }
 
-function buildPayoff(legs: BuilderLeg[], spot: number, nPoints = 120) {
+function buildPayoff(legs: BuilderLeg[], spot: number, r: number, nPoints = 120) {
   // Evaluate at earliest expiry (near-term leg)
   const expiries = legs
     .filter((l) => l.kind !== "SHARE")
@@ -427,7 +426,7 @@ function buildPayoff(legs: BuilderLeg[], spot: number, nPoints = 120) {
   const step = (hi - lo) / nPoints;
   return Array.from({ length: nPoints + 1 }, (_, i) => {
     const S = lo + i * step;
-    const pnl = legs.reduce((sum, l) => sum + legPnl(l, S, spot, evalExpiry), 0);
+    const pnl = legs.reduce((sum, l) => sum + legPnl(l, S, spot, evalExpiry, r), 0);
     return { price: +S.toFixed(2), pnl: +(pnl * 100).toFixed(2), label: `$${S.toFixed(0)}` };
   });
 }
@@ -460,10 +459,11 @@ function computeStats(
   legs: BuilderLeg[],
   spot: number,
   ivAnnual: number,
+  r: number,
   now?: Date
 ): StrategyMetrics {
   const nGrid = 500;
-  const payoff = buildPayoff(legs, spot, nGrid);
+  const payoff = buildPayoff(legs, spot, r, nGrid);
   const pnls = payoff.map((p) => p.pnl);
   const maxProfit = Math.max(...pnls);
   const maxLoss = Math.min(...pnls);
@@ -494,7 +494,6 @@ function computeStats(
     .sort();
   const T = expiries.length > 0 ? Math.max(0.003, daysToExpiry(expiries[0], now) / 365) : 30 / 365;
   const sig = Math.max(0.05, ivAnnual > 0 ? ivAnnual : 0.3);
-  const r = 0.05;
   const mu = Math.log(spot) + (r - 0.5 * sig * sig) * T;
   const sigT = sig * Math.sqrt(T);
 
@@ -632,6 +631,7 @@ function rankAllStrategies(
   puts: OptionRow[],
   spot: number,
   iv: number,
+  r: number,
   nearExpiry: string,
   farExpiry: string,
   farCalls?: OptionRow[],
@@ -652,7 +652,7 @@ function rankAllStrategies(
       farPuts
     );
     if (legs.length === 0) continue;
-    const stats = computeStats(legs, spot, iv, now);
+    const stats = computeStats(legs, spot, iv, r, now);
     results.push({
       id: t.id,
       name: t.name,
@@ -933,17 +933,22 @@ function PayoffChart({
   legs,
   spot,
   ivAnnual,
+  rate,
   now,
   colors,
 }: {
   legs: BuilderLeg[];
   spot: number;
   ivAnnual: number;
+  rate: number;
   now?: Date;
   colors: typeof ceresColors.dark;
 }) {
-  const payoff = useMemo(() => buildPayoff(legs, spot), [legs, spot]);
-  const stats = useMemo(() => computeStats(legs, spot, ivAnnual, now), [legs, spot, ivAnnual, now]);
+  const payoff = useMemo(() => buildPayoff(legs, spot, rate), [legs, spot, rate]);
+  const stats = useMemo(
+    () => computeStats(legs, spot, ivAnnual, rate, now),
+    [legs, spot, ivAnnual, rate, now]
+  );
 
   const maxY = Math.max(...payoff.map((d) => Math.abs(d.pnl)), 1);
   const domainY: [number, number] = [-maxY * 1.15, maxY * 1.15];
@@ -1329,19 +1334,13 @@ function RankingTable({
 
 // ── Multi-expiry chain fetcher ───────────────────────────────────────────────
 
-function useMultiExpiryChain(symbol: string, expiries: string[]) {
-  const q0 = useOptions(symbol, expiries[0] || undefined);
-  const q1 = useOptions(expiries.length > 1 ? symbol : null, expiries[1] || undefined);
-
-  return { near: q0, far: q1 };
-}
-
 // ── Main StrategyBuilder component ───────────────────────────────────────────
 
 export function StrategyBuilder({
   symbol,
   chainData,
   saved,
+  rate,
   now,
   colors,
 }: {
@@ -1349,6 +1348,8 @@ export function StrategyBuilder({
   chainData: ChainData;
   /** Which chain the far expiry is read from — the near one's. */
   saved?: string;
+  /** The short rate, continuous (`useOptionTerms`). */
+  rate: number;
   /** The moment of a saved chain; undefined = now. */
   now?: Date;
   colors: typeof ceresColors.dark;
@@ -1388,13 +1389,14 @@ export function StrategyBuilder({
       chainData.puts,
       spot,
       ivAnnual,
+      rate,
       chainData.expiry,
       farExpiry,
       farChain?.calls,
       farChain?.puts,
       now
     );
-  }, [showRanking, chainData, spot, ivAnnual, farExpiry, farChain, now]);
+  }, [showRanking, chainData, spot, ivAnnual, rate, farExpiry, farChain, now]);
 
   // Available strikes from current chain (± 20% of spot)
   const availableStrikes = useMemo(() => {
@@ -1652,7 +1654,14 @@ export function StrategyBuilder({
 
       {/* Payoff chart + probability metrics */}
       {legs.length > 0 && (
-        <PayoffChart legs={legs} spot={spot} ivAnnual={ivAnnual} colors={colors} />
+        <PayoffChart
+          legs={legs}
+          spot={spot}
+          ivAnnual={ivAnnual}
+          rate={rate}
+          now={now}
+          colors={colors}
+        />
       )}
 
       {/* Ranking table */}

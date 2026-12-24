@@ -149,32 +149,38 @@ def install(conn: sqlite3.Connection) -> None:
         );
     """)
     guard = "(SELECT active FROM _sync_guard) = 0"
-    for table, pk in SYNC_TABLES:
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
-            continue
-        for s in ("ins", "upd", "updk", "del"):
-            conn.execute(f"DROP TRIGGER IF EXISTS trg_{table}_oplog_{s}")
-        new_k, old_k = key_expr("NEW", pk), key_expr("OLD", pk)
-        conn.execute(f"""
-            CREATE TRIGGER trg_{table}_oplog_ins AFTER INSERT ON {table} FOR EACH ROW
-            WHEN {guard} BEGIN
-                INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
-            END;""")
-        conn.execute(f"""
-            CREATE TRIGGER trg_{table}_oplog_upd AFTER UPDATE ON {table} FOR EACH ROW
-            WHEN {guard} BEGIN
-                INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
-            END;""")
-        conn.execute(f"""
-            CREATE TRIGGER trg_{table}_oplog_updk AFTER UPDATE ON {table} FOR EACH ROW
-            WHEN {guard} AND ({old_k}) IS NOT ({new_k}) BEGIN
-                INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
-            END;""")
-        conn.execute(f"""
-            CREATE TRIGGER trg_{table}_oplog_del AFTER DELETE ON {table} FOR EACH ROW
-            WHEN {guard} BEGIN
-                INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
-            END;""")
+    # One transaction, write lock taken first: start-up is not alone on the file (a
+    # reload beside a test run that does `import main`, 2026-12-19). Statement by
+    # statement, another process re-created a trigger between our DROP and CREATE
+    # ("already exists", the backend stayed down), and a write in that gap was
+    # never captured. Others see all the old triggers or all the new ones.
+    with _txn(conn):
+        for table, pk in SYNC_TABLES:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                continue
+            for s in ("ins", "upd", "updk", "del"):
+                conn.execute(f"DROP TRIGGER IF EXISTS trg_{table}_oplog_{s}")
+            new_k, old_k = key_expr("NEW", pk), key_expr("OLD", pk)
+            conn.execute(f"""
+                CREATE TRIGGER trg_{table}_oplog_ins AFTER INSERT ON {table} FOR EACH ROW
+                WHEN {guard} BEGIN
+                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
+                END;""")
+            conn.execute(f"""
+                CREATE TRIGGER trg_{table}_oplog_upd AFTER UPDATE ON {table} FOR EACH ROW
+                WHEN {guard} BEGIN
+                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
+                END;""")
+            conn.execute(f"""
+                CREATE TRIGGER trg_{table}_oplog_updk AFTER UPDATE ON {table} FOR EACH ROW
+                WHEN {guard} AND ({old_k}) IS NOT ({new_k}) BEGIN
+                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
+                END;""")
+            conn.execute(f"""
+                CREATE TRIGGER trg_{table}_oplog_del AFTER DELETE ON {table} FOR EACH ROW
+                WHEN {guard} BEGIN
+                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
+                END;""")
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -472,11 +478,49 @@ def _iv_reading_rank(row: dict) -> tuple:
     return (bool(after), str(row.get("created_at") or ""), _dumps(_payload(row)) or "")
 
 
+def greeks_reading_class(row: dict) -> tuple[bool, bool, bool]:
+    """How good an option_greeks_snapshots reading is; the higher one is kept.
+
+    complete   a market mark, the spot it was read at and the greeks — missing one
+               of them is a chain that did not answer
+    own day    `snapshot_date` is the US session its stamp belongs to. Rows of code
+               before 2026-12-23 are filed under the capture machine's date instead
+    final      read once that session's marks had settled, not while it traded
+
+    Judged from the row alone (`updated_at`: a row can be read again in place), so
+    every device answers the same."""
+    import us_session
+
+    complete = all(row.get(k) is not None for k in ("mark", "spot", "delta"))
+    taken = us_session.parse_utc(row.get("updated_at") or row.get("created_at"))
+    if taken is None:
+        return complete, False, False
+    own = us_session.session_date(taken).isoformat() == str(row.get("snapshot_date") or "")[:10]
+    return complete, own, us_session.marks_final(taken)
+
+
+def _greeks_reading_rank(row: dict) -> tuple:
+    """Which of two machines' readings of one (position, session) to keep: the better
+    class, then the later one; the row itself breaks a tie."""
+    return (*greeks_reading_class(row), str(row.get("updated_at") or row.get("created_at") or ""),
+            _dumps(_payload(row)) or "")
+
+
+def put_reading(conn, table: str, row: dict) -> None:
+    """Write one machine reading with its own stamps. The capture triggers would date
+    it by the write, so they are held off and the change is noted for sync here."""
+    with _guarded(conn):
+        _upsert_row(conn, table, row)
+    conn.execute("INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES (?, ?)",
+                 (table, TOMB_SEP.join(str(row[c]) for c in TABLE_PK[table])))
+
+
 #: Tables whose rows are machine readings of a market fact rather than edits.
 #: When two devices read the same key at different times the readings differ by
 #: nature (2026-10-06: 61 iv_snapshots "conflicts", every one of them two reads
-#: of one chain) — the higher-ranked reading wins everywhere, no conflict opens.
-_READING_RANK = {"iv_snapshots": _iv_reading_rank}
+#: of one chain; 2026-12-23: 10 of option_greeks_snapshots) — the higher-ranked
+#: reading wins everywhere, no conflict opens.
+_READING_RANK = {"iv_snapshots": _iv_reading_rank, "option_greeks_snapshots": _greeks_reading_rank}
 
 
 def _record_conflict(conn, table, row_key, kept: dict, kept_row, other: dict, other_row, reason="concurrent"):

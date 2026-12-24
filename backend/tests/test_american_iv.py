@@ -127,8 +127,9 @@ def test_endpoint_prices_quoted_contracts_and_refuses_index_options(client, monk
     monkeypatch.setattr(options, "get_options_chain", lambda symbol, expiry=None: {
         "expiry": expiry, "spot": 100.0, "calls": calls, "puts": puts,
         "freshness": {"fetched_at": "x"}})
-    from routers import risk, stock
-    monkeypatch.setattr(risk, "_risk_free", lambda ccy: {"rate": 0.04, "source": "test", "as_of": None})
+    import risk_free
+    from routers import stock
+    monkeypatch.setattr(risk_free, "short_rate", lambda ccy="USD": {"rate": 0.04, "source": "test", "series": "T", "as_of": None})
     monkeypatch.setattr(stock, "stock_dividends", lambda symbol: {"dividends": [], "upcomingDividends": []})
 
     res = client.get(f"/api/options/TEST/american-iv?expiry={expiry}")

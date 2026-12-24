@@ -61,6 +61,49 @@ def test_baht_labelled_usd_is_an_error_with_a_fix(env):
     assert issue["alt_fix"]["currency"] == "THB"
 
 
+def _lots(db):
+    with db.get_db() as conn:
+        conn.execute(
+            """INSERT INTO trades (id, account_id, symbol, resolved_symbol, market, date_entry,
+                   price_entry, volume, currency, win_loss)
+               VALUES ('late', 'fin', 'AOT', 'AOT.BK', 'TH', '2026-03-05', 40, 100, 'THB', 'P')""")
+
+
+def test_the_form_gets_the_announced_pay_date(env, monkeypatch):
+    """DIV chips put the XD date in as the pay date: DMT XD 05-22 pays 06-11."""
+    import dividend_dates
+    mod, db, checker = env
+    _lots(db)
+    monkeypatch.setattr(checker, "_market_dividends", lambda s: [
+        SimpleNamespace(ex_date="2026-01-02", amount=1.1),      # before the PTT lot
+        SimpleNamespace(ex_date="2026-02-20", amount=1.2),
+        SimpleNamespace(ex_date="2026-03-01", amount=1.4)])
+    monkeypatch.setattr(dividend_dates, "events", lambda s, wait=0: (
+        [{"ex_date": "2026-02-20", "pay_date": "2026-03-10", "amount": 1.2},
+         {"ex_date": "2026-03-01", "pay_date": "2026-03-20", "amount": 1.4}], "SETTRADE"))
+    entry = lambda **kw: mod.check_dividend(mod.DividendIn(  # noqa: E731
+        **{"account_id": "fin", "asset": "ptt", **kw}))["market_dividend"]
+    # nothing typed but the stock → the latest dividend it was entitled to
+    assert entry() == {"ex_date": "2026-03-01", "pay_date": "2026-03-20", "pay_source": "SETTRADE",
+                       "amount_per_unit": 1.4}
+    # an XD typed → that one
+    assert entry(ex_date="2026-02-20")["pay_date"] == "2026-03-10"
+    # already booked → the one before it (its XD is within the same-dividend window, so none)
+    mod.add_dividend(mod.DividendIn(account_id="fin", asset="PTT", ex_date="2026-03-01", pay_date="2026-03-20",
+                                    amount_per_unit=1.4, total_received=1400, currency="THB"))
+    assert entry() is None
+    # bought after every XD, or never traded → nothing to offer
+    assert entry(asset="AOT") is None
+    assert entry(asset="XXX") is None
+
+
+def test_an_unannounced_pay_date_is_none_never_the_xd(env):
+    mod, _, _ = env
+    r = _check(mod, account_id="fin", asset="PTT", ex_date="2026-03-01", pay_date=None)
+    assert r["market_dividend"]["ex_date"] == "2026-03-01"
+    assert r["market_dividend"]["pay_date"] is None
+
+
 def test_correct_usd_entry_passes(env):
     mod, _, _ = env
     # 72.7 units × $0.444 = $32.28 gross; $27.44 after 15% US withholding

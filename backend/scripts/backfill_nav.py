@@ -222,20 +222,19 @@ def main() -> int:
     ledger = [dict(r) for r in conn.execute("SELECT account_id, date, investment FROM cash_ledger")]
     divs = [dict(r) for r in conn.execute(
         "SELECT d.*, a.currency acc_currency FROM dividends d JOIN portfolio_accounts a ON a.id=d.account_id")]
-    from portfolio_currency import convert_amount
+    import dividend_core
 
     def inv(aid, ds):
         return sum(_f(l["investment"]) for l in ledger
                    if (aid == "all" and l["account_id"] in accounts or l["account_id"] == aid)
                    and _d(l["date"]) <= ds)
 
-    div_events = [(d["account_id"], _d(d.get("pay_date") or d.get("ex_date")),
-                   convert_amount(_f(d["total_received"]), d.get("currency") or d.get("acc_currency"),
-                                  "THB", date=d.get("pay_date") or d.get("ex_date"))) for d in divs]
+    div_events = [(d["account_id"], row["day"], row["total_base"])
+                  for d, row in zip(divs, dividend_core.compute(divs)["rows"])]
 
     def div(aid, ds):
         return sum(v for a, dd, v in div_events
-                   if (aid == "all" and a in accounts or a == aid) and dd and dd <= ds)
+                   if (aid == "all" and a in accounts or a == aid) and dd <= ds)
 
     if unpriced:
         print("\nno close (carried at cost):")

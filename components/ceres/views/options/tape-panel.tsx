@@ -2,8 +2,8 @@
 
 /**
  * OPT → TAPE · HEDGE CHECK: does the stock's tape show the dealer hedging the
- * GEX convention assumes? (`/api/tape/*`, recorder `backend/tape_store.py`,
- * shared on the Drive by `backend/tape_drive.py`, test
+ * GEX convention assumes? (`/api/tape/*`, prints `backend/sip_prints.py`, kept on
+ * the Drive by `backend/sip_archive.py`, GEX per day `backend/gex_log.py`, test
  * `backend/analytics/tape_flow.py`, wording `lib/tape-check.ts`.)
  *
  * A check on an assumption, never a direction or a trade: it reports one number
@@ -12,7 +12,6 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useAtom, useAtomValue } from "jotai";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -27,7 +26,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { tapeSourceAtom } from "../../atoms";
 import { fmtPriceStd, numberFormat } from "../../lib/number-format";
 import { usRegularSessionOpen } from "../../lib/options-live";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
@@ -36,10 +34,10 @@ import {
   type TapeBars,
   type TapeStatus,
   type VerdictKind,
+  archiveLine,
   flowSeries,
   groupDays,
   minuteLabel,
-  recorderLine,
   verdict,
 } from "../../lib/tape-check";
 import type { ceresColors } from "../../lib/theme-config";
@@ -59,7 +57,7 @@ const BAR_CHOICES = [
 ] as const;
 const FLOW_CHOICES = [
   ["all", "ALL PRINTS"],
-  ["quote", "WEBULL-SIDED"],
+  ["quote", "QUOTE-SIDED"],
 ] as const;
 const LS_BAR = "bloomberg_opt_tape_bar";
 const LS_FLOW = "bloomberg_opt_tape_flow";
@@ -83,6 +81,8 @@ export function setTapeGexBy(by: TapeGexBy) {
 const INT = numberFormat(0, 0);
 
 export const VERDICT_COLOR: Record<VerdictKind, string | null> = {
+  loading: null,
+  error: ACCENT,
   none: null,
   collecting: null,
   agrees: POS,
@@ -90,28 +90,13 @@ export const VERDICT_COLOR: Record<VerdictKind, string | null> = {
   "no-effect": null,
 };
 
-const SOURCE_CHOICES = [
-  ["auto", "AUTO", "SIP when Alpaca keys are set, else the Webull recorder"],
-  [
-    "sip",
-    "SIP",
-    "Every print of the session, all venues (Alpaca SIP, 15 min behind on the free plan), signed by the NBBO quote rule — on the days the recorder kept GEX readings for",
-  ],
-  [
-    "webull",
-    "WEBULL",
-    "The recorder's prints (Webull OpenAPI: last ~1000 a pull, holes between pulls)",
-  ],
-] as const;
-
 /** One line on where the prints came from (and what SIP still has to pull). */
 function sourceLine(test: HedgeTest): string {
-  if (test.source !== "sip") return "SOURCE WEBULL recorder · Webull side, else the tick rule";
   const pending = test.sipPending ?? 0;
   const pulling = test.sipProgress.reduce((n, p) => n + p.prints, 0);
   const parts = [
     "SOURCE SIP · every print, all venues · NBBO quote rule, tick rule at the midpoint",
-    `${test.daysUsed} of ${test.daysStored} recorded days held`,
+    `${test.daysUsed} of ${test.daysStored} days read`,
   ];
   if (pending > 0)
     parts.push(`${pending} pulling${pulling ? ` (${INT.format(pulling)} prints so far)` : ""}`);
@@ -119,36 +104,36 @@ function sourceLine(test: HedgeTest): string {
   return parts.join(" · ");
 }
 
+/** Sessions still being pulled arrive one by one: look again this often. */
+const PULLING_POLL_MS = 20_000;
 const sessionPoll = (ms: number) => () => (usRegularSessionOpen(new Date()) ? ms : false);
 
-export function useTapeStatus(enabled = true) {
+function useTapeStatus(symbol: string) {
   return useQuery<TapeStatus, Error>({
-    queryKey: ["tape", "status"],
+    queryKey: ["tape", "status", symbol],
     queryFn: async ({ signal }) => {
-      const res = await fetch("/api/tape/status", { signal });
+      const res = await fetch(`/api/tape/status?${new URLSearchParams({ symbol })}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Tape status failed (${res.status})`);
       return body as TapeStatus;
     },
-    enabled,
     staleTime: 20_000,
     refetchInterval: 30_000,
     retry: false,
   });
 }
 
-/** null = nothing stored for the symbol yet (the proxy turns the backend's 404 into {empty}). */
+/** null = no session with a GEX reading for the symbol yet (the proxy turns the backend's 404 into {empty}). */
 export function useHedgeTest(
   symbol: string | null,
   bar = 60,
   flow: "all" | "quote" = "all",
   gex: TapeGexBy = "all"
 ) {
-  const source = useAtomValue(tapeSourceAtom);
   return useQuery<HedgeTest | null, Error>({
-    queryKey: ["tape", "hedge-test", symbol, bar, flow, gex, source],
+    queryKey: ["tape", "hedge-test", symbol, bar, flow, gex],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex, source });
+      const qs = new URLSearchParams({ symbol: symbol ?? "", bar: String(bar), flow, gex });
       const res = await fetch(`/api/tape/hedge-test?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Hedge test failed (${res.status})`);
@@ -157,17 +142,17 @@ export function useHedgeTest(
     enabled: !!symbol,
     staleTime: 5 * 60_000,
     // Today's day grows every minute in session; past days never change.
-    refetchInterval: sessionPoll(5 * 60_000),
+    refetchInterval: (q) =>
+      q.state.data?.sipPending ? PULLING_POLL_MS : sessionPoll(5 * 60_000)(),
     retry: false,
   });
 }
 
 function useTapeBars(symbol: string, date: string | null, bar: number) {
-  const source = useAtomValue(tapeSourceAtom);
   return useQuery<TapeBars, Error>({
-    queryKey: ["tape", "bars", symbol, date, bar, source],
+    queryKey: ["tape", "bars", symbol, date, bar],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol, date: date ?? "", bar: String(bar), source });
+      const qs = new URLSearchParams({ symbol, date: date ?? "", bar: String(bar) });
       const res = await fetch(`/api/tape/bars?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Bars failed (${res.status})`);
@@ -240,18 +225,17 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
     }
   }, [bar, flow, gexBy]);
 
-  const [source, setSource] = useAtom(tapeSourceAtom);
-  const status = useTapeStatus();
+  const status = useTapeStatus(symbol);
   const q = useHedgeTest(symbol, bar, flow, gexBy);
   const test = q.data ?? null;
-  const v = verdict(test);
+  const v = verdict(test, q);
   const n = groupDays(test);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 10_000);
     return () => clearInterval(id);
   }, []);
-  const rec = recorderLine(status.data, symbol, now);
+  const rec = archiveLine(status.data, symbol, now);
 
   const daysNewest = useMemo(() => [...(test?.days ?? [])].reverse(), [test]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -281,13 +265,6 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
         </span>
         <span style={{ color: VERDICT_COLOR[v.kind] ?? colors.textSecondary }}>{v.chip}</span>
         <span className="ml-auto inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <ToggleGroup
-            label="src"
-            options={SOURCE_CHOICES}
-            value={source}
-            onPick={setSource}
-            colors={colors}
-          />
           <ToggleGroup
             label="gex"
             options={GEX_CHOICES.map(
@@ -321,8 +298,8 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
                   id,
                   label,
                   id === "all"
-                    ? "Every print: Webull's side where it gives one, else the tick rule (up = buy, down = sell, unchanged = last sign)"
-                    : "Only prints Webull sided (B = lifted the offer, S = hit the bid) — fewer prints, no tick-rule guess",
+                    ? "Every print: the side the best bid / ask gives, else the tick rule (up = buy, down = sell, unchanged = last sign)"
+                    : "Only prints the best bid / ask sides (above the midpoint = bought, below = sold) — fewer prints, no tick-rule guess",
                 ] as const
             )}
             value={flow}
@@ -367,7 +344,7 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
 
       {q.isPending ? (
         <div className="flex-1 flex items-center justify-center" style={sec}>
-          Reading the recorded tape…
+          Reading the sessions…
         </div>
       ) : q.error ? (
         <div className="flex-1 flex items-center justify-center px-4 text-center" style={sec}>
@@ -378,11 +355,12 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
           className="flex-1 flex flex-col items-center justify-center gap-1 px-6 text-center"
           style={sec}
         >
-          <div>No prints of {symbol} recorded yet.</div>
+          <div>No session of {symbol} with a GEX reading yet.</div>
           <div>
-            The recorder keeps Webull&apos;s time and sales of the names with an OI snapshot (open
-            GEX for the name while the US market is open) plus TAPE_SYMBOLS, from 09:30 ET. The
-            check needs 20 long-gamma and 20 short-gamma days.
+            Open interest shows only while the US market is open, so a day&apos;s GEX is filed then.
+            Open GEX for {symbol} here, or pin it to the WATCHLIST, and it is filed every session
+            from the next one; the prints are pulled after the close. The check needs 20 long-gamma
+            and 20 short-gamma days.
           </div>
         </div>
       ) : (
@@ -561,19 +539,19 @@ export function TapePanel({ symbol, colors }: { symbol: string; colors: Colors }
                 </th>
                 <th
                   className="text-right font-normal"
-                  title="Shares the convention says dealers trade per 1% move, as a share of the day's recorded volume"
+                  title="Shares the convention says dealers trade per 1% move, as a share of the day's volume"
                 >
                   HEDGE/VOL
                 </th>
                 <th
                   className="text-right font-normal"
-                  title="Share of volume Webull sided; the rest is signed by the tick rule"
+                  title="Share of volume sided by the best bid / ask; the rest is signed by the tick rule"
                 >
                   SIDED
                 </th>
                 <th
                   className="text-right font-normal px-2"
-                  title="Share of bars with no hole in the recording"
+                  title="Share of the session's bars held (a session in progress is still growing)"
                 >
                   COVER
                 </th>

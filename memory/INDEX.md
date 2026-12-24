@@ -56,7 +56,13 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [Broker opening](plans/broker-opening.md) | 🔄 built 2026-12-23 — cash set from the broker's balances (PORT → CASH → BROKER BALANCE); left: the first real opening, by the user, on every machine running this code |
+| [Rust migration](plans/rust-migration.md) | 📋 planned 2026-12-24 — what still computes in Python, who reads it, what is computed twice, 12 steps of one PR each, what does not move |
+| [ANALYTICS NAV vs book](reports/analytics-nav-unrealized-definition-risk-report.md) | 📋 report 2026-12-24 — ANALYTICS adds entry-rate cost to live-rate P&L, so its NAV is not `book.nav`; fixed by step 1 of the Rust migration |
+| [PORT book engine](plans/port-book-engine.md) | 🔄 started 2026-12-23 — one Rust engine for the open book (`bt_core::book` → `backend/book_core.py`), every PORT page reads it; left: one interest rate, exercise style stored on the contract, past days, greeks at the fill |
+| [Risk line + RISK redesign](plans/risk-line.md) | 🔄 started 2026-12-21 — risk line of every past day (ex-ante σ, CVaR, exposure incl. option delta, risk added by trades) + house-money / break-even table done; RISK page re-laid (5 pages, first page 15 blocks → 6) the same day; next: RISK_CREEP guard rule |
 | [US Order Flow (SIP)](plans/us-orderflow-sip.md) | 🔄 started 2026-12-18 — Alpaca SIP prints → US footprint, real volume profile, dark-pool levels, block / sweep markers; today streamed over the websocket |
+| [VP from SIP prints](plans/vp-from-prints.md) | 🔄 started 2026-12-22 — chart volume profile from the same prints as FP: VOL · Δ · B/S · OFF, SIP / EST tag, works beside FP; code, tests and browser check done, user's review left |
 | [Option Chain Store](plans/option-chain-store.md) | 🔄 started 2026-12-18 — raw option chains of the last 20 US sessions on the Drive, replay scenarios, live check after 10:15 ET |
 | [RS Rating](plans/rs-rating.md) | 🔄 started 2026-12-12 — nightly IBD-style relative strength of the S&P 500 (own computation, date-aligned to SPY, 12-1 beside it), files under `<SYNC_DIR>/rs-rating/`, MKT left panel RS tab + CHECK context + ASK; upstream fixes sent as Fred6725/relative-strength #2–#4 |
 | [Fund fact sheet → annual report](plans/fund-fact-sheet.md) | 📋 planned 2026-12-09 — fact-sheet metrics (period / calendar-year returns, SD, MDD, recovering period, Sharpe, TE, PTR, TER, top 5, allocation) from the NAV series, monthly frozen export, then annual report statements; step 0 = user policy (scope, inception, FX source, benchmark) |
@@ -64,12 +70,13 @@ memory/
 | [Rust stream sidecar](plans/rust-stream-sidecar.md) | 🔄 started 2026-12-08 — `ceres-stream` Rust binary (port 9319) serving the same SSE quote wire as `routers/stream.py`; Python hub stays as fallback; Yahoo first, Webull later |
 | [News tone archive](plans/news-tone-archive.md) | 🔄 started 2026-12-04 — NEWS headlines (watchlist + ROT) + price when seen + coverage kept as jsonl.gz pieces under `<SYNC_DIR>/news-tone/`, joined per day; base for developing the sentiment model (scores per model, labels, eval = phase 2) |
 | [Dealer sign inference](plans/dealer-sign-inference.md) | 🔄 started 2026-12-04 — A flow-signed dealer inventory (`option_flow.py`, `dealer_inventory.py`, `?sign=flow`) + B power Monte Carlo of the tape hedge test (Rust `bt_native.hedgesim`, `hedge_power.py`, TAPE → POWER) coded; C Bayes P(dealers long Γ) per day (`dealer_posterior.py`, TAPE → DEALER SIGN) coded; waiting on data; Rust primary from 2026-12-04 |
-| [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — Webull time & sales kept per day (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; UI + data (≥20 days a group) pending |
+| [Dealer hedge tape test](plans/dealer-hedge-tape.md) | 🔄 started 2026-12-03 — since 2026-12-24 SIP prints (`sip_archive.py`) + GEX per day (`gex_log.py`); the Webull recorder is gone, its days are only read (`tape_store.py`), Rust `bt_native.tape` signs + bars, `/api/tape/*/hedge-test` checks the GEX sign convention against next-bar flow; data (≥20 days a group) pending |
 | [Fund Book — กองทุนกงสี](plans/fund-book.md) | 📋 planned 2026-10-13 — pooled fund apart from the personal book (same DB, `fund_id` + scope `fund:<id>`), members / deposits with units / manual distributions, view FUND `7`; Step 0 = account-scope refactor first; 10 points open with the user |
 | [Google Calendar sync](plans/google-calendar-sync.md) | 🔄 started 2026-10-11 — CAL → a "ceres" calendar in the user's Google account over the Calendar API (one way, `calendar.app.created` scope, no new table) |
 | [Unified calendar](plans/completed/unified-calendar.md) | ✅ done 2026-10-08 — the CAL view (`7`): macro, company, thesis and book dates on one grid (`calendar_feed.py`, no new table), reminders `cal:<KIND>` → thesis; found on the way: [start-up sweep acks TRADE GUARD / MARGIN alerts](reports/alert-orphan-sweep-risk-report.md) |
 | [ASK — chat on every view](../components/ceres/ask/index.ts) | ✅ merged 2026-10-06 (PRs #90, #91) — providers, read-only tools, HISTORY files on Drive / app-data with pin · trash · restore, resumed-conversation dating, `search_sessions` / `read_session`; [LAN trust report](reports/ask-lan-trust-risk-report.md) |
 | [IV snapshot session date](reports/iv-snapshot-sync-conflicts-risk-report.md) | ✅ fixed 2026-10-06 (PR #93) — `us_session.py`; 61 sync conflicts resolved; re-dating old rows still open |
+| [Option greeks snapshots](reports/option-greeks-snapshot-risk-report.md) | ✅ fixed 2026-12-23 (not committed) — one row per US session, captured by every machine that is on, the better reading kept, no conflict opens; the entry price is no longer stored as a mark; 10 conflicts resolved; one old COST row (2026-12-19) left for the user |
 | Same-origin write guard · backend `dev_server.py` reload | ✅ merged 2026-10-06 (PRs #89, #87) |
 | [NEWS performance](sessions/2026-10-05-news-performance.md) | ✅ done 2026-10-05, merged PR #88 — watchlist news as stored pulls per (symbol, source) with partial answers, fast RSS parser, Polymarket pool refresh behind callers, ladder 3.5 s → 0.5 s, ASK render batching; found on the way: [`test_db_pool` on Windows](reports/db-pool-test-windows-unlink-risk-report.md) |
 | [Sector Allocation System](plans/sector-allocation-system.md) | 🔄 code done 2026-10-07 — backtest (`research/sector_allocation/RESULTS.md`): no rule VALID, cycle → sector DEAD → built as an awareness block instead: TAIL → BUSINESS CYCLE (`/api/cycle`), official indicators by their published definitions; waiting on user check + decision on the old sector / allocation engines |
@@ -213,6 +220,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **MKT IV OI risks** — source missingness, units and dense-grid bars | `reports/mkt-iv-oi-risk-report.md` |
 | **MKT SVI Fit and Tenors** — optional Raw SVI and multiple monthly expiries ✅ done 2026-09-13 | `plans/completed/mkt-svi-fit-tenors.md` |
 | **MKT SVI Fit risks** — query identity, variance units and slice limitations | `reports/mkt-svi-fit-risk-report.md` |
+| **/risk/metrics NAV basis** — option delta notional was counted as NAV ✅ fixed 2026-12-22 | `reports/risk-metrics-nav-basis-risk-report.md` |
 | **MKT IV Smile** — REGIME IV tab following chart symbol ✅ done 2026-09-13 | `plans/completed/mkt-iv-smile.md` |
 | **ATR Accumulation Pane** — optional green/red ATR with volatility + trend definition ✅ done 2026-09-13 | `plans/completed/atr-accumulation-pane.md` |
 | **Bollinger Sharpe Fit** — optional Breakout %B grid fit ✅ done 2026-09-13 | `plans/completed/bollinger-sharpe-fit.md` |
@@ -289,6 +297,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **Production readiness — 100K users (47 gaps)** | `reports/production-readiness-report.md` |
 | **Frontend performance — bundle & rendering audit** | `reports/frontend-performance-report.md` |
 | **Algorithmic fixes (5 changes, zero data impact)** (ทำเสร็จแล้ว) | `plans/completed/algorithmic-fixes.md` |
+| **ระบบเงินกู้** (PORT → CASH: ผ่อนเป็นงวด / ชำระตามกำลัง, แจ้งเตือน, NET EQUITY) | ✅ done 2026-12-23 — `plans/completed/loans.md` |
 | Technical debt ที่ค้างอยู่ | `plans/refactor-backlog.md` |
 | Load optimization steps ที่ค้าง | `plans/infra/load-optimization.md` |
 | View consolidation (ลบ GVOL/EQTY, reassign keys) (ทำเสร็จแล้ว) | `plans/completed/view-consolidation.md` |

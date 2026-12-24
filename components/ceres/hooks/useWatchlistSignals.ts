@@ -39,12 +39,6 @@ export interface WatchlistSignal {
   flags: string[];
 }
 
-export interface WatchlistSignalsResponse {
-  signals: Record<string, WatchlistSignal>;
-  errors: string[];
-  count: number;
-}
-
 const signalKey = (symbol: string) => ["watchlist-signals", symbol];
 
 // `null` = the backend answered with no scan: a new listing with fewer daily

@@ -40,6 +40,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 import account_scope
+import dividend_core
 
 logger = logging.getLogger(__name__)
 
@@ -138,13 +139,15 @@ def _held_on(lots: list[tuple[str, Optional[str], float]], ex_day: str) -> float
     return sum(v for entry, exit_, v in lots if entry < ex_day and (not exit_ or exit_ >= ex_day))
 
 
-def _dividends(conn, scope: Optional[str]) -> list[dict]:
+def _dividends(conn, scope: Optional[str], today: str) -> list[dict]:
+    """What has been paid; one still to come is not income yet (dividend_core.py)."""
     sql, params = account_scope.where(scope, "account_id")
-    return [dict(r) for r in conn.execute(
+    rows = [dict(r) for r in conn.execute(
         "SELECT account_id, asset, ex_date, pay_date, total_received, currency FROM dividends "
         f"WHERE {sql} ORDER BY COALESCE(pay_date, ex_date)",
         params,
     )]
+    return [r for r in rows if dividend_core.received_by(r, today)]
 
 
 def build(conn, scope: Optional[str], *, today: Optional[date] = None, fetch: bool = True) -> dict:
@@ -154,7 +157,7 @@ def build(conn, scope: Optional[str], *, today: Optional[date] = None, fetch: bo
     ttm_from = (today - timedelta(days=365)).isoformat()
 
     lots = _lots(conn, scope)
-    divs = _dividends(conn, scope)
+    divs = _dividends(conn, scope, today_s)
     holdings = _holdings(conn, scope) if lots else {}
 
     # Dividends grouped by the event that paid them: (account, symbol, ex-date).
@@ -302,10 +305,9 @@ def build(conn, scope: Optional[str], *, today: Optional[date] = None, fetch: bo
     def _year(ccy: str, y: str) -> dict:
         return years.setdefault((ccy, y), {"currency": ccy, "year": y, "received": 0.0,
                                            "from_reinvested": 0.0, "reinvested": 0.0})
-    for d in divs:
-        day = d.get("pay_date") or d.get("ex_date")
-        if day:
-            _year((d.get("currency") or "THB").upper(), day[:4])["received"] += _f(d["total_received"])
+    for p in dividend_core.compute(divs, today=today_s)["years"]:
+        for ccy, received in p["received_native"].items():
+            _year(ccy, p["period"])["received"] = received
     for (ccy, y), amt in lot_div_by_year.items():
         _year(ccy, y)["from_reinvested"] += amt
     for x in out_lots:

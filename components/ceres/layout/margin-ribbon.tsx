@@ -12,7 +12,12 @@ import { useSetAtom } from "jotai";
 import { startTransition } from "react";
 
 import { currentViewAtom, portfolioTabRequestAtom } from "../atoms";
-import { LEVEL_COLOR, LEVEL_TEXT, pct1, useMarginOverview } from "../views/portfolio/ui/margin";
+import {
+  LEVEL_COLOR,
+  LEVEL_TEXT,
+  marginPct,
+  useMarginOverview,
+} from "../views/portfolio/ui/margin";
 
 export function MarginRibbon() {
   const setView = useSetAtom(currentViewAtom);
@@ -33,7 +38,7 @@ export function MarginRibbon() {
       title={accounts
         .map(
           (a) =>
-            `${a.name ?? a.account_id}: ${a.level ?? "ERROR"} · cushion ${pct1(a.cushion)} · EL ${a.excess_liquidity?.toFixed(2) ?? "—"}${a.drop_to_call != null ? ` · call at −${pct1(a.drop_to_call)}` : ""}`
+            `${a.name ?? a.account_id}: ${a.level ?? "ERROR"} · cushion ${marginPct(a.cushion)} · EL ${a.excess_liquidity?.toFixed(2) ?? "—"}${a.drop_to_call != null ? ` · call at −${marginPct(a.drop_to_call)}` : ""}`
         )
         .join("\n")}
       aria-label={`MARGIN ${level ?? "unknown"} — open margin detail`}
@@ -55,8 +60,8 @@ export function MarginRibbon() {
       </span>
       {level && level !== "SAFE" && (
         <span className="text-[8.5px]" style={{ color }} title={LEVEL_TEXT[level]}>
-          {label} · cushion {pct1(worst.cushion)}
-          {worst.drop_to_call != null ? ` · call −${pct1(worst.drop_to_call)}` : ""}
+          {label} · cushion {marginPct(worst.cushion)}
+          {worst.drop_to_call != null ? ` · call −${marginPct(worst.drop_to_call)}` : ""}
         </span>
       )}
     </button>

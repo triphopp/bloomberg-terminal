@@ -11,8 +11,12 @@
 //! gives every row its own `s_star` on the same time grid and dividends — a
 //! payoff curve (one row per spot × leg) in one call.
 //!
+//! The tree itself and Black-76 are `bt_core::option_model`, which `bt_native.book`
+//! prices the lots held with: one copy, so the two cannot drift.
+//!
 //! Inputs are checked here; sigma is expected already clipped by the caller.
 
+use bt_core::option_model::{black76_iv as black76_iv_one, Lattice};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -24,54 +28,6 @@ pub const KERNEL_VERSION: u32 = 3;
 /// Contracts per thread below which spawning is not worth it.
 const MIN_PER_THREAD: usize = 16;
 const MAX_THREADS: usize = 8;
-
-// -- the tree -----------------------------------------------------------------
-
-struct Lattice<'a> {
-    rate: f64,
-    q: f64,
-    dt: f64,
-    steps: usize,
-    pv_divs: &'a [f64],
-}
-
-impl Lattice<'_> {
-    #[allow(clippy::too_many_arguments)]
-    fn price(&self, s_star: f64, strike: f64, is_call: bool, sigma: f64, am: &mut Vec<f64>, eu: &mut Vec<f64>) -> (f64, f64) {
-        let steps = self.steps;
-        let step_vol = sigma * self.dt.sqrt();
-        let u = step_vol.exp();
-        let d = 1.0 / u;
-        let u2 = (2.0 * step_vol).exp();
-        let growth = ((self.rate - self.q) * self.dt).exp();
-        let p = ((growth - d) / (u - d)).clamp(0.0, 1.0);
-        let one_minus_p = 1.0 - p;
-        let disc = (-self.rate * self.dt).exp();
-        let omega = if is_call { 1.0 } else { -1.0 };
-
-        am.clear();
-        eu.clear();
-        let mut s = s_star * (-step_vol * steps as f64).exp();
-        let pv = self.pv_divs[steps];
-        for _ in 0..=steps {
-            let v = (omega * (s + pv - strike)).max(0.0);
-            am.push(v);
-            eu.push(v);
-            s *= u2;
-        }
-        for level in (0..steps).rev() {
-            let mut s = s_star * (-step_vol * level as f64).exp();
-            let pv = self.pv_divs[level];
-            for j in 0..=level {
-                let cont = disc * (p * am[j + 1] + one_minus_p * am[j]);
-                eu[j] = disc * (p * eu[j + 1] + one_minus_p * eu[j]);
-                am[j] = cont.max(omega * (s + pv - strike));
-                s *= u2;
-            }
-        }
-        (am[0], eu[0])
-    }
-}
 
 /// `s_star` holds one value for every row, or a single value shared by all.
 #[allow(clippy::too_many_arguments)]
@@ -196,60 +152,6 @@ fn crr_american_european_rows<'py>(
 }
 
 // -- Black-76 IV: the same bisection as american_iv.black76_iv ------------------
-
-const SIGMA_LO: f64 = 1e-3;
-const SIGMA_HI: f64 = 8.0;
-
-/// Standard normal CDF, as scipy.special.ndtr (Cephes) computes it.
-fn ndtr(x: f64) -> f64 {
-    let x_ = x * std::f64::consts::FRAC_1_SQRT_2;
-    let z = x_.abs();
-    if z < std::f64::consts::FRAC_1_SQRT_2 {
-        0.5 + 0.5 * libm::erf(x_)
-    } else {
-        let y = 0.5 * libm::erfc(z);
-        if x_ > 0.0 {
-            1.0 - y
-        } else {
-            y
-        }
-    }
-}
-
-/// Undiscounted Black-76, the numpy `black76` for one contract.
-fn black76(forward: f64, strike: f64, t: f64, sigma: f64, is_call: bool) -> f64 {
-    let v = sigma * t.sqrt();
-    let d1 = ((forward / strike).ln() + 0.5 * v * v) / v;
-    let d2 = d1 - v;
-    if is_call {
-        forward * ndtr(d1) - strike * ndtr(d2)
-    } else {
-        strike * ndtr(-d2) - forward * ndtr(-d1)
-    }
-}
-
-fn black76_iv_one(price: f64, forward: f64, strike: f64, t: f64, is_call: bool, iters: usize) -> f64 {
-    let intrinsic = (if is_call { forward - strike } else { strike - forward }).max(0.0);
-    let upper = if is_call { forward } else { strike };
-    let ok = price.is_finite()
-        && price > intrinsic * (1.0 + 1e-12)
-        && price < upper
-        && black76(forward, strike, t, SIGMA_LO, is_call) <= price
-        && black76(forward, strike, t, SIGMA_HI, is_call) >= price;
-    if !ok {
-        return f64::NAN;
-    }
-    let (mut lo, mut hi) = (SIGMA_LO, SIGMA_HI);
-    for _ in 0..iters {
-        let mid = 0.5 * (lo + hi);
-        if black76(forward, strike, t, mid, is_call) < price {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    0.5 * (lo + hi)
-}
 
 /// Black-76 IV per contract (forward and t shared); NaN outside the bounds.
 #[pyfunction]

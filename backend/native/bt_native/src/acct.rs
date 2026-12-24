@@ -5,7 +5,7 @@
 //! one implementation of it. The logic lives in the bt_core crate (no pyo3,
 //! testable on its own against Python's golden output); this file only
 //! crosses the boundary, as JSON text both ways (see bt_core::api).
-//! Python twins: `nav_core.py`, `perf_core.py` (the original Python functions).
+//! Python twins: `subscriptions.py`, `nav_core.py`, `perf_core.py` (the original Python functions).
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -54,6 +54,30 @@ fn bench_rebase(py: Python<'_>, payload: &str) -> PyResult<String> {
         .map_err(PyValueError::new_err)
 }
 
+/// Every subscription's charges, paid and to come → JSON (bt_core::subscription).
+#[pyfunction]
+fn subscriptions(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::subscriptions_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
+/// What each loan costs, its payments split and the ones to come → JSON (bt_core::loan).
+#[pyfunction]
+fn loans(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::loans_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
+/// A loan if more is paid, it is paid off or its rate moves → JSON (bt_core::loan::what_if).
+#[pyfunction]
+fn loan_what_if(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::loan_what_if_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("KERNEL_VERSION", KERNEL_VERSION)?;
     m.add_function(wrap_pyfunction!(replay_nav, m)?)?;
@@ -61,5 +85,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(trade_analytics, m)?)?;
     m.add_function(wrap_pyfunction!(nav_index, m)?)?;
     m.add_function(wrap_pyfunction!(bench_rebase, m)?)?;
+    m.add_function(wrap_pyfunction!(subscriptions, m)?)?;
+    m.add_function(wrap_pyfunction!(loans, m)?)?;
+    m.add_function(wrap_pyfunction!(loan_what_if, m)?)?;
     Ok(())
 }

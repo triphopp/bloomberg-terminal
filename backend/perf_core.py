@@ -236,7 +236,7 @@ def _analytics_twin(closed_rows: list[dict], open_rows: list[dict], base_currenc
         for r in rows:
             d = dict(r)
             cnt = d.get("cnt", 1) or 1
-            d["win_rate"] = round(d.get("wins", 0) / cnt * 100, 1)
+            d["win_rate"] = round(d.get("wins", 0) / cnt * 100, 2)
             result.append(d)
         return result
 
@@ -311,7 +311,7 @@ def _analytics_twin(closed_rows: list[dict], open_rows: list[dict], base_currenc
             "closed":     closed,
             "wins":       wins,
             "losses":     losses,
-            "win_rate":   round(win_rate, 1) if win_rate is not None else None,
+            "win_rate":   round(win_rate, 2) if win_rate is not None else None,
             "wl_ratio":   round(wins / losses, 2) if losses else None,
             "avg_win":    round(avg_win, 2) if avg_win is not None else None,
             "avg_loss":   round(avg_loss, 2) if avg_loss is not None else None,

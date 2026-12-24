@@ -97,7 +97,6 @@ export function TrackingTab({
 
   const { data: thesesData } = useThesisList();
   const theses = thesesData?.theses ?? [];
-  const { data: counts } = useTrackCounts();
 
   // A remembered thesis that no longer exists would leave the tab empty.
   useEffect(() => {

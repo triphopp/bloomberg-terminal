@@ -68,16 +68,6 @@ export interface CompanyXbrl {
   series: Record<string, XbrlPoint[]>;
 }
 
-export interface CompanyFiling {
-  form: string;
-  filed: string;
-  period: string;
-  items: string;
-  accession: string;
-  url: string;
-  index_url: string;
-}
-
 /** EDGAR only covers US listings — everything else is skipped client-side. */
 export function isUsListing(symbol: string | null | undefined): boolean {
   return !!symbol && /^[A-Z][A-Z\-]{0,5}$/.test(symbol);
@@ -115,20 +105,6 @@ export function useCompanyXbrl(
       const res = await fetch(
         `/api/company/xbrl/${encodeURIComponent(symbol as string)}?period=${period}&limit=12`
       );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    },
-  });
-}
-
-export function useCompanyFilings(symbol: string | null, enabled = true) {
-  return useQuery<{ filings: CompanyFiling[] }>({
-    queryKey: ["company-filings", symbol],
-    enabled: enabled && isUsListing(symbol),
-    staleTime: 6 * HOUR,
-    retry: 0,
-    queryFn: async () => {
-      const res = await fetch(`/api/company/filings/${encodeURIComponent(symbol as string)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },

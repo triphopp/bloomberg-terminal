@@ -12,7 +12,8 @@ export type WriteResult =
 
 /** True because every write is safe to repeat: a new entry carries its form's id
  *  (`request_id`), an edit and a delete say the same thing twice. */
-export const NO_ANSWER = "ไม่ได้รับคำตอบจาก backend — อาจบันทึกไปแล้วหรือยังก็ได้ กดอีกครั้งได้ จะไม่เกิดรายการซ้ำ";
+export const NO_ANSWER =
+  "No answer from the backend, so this may or may not be saved. Press again: it will not be booked twice.";
 
 /** Statuses the proxy or the network gives, never the route itself. */
 const NO_ANSWER_STATUS = new Set([502, 503, 504]);

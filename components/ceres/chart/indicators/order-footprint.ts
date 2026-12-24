@@ -114,6 +114,17 @@ function slotGap(barSpacing: number): number {
   return barSpacing >= 12 ? Math.min(8, Math.max(2, barSpacing * 0.06)) : barSpacing >= 5 ? 1 : 0;
 }
 
+/** Narrowest slot whose rows carry figures. */
+const TEXT_SLOT_PX = 30;
+
+/** Least height of a row that carries a figure. */
+export const TEXT_ROW_PX = 13;
+
+/** The rows show figures at this zoom — what lies over them would make them unreadable. */
+export function footprintHasText(barSpacing: number): boolean {
+  return barSpacing - slotGap(barSpacing) >= TEXT_SLOT_PX;
+}
+
 /** Per-candle totals strip, in the order it is drawn. */
 const SUMMARY_LABELS = ["VOL", "BUY", "SELL", "DELTA", "DELTA %", "CUM Δ", "MIN Δ", "MAX Δ"];
 
@@ -193,7 +204,7 @@ function msToDateStr(ms: number): string {
  * this is the nearest ancestor that paints an opaque background.
  */
 const grounds = new WeakMap<Element, string>();
-function groundOf(el: Element, isDark: boolean): string {
+export function groundOf(el: Element, isDark: boolean): string {
   const known = grounds.get(el);
   if (known) return known;
   let found = isDark ? "#000000" : "#ffffff";
@@ -212,11 +223,12 @@ function groundOf(el: Element, isDark: boolean): string {
   return found;
 }
 
-const GREEN = "38,166,91";
-const RED = "220,53,69";
+/** Buyers / sellers, as `r,g,b` — the VP overlay paints its sides with the same two. */
+export const GREEN = "38,166,91";
+export const RED = "220,53,69";
 
 /** Signed strength in −1..1 for a colour: sign of `v`, √ of its share of `top`. */
-function tone(v: number, top: number): number {
+export function tone(v: number, top: number): number {
   return top > 0 ? Math.sign(v) * Math.min(1, Math.sqrt(Math.abs(v) / top)) : 0;
 }
 
@@ -406,7 +418,7 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
       const gap = slotGap(barSpacing);
       const slotW = barSpacing - gap;
       const level: "table" | "delta" | "heat" | "wash" =
-        slotW >= 64 ? "table" : slotW >= 30 ? "delta" : slotW >= 7 ? "heat" : "wash";
+        slotW >= 64 ? "table" : slotW >= TEXT_SLOT_PX ? "delta" : slotW >= 7 ? "heat" : "wash";
       const withText = level === "table" || level === "delta";
 
       // ── Colors ──
@@ -431,7 +443,7 @@ export function createFootprintOverlay(footprintData?: FootprintData | null): Ca
       const y0 = y(ref);
       const y1 = step > 0 ? y(ref + step) : null;
       const canRows = y0 != null && y1 != null;
-      const mult = canRows ? displayMultiple(Math.abs(y0 - y1), withText ? 13 : 4) : 1;
+      const mult = canRows ? displayMultiple(Math.abs(y0 - y1), withText ? TEXT_ROW_PX : 4) : 1;
       const displayStep = step * mult;
       const set = canRows ? rowsFor(mult) : null;
       const volDec = set?.volDec ?? 0;

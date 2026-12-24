@@ -1,3 +1,4 @@
+import { backendProxy } from "@/lib/backend-proxy";
 import { PYTHON_API } from "@/lib/constants";
 import { NextResponse } from "next/server";
 
@@ -16,14 +17,6 @@ export async function GET() {
   }
 }
 
-export async function DELETE() {
-  try {
-    const res = await fetch(`${PYTHON_API}/api/macro/global-yields`, {
-      method: "DELETE",
-      cache: "no-store",
-    });
-    return NextResponse.json(await res.json());
-  } catch {
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+export function DELETE(req: Request) {
+  return backendProxy(req, "/api/macro/global-yields");
 }

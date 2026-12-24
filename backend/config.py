@@ -428,8 +428,11 @@ ALPACA_STREAM_URL = (os.getenv("ALPACA_STREAM_URL", "").strip().rstrip("/")
                      or "wss://stream.data.alpaca.markets")
 # Shared budget of this process; the account allows 200 (basic) / 10,000 (plus) a minute.
 ALPACA_CALLS_PER_MIN = int(os.getenv("ALPACA_CALLS_PER_MIN", "") or (180 if ALPACA_DATA_PLAN != "plus" else 2000))
-# Sessions of signed prints kept per symbol in backend/cache/sip_prints/ (older ones are deleted).
+# Sessions of signed prints kept per symbol: on this machine (backend/cache/sip_prints/) and on
+# the shared Drive (sip_archive.py). TAPE needs 20 long- and 20 short-gamma days, so the second
+# must stay well above 40. Without the Drive this machine keeps that many too.
 SIP_KEEP_DAYS = int(os.getenv("SIP_KEEP_DAYS", "") or 30)
+SIP_ARCHIVE_DAYS = int(os.getenv("SIP_ARCHIVE_DAYS", "") or 90)
 
 BOT_API_TOKEN   = os.getenv("BOT_API_TOKEN", "")     # Bond Auction
 BOT_IR_TOKEN    = os.getenv("BOT_IR_TOKEN",  "")     # Interest Rates

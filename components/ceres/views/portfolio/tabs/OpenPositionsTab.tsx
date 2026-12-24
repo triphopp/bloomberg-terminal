@@ -2,7 +2,7 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom } from "jotai";
-import { AlertTriangle, ChevronDown, ChevronRight, Clock, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw } from "lucide-react";
 import React, { useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { currentViewAtom, marketSearchSymbolAtom, optionsSymbolAtom } from "../../../atoms";
@@ -10,6 +10,7 @@ import { SessionGlyph } from "../../../core/market-session";
 import { useLiveQuery } from "../../../hooks/useLiveQuery";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import { useSectorQuadrants } from "../../../hooks/useSectorQuadrants";
+import { fmtX, optionLeverage } from "../../../lib/option-leverage";
 import {
   QUADRANTS,
   QUAD_COLOR,
@@ -49,15 +50,14 @@ import {
   subPortLabel,
 } from "../helpers";
 import { applyTicks } from "../live-patch";
-import { AvgCostModal } from "../modals/AvgCostModal";
 import { SellModal } from "../modals/SellModal";
 import { StockCardModal } from "../modals/StockCardModal";
 import { TradeEditModal } from "../modals/TradeEditModal";
-import { type OpenPositionsPayload, portfolioQueries } from "../queries";
+import { type BookTotals, type OpenPositionsPayload, portfolioQueries } from "../queries";
+import { priceTime } from "../saved-book";
 import { subPortOf, subPortSections, subPortsIn } from "../sub-ports";
 import { TRANSFER_PX, transferCostHint } from "../takeover-hint";
 import type { Summary, Trade } from "../types";
-import { AccBadge } from "../ui/AccBadge";
 import {
   type MobileAction,
   MobileBookBar,
@@ -74,9 +74,10 @@ import {
   MARK_HORIZON,
   corporateMarks,
 } from "../ui/corporate-events";
-import { LEVEL_COLOR, LEVEL_TEXT, pct1, useMarginAssetLevels } from "../ui/margin";
+import { LEVEL_COLOR, LEVEL_TEXT, marginPct, useMarginAssetLevels } from "../ui/margin";
 import { LEFT_HEADERS, byCostDesc } from "../ui/option-order";
 import { usePortfolioNav } from "../ui/usePortfolioNav";
+import { useSavedBook } from "../ui/useSavedBook";
 import { fmtWeight } from "../weights";
 import type { OptionLot } from "./OptionsTab";
 
@@ -145,11 +146,13 @@ function activeSession(
 
 function DerivativesSection({
   lots,
+  totals,
   colors,
   pct,
   onOpenOptions,
 }: {
   lots: OptionLot[];
+  totals?: BookTotals["option_totals"];
   colors: Colors;
   /** value (display currency) → % of NAV for the selected scope. */
   pct: (v: number | null | undefined) => number | null;
@@ -172,12 +175,15 @@ function DerivativesSection({
   // still happens, it just isn't what this table shows.
   const totalMv = lots.reduce((a, l) => a + (l.market_value_usd ?? 0), 0);
   const totalUnreal = lots.reduce((a, l) => a + (l.unrealized_pnl_usd ?? 0), 0);
-  const totalDelta = lots.reduce((a, l) => a + (l.delta_exp_usd ?? 0), 0);
-  const totalTheta = lots.reduce((a, l) => a + (l.theta_exp_usd ?? 0), 0);
-  const totalGamma = lots.reduce((a, l) => a + (l.gamma_exp_usd ?? 0), 0);
+  // Greeks added up by the book engine; a tick re-prices the mark, never these.
+  const totalDelta = totals?.delta_usd ?? 0;
+  const totalTheta = totals?.theta_usd ?? 0;
+  const totalGamma = totals?.gamma_usd ?? 0;
+  const navShare = pct(totals?.delta_notional);
+  const bookX = navShare == null ? null : navShare / 100;
   // Largest cost first — same order as PORT → OPTIONS.
   const sorted = [...lots].sort(byCostDesc);
-  const noGreeks = lots.filter((l) => l.delta_exp_usd === null).length;
+  const noGreeks = totals?.no_greeks ?? 0;
 
   return (
     <div className="flex-shrink-0 border-b" style={{ borderColor: "#f59e0b44" }}>
@@ -203,6 +209,12 @@ function DerivativesSection({
           title="Δ × qty × 100 × spot — dollars this book moves for a 100% move in the underlying, as opposed to what it cost"
         >
           Δexp ${fmtAmt(totalDelta)}
+        </span>
+        <span
+          className="font-normal text-[8px] text-bb-text"
+          title="Delta notional ÷ NAV — the stock these options stand for, in portfolios (1.00× = one more whole portfolio of stock)"
+        >
+          {fmtX(bookX)} NAV
         </span>
         <span
           className="font-normal text-[8px] opacity-60"
@@ -250,6 +262,7 @@ function DerivativesSection({
                   "Γ exp",
                   "% PORT",
                   "Δ % NAV",
+                  "LEV",
                 ].map((h) => (
                   <th
                     key={h}
@@ -261,7 +274,9 @@ function DerivativesSection({
                           ? "Premium market value ÷ NAV (holdings + options + cash)"
                           : h === "Δ % NAV"
                             ? "Delta notional ÷ NAV — stock-equivalent exposure, signed"
-                            : undefined
+                            : h === "LEV"
+                              ? "Delta notional ÷ the lot's own value — the underlying moves 1%, the option about this many %"
+                              : undefined
                     }
                   >
                     {h}
@@ -345,7 +360,7 @@ function DerivativesSection({
                         {l.unrealized_pct_usd !== null && (
                           <span className="text-[8px] ml-0.5">
                             ({l.unrealized_pct_usd >= 0 ? "+" : ""}
-                            {fmt(l.unrealized_pct_usd, 1)}%)
+                            {fmt(l.unrealized_pct_usd)}%)
                           </span>
                         )}
                       </span>
@@ -407,6 +422,9 @@ function DerivativesSection({
                     >
                       {fmtWeight(pct(l.delta_notional_base))}
                     </td>
+                    <td className="px-2 py-1 text-right text-bb-text-sec">
+                      {fmtX(optionLeverage(l.delta_notional_base, l.market_value_base, null).own)}
+                    </td>
                   </tr>
                 );
               })}
@@ -438,29 +456,6 @@ function positionCost(
   const acc = posCurrency(p);
   if (override != null) return toBaseCcy(override, acc, display, thbPerUsd) * p.volume;
   return p.cost_basis_base ?? toBaseCcy(p.price_entry, acc, display, thbPerUsd) * p.volume;
-}
-
-function DelayBadge({ warning, delay }: { warning: string; delay: number }) {
-  const [show, setShow] = useState(false);
-  return (
-    <span
-      className="relative inline-flex items-center gap-0.5 cursor-help text-[8px]"
-      style={{ color: "#f59e0b" }}
-      onMouseEnter={() => setShow(true)}
-      onMouseLeave={() => setShow(false)}
-    >
-      <Clock className="w-2 h-2" />~{delay}m
-      {show && (
-        <span
-          className="absolute bottom-full left-0 mb-1 z-50 w-52 rounded px-2 py-1.5 text-[9px] leading-snug shadow-lg border"
-          style={{ background: "#1a1a1a", borderColor: "#f59e0b", color: "#f59e0b" }}
-        >
-          <AlertTriangle className="inline w-2.5 h-2.5 mr-1" />
-          {warning}
-        </span>
-      )}
-    </span>
-  );
 }
 
 interface MergedPosition extends Trade {
@@ -597,7 +592,8 @@ export function OpenPositionsTab({
   const setCurrentView = useSetAtom(currentViewAtom);
   const setMarketSearchSymbol = useSetAtom(marketSearchSymbolAtom);
   const {
-    data = null,
+    data: live = null,
+    isPlaceholderData,
     isFetching: loading,
     refetch: reloadPositions,
   } = useLiveQuery<OpenPositionsPayload>({
@@ -607,6 +603,10 @@ export function OpenPositionsTab({
     queryFn: portfolioQueries.openPositions(currency, accountId).queryFn,
     placeholderData: (prev) => prev,
   });
+  // Until the live book of this scope lands (seconds, when the backend is cold): the
+  // last one, its lots and cash checked against the database, only its prices old.
+  const saved = useSavedBook(currency, accountId, isPlaceholderData ? null : live);
+  const data = saved?.payload ?? live;
   const load = useCallback(() => {
     void reloadPositions();
   }, [reloadPositions]);
@@ -648,7 +648,9 @@ export function OpenPositionsTab({
   // Each row is tinted by where its sector sits on MKT → ROT (Leading /
   // Improving / Weakening / Lagging). The tint describes the sector, not the
   // position, and its palette has no green/red — P&L keeps those.
-  const rrg = useSectorQuadrants(true);
+  // After the book: on a cold backend its two tables take seconds of the same Yahoo
+  // slots the prices are waiting for, and all they add is a tint.
+  const rrg = useSectorQuadrants(live != null);
   const [stockCard, setStockCard] = useState<{
     accountId: string;
     symbol: string;
@@ -659,6 +661,9 @@ export function OpenPositionsTab({
     avgEntry?: number;
     allLots?: Trade[];
   } | null>(null);
+  // The form fills in the price it is handed: never an old one.
+  const openSell = (ctx: NonNullable<typeof sellCtx>) =>
+    setSellCtx(saved ? { ...ctx, target: { ...ctx.target, current_price: undefined } } : ctx);
   const [editTarget, setEditTarget] = useState<Trade | null>(null);
   const [editMeta, setEditMeta] = useState<{
     mergedAvg: number;
@@ -684,7 +689,7 @@ export function OpenPositionsTab({
   // Daily sigma (EWMA) + VaR/CVaR — what makes "today +3%" readable as 1.5σ.
   const { data: sigma } = useQuery({
     ...portfolioQueries.sigma(currency, accountId),
-    enabled: symbols.length > 0,
+    enabled: live != null && symbols.length > 0, // a year of bars: not ahead of the prices
   });
 
   // XD / earnings / split after the symbol — the CAL feed's COMPANY events of
@@ -722,7 +727,7 @@ export function OpenPositionsTab({
 
   const positions = data?.positions ?? NO_POSITIONS; // stable while loading — `?? []` re-ran the memos below every render
   const thb_per_usd = data?.thb_per_usd ?? 33.5;
-  const { breakdown: navParts, pct: navPct } = usePortfolioNav(accountId, currency);
+  const { book: navParts, pct: navPct } = usePortfolioNav(accountId, currency);
   // Cash per account, for the account header lines. Same query the NAV hook
   // reads (one request), and a fund's own summary — never the personal one.
   const { data: summaryRaw, refetch: reloadSummary } = useQuery(
@@ -1225,7 +1230,7 @@ export function OpenPositionsTab({
         label: "SELL",
         tone: "down",
         run: () =>
-          setSellCtx({
+          openSell({
             target: p.lots[0],
             avgEntry: costOverrides[p.symbol] ?? p.avg_entry,
             allLots: p.lots,
@@ -1298,17 +1303,26 @@ export function OpenPositionsTab({
       <div
         className={`flex min-w-0 flex-wrap items-center gap-x-4 whitespace-nowrap md:justify-center ${bookRowSlot ? "flex-1" : ""}`}
       >
+        {saved && (
+          <span
+            className="text-amber-500"
+            title="Lots and cash are current; the prices were read at this time. Today's P&L appears with the live prices."
+          >
+            PRICES {priceTime(saved.asOf)}
+            {loading ? " · updating" : ""}
+          </span>
+        )}
         {navParts && navParts.nav > 0 && (
           <span
             style={{ color: colors.textSecondary }}
-            title={`${merged.length} symbols · ${positions.length} lots · ${groups.length} accounts · cost ${csym}${fmtAmt(totalCost)}.\nNAV = equities ${csym}${fmtAmt(navParts.equity)} (${fmtWeight(navPct(navParts.equity))}) + options ${csym}${fmtAmt(navParts.options)} (${fmtWeight(navPct(navParts.options))}) + cash ${csym}${fmtAmt(navParts.cash)} (${fmtWeight(navPct(navParts.cash))})${accountId === "all" ? " (all accounts)" : ""}. Every % PORT is a share of this.${navParts.cashKnown ? "" : " Cash not loaded yet — counted as 0."}${navParts.unpriced ? ` ${navParts.unpriced} position(s) have no price and are left out.` : ""}`}
+            title={`${merged.length} symbols · ${positions.length} lots · ${groups.length} accounts · cost ${csym}${fmtAmt(totalCost)}.\nNAV = equities ${csym}${fmtAmt(navParts.stocks)} (${fmtWeight(navPct(navParts.stocks))}) + options ${csym}${fmtAmt(navParts.options)} (${fmtWeight(navPct(navParts.options))}) + cash ${csym}${fmtAmt(navParts.cash)} (${fmtWeight(navPct(navParts.cash))})${accountId === "all" ? " (all accounts)" : ""}. Every % PORT is a share of this.${navParts.cash_known ? "" : " Cash not loaded yet — counted as 0."}${navParts.unpriced ? ` ${navParts.unpriced} position(s) have no price and are carried at their entry price.` : ""}`}
           >
             NAV{" "}
             <span className="font-bold" style={{ color: colors.text }}>
               {csym}
               {fmtAmt(navParts.nav)}
             </span>
-            {(!navParts.cashKnown || navParts.unpriced > 0) && (
+            {(!navParts.cash_known || navParts.unpriced > 0) && (
               <span className="ml-0.5 text-amber-500">*</span>
             )}
           </span>
@@ -1504,10 +1518,16 @@ export function OpenPositionsTab({
       {/* Derivatives first, outside the scroll box: the riskiest lines of the
           book stay in sight however far the stock table is scrolled. */}
       {isMobile ? (
-        <MobileOptionsLine lots={data?.options ?? []} onOpen={onOpenOptions} />
+        <MobileOptionsLine
+          lots={data?.options ?? []}
+          deltaNotional={data?.book?.option_totals.delta_notional}
+          pct={navPct}
+          onOpen={onOpenOptions}
+        />
       ) : (
         <DerivativesSection
           lots={data?.options ?? []}
+          totals={data?.book?.option_totals}
           colors={colors}
           pct={navPct}
           onOpenOptions={onOpenOptions}
@@ -2134,9 +2154,9 @@ export function OpenPositionsTab({
                                       <span
                                         className="font-bold"
                                         style={{ color: c }}
-                                        title={`MARGIN ${m.asset.level}: ${LEVEL_TEXT[m.asset.level]}\nตัวนี้ลงอีก ${d == null ? "เท่าไรก็ไม่ถึง call (ตัวเดียว)" : pct1(d)} → Excess Liquidity < 0\nmaint ${fmtAmt(m.asset.maint)} (${pct1(m.asset.mm_share)} ของ MM บัญชี) · บัญชี ${m.account.level} cushion ${pct1(m.account.cushion)}`}
+                                        title={`MARGIN ${m.asset.level}: ${LEVEL_TEXT[m.asset.level]}\nตัวนี้ลงอีก ${d == null ? "เท่าไรก็ไม่ถึง call (ตัวเดียว)" : marginPct(d)} → Excess Liquidity < 0\nmaint ${fmtAmt(m.asset.maint)} (${marginPct(m.asset.mm_share)} ของ MM บัญชี) · บัญชี ${m.account.level} cushion ${marginPct(m.account.cushion)}`}
                                       >
-                                        ● {d == null ? "" : `−${pct1(d)}`}
+                                        ● {d == null ? "" : `−${marginPct(d)}`}
                                       </span>
                                     );
                                   })(),
@@ -2223,9 +2243,11 @@ export function OpenPositionsTab({
                                       }
                                       // Blank because that market has not traded today —
                                       // say so, otherwise it reads as missing data.
-                                      const staleHint = p.day_stale
-                                        ? `Market has not opened yet — last session ${p.day_session_date ?? "unknown"}`
-                                        : undefined;
+                                      const staleHint = saved
+                                        ? "Waiting for live prices"
+                                        : p.day_stale
+                                          ? `Market has not opened yet — last session ${p.day_session_date ?? "unknown"}`
+                                          : undefined;
                                       return (
                                         <span
                                           style={{ color: colors.textSecondary }}
@@ -2414,7 +2436,7 @@ export function OpenPositionsTab({
                                             style={{ color: "#f87171" }}
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              setSellCtx({
+                                              openSell({
                                                 target: p.lots[0],
                                                 avgEntry: costOverrides[p.symbol] ?? p.avg_entry,
                                                 allLots: p.lots,
@@ -2494,7 +2516,7 @@ export function OpenPositionsTab({
                                                     style={{ color: "#f87171" }}
                                                     onClick={(e) => {
                                                       e.stopPropagation();
-                                                      setSellCtx({
+                                                      openSell({
                                                         target: lot,
                                                         avgEntry:
                                                           costOverrides[lot.symbol] ?? undefined,

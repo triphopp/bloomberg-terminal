@@ -1,4 +1,4 @@
-import type { Platform, Sentiment, SourceKind } from "./types";
+import type { Platform, Sentiment } from "./types";
 
 // ── localStorage keys ─────────────────────────────────────────────────────────
 
@@ -85,14 +85,6 @@ export function sectorAbbr(sector: string): string {
 }
 
 // ── Source styling ────────────────────────────────────────────────────────────
-
-export const SOURCE_KIND_COLORS: Record<SourceKind, string> = {
-  wire: "#7B61FF",
-  aggregator: "#0A6EBD",
-  analysis: "#0F8A65",
-  filing: "#D4142C",
-  company: "#FF8C00",
-};
 
 export const SOURCE_COLORS: Record<string, string> = {
   "Yahoo Finance": "#7B61FF",

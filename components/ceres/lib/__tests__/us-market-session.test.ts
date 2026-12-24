@@ -6,6 +6,7 @@ import {
   computeSession,
   fmtClock,
   fmtCountdown,
+  overnightStart,
 } from "../us-market-session.ts";
 
 /**
@@ -158,5 +159,27 @@ describe("formatting", () => {
     assert.equal(fmtCountdown(45), "45m");
     assert.equal(fmtCountdown(390), "6h 30m");
     assert.equal(fmtCountdown(60), "1h 0m");
+  });
+});
+
+describe("overnightStart", () => {
+  const at = (iso: string) => overnightStart(new Date(iso));
+  const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
+
+  it("runs 20:00 ET to 04:00 ET, one start for the whole night", () => {
+    assert.equal(at("2026-12-23T00:59:59Z"), null); // Tue 19:59:59
+    assert.equal(iso(at("2026-12-23T01:00:00Z")), "2026-12-23T01:00:00.000Z");
+    assert.equal(iso(at("2026-12-23T08:59:59.500Z")), "2026-12-23T01:00:00.000Z");
+    assert.equal(at("2026-12-23T09:00:00Z"), null); // Wed 04:00
+  });
+
+  it("opens Sunday night, not Friday or Saturday", () => {
+    assert.equal(at("2026-12-19T02:00:00Z"), null); // Fri 21:00
+    assert.equal(at("2026-12-20T07:00:00Z"), null); // Sun 02:00
+    assert.equal(iso(at("2026-12-21T02:00:00Z")), "2026-12-21T01:00:00.000Z"); // Sun 21:00
+  });
+
+  it("follows New York through daylight saving time", () => {
+    assert.equal(iso(at("2026-07-15T03:00:00Z")), "2026-07-15T00:00:00.000Z"); // Tue 23:00 EDT
   });
 });

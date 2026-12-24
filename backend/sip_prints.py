@@ -33,7 +33,8 @@ What is kept for a session — not the prints (NVDA: ~2 M a day), but
           they come within 20 ms on one side, ≥ $50k
 Every interval of whole minutes, the day profile and the levels are sums of
 these, exact. A file per session: `backend/cache/sip_prints/<SYM>/<day>.npz` —
-a cache file, never a table, never committed. A closed session is final; the
+a cache file, never a table, never committed. A closed session is final and is copied to
+the shared Drive (sip_archive.py), where every machine reads it and 90 sessions stay; the
 session in progress is read up to what the plan allows (now − 15 min on the
 free plan) and topped up a whole minute at a time, so no minute is split. While
 a chart watches a stock, `sip_stream.py` extends the same session from the
@@ -57,6 +58,7 @@ import logging
 import math
 import threading
 import time
+import zipfile
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -69,12 +71,13 @@ import numpy as np
 import alpaca_client
 import call_origin
 import config
+import sip_archive
 from native_ext import load_logged
 
 log = logging.getLogger(__name__)
 
 #: Version of the `sip` kernel calls this module makes (native/bt_native/src/sip.rs).
-SIP_KERNEL_VERSION = 3
+SIP_KERNEL_VERSION = 5
 _native, NATIVE_STATUS = load_logged("sip", SIP_KERNEL_VERSION)
 
 
@@ -465,11 +468,36 @@ def save(sess: Session) -> None:
     tmp = path.with_suffix(".tmp.npz")
     np.savez_compressed(tmp, meta=np.array(json.dumps(meta)), **arrays)
     tmp.replace(path)
+    if sess.complete:
+        sip_archive.put(path, sess.symbol, sess.day)
     _prune(sess.symbol)
 
 
+def read_header(path: Path) -> dict | None:
+    """What a session file says of itself; None when missing, unreadable or of another FORMAT."""
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            meta = json.loads(str(z["meta"]))
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+        return None
+    return meta if meta.get("format") == FORMAT else None
+
+
 def load(symbol: str, day: date) -> Session | None:
-    path = _path(symbol, day)
+    """The session as filed: this machine's when it is whole, else the Drive's finished one,
+    else what this machine has of it."""
+    here = _read(_path(symbol, day))
+    if here is not None and here.complete:
+        return here
+    if day.isoformat() in sip_archive.held_days(symbol):
+        shared = sip_archive.path_of(symbol, day)
+        there = _read(shared) if shared else None
+        if there is not None and there.complete:
+            return there
+    return here
+
+
+def _read(path: Path) -> Session | None:
     if not path.exists():
         return None
     try:
@@ -487,15 +515,22 @@ def load(symbol: str, day: date) -> Session | None:
                 last_price=meta.get("last_price"), last_sign=int(meta.get("last_sign") or 0),
                 mid=z["mid"],
             )
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as exc:
         log.warning("sip_prints: unreadable %s (%s) — pulled again", path.name, exc)
         return None
 
 
 def _prune(symbol: str) -> None:
+    """With the Drive: SIP_KEEP_DAYS sessions here, and never one the Drive has not got.
+    Without it this is the only copy, so it keeps what the Drive would."""
     folder = CACHE_DIR / symbol.upper()
     files = sorted(folder.glob("????-??-??.npz"))
-    for old in files[: max(0, len(files) - config.SIP_KEEP_DAYS)]:
+    if sip_archive.root() is None:
+        old_files = files[:-max(config.SIP_KEEP_DAYS, config.SIP_ARCHIVE_DAYS)]
+    else:
+        sent = sip_archive.held_days(symbol)
+        old_files = [p for p in files[:-config.SIP_KEEP_DAYS] if p.stem in sent] + files[:-config.SIP_ARCHIVE_DAYS]
+    for old in dict.fromkeys(old_files):
         try:
             old.unlink()
         except OSError:
@@ -656,6 +691,9 @@ _workers: list[threading.Thread] = []
 _jobs: dict[tuple[str, date], dict] = {}
 _lock = threading.Lock()
 _mem: dict[tuple[str, date], Session] = {}
+#: Sessions kept decoded (1–6 MB each), least recently used dropped first. Without a limit a
+#: watchlist of 90-session studies would hold gigabytes.
+MEM_SESSIONS = 160
 #: A session in progress is topped up at most this often. Below the chart's 60 s poll:
 #: at 60 the file was always a few seconds too young, and every second poll did nothing.
 TOPUP_S = 45
@@ -670,7 +708,9 @@ def held(symbol: str, day: date) -> Session | None:
     """The session as stored (memory, then file), without asking for anything."""
     key = (symbol.upper(), day)
     with _lock:
-        sess = _mem.get(key)
+        sess = _mem.pop(key, None)
+        if sess is not None:
+            _mem[key] = sess            # used now: last to be dropped
     if sess is None:
         sess = load(*key)
         if sess is not None:
@@ -685,7 +725,11 @@ def _keep(sess: Session) -> Session:
         cur = _mem.get(key)
         if cur is not None and cur.until_ns >= sess.until_ns:
             return cur
+        _mem.pop(key, None)
         _mem[key] = sess
+        if len(_mem) > MEM_SESSIONS:    # one in progress stays: its file may be a minute behind
+            for old in [k for k, s in _mem.items() if s.complete and k != key][: len(_mem) - MEM_SESSIONS]:
+                del _mem[old]
         return sess
 
 
@@ -705,7 +749,8 @@ def in_progress(day: date, now: datetime | None = None) -> bool:
 
 
 def _next_job(current_only: bool = False) -> tuple[str, date, dict]:
-    """The queued session to pull next: the one in progress (a top-up before a first
+    """The queued session to pull next: anything a page asked for before what is fetched
+    ahead (`behind`); then the one in progress (a top-up before a first
     pull), then a symbol not being pulled, then the one asked for most recently, its
     newest day first."""
     with _wake:
@@ -715,6 +760,7 @@ def _next_job(current_only: bool = False) -> tuple[str, date, dict]:
                           if j["state"] == "queued" and (j.get("current") or not current_only)]
             if queued:
                 (sym, day), job = max(queued, key=lambda kj: (
+                    not kj[1].get("behind"),
                     bool(kj[1].get("current")), bool(kj[1].get("topup")),
                     _running_syms[kj[0][0]] == 0, kj[1].get("asked", 0.0), kj[0][1]))
                 job["state"] = "running"
@@ -769,7 +815,22 @@ def _queue(key: tuple[str, date], now: float, topup: bool) -> tuple[dict | None,
             running = True
         if job is not None and job["state"] == "queued":
             job["asked"] = now
+            job.pop("behind", None)     # a page waits for it now
         return job, running
+
+
+def pull_behind(symbol: str, day: date) -> dict:
+    """Queue a session nobody is waiting for, after everything a page asks (sip_archive.py).
+    Returns its job; `state` ends as done or error."""
+    key, now = (symbol.upper(), day), time.time()
+    with _lock:
+        job = _jobs.get(key)
+        if job is None or job["state"] not in ("queued", "running"):
+            job = _jobs[key] = {"state": "queued", "pages": 0, "quotes": 0, "prints": 0, "started": now,
+                                "asked": now, "current": False, "topup": False, "behind": True,
+                                "run": call_origin.carry(_run)}
+    _wake_workers()
+    return job
 
 
 def _wake_workers() -> None:
@@ -885,11 +946,16 @@ def _candles_numpy(minute, cols, mid, m: int) -> tuple[np.ndarray, list[np.ndarr
                  mid[np.minimum((ids + 1) * m, len(mid)) - 1]]
 
 
+#: Grid columns a price level is made of, in the kernel's order. `neutral` = no side
+#: (the auction crosses); the footprint leaves it out, the volume profile counts it.
+LEVEL_IN = ("buy", "sell", "off", "neutral")
+
+
 def _level_cols(sess: Session, from_min: int, interval_min: int, step: float) -> tuple[np.ndarray, list[np.ndarray]]:
     """Price levels of the candles from `from_min` on, sorted by candle then price: the
-    candle of each, and priceLow, priceHigh, buyVol, sellVol, offVol (rounded)."""
+    candle of each, and priceLow, priceHigh, buyVol, sellVol, offVol, neutralVol (rounded)."""
     args = (np.ascontiguousarray(sess.grid_minute, np.int16), np.ascontiguousarray(sess.grid_k, np.int64),
-            [np.ascontiguousarray(sess.grid[c], np.float64) for c in ("buy", "sell", "off")],
+            [np.ascontiguousarray(sess.grid[c], np.float64) for c in LEVEL_IN],
             int(from_min), int(interval_min), max(1, int(round(step / sess.tick))), float(step))
     if _native is not None:
         return _native.levels(*args)
@@ -900,7 +966,7 @@ def _levels_numpy(minute, k, cols, from_min: int, m: int, ratio: int, step: floa
     """Twin of bt_native.sip.levels."""
     a = int(np.searchsorted(minute, from_min, side="left"))
     if a == len(minute):
-        return np.empty(0, np.int64), [np.empty(0) for _ in range(5)]
+        return np.empty(0, np.int64), [np.empty(0) for _ in range(len(LEVEL_IN) + 2)]
     cid = minute[a:].astype(np.int64) // m
     kk = np.floor_divide(k[a:], ratio)
     k0 = int(kk.min())
@@ -909,6 +975,67 @@ def _levels_numpy(minute, k, cols, from_min: int, m: int, ratio: int, step: floa
     lv = ukey % span + k0
     return ukey // span, [np.round(lv * step, 8), np.round((lv + 1) * step, 8),
                           *(np.round(np.bincount(inv, c[a:]), 4) for c in cols)]
+
+
+#: Most an off-exchange print may stand from the exchanges' own range, as a share of the price.
+STRAY_SHARE = 0.003
+
+
+def without_strays(sess: Session) -> Session:
+    """The session without off-exchange reports far from the market.
+
+    A dealer may report a trade late or at a price agreed elsewhere; one minute had
+    one 5 % above a stock that moved 0.2 %, and the candle got a wick to it. A trade on
+    an exchange cannot leave the NBBO, so those are always kept. Measured 2026-12-23 on 23
+    symbols (5,744 bars of 5 minutes) against Yahoo's: false wicks longer than a usual bar
+    5.1 % → 1.0 % of the bars, no true high lost, 0.002 % of the volume off its price row.
+    The bars' volume and sides stay whole; only prices and price rows change.
+    """
+    if sess.empty:
+        return sess
+    ohlc = ("open", "high", "low", "close")
+    args = (np.ascontiguousarray(sess.grid_minute, np.int16), np.ascontiguousarray(sess.grid_k, np.int64),
+            [np.ascontiguousarray(sess.grid[c], np.float64) for c in ("buy", "sell", "neutral", "off")],
+            np.ascontiguousarray(sess.bar_minute, np.int16),
+            [np.ascontiguousarray(sess.bars[c], np.float64) for c in ohlc], float(sess.tick))
+    keep, prices = _native.clean(*args) if _native is not None else _clean_numpy(*args)
+    keep = keep.astype(bool)
+    if keep.all():
+        return sess
+    return replace(sess, grid_minute=sess.grid_minute[keep], grid_k=sess.grid_k[keep],
+                   grid={c: v[keep] for c, v in sess.grid.items()}, bars={**sess.bars, **dict(zip(ohlc, prices))})
+
+
+def _clean_numpy(minute, k, grid, bar_minute, bars, tick: float) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Twin of bt_native.sip.clean."""
+    out = [b.copy() for b in bars]
+    if not len(minute):
+        return np.empty(0, np.uint8), out
+    buy, sell, neutral, off = grid
+    m = minute.astype(np.int64)
+    n = int(m[-1]) + 1
+    lit = buy + sell + neutral - off > 1e-6
+    lo, hi = np.full(n + 2, np.inf), np.full(n + 2, -np.inf)
+    np.minimum.at(lo, m[lit] + 1, k[lit])
+    np.maximum.at(hi, m[lit] + 1, k[lit])
+    a = np.minimum(np.minimum(lo[:-2], lo[1:-1]), lo[2:])
+    z = np.maximum(np.maximum(hi[:-2], hi[1:-1]), hi[2:])
+    known = a <= z
+    usual = float(np.median(z[known] - a[known])) if known.any() else 0.0
+    room = np.minimum(STRAY_SHARE * k.astype(np.float64), usual)
+    keep = lit | ~known[m] | ((k >= a[m] - room) & (k <= z[m] + room))
+    for b in np.flatnonzero(np.isin(bar_minute, minute[~keep])):
+        r0, r1 = np.searchsorted(minute, bar_minute[b], "left"), np.searchsorted(minute, bar_minute[b], "right")
+        held = np.flatnonzero(keep[r0:r1]) + r0
+        if len(held):
+            low = np.round(k[held[0]] * tick, 8) if held[0] > r0 else bars[2][b]
+            high = np.round(k[held[-1]] * tick, 8) if held[-1] + 1 < r1 else bars[1][b]
+        else:  # nothing but strays: the edge of the market nearest to them
+            low = high = np.round(min(max(k[r0], a[m[r0]]), z[m[r0]]) * tick, 8)
+        out[0][b] = min(max(bars[0][b], low), high)
+        out[1][b], out[2][b] = high, low
+        out[3][b] = min(max(bars[3][b], low), high)
+    return keep.astype(np.uint8), out
 
 
 def candles(sessions_: list[Session], interval_min: int) -> list[dict]:
@@ -928,6 +1055,7 @@ def footprint(sessions_: list[Session], interval_min: int, limit: int, buckets: 
               tail: int | None = None) -> dict:
     """The crypto footprint's shape (`FootprintData`) from SIP sessions. `tail` = only the
     last candles, on the grid the whole set has (what the live stream sends)."""
+    sessions_ = [without_strays(s) for s in sessions_]
     cs = candles(sessions_, interval_min)[-limit:]
     if not cs:
         return {"step": 0.0, "candles": []}
@@ -944,9 +1072,10 @@ def footprint(sessions_: list[Session], interval_min: int, limit: int, buckets: 
         if not want:
             continue
         ids, cols = _level_cols(sess, min(want) * interval_min, interval_min, step)
-        for cid, lo, hi, buy, sell, off in zip(ids.tolist(), *(c.tolist() for c in cols)):
+        for cid, lo, hi, buy, sell, off, neutral in zip(ids.tolist(), *(c.tolist() for c in cols)):
             want[cid].setdefault("levels", []).append(
-                {"priceLow": lo, "priceHigh": hi, "buyVol": buy, "sellVol": sell, "offVol": off})
+                {"priceLow": lo, "priceHigh": hi, "buyVol": buy, "sellVol": sell, "offVol": off,
+                 "neutralVol": neutral})
     out = []
     for c in cs:
         vol = c["volume"]

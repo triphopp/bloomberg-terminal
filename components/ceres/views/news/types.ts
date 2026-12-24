@@ -68,12 +68,6 @@ export interface WatchlistNewsResponse {
   error?: string;
 }
 
-export interface NewsSource {
-  id: string;
-  label: string;
-  kind: SourceKind;
-}
-
 // ── Polymarket ────────────────────────────────────────────────────────────────
 
 /** One outcome of a Polymarket event (GET /api/polymarket → board). */

@@ -14,6 +14,7 @@
  */
 import { ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { fmtX } from "../../../lib/option-leverage";
 import { signedAmt } from "../book-day";
 import { fmtAmt } from "../helpers";
 import type { OptionLot } from "../tabs/OptionsTab";
@@ -144,10 +145,23 @@ export function MobileBookBar({
 }
 
 /** The option book in one tappable line → PORTFOLIO → OPTIONS. USD, as there. */
-export function MobileOptionsLine({ lots, onOpen }: { lots: OptionLot[]; onOpen?: () => void }) {
+export function MobileOptionsLine({
+  lots,
+  deltaNotional,
+  pct,
+  onOpen,
+}: {
+  lots: OptionLot[];
+  /** Of the whole option book, display currency — the book engine's total. */
+  deltaNotional: number | null | undefined;
+  /** value (display currency) → % of NAV. */
+  pct: (v: number | null | undefined) => number | null;
+  onOpen?: () => void;
+}) {
   if (lots.length === 0) return null;
   const mv = lots.reduce((a, l) => a + (l.market_value_usd ?? 0), 0);
   const unreal = lots.reduce((a, l) => a + (l.unrealized_pnl_usd ?? 0), 0);
+  const share = pct(deltaNotional);
   return (
     <div className="shrink-0 border-b border-bb-border">
       <button
@@ -157,6 +171,7 @@ export function MobileOptionsLine({ lots, onOpen }: { lots: OptionLot[]; onOpen?
       >
         <span className="font-bold text-bb-accent">OPTIONS</span>
         <span className="text-bb-text-sec">{lots.length} open</span>
+        {share != null && <span className="text-bb-text">{fmtX(share / 100)} NAV</span>}
         <span className="ml-auto text-bb-text">${fmtAmt(mv)}</span>
         <span className={`font-bold ${toneClass(unreal)}`}>{signedAmt(unreal, "$", fmtAmt)}</span>
         <ChevronRight aria-hidden className="h-4 w-4 text-bb-text-sec" />

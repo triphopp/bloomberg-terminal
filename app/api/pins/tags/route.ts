@@ -1,3 +1,4 @@
+import { backendProxy } from "@/lib/backend-proxy";
 import { NextResponse } from "next/server";
 
 import { PYTHON_API as API } from "@/lib/constants";
@@ -16,19 +17,6 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const r = await fetch(`${API}/api/pins/tags`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[pins/tags POST]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+export function POST(req: Request) {
+  return backendProxy(req, "/api/pins/tags", { body: true, timeoutMs: 10_000 });
 }

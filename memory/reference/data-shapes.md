@@ -504,11 +504,18 @@ Snapshot file `backend/cache/options_oi/<SYM>.json` (2026-12-15): `contracts` (�
 ```
 `currency`/`pos_currency` = native instrument currency (authoritative). `acc_currency` is only the account's default report currency. Every `*_base` field is already normalized to the requested `base_currency`; the frontend must not convert it again.
 
+## Portfolio Last Book (`GET /api/v2/portfolio/open-positions/last`)
+
+`{ as_of: string | null, payload: OpenPositions | null }` (`OpenPositionsLastOut`). In `payload` every position has `day_stale: true` and null `day_*` and `prev_close`; the prices are as of `as_of`.
+
 ## Portfolio Cash (`/summary` → `cash_base`, `total_cash_base`)
 
 ```
-cash = invested + realized + dividends − open_cost(equity) − open_cost(options)
+cash = invested + realized + dividends received − open_cost(equity) − open_cost(options)
 ```
+
+A dividend is received from its pay date (ex-date when none is known). Before that it is in
+`pending_dividends` / `pending_dividends_base` of the account and in no cash, NAV or return (2026-12-24).
 
 `realized` here is `pnl_base`, which **already includes closed options** (since 2026-09-10).
 Adding `options_realized_base` on top double-counts them — that field is a breakdown of what is
@@ -534,18 +541,27 @@ not read as a bug.
 
 ### Reconciliation — cash EDIT (2026-09-16)
 
-`cash_base = cash_derived_base + cash_adjustment_base`. The user states the broker balance in
+`cash_base = cash_derived_base + cash_adjustment_base + cash_fx_base` (`cash_fx_base`, 2026-12-23 = FX gain of
+foreign wallet cash since the ledger cutover, `cash_fx.py`; 0 for accounts without a cash ledger). **Cash is summed once, in THB** (2026-12-24): a USD report shows
+`THB cash ÷ live rate`, and there `cash_fx_base` = what that differs from its USD parts by. The user states the broker balance in
 `CashReconcileModal` (header CASH chip or CASH tab → EDIT); `POST /cash/reconcile` stores
 `actual − current cash_base` as a row in `cash_adjustments` — the **difference**, not the balance —
 so later buys/sells keep moving the derived part and the correction rides along. Stacking: a second
 reconcile compares against cash that already includes earlier offsets. Undo = delete the row.
 
 Offsets are NOT `cash_ledger` rows on purpose: they are not capital paid in, so they do not move
-invested capital, XIRR or CAGR. `/summary` converts them at live FX; `/nav-history` at the
-snapshot's dated FX and only for rows with `date <= snapshot_date` (effective date).
+invested capital, XIRR or CAGR. `/summary` (since 2026-12-24) and `/nav-history` value
+them in THB at the FX of their own date, `/nav-history` only rows with `date <= snapshot_date`; a USD report shows
+`cash_adjustment_base` at the live rate. An offset typed in USD is stored as (typed − shown) × live ÷ rate of its date, so the
+balance lands as typed in both views.
+
+**`cash_opening_day`** (2026-12-23, per account, date \| null): cash was set from the broker that day. Then `cash_base` = the wallets
+(broker's balances + journal entries since) at the live rate, in a USD report too, and `cash_fx_base` = whatever they hold beyond
+derived + adjustments (FX, conversion cost, journal-only fees). In `/nav-history` the same from that day on.
 
 New fields: per account `cash_derived_base`, `cash_adjustment_base`, `cash_reconciled_at`
-(latest effective date | null); totals `total_cash_derived_base`, `total_cash_adjustment_base`.
+(latest effective date | null); totals `total_cash_derived_base`, `total_cash_adjustment_base`, `total_cash_fx_base`.
+The whole `/summary` shape is `PortfolioSummaryOut` in `backend/api_schemas.py` (`Summary` / `AccountStat` in TS come from it).
 `cash_is_estimate` is now `false` once every active account has ≥1 offset.
 
 ```ts
@@ -641,10 +657,17 @@ precision. Counterintuitive, correct, and worth leaving in the tooltip.
 
 ---
 
+## Portfolio Book Totals (`GET /api/v2/portfolio/open-positions` → `book`)
+
+Generated types: `BookTotalsOut` in `backend/api_schemas.py` → `lib/api-types.gen.ts`. Computed by `bt_core::book` (twin `backend/book_core.py`).
+`nav` = `stocks` + `options` (premium) + `cash`; `cash_known: false` → cash counted as 0 and `leverage` null. An unpriced stock lot is carried at its
+entry price and counted in `unpriced`. `risk_nav` = `nav`, or `gross` when NAV ≤ 0. `exposure[]` = per symbol, shares + option delta notional netted.
+`option_totals.*` are null when no lot has greeks, `no_greeks` counts the lots left out.
+
 ## Portfolio Option Lots (`GET /api/v2/portfolio/open-positions` → `options[]`)
 
 Produced by `backend/portfolio_options.py::value_option_rows` — the single place an option row
-becomes money. `/summary`, `/allocation-detail`, `/returns`, `/nav-history` and `/analytics` all
+becomes money (it fetches; the arithmetic is `book_core.value_options`, Rust). `/summary`, `/allocation-detail`, `/returns`, `/nav-history` and `/analytics` all
 call into it, so none of them can drift from this shape.
 
 ```json
@@ -663,7 +686,8 @@ call into it, so none of them can drift from this shape.
   "unrealized_pnl_base": 783507.68, "unrealized_pct_base": 2015.63,
   "delta_notional_native": 58197.0, "delta_notional_base": 1910852.79,
 
-  "gamma": 0.003147, "theta": -0.0312, "vega": 0.0126,
+  "exercise_style": "american",
+  "gamma": 0.003147, "theta": -0.0312, "vega": 0.0126, "rho": 0.0214,
   "delta_exp_usd": 1276.91, "gamma_exp_usd": 172.37,
   "theta_exp_usd": -15.60, "vega_exp_usd": 6.30,
   "cost_basis_usd": 100.0, "market_value_usd": 85.0,
@@ -671,8 +695,8 @@ call into it, so none of them can drift from this shape.
 }
 ```
 
-**Raw greeks are in `greeks.py`'s own units** ([greeks.py:99-107](../../backend/greeks.py)):
-`theta` per CALENDAR DAY · `vega` per 1pp of IV · `gamma` per $1 of spot. They are `null`, never 0,
+**Raw greeks, per share of the contract:**
+`theta` per CALENDAR DAY · `vega` per 1pp of IV · `gamma` per $1 of spot · `rho` per 1pp of the short rate (2026-12-23). They are `null`, never 0,
 when the chain gave no IV — a lot with no greeks must be skipped by aggregates, not counted as
 having no exposure.
 
@@ -757,8 +781,8 @@ end-of-period greeks instead would explain a move with information that only exi
 `Δdays` is the actual calendar gap between two stored snapshots, not 1. A weekend gap must charge
 two days of theta or the decay reads low every Monday.
 
-Backed by `option_greeks_snapshots` (spot/IV/mark/Δ/Γ/Θ/ν per position per day), captured
-once-per-day off-thread from `/open-positions` and `/analytics`. Like `iv_snapshots` it can only be
+Backed by `option_greeks_snapshots` (spot/IV/mark/Δ/Γ/Θ/ν per position per US session), captured
+off-thread by every machine that is on, from the guard tick and `/open-positions` and `/analytics`. Like `iv_snapshots` it can only be
 ACCUMULATED — Yahoo serves only the current chain, so no back-fill is possible.
 
 ---
@@ -766,7 +790,8 @@ ACCUMULATED — Yahoo serves only the current chain, so no back-fill is possible
 ## Portfolio Trades / Dividends — additive report fields
 
 - `GET /api/v2/portfolio/trades?base_currency=THB|USD` adds `amount_base`, `price_entry_base`, `price_exit_base`, `pnl_base`. Closed `pnl_base` = native `pnl_amount` converted at exit-date FX; principal FX gain/loss is intentionally excluded from REALIZED P&L.
-- `GET /api/v2/portfolio/dividends?base_currency=THB|USD` adds `amount_per_unit_base`, `total_received_base`, `reinvested_amount_base`, using pay-date (or ex-date) FX.
+- `GET /api/v2/portfolio/dividends?base_currency=THB|USD` adds `amount_per_unit_base`, `total_received_base`, `reinvested_amount_base`, using pay-date (or ex-date) FX. Always: `day`, `received`.
+- `GET /api/v2/portfolio/dividends/totals` → `{base_currency, today, total, accounts{id: …}, months[], quarters[], years[]}` (`DividendTotalsOut`). `total` / an account = `{received, pending, received_native{ccy}, pending_native{ccy}, pending_count, next_day}`; a period = `{period, total, received, pending, received_native, payouts[{asset, amount, pending, per_unit, currency, payments, last_day}]}`, `amount` = received + pending.
 - `trades.exchange_rate` / `exit_exchange_rate` mean **THB per one native-currency unit**. Existing values such as `32.65` are transaction evidence and must not be overwritten.
 
 ## Reinvested dividends (`GET /api/v2/portfolio/dividends/reinvest?account_id=`, 2026-12-10)
@@ -890,20 +915,20 @@ TS: `JournalDay` in `views/portfolio/types.ts`.
 ```json
 {
   "light": "RED",
-  "actions": [{ "level": "RED", "code": "STOP_HIT", "symbol": "OR", "text": "OR หลุด stop 12.79 (…) → ขาย หรือกด HOLD พร้อมเหตุผลถ้าตั้งใจถือต่อ" }],
-  "positions": [{ "account_id": "finansia", "symbol": "OR", "yf_symbol": "OR.BK", "currency": "THB",
-    "sector": "ENERG", "strategy": null, "long_horizon": false, "volume": 14400,
-    "entry_price": 13.63, "price": 12.5, "stop": 12.79, "stop_distance_pct": 6.18,
-    "stop_source": "ATR", "atr_pct": 3.09, "return_pct": -8.31, "to_stop_pct": -2.27,
-    "days_held": 232, "first_entry": "2026-02-08", "market_value": 180000.0,
-    "prev_value": 181000.0, "risk_to_stop": 0.0, "weight_pct": 8.34, "flags": ["STOP_HIT", "TIME"],
+  "actions": [{ "level": "RED", "code": "STOP_HIT", "symbol": "AAA", "text": "AAA หลุด stop 10.30 (…) → ขาย หรือกด HOLD พร้อมเหตุผลถ้าตั้งใจถือต่อ" }],
+  "positions": [{ "account_id": "th", "symbol": "AAA", "yf_symbol": "AAA.BK", "currency": "THB",
+    "sector": "ENERG", "strategy": null, "long_horizon": false, "volume": 1000,
+    "entry_price": 10.9, "price": 10.0, "stop": 10.3, "stop_distance_pct": 5.5,
+    "stop_source": "ATR", "atr_pct": 2.75, "return_pct": -8.26, "to_stop_pct": -2.91,
+    "days_held": 100, "first_entry": "2026-06-20", "market_value": 10000.0,
+    "prev_value": 10100.0, "risk_to_stop": 0.0, "weight_pct": 1.0, "flags": ["STOP_HIT", "TIME"],
     "override": null }],
-  "sectors": [{ "sector": "CONS", "weight_pct": 16.46, "breach": false }],
-  "invested_value": 2158666.06, "cash_value": 4353.37, "nav_value": 2163019.43,
-  "day_pnl_pct": -0.23, "nav_drawdown_pct": -0.06, "loss_streak": 1,
+  "sectors": [{ "sector": "CONS", "weight_pct": 15.0, "breach": false }],
+  "invested_value": 950000.0, "cash_value": 50000.0, "option_value": 0.0, "nav_value": 1000000.0,
+  "day_pnl_pct": -0.5, "nav_drawdown_pct": -1.0, "loss_streak": 1,
   "size_multiplier": 1.0, "size_multiplier_why": [],
-  "heat_value": 159813.04, "heat_pct": 7.39,
-  "counts": { "STOP_HIT": 6, "NEAR_STOP": 3, "TIME": 9, "OVERWEIGHT": 4, "manual_stops": 1, "overrides": 0, "positions": 17 },
+  "heat_value": 50000.0, "heat_pct": 5.0,
+  "counts": { "STOP_HIT": 1, "NEAR_STOP": 0, "TIME": 1, "OVERWEIGHT": 0, "manual_stops": 0, "overrides": 0, "positions": 10 },
   "skipped": [{ "symbol": "…", "reason": "no live price | short / zero volume | no entry price | no market symbol (option?)" }],
   "atr_pending": [], "base_currency": "THB", "as_of": "2026-09-28",
   "rules": { "stop_atr_mult": 2, "stop_min_pct": 5, "stop_max_pct": 12, "stop_default_pct": 8, "near_stop_fraction": 0.3333,
@@ -1422,6 +1447,8 @@ TypeScript: `CycleData` in `components/ceres/views/tail/cycle.tsx`.
 `connected` = at least one shard and all shards connected. Shard ids only grow. `denied` = wanted but refused a slot (budget). No frontend consumer.
 
 SSE `event: coverage` on `/api/stream/quotes`: `{"live": 214, "denied": ["SLND-USD", …], "connected": true}` — this client's symbols only, sent on change. `connected` (2026-09-28) = every Yahoo shard has a socket.
+
+SSE `event: overnight` (2026-12-23): `{"NVDA": {"price": 134.26, "change": -0.67, "change_pct": -0.4966, "ts": 1797990000000}}` — change is against the regular close, `ts` in ms.
 
 SSE `event: ready` (first frame): `{"session": "<id>" | null, "resumed": bool}`. `POST /api/stream/interest` → `{"ok": true, "symbols": N}` · 404 `{"detail": "Unknown stream session"}`.
 
@@ -2176,27 +2203,9 @@ RS = close/bench weekly; RS-Ratio = 100·RS/SMA8(RS); RS-Mom = 100·RS-Ratio/SMA
 ```
 Types: `RotationData` in `views/rotation-table.tsx`, `MembersData` / `MemberRow` in `views/rotation-members.tsx`.
 
-## `/api/v2/portfolio/rotation` (2026-09-24; four lanes 2026-12-09)
+## `/api/v2/portfolio/rotation`, `/api/v2/portfolio/themes`
 
-```ts
-{
-  weeks: string[];                 // W-FRI ISO dates, last = today
-  series: { key: string; values: number[]; latest: number; peak: number;
-            in: number[]; out: number[];          // cost of lots opened / closed that week
-            open_symbols: string[] }[];           // ACTIVE lots only when base_mode = "legacy"
-  total: number[];                 // base + sum of series per week
-  base: number[]; base_key: "TH LEGACY" | null; base_open_symbols: string[];   // [] / null when base=none
-  flows: { in: number[]; out: number[]; switch: number[] };   // switch = moved between buckets
-  markers: { date: string; kind: "cut"; pct: number; from: number; to: number; label: string }[];
-  options: { premium_paid: number[]; premium_received: number[]; realized: number[];
-             delta_notional: number[]; delta_known: number[];   // Δ only for opens with captured greeks
-             opens: number[]; closes: number[]; keys: string[][]; underlyings: string[][]; outside: number };
-  excluded: number; flat_since: string | null;
-  base_currency: "USD" | "THB"; group: "theme" | "sector" | "account"; base_mode: "legacy" | "none";
-  basis: "open_lot_entry_cost"; taxonomy?: Record<string, string[]>;   // theme only
-}
-```
-Type: `PortfolioRotationResponse` in `portfolio/ui/PortfolioRotationChart.tsx`.
+Written in `backend/api_schemas.py` (`RotationOut`, `RotationThemesOut`) since 2026-12-24; TypeScript in `lib/api-types.gen.ts`.
 
 ### nav-index point (2026-09-25)
 ```ts
@@ -2337,6 +2346,25 @@ Rows keyed by SYMBOL (allocation-detail folds accounts); `trades` is symbol-leve
 ## Risk metrics — additions 2026-10-07 (`GET /api/v2/portfolio/risk/metrics`)
 - `today_return_pct` is NOT the live day: it is the last COMPLETED daily bar of the model's history (today's basket at today's weights, close to close, base currency). `last_return_date` (`"YYYY-MM-DD"`) says which day. The live day is `day_pnl_pct` of `GET /risk/guard`.
 - `var_backtest_series`: `[{"d": "2026-10-06", "r": -1.261, "v": -6.155, "x": false}]` — the days behind `var_backtest_exceptions` / `var_backtest_obs`: `r` that day's return %, `v` the VaR line of that day % (negative, from the window BEFORE it), `x` crossed. `[]` when the history is too short to judge.
+
+## Risk line (`GET /api/v2/portfolio/risk/line`, 2026-12-21)
+Generated type: `components["schemas"]["RiskLineOut"]` (`backend/api_schemas.py`, `lib/api-types.gen.ts`) — never hand-write it.
+```json
+{ "scope": "all", "start": "2026-01-01", "end": "2026-12-21", "engine": "rust",
+  "params": {"vol_window": 60, "tail_window": 250, "alpha": 0.95, "lookback": 20, "ahead": 10,
+             "gain_quantile": 0.8, "dd_cut": -0.1, "bench": "SPY"},
+  "sigma_median": 0.2, "gain_cut": 0.03, "twr_pct": 10.0,
+  "latest": { /* a point */ },
+  "behaviour": [{"state": "NORMAL", "days": 100, "mean_added": 0.001, "share_added": 0.5, "ratio_ahead": 1.0}, …],
+  "top_days": [{"date": "2026-11-30", "decision": 0.1, "sigma": 0.3, "state": "DRAWDOWN", "symbols": ["AAA", "BBB"]}],
+  "points": [{"date": "2026-11-30", "nav": 1000000.0, "gross": 1.1, "net": 1.1, "top1": 0.2, "top5": 0.7,
+              "eff_n": 6.0, "options_share": 0.1, "sigma": 0.3, "sigma_hold": 0.2, "decision": 0.1,
+              "cvar": 0.05, "cvar_thb": 50000.0, "gain_thb": 100000.0, "cvar_of_gain": 0.5,
+              "bench_sigma": 0.22, "twr_index": 110.0, "drawdown": -0.02, "r_back": 0.01,
+              "state": "NORMAL", "iv_assumed": false}],
+  "warnings": ["11 day(s) priced an option with an assumed IV of 60%"] }
+```
+Fractions of NAV (not %), σ annualised; `decision` / `mean_added` in σ units (×100 = vol points). `cvar_of_gain` null while the gain since the first day is ≤ 0. Empty book: `{"points": [], "note": "not enough NAV history", "engine", "warnings": []}`.
 
 ## Down-tilted paths (`GET /api/v2/portfolio/risk/bear-paths`, 2026-10-07)
 ```json
@@ -2574,7 +2602,7 @@ and the sign of `pnl_amount` differ. Errors: 422 (unreadable filter — the sent
 Generated types (never hand-written): `components["schemas"]["FootprintOut"]` and `["DarkFlowOut"]` from
 `backend/api_schemas.py`; the chart's `FootprintData` / `DarkFlowData` are aliases of them
 (`chart/indicators/order-footprint.ts`, `chart/indicators/dark-flow.ts`). Both footprint routes send every field: crypto
-sends `offVol` / `sweepBuyVol` / `sweepSellVol` / `plan` / `through` = null, `live` = false and empty `days` / `progress` / `errors`.
+sends `offVol` / `neutralVol` / `sweepBuyVol` / `sweepSellVol` / `plan` / `through` = null, `live` = false and empty `days` / `progress` / `errors`.
 
 ```jsonc
 // FootprintOut
@@ -2584,7 +2612,7 @@ sends `offVol` / `sweepBuyVol` / `sweepSellVol` / `plan` / `through` = null, `li
   "progress": [{ "day": "2026-12-17", "pages": 12, "prints": 120000 }], "errors": [{ "day": "…", "error": "…" }],
   "days": ["2026-12-11", "…"],
   "candles": [{ "openTime": 1797500000000, "open": 0, "high": 0, "low": 0, "close": 0, "volume": 0, "trades": 0,
-    "levels": [{ "priceLow": 0, "priceHigh": 0, "buyVol": 0, "sellVol": 0, "offVol": 0 }],
+    "levels": [{ "priceLow": 0, "priceHigh": 0, "buyVol": 0, "sellVol": 0, "offVol": 0, "neutralVol": 0 }],  // neutralVol = no side; buy + sell + neutral = the level's volume
     "totalBuyVol": 0, "totalSellVol": 0, "coverage": 0.97, "minDelta": 0, "maxDelta": 0,
     "offVol": 0, "sweepBuyVol": 0, "sweepSellVol": 0 }] }
 // DarkFlowOut
@@ -2641,6 +2669,8 @@ TS: `DayProfile` in `components/ceres/lib/volume-by-price.ts`.
 ## RS Rating (`/api/rs/*`) — 2026-12-12
 
 Universe = S&P 500 (State Street SPY holdings, `<SYNC_DIR>/rs-rating/members.json`); percentiles rank among the members only. A file without `universe.id == \"sp500\"` (the whole-market files of 2026-12-12) is recomputed by `due()`.
+
+**TH (2026-12-21):** universe `{id: "set", name: "SET"}`, files in `<SYNC_DIR>/rs-rating/TH/`, percentiles among SET shares only. `RsListOut` / `RsSymbolOut` / `RsStatusOut` add `market` (US · TH), `reference` (SPY · TDEX (SET50)), `currency` (USD · THB — of close, mcap, adv50). For TH `sector` = SET industry group, `industry` = SET sector, symbol = PTT.BK, `liquid` = cap ≥ ฿3bn and ≥ ฿10M a day.
 
 Generated types: `components["schemas"]["RsListOut" | "RsListItem" | "RsRow" | "RsSymbolOut" | "RsIndustry" | "RsStatusOut"]`
 from `@/lib/api-types.gen` (models in `backend/api_schemas.py`; re-exported in `components/ceres/lib/rs-rating.ts`).
@@ -2700,7 +2730,7 @@ TS: `components/ceres/views/calendar/types.ts` (`CalPayload`, `CalEvent`, `CalTh
                                               // · track:<metric>:<period> · opt:<underlying>:<expiry> · hold:<id>
     "date": "2026-10-29",
     "category": "COMPANY",                    // MACRO | COMPANY | THESIS | PORT
-    "kind": "EARNINGS",                       // FOMC CPI NFP … | EARNINGS DIVIDEND SPLIT | NOTE QDATE TRACK | EXPIRY REVIEW
+    "kind": "EARNINGS",                       // FOMC CPI NFP … | EARNINGS DIVIDEND SPLIT | NOTE QDATE TRACK | EXPIRY REVIEW RENEWAL
     "tag": null,                              // NOTE: the note kind (CATALYST…); QDATE: FILING / EARNINGS / …; TRACK: role
     "title": "Earnings", "symbol": "INTC",
     "impact": null,                           // MACRO only: high | medium | low

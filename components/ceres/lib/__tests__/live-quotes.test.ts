@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   type QuoteLike,
   patchFxPairs,
+  patchOvernight,
   patchQuote,
   patchRow,
   patchRowGroups,
@@ -72,4 +73,47 @@ test("fx: price and change move together from prevClose", () => {
   assert.equal(out?.pairs[0].price, 33.33);
   assert.equal(round(out?.pairs[0].change ?? 0), 0.33);
   assert.equal(round(out?.pairs[0].pctChange ?? 0), 1);
+});
+
+// ── Overnight session ───────────────────────────────────────────────────────
+
+const NIGHT = Date.parse("2026-12-23T01:21:00Z"); // Tue 20:21 ET
+const night = {
+  regularMarketPrice: 458.91,
+  regularMarketChange: 0.15,
+  overnightPrice: 458.2 as number | null,
+  overnightTime: NIGHT - 180_000,
+};
+
+test("overnight: a trade moves only the overnight fields", () => {
+  const out = patchOvernight(
+    night,
+    { price: 457.5, change: -1.41, change_pct: -0.307, ts: NIGHT - 1_000 },
+    NIGHT
+  );
+  assert.deepEqual(out, {
+    ...night,
+    overnightPrice: 457.5,
+    overnightChange: -1.41,
+    overnightChangePercent: -0.307,
+    overnightTime: NIGHT - 1_000,
+    overnightSource: "Yahoo",
+  });
+});
+
+test("overnight: no change on the wire = derived from the regular close", () => {
+  const out = patchOvernight(night, { price: 458.91, change: null, ts: NIGHT }, NIGHT) as {
+    overnightChange?: number | null;
+  };
+  assert.equal(out.overnightChange, 0);
+});
+
+test("overnight: an older trade, last night's and one after 04:00 ET are refused", () => {
+  const t = { price: 1, change: 0.1, change_pct: 0.1 };
+  assert.equal(patchOvernight(night, { ...t, ts: night.overnightTime }, NIGHT), night);
+  const fresh = { regularMarketPrice: 458.91, overnightTime: null };
+  assert.equal(patchOvernight(fresh, { ...t, ts: NIGHT - 24 * 3_600_000 }, NIGHT), fresh);
+  const pre = Date.parse("2026-12-23T09:00:00Z"); // 04:00 ET
+  assert.equal(patchOvernight(fresh, { ...t, ts: pre - 1_000 }, pre), fresh);
+  assert.notEqual(patchOvernight(fresh, { ...t, ts: pre - 2_000 }, pre - 1_000), fresh);
 });

@@ -19,11 +19,16 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Depends
 
 import account_scope
+import api_schemas
+import book_core
+import book_last
+import dividend_core
 from book_guard import book_guard
 from pydantic import BaseModel
 
 from sources import market_data
 
+import call_origin
 from cache import TTLCache
 from db import audit_reason, get_db
 import ledger
@@ -50,7 +55,6 @@ from portfolio_currency import (
     infer_instrument_currency,
     live_usd_thb,
     normalize_currency,
-    realized_economic_pnl_in_report,
     realized_pnl_in_report,
     entry_fee_in_report,
     report_currency,
@@ -2262,10 +2266,12 @@ def list_cash(account_id: Optional[str] = Query(None)):
     sql += " ORDER BY date DESC, created_at DESC"
     with get_db() as conn:
         rows = conn.execute(sql, params).fetchall()
+        of_loan = dict(conn.execute("SELECT cash_ledger_id, loan_id FROM loan_events WHERE cash_ledger_id IS NOT NULL"))
     out = []
     for r in rows:
         d = dict(r)
         d["flow_type"] = _cash_flow_type(d)
+        d["loan_id"] = of_loan.get(d["id"])
         out.append(d)
     return out
 
@@ -2301,7 +2307,7 @@ def _same_request(stored, sent: dict) -> None:
     if any(plain(stored[k]) != plain(v) for k, v in sent.items()):
         raise HTTPException(status_code=409, detail={
             "code": "request_id_used",
-            "message": "รายการนี้บันทึกไปแล้วด้วยตัวเลขชุดก่อน — ปิดฟอร์มแล้วแก้ที่รายการเดิมในตาราง"})
+            "message": "Already saved with the earlier figures. Close this form and edit the entry in the list."})
 
 
 def _entry_day(value: Optional[str], field: str = "date") -> str:
@@ -2414,6 +2420,7 @@ def update_cash(entry_id: str, body: CashIn):
         _require_account(conn, body.account_id)
         _same_book(conn, row["account_id"], body.account_id)
         _not_fund_capital(conn, entry_id)
+        _not_loan_money(conn, entry_id)
         wallet = _moved_wallet(conn, row, body.account_id, "THB", None, body.wallet)
         conn.execute("""
             UPDATE cash_ledger SET account_id=?, date=?, income=?, investment=?,
@@ -2434,6 +2441,14 @@ def _not_fund_capital(conn, entry_id: str) -> None:
             "message": "This row is a member's deposit in a fund — reverse it in the FUND view."})
 
 
+def _not_loan_money(conn, entry_id: str) -> None:
+    """Written with a loan's entry: changed alone, the debt and the cash would disagree."""
+    if conn.execute("SELECT 1 FROM loan_events WHERE cash_ledger_id = ?", (entry_id,)).fetchone():
+        raise HTTPException(status_code=409, detail={
+            "code": "loan_money",
+            "message": "This row belongs to a loan — undo it in the loan's history."})
+
+
 @router.delete("/cash/{entry_id}")
 def delete_cash(entry_id: str):
     with get_db() as conn:
@@ -2443,6 +2458,7 @@ def delete_cash(entry_id: str):
         if not row:
             raise HTTPException(status_code=404, detail="Cash entry not found")
         _not_fund_capital(conn, entry_id)
+        _not_loan_money(conn, entry_id)
         if row["entry_type"] == "TRANSFER" and row["linked_id"]:
             conn.execute("DELETE FROM cash_ledger WHERE linked_id = ?", (row["linked_id"],))
         else:
@@ -2470,7 +2486,7 @@ def list_cash_adjustments(account_id: Optional[str] = Query(None)):
 def reconcile_cash(body: CashReconcileIn):
     from accounting_preflight import CASH_ADJUSTMENT_CATEGORIES
     category = body.category.strip().upper()
-    if category not in CASH_ADJUSTMENT_CATEGORIES:
+    if category not in CASH_ADJUSTMENT_CATEGORIES or category == ledger.OPENING_CATEGORY:
         raise HTTPException(status_code=422, detail="Unknown cash adjustment category")
     if not math.isfinite(body.actual_balance):
         raise HTTPException(status_code=400, detail="actual_balance must be a number")
@@ -2491,6 +2507,10 @@ def reconcile_cash(body: CashReconcileIn):
     if delta == 0:
         return {"ok": True, "id": None, "amount": 0.0, "cash_before": current,
                 "cash_after": current, "currency": ccy}
+    if ccy != "THB":
+        # /summary and /nav-history value an offset at the rate of its own day, the
+        # cash on screen is at the live one: sized so the balance lands as typed.
+        delta = round(delta * summary["thb_per_usd"] / convert_amount(1.0, ccy, "THB", date=date), 2)
     entry_id = str(uuid.uuid4())
     with get_db() as conn, audit_reason(conn, body.note or "cash reconcile"):
         conn.execute(
@@ -2507,6 +2527,10 @@ def reconcile_cash(body: CashReconcileIn):
 @router.delete("/cash/adjustments/{adj_id}")
 def delete_cash_adjustment(adj_id: str):
     with get_db() as conn:
+        row = conn.execute("SELECT category FROM cash_adjustments WHERE id = ?", (adj_id,)).fetchone()
+        if row and row["category"] == ledger.OPENING_CATEGORY:
+            raise HTTPException(status_code=409, detail="This is a balance set from the broker — take it back "
+                                                        "under ตั้งยอดจาก Broker, not here")
         cur = conn.execute("DELETE FROM cash_adjustments WHERE id = ?", (adj_id,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Adjustment not found")
@@ -2514,65 +2538,55 @@ def delete_cash_adjustment(adj_id: str):
 
 
 def _cash_adjustment_rows(conn) -> list[dict]:
+    """The EDIT offsets, and the deposits / adjustments only the journal has
+    (accounts set from the broker): money in or out, never a return."""
+    import broker_opening
     return [dict(r) for r in conn.execute(
         "SELECT account_id, date, amount, currency FROM cash_adjustments"
-    ).fetchall()]
+    ).fetchall()] + broker_opening.journal_flows(conn)
 
 
 # ── Dividends ─────────────────────────────────────────────────────────────────
+
+# Which of them are money yet, what they are worth and every total: dividend_core.py.
+
+def _dividend_rows(conn, account_id: Optional[str], *, active_only: bool = False) -> list[dict]:
+    sql, params = account_scope.where(account_id, "d.account_id")
+    if active_only:  # the accounts /summary and /nav-history count
+        sql = f"a.is_active = 1 AND {sql}"
+    return [dict(r) for r in conn.execute(
+        f"{dividend_core.ROWS_SQL} WHERE {sql} ORDER BY d.pay_date DESC", params)]
+
 
 @router.get("/dividends")
 def list_dividends(
     account_id: Optional[str] = Query(None),
     base_currency: Optional[str] = Query(None),
 ):
-    where, params = [], []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-    sql = "SELECT * FROM dividends"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY pay_date DESC"
+    """The rows, newest first. `day` = when the money arrives, `received` = it has."""
     with get_db() as conn:
-        rows = conn.execute(sql, params).fetchall()
-        dividends = [dict(r) for r in rows]
+        rows = _dividend_rows(conn, account_id)
+    out = dividend_core.compute(rows, base_currency=base_currency or "THB")["rows"]
+    for row, got in zip(rows, out):
+        del row["acc_currency"]
+        row["day"], row["received"] = got["day"], got["received"]
         if base_currency:
-            base = report_currency(base_currency)
-            for dividend in dividends:
-                date = dividend.get("pay_date") or dividend.get("ex_date")
-                ccy = dividend.get("currency") or "THB"
-                dividend["amount_per_unit_base"] = round(
-                    convert_amount(
-                        _to_float_or_zero(dividend.get("amount_per_unit")),
-                        ccy,
-                        base,
-                        date=date,
-                        conn=conn,
-                    ),
-                    6,
-                )
-                dividend["total_received_base"] = round(
-                    convert_amount(
-                        _to_float_or_zero(dividend.get("total_received")),
-                        ccy,
-                        base,
-                        date=date,
-                        conn=conn,
-                    ),
-                    2,
-                )
-                dividend["reinvested_amount_base"] = round(
-                    convert_amount(
-                        _to_float_or_zero(dividend.get("reinvested_amount")),
-                        ccy,
-                        base,
-                        date=date,
-                        conn=conn,
-                    ),
-                    2,
-                )
-    return dividends
+            row["amount_per_unit_base"] = round(got["per_unit_base"], 6)
+            row["total_received_base"] = round(got["total_base"], 2)
+            row["reinvested_amount_base"] = round(got["reinvested_base"], 2)
+    return rows
+
+
+@router.get("/dividends/totals", responses={200: {"model": api_schemas.DividendTotalsOut}})
+def get_dividend_totals(account_id: Optional[str] = Query(None), base_currency: str = Query("THB")):
+    """What the dividends add up to: received and still to come, per account, and
+    per month / quarter / year split by asset. PORT → CASH and ANALYTICS show these."""
+    base, today = report_currency(base_currency), datetime.now().date().isoformat()
+    with get_db() as conn:
+        rows = _dividend_rows(conn, account_id, active_only=True)
+    out = dividend_core.compute(rows, base_currency=base, today=today)
+    return {"base_currency": base, "today": today,
+            **{k: out[k] for k in ("total", "accounts", "months", "quarters", "years")}}
 
 
 def _dividend_currency(conn, body: DividendIn) -> str:
@@ -2640,10 +2654,22 @@ def _guard_dividend(body: DividendIn, currency: str, dividend_id: Optional[str] 
 @router.post("/dividends/check")
 def check_dividend(body: DividendIn):
     """Dry check of a dividend entry: per-unit vs the market's dividend for
-    that ex-date, total vs units held then. Never writes."""
+    that ex-date, total vs units held then. Never writes.
+
+    `market_dividend` = the dividend the entry is about, with its announced pay
+    date (dividend_dates.for_entry) — what the form fills its dates from."""
+    import dividend_dates
+
     with get_db() as conn:
         currency = _dividend_currency(conn, body)
-    return _run_dividend_check(body, currency)
+    result = _run_dividend_check(body, currency)
+    try:
+        result["market_dividend"] = dividend_dates.for_entry(
+            account_id=body.account_id, asset=body.asset, ex_date=body.ex_date)
+    except Exception:
+        logger.exception("dividend dates failed for %s", body.asset)
+        result["market_dividend"] = None
+    return result
 
 
 def _dividend_days(body: DividendIn) -> None:
@@ -2833,7 +2859,7 @@ def get_dividend_suggestions(account_id: Optional[str] = Query(None)):
                         "account_id": acct,
                         "amount_per_unit": round(d.amount, 6),
                         "ex_date": d.ex_date,
-                        "pay_date": d.ex_date,  # ex-date used for pay_date
+                        "pay_date": "",  # the form asks /dividends/check for the announced one
                         "currency": _position_currency(dict(r)),
                         "source": "yfinance",
                     })
@@ -2845,12 +2871,33 @@ def get_dividend_suggestions(account_id: Optional[str] = Query(None)):
 
 # ── Open Positions (with live prices) ────────────────────────────────────────
 
-@router.get("/open-positions")
+@router.get("/open-positions", responses={200: {"model": api_schemas.OpenPositionsOut}})
 def get_open_positions(
     account_id: Optional[str] = Query(None),
     base_currency: str = Query("THB"),
 ):
-    return _open_positions_enriched(account_id, base_currency)
+    base_currency = report_currency(base_currency)
+    with get_db() as conn:
+        fp = book_last.fingerprint(conn)
+    out = _open_positions_enriched(account_id, base_currency)
+    try:
+        book_last.save(account_id, base_currency, fp, out)
+    except Exception:  # noqa: BLE001 — the saved copy is a convenience, never a reason to fail
+        logger.warning("open positions: last book not saved", exc_info=True)
+    return out
+
+
+@router.get("/open-positions/last", responses={200: {"model": api_schemas.OpenPositionsLastOut}})
+def get_open_positions_last(
+    account_id: Optional[str] = Query(None),
+    base_currency: str = Query("THB"),
+):
+    """The last live answer for this scope, without asking any vendor: what PORT paints
+    while /open-positions is on its way (book_last.py). `as_of` = when its prices were
+    read; both fields null when the book has changed since, or nothing was saved."""
+    with get_db() as conn:
+        fp = book_last.fingerprint(conn)
+    return book_last.load(account_id, report_currency(base_currency), fp)
 
 
 def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> dict:
@@ -2872,10 +2919,6 @@ def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> d
         ).fetchall()
 
     positions = [dict(r) for r in rows]
-    if not positions:
-        return {"positions": [], "thb_per_usd": _get_thb_per_usd()}
-
-    thb_per_usd = _get_thb_per_usd()
 
     # ── Batch-fetch all prices in one yfinance call ───────────────────────────
     yf_sym_map: dict[str, str] = {}   # yf_symbol → original position symbol+acct key
@@ -2887,55 +2930,28 @@ def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> d
             yf_sym_map[yf_sym] = yf_sym
             pos_yf_map[i] = yf_sym
 
-    price_lookup = _batch_fetch_prices(list(yf_sym_map.keys()))
+    # FX, prices and the option lots' inputs wait on different requests: ask for all
+    # at once (one after the other they were 1.5 s of a cold PORT, 2026-12-24).
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fx_f = pool.submit(call_origin.carry(_get_thb_per_usd))
+        options_f = pool.submit(call_origin.carry(open_option_positions), account_id, base_currency)
+        price_lookup = _batch_fetch_prices(list(yf_sym_map.keys()))
+    thb_per_usd = fx_f.result()
+    options = options_f.result()
 
     # ── Enrich positions with prices ─────────────────────────────────────────
-    enriched = []
+    stocks = []
     for i, pos in enumerate(positions):
         yf_sym = pos_yf_map.get(i)
-        quote   = price_lookup.get(yf_sym) if yf_sym else {}
-        price   = quote.get("price") if quote else None
-        prev_close = quote.get("prev_close") if quote else None
-        pos["current_price"] = price
-        pos["prev_close"] = prev_close
+        quote = (price_lookup.get(yf_sym) if yf_sym else None) or {}
+        pos["current_price"] = quote.get("price")
+        pos["prev_close"] = quote.get("prev_close")
         # Yahoo symbol the price came from — the browser subscribes to the live
         # quote stream (/api/stream/quotes) with it.
         pos["yf_symbol"] = yf_sym
-        # Instrument currency, not account currency — a .BK position inside a
-        # USD account is priced in THB and must NOT be scaled by thb_per_usd.
-        pos_ccy = _position_currency(pos)
-        pos["pos_currency"] = pos_ccy
-        pos["currency"] = pos_ccy
-        if price and pos["price_entry"] and pos["price_entry"] > 0:
-            vol = _to_float_or_zero(pos["volume"])
-            entry = _to_float_or_zero(pos["price_entry"])
-            pnl = (price - entry) * vol
-            pos["unrealized_pnl"] = round(pnl, 4)
-            pos["unrealized_pct"] = round((price - entry) / entry * 100, 2)
-            pos["unrealized_pnl_thb"] = round(
-                convert_amount(pnl, pos_ccy, "THB", stored_thb_rate=thb_per_usd), 2
-            )
-            pos["unrealized_pnl_base"] = round(
-                convert_amount(pnl, pos_ccy, base_currency, stored_thb_rate=thb_per_usd), 2
-            )
-            cost_native = (_to_float_or_zero(pos.get("amount")) or entry * vol)
-            pos["cost_basis_base"] = round(
-                trade_value_in_report(pos, cost_native, base_currency, when="entry"), 2
-            )
-            pos["market_value_base"] = round(
-                trade_value_in_report(pos, price * vol, base_currency, when="live"), 2
-            )
-        else:
-            pos["unrealized_pnl"] = None
-            pos["unrealized_pct"] = None
-            pos["unrealized_pnl_thb"] = None
-            pos["unrealized_pnl_base"] = None
-            pos["cost_basis_base"] = None
-            pos["market_value_base"] = None
-        # ── Day P&L (today's move vs previous close) ──────────────────────────
-        # Only when the quote actually belongs to today's session. Yahoo keeps
-        # serving the last completed session once a market closes, so before the
-        # US open this would otherwise render Friday's move as today's.
+        # Day P&L only when the quote actually belongs to today's session. Yahoo
+        # keeps serving the last completed session once a market closes, so before
+        # the US open this would otherwise render Friday's move as today's.
         day_is_current = (
             is_current_session(yf_sym, quote.get("timezone"), quote.get("exchange"))
             if yf_sym and quote
@@ -2947,38 +2963,46 @@ def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> d
             if day_is_current
             else session_date_for(yf_sym, quote.get("timezone"), quote.get("exchange"))
         )
-        if day_is_current and price and prev_close and prev_close > 0:
-            vol = _to_float_or_zero(pos["volume"])
-            day_pnl = (price - prev_close) * vol
-            pos["day_pnl"] = round(day_pnl, 4)
-            pos["day_pct"] = round((price - prev_close) / prev_close * 100, 2)
-            pos["day_pnl_thb"] = round(
-                convert_amount(day_pnl, pos_ccy, "THB", stored_thb_rate=thb_per_usd), 2
-            )
-            pos["day_pnl_base"] = round(
-                convert_amount(day_pnl, pos_ccy, base_currency, stored_thb_rate=thb_per_usd), 2
-            )
-        else:
-            pos["day_pnl"] = None
-            pos["day_pnl_thb"] = None
-            pos["day_pnl_base"] = None
-            pos["day_pct"] = None
-        enriched.append(pos)
+        stocks.append(book_core.stock_json(
+            pos, yf_sym, quote.get("price"), quote.get("prev_close"), day_is_current))
 
-    options = open_option_positions(account_id, base_currency)
     # Greeks history can only be accumulated, never back-filled, so every visit
     # to PORT records the day. Guarded to once per day and run off-thread — the
     # caller must not wait on it.
     if options:
         threading.Thread(target=capture_daily_greeks, daemon=True).start()
+
+    # P&L, values and the totals: one engine for the lots and for what they add
+    # up to (book_core), so a page that shows NAV or leverage does not compute it.
+    book = book_core.value_book(stocks, options, _scope_cash(account_id, base_currency), base_currency)
+    for pos, valued in zip(positions, book["stocks"]):
+        pos.update(valued)
+        # Instrument currency, not account currency — a .BK position inside a
+        # USD account is priced in THB and must NOT be scaled by thb_per_usd.
+        pos["currency"] = valued["pos_currency"]
     return {
-        "positions": enriched,
+        "positions": positions,
         # Kept as its own array rather than merged into `positions`: an option
         # lot carries strike/expiry/multiplier and no `price_entry`-per-share
         # meaning, and the table components index trade rows by field name.
         "options": options,
+        # NAV, exposure per symbol, leverage and option totals (bt_core::book::Totals).
+        "book": book["totals"],
         "thb_per_usd": thb_per_usd,
     }
+
+
+def _scope_cash(account_id: Optional[str], base_currency: str) -> Optional[float]:
+    """Idle cash of the scope from /summary, None when it cannot be had."""
+    try:
+        summ = get_summary(base_currency=base_currency, account_id=account_id)
+    except Exception:
+        logger.warning("open positions: summary failed for %s", account_id or "all", exc_info=True)
+        return None
+    account = account_scope.account_of(account_id)
+    if not account:
+        return summ["total_cash_base"]
+    return next((a["cash_base"] for a in summ["accounts"] if str(a["account"]["id"]) == account), None)
 
 
 # ── Allocation detail: basis growth + rebalance sizing ───────────────────────
@@ -3590,7 +3614,7 @@ def get_premarket(account_id: Optional[str] = Query(None)):
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
-@router.get("/summary")
+@router.get("/summary", responses={200: {"model": api_schemas.PortfolioSummaryOut}})
 def get_summary(base_currency: str = Query("THB"), account_id: Optional[str] = Query(None)):
     """`account_id` picks the book: nothing / "all" = the personal accounts,
     "fund:<id>" = that fund's accounts. The totals are sums over those
@@ -3655,302 +3679,63 @@ def get_summary(base_currency: str = Query("THB"), account_id: Optional[str] = Q
 
     thb_per_usd = _get_thb_per_usd()
 
-    # Reconciliation offsets, at today's FX: cash held in the other currency is
-    # worth what it is worth now, not what it was worth on the day it was typed.
-    adj_base_map: dict[str, float] = {}
-    adj_last_map: dict[str, str] = {}
-    for row in adjustment_rows:
-        aid = row["account_id"]
-        adj_base_map[aid] = adj_base_map.get(aid, 0.0) + _conv(
-            float(row.get("amount") or 0), row.get("currency") or "THB", base_currency, thb_per_usd
-        )
-        stamp = str(row.get("date") or "")
-        if stamp > adj_last_map.get(aid, ""):
-            adj_last_map[aid] = stamp
-
-    stats_map = {r["account_id"]: dict(r) for r in trade_stats}
-    cash_map  = {r["account_id"]: dict(r) for r in cash_stats}
-    div_map: dict[str, float] = {}
-    div_base_map: dict[str, float] = {}
-    for raw in dividend_rows:
-        row = dict(raw)
-        aid = row["account_id"]
-        amount = convert_amount(
-            float(row.get("total_received") or 0),
-            row.get("currency") or row.get("acc_currency"),
-            row.get("acc_currency") or "THB",
-            date=row.get("pay_date") or row.get("ex_date"),
-        )
-        div_map[aid] = div_map.get(aid, 0.0) + amount
-        base_amount = convert_amount(
-            float(row.get("total_received") or 0),
-            row.get("currency") or row.get("acc_currency"),
-            base_currency,
-            date=row.get("pay_date") or row.get("ex_date"),
-        )
-        div_base_map[aid] = div_base_map.get(aid, 0.0) + base_amount
-
-    # Per-account realized P&L, converted per-trade by instrument market currency.
-    # `_acct` = in the account's own currency (for the native display column);
-    # `_base` = in the requested report currency (for cross-account totals).
-    pnl_acct_map:  dict[str, float] = {}
-    pnl_base_map:  dict[str, float] = {}
-    economic_pnl_acct_map: dict[str, float] = {}
-    economic_pnl_base_map: dict[str, float] = {}
-    ytd_acct_map:  dict[str, float] = {}
-    ytd_base_map:  dict[str, float] = {}
-    ytd_economic_acct_map: dict[str, float] = {}
-    ytd_economic_base_map: dict[str, float] = {}
-    for r in closed_pnl_rows:
-        row = dict(r)
-        aid = row["account_id"]
-        acct_ccy = str(row.get("acc_currency") or "USD").upper()
-        in_acct = realized_pnl_in_report(row, acct_ccy)
-        in_base = realized_pnl_in_report(row, base_currency)
-        economic_in_acct = realized_economic_pnl_in_report(row, acct_ccy)
-        economic_in_base = realized_economic_pnl_in_report(row, base_currency)
-        pnl_acct_map[aid] = pnl_acct_map.get(aid, 0.0) + in_acct
-        pnl_base_map[aid] = pnl_base_map.get(aid, 0.0) + in_base
-        economic_pnl_acct_map[aid] = economic_pnl_acct_map.get(aid, 0.0) + economic_in_acct
-        economic_pnl_base_map[aid] = economic_pnl_base_map.get(aid, 0.0) + economic_in_base
-        if str(row.get("date_exit") or "") >= year_start:
-            ytd_acct_map[aid] = ytd_acct_map.get(aid, 0.0) + in_acct
-            ytd_base_map[aid] = ytd_base_map.get(aid, 0.0) + in_base
-            ytd_economic_acct_map[aid] = ytd_economic_acct_map.get(aid, 0.0) + economic_in_acct
-            ytd_economic_base_map[aid] = ytd_economic_base_map.get(aid, 0.0) + economic_in_base
-    # Buy fees are paid on the buy date and are not in the cost basis, so they
-    # hit realized P&L (and therefore derived cash) whether the lot is open or not.
-    fees_base_map: dict[str, float] = {}
-    for r in list(closed_pnl_rows) + list(open_cost_rows):
-        row = dict(r)
-        if not row.get("fee_entry"):
-            continue
-        aid = row["account_id"]
-        acct_ccy = str(row.get("acc_currency") or "USD").upper()
-        fee_acct = entry_fee_in_report(row, acct_ccy)
-        fee_base = entry_fee_in_report(row, base_currency)
-        fees_base_map[aid] = fees_base_map.get(aid, 0.0) + fee_base
-        for m, v in ((pnl_acct_map, fee_acct), (pnl_base_map, fee_base),
-                     (economic_pnl_acct_map, fee_acct), (economic_pnl_base_map, fee_base)):
-            m[aid] = m.get(aid, 0.0) - v
-        if str(row.get("date_entry") or "") >= year_start:
-            for m, v in ((ytd_acct_map, fee_acct), (ytd_base_map, fee_base),
-                         (ytd_economic_acct_map, fee_acct), (ytd_economic_base_map, fee_base)):
-                m[aid] = m.get(aid, 0.0) - v
-
-    # Open cost basis per account, converted at the ENTRY rate — the same basis
-    # `/allocation-detail` reports, so the two cannot disagree.
-    open_cost_map: dict[str, float] = {}
-    for raw in open_cost_rows:
-        row = dict(raw)
-        vol = _to_float_or_zero(row.get("volume"))
-        entry = _to_float_or_zero(row.get("price_entry"))
-        native = _to_float_or_zero(row.get("amount")) or (entry * vol)
-        aid = row["account_id"]
-        open_cost_map[aid] = open_cost_map.get(aid, 0.0) + trade_value_in_report(
-            row, native, base_currency, when="entry"
-        )
+    # Foreign cash at today's rate — the same term the NAV history adds
+    # (cash_fx.py), so both divide by one NAV; in THB, as the cash is summed in THB
+    # for a USD report too (bt_core::summary). An account set from the broker
+    # is its wallets instead (broker_opening.py).
+    import broker_opening
+    import cash_fx
+    with get_db() as conn:
+        ids = [a["id"] for a in accounts]
+        opened = broker_opening.openings(conn, ids)
+        wallets = broker_opening.live_wallets(conn, opened)
+        fx_reval_map = cash_fx.live_revaluation(
+            conn, [i for i in ids if i not in opened], "THB", thb_per_usd)
 
     # ── Options ───────────────────────────────────────────────────────────────
-    # Priced from the option chain, not the equity quote path. Market value is
-    # what belongs in NAV; delta notional is exposure and is reported alongside
-    # it so the caller can weight a book without mistaking premium for size.
-    opt_mv:      dict[str, float] = {}
-    opt_cost:    dict[str, float] = {}
-    opt_unreal:  dict[str, float] = {}
-    opt_delta:   dict[str, float] = {}
-    opt_count:   dict[str, int]   = {}
-    opt_realized: dict[str, float] = {}
-    opt_realized_native: dict[str, float] = {}
-    opt_wins:   dict[str, int] = {}
-    opt_losses: dict[str, int] = {}
-    opt_ytd_base:   dict[str, float] = {}
-    opt_ytd_native: dict[str, float] = {}
-    opt_ytd_closed: dict[str, int] = {}
-    acct_ccy_map = {a["id"]: str(a.get("currency") or "THB").upper() for a in accounts}
+    # Market value is what belongs in NAV; delta notional is exposure and is
+    # reported beside it so a caller cannot mistake premium for size.
+    options_open: list[dict] = []
+    options_closed: list[dict] = []
     try:
-        for o in open_option_positions(account_scope.EVERY, base_currency):
-            aid = o.get("account_id") or ""
-            opt_mv[aid]     = opt_mv.get(aid, 0.0)     + float(o.get("market_value_base") or 0)
-            opt_cost[aid]   = opt_cost.get(aid, 0.0)   + float(o.get("cost_basis_base") or 0)
-            opt_unreal[aid] = opt_unreal.get(aid, 0.0) + float(o.get("unrealized_pnl_base") or 0)
-            opt_delta[aid]  = opt_delta.get(aid, 0.0)  + float(o.get("delta_notional_base") or 0)
-            opt_count[aid]  = opt_count.get(aid, 0) + 1
-        for o in closed_option_positions(account_scope.EVERY):
-            aid = o.get("account_id") or ""
-            opt_realized[aid] = opt_realized.get(aid, 0.0) + realized_option_pnl(o, base_currency)
-            opt_realized_native[aid] = opt_realized_native.get(aid, 0.0) + realized_option_pnl(
-                o, acct_ccy_map.get(aid, "THB")
-            )
-            # A match whose closing price was never recorded counts as neither a
-            # win nor a loss: its result is unknown, and calling it either way
-            # would invent one. It also contributes 0 to the P&L above.
-            pnl_native = o.get("realized_pnl")
-            if pnl_native is not None:
-                if float(pnl_native) > 0:
-                    opt_wins[aid] = opt_wins.get(aid, 0) + 1
-                else:
-                    opt_losses[aid] = opt_losses.get(aid, 0) + 1
-                if str(o.get("exit_date") or "")[:10] >= year_start:
-                    opt_ytd_base[aid] = opt_ytd_base.get(aid, 0.0) + realized_option_pnl(
-                        o, base_currency
-                    )
-                    opt_ytd_native[aid] = opt_ytd_native.get(aid, 0.0) + realized_option_pnl(
-                        o, acct_ccy_map.get(aid, "THB")
-                    )
-                    opt_ytd_closed[aid] = opt_ytd_closed.get(aid, 0) + 1
+        options_open = open_option_positions(account_scope.EVERY, base_currency)
+        options_closed = closed_option_positions(account_scope.EVERY)
     except Exception:
         logger.exception("option valuation failed; summary reports equities only")
+        options_open, options_closed = [], []
 
-    result = []
-    total_pnl_base = 0.0
-    total_economic_pnl_base = 0.0
-    total_options_mv_base = 0.0
-    total_options_unrealized_base = 0.0
-    total_options_delta_base = 0.0
-    total_options_realized_base = 0.0
-    total_open_cost_base = 0.0
-    total_cash_base = 0.0
-    total_cash_derived_base = 0.0
-    total_cash_adjustment_base = 0.0
-    total_ytd_realized_base = 0.0
-    total_ytd_economic_realized_base = 0.0
-    total_wins = total_closed = 0
-
-    for acc in accounts:
-        aid = acc["id"]
-        s   = stats_map.get(aid, {})
-        c   = cash_map.get(aid, {})
-        dividends_native = div_map.get(aid, 0.0)
-        dividends_base = div_base_map.get(aid, 0.0)
-        income_thb = float(c.get("total_income") or 0)
-        invested_thb = float(c.get("total_invested") or 0)
-
-        # Options are trades. A closed option is a realized result like any
-        # other, so it belongs in TOTAL P&L and in WIN RATE — reporting them in
-        # a separate field only meant the headline numbers quietly excluded
-        # them, and ANALYTICS (which does count them) showed a different win
-        # rate on the same screen.
-        wins   = int(s.get("wins", 0) or 0) + opt_wins.get(aid, 0)
-        losses = int(s.get("losses", 0) or 0) + opt_losses.get(aid, 0)
-        closed = wins + losses
-        total  = int(s.get("total_trades", 0) or 0) + opt_wins.get(aid, 0) + opt_losses.get(aid, 0)
-        open_n = int(s.get("open_count", 0) or 0)
-        win_rate = round(wins / closed * 100, 1) if closed > 0 else 0.0
-
-        pnl_native = pnl_acct_map.get(aid, 0.0) + opt_realized_native.get(aid, 0.0)
-        ytd_realized_native = ytd_acct_map.get(aid, 0.0) + opt_ytd_native.get(aid, 0.0)
-        pnl_base = pnl_base_map.get(aid, 0.0) + opt_realized.get(aid, 0.0)
-        ytd_realized_base = ytd_base_map.get(aid, 0.0) + opt_ytd_base.get(aid, 0.0)
-        # `economic` adds principal-FX attribution on top of realized trading
-        # P&L. Options carry no separate FX attribution here, so their economic
-        # contribution IS their realized figure — leaving them out would make
-        # ECON smaller than TOTAL P&L for no stated reason.
-        economic_pnl_native = economic_pnl_acct_map.get(aid, 0.0) + opt_realized_native.get(aid, 0.0)
-        economic_pnl_base = economic_pnl_base_map.get(aid, 0.0) + opt_realized.get(aid, 0.0)
-        ytd_economic_realized_native = (
-            ytd_economic_acct_map.get(aid, 0.0) + opt_ytd_native.get(aid, 0.0)
-        )
-        ytd_economic_realized_base = (
-            ytd_economic_base_map.get(aid, 0.0) + opt_ytd_base.get(aid, 0.0)
-        )
-
-        total_pnl_base += pnl_base
-        total_economic_pnl_base += economic_pnl_base
-        total_ytd_realized_base += ytd_realized_base
-        total_ytd_economic_realized_base += ytd_economic_realized_base
-        total_wins  += wins
-        total_closed += closed
-
-        # Idle cash, DERIVED — not a ledger balance. Everything paid in, plus
-        # everything realized and received, minus what is still deployed. It
-        # cannot see commissions, taxes or margin interest that were never
-        # recorded, so it is an estimate and every surface that shows it says so.
-        open_cost = open_cost_map.get(aid, 0.0) + opt_cost.get(aid, 0.0)
-        options_mv = opt_mv.get(aid, 0.0)
-        options_unrealized = opt_unreal.get(aid, 0.0)
-        options_realized = opt_realized.get(aid, 0.0)
-        options_delta = opt_delta.get(aid, 0.0)
-        total_options_mv_base += options_mv
-        total_options_unrealized_base += options_unrealized
-        total_options_delta_base += options_delta
-        total_options_realized_base += options_realized
-
-        cash_derived_base = (
-            float(_conv(invested_thb, "THB", base_currency, thb_per_usd))
-            # pnl_base already includes option realized — adding opt_realized
-            # again here would count every closed option twice.
-            + pnl_base
-            + dividends_base
-            - open_cost
-        )
-        # Reconciled cash = derived + the user's corrections. The derived part
-        # still moves with every later trade; the offset stays put.
-        cash_adjustment_base = adj_base_map.get(aid, 0.0)
-        cash_base = cash_derived_base + cash_adjustment_base
-        total_open_cost_base += open_cost
-        total_cash_base += cash_base
-        total_cash_derived_base += cash_derived_base
-        total_cash_adjustment_base += cash_adjustment_base
-
-        result.append({
-            "account":        acc,
-            "total_trades":   total,
-            "open_count":     open_n,
-            "wins":           wins,
-            "losses":         losses,
-            "win_rate":       win_rate,
-            "pnl_native":     round(pnl_native, 2),
-            "pnl_base":       round(pnl_base, 2),
-            "pnl_economic_native": round(economic_pnl_native, 2),
-            "pnl_economic_base":   round(economic_pnl_base, 2),
-            "ytd_realized_native": round(ytd_realized_native, 2),
-            "ytd_realized_base":   round(ytd_realized_base, 2),
-            "ytd_economic_realized_native": round(ytd_economic_realized_native, 2),
-            "ytd_economic_realized_base":   round(ytd_economic_realized_base, 2),
-            "ytd_closed":     int(s.get("ytd_closed", 0) or 0) + opt_ytd_closed.get(aid, 0),
-            "total_income":   income_thb,
-            "total_income_base": round(_conv(income_thb, "THB", base_currency, thb_per_usd), 2),
-            "total_invested": invested_thb,
-            "total_invested_base": round(_conv(invested_thb, "THB", base_currency, thb_per_usd), 2),
-            "total_dividends": round(dividends_native, 2),
-            "total_dividends_base": round(dividends_base, 2),
-            "options_open_count":       opt_count.get(aid, 0),
-            "options_mv_base":          round(options_mv, 2),
-            "options_cost_base":        round(opt_cost.get(aid, 0.0), 2),
-            "options_unrealized_base":  round(options_unrealized, 2),
-            "options_realized_base":    round(options_realized, 2),
-            "options_delta_notional_base": round(options_delta, 2),
-            # Estimate — see the comment where cash_base is computed.
-            "open_cost_base": round(open_cost, 2),
-            "cash_base": round(cash_base, 2),
-            "cash_derived_base": round(cash_derived_base, 2),
-            "entry_fees_base": round(fees_base_map.get(aid, 0.0), 2),
-            "cash_adjustment_base": round(cash_adjustment_base, 2),
-            "cash_reconciled_at": adj_last_map.get(aid),
-        })
-
+    # Realized P&L, income, derived cash and their totals: bt_core::summary.
+    stats_map = {r["account_id"]: dict(r) for r in trade_stats}
+    cash_map = {r["account_id"]: dict(r) for r in cash_stats}
+    counts = ("total_trades", "open_count", "wins", "losses", "ytd_closed")
+    out = book_core.summarize(
+        [{
+            "id": a["id"],
+            "currency": a.get("currency"),
+            **{k: int(stats_map.get(a["id"], {}).get(k) or 0) for k in counts},
+            "income_thb": float(cash_map.get(a["id"], {}).get("total_income") or 0),
+            "invested_thb": float(cash_map.get(a["id"], {}).get("total_invested") or 0),
+            "cash_fx": float(fx_reval_map.get(a["id"], 0.0)),
+            "wallets": wallets.get(a["id"]),
+        } for a in accounts],
+        closed=[dict(r) for r in closed_pnl_rows],
+        opened=[dict(r) for r in open_cost_rows],
+        dividends=[dict(r) for r in dividend_rows],
+        adjustments=adjustment_rows,
+        options_open=options_open,
+        options_closed=options_closed,
+        base_currency=base_currency,
+        year_start=year_start,
+        thb_per_usd=thb_per_usd,
+    )
     return {
-        "accounts":       result,
-        "total_pnl_base": round(total_pnl_base, 2),
-        "total_economic_pnl_base": round(total_economic_pnl_base, 2),
-        "total_ytd_realized_base": round(total_ytd_realized_base, 2),
-        "total_ytd_economic_realized_base": round(total_ytd_economic_realized_base, 2),
-        "total_options_mv_base":          round(total_options_mv_base, 2),
-        "total_options_unrealized_base":  round(total_options_unrealized_base, 2),
-        "total_options_realized_base":    round(total_options_realized_base, 2),
-        "total_options_delta_notional_base": round(total_options_delta_base, 2),
-        "total_open_cost_base": round(total_open_cost_base, 2),
-        "total_cash_base": round(total_cash_base, 2),
-        "total_cash_derived_base": round(total_cash_derived_base, 2),
-        "total_cash_adjustment_base": round(total_cash_adjustment_base, 2),
-        # An estimate until every active account has been reconciled at least
-        # once — after that the offsets carry the broker's figure forward.
-        "cash_is_estimate": not accounts or any(a["id"] not in adj_last_map for a in accounts),
-        "ytd_year":       datetime.now().year,
-        "global_win_rate": round(total_wins / total_closed * 100, 1) if total_closed > 0 else 0,
-        "base_currency":  base_currency,
-        "thb_per_usd":    thb_per_usd,
+        "accounts": [{"account": acc, **row,
+                      "cash_opening_day": opened[acc["id"]][-1]["day"] if acc["id"] in opened else None}
+                     for acc, row in zip(accounts, out["accounts"])],
+        **out["totals"],
+        "ytd_year": datetime.now().year,
+        "base_currency": base_currency,
+        "thb_per_usd": thb_per_usd,
     }
 
 
@@ -4201,12 +3986,7 @@ def get_portfolio_returns(
         dparams.extend(_scope_params)
         dsql = ("WHERE " + " AND ".join(dwhere)) if dwhere else ""
         divs = [dict(r) for r in conn.execute(
-            "SELECT d.account_id, d.pay_date, d.ex_date, d.total_received, "
-            "d.currency, a.currency acc_currency "
-            "FROM dividends d JOIN portfolio_accounts a ON d.account_id = a.id "
-            f"{dsql}",
-            dparams,
-        ).fetchall()]
+            f"{dividend_core.ROWS_SQL} {dsql}", dparams).fetchall()]
 
     thb_per_usd = _get_thb_per_usd()
     now = datetime.now()
@@ -4331,22 +4111,14 @@ def get_portfolio_returns(
         d_exit = _parse_date(o.get("exit_date")) or _parse_date(o.get("expiry")) or d_entry
         a.cf.append((d_exit, cost + pnl))
 
-    for d in divs:
-        aid = d["account_id"]
-        if aid not in accs:
-            continue
-        a = accs[aid]
-        amt = convert_amount(
-            _to_float_or_zero(d.get("total_received")),
-            d.get("currency") or d.get("acc_currency") or base_currency,
-            base_currency,
-            date=d.get("pay_date") or d.get("ex_date"),
-        )
-        if amt == 0:
-            continue
-        a.div += amt
-        pd = _parse_date(d.get("pay_date")) or now
-        a.cf.append((pd, amt))
+    # A dividend still to be paid is neither a return nor a cashflow yet.
+    paid = dividend_core.compute(divs, base_currency=base_currency, today=now.date().isoformat())
+    for aid, got in paid["accounts"].items():
+        if aid in accs:
+            accs[aid].div = got["received"]
+    for d, row in zip(divs, paid["rows"]):
+        if d["account_id"] in accs and row["received"] and row["total_base"]:
+            accs[d["account_id"]].cf.append((_parse_date(row["day"]) or now, row["total_base"]))
 
     def _metrics(a: _Acc) -> dict:
         invested = a.invested
@@ -4523,7 +4295,7 @@ def _maybe_capture_nav() -> None:
             out = nav_core.mark(
                 conn, [{"id": aid, "fund_id": a.get("fund_id")} for aid, a in accounts.items()],
                 closed_rows, open_rows, open_prices, options_open, options_closed,
-                dividend_rows, invested_map, live_rate,
+                dividend_rows, invested_map, live_rate, today=today,
             )
             rows = [(r["account_id"], today, r["total_value"], r["open_cost_basis"],
                      r["unrealized_pnl"], r["realized_pnl"], r["invested_capital"], r["dividends"])
@@ -4586,7 +4358,7 @@ def get_option_pnl_attribution(
     return option_pnl_attribution(account_id, days)
 
 
-@router.get("/rotation")
+@router.get("/rotation", responses={200: {"model": api_schemas.RotationOut}})
 def get_portfolio_rotation(
     account_id: Optional[str] = Query(None),
     base_currency: Optional[str] = Query("USD"),
@@ -4600,8 +4372,13 @@ def get_portfolio_rotation(
     base=legacy (default) keeps Thai legacy lots apart in `base` so they do not
     set the scale of the mix; base=none buckets them like any other lot.
     `options` = weekly option activity (premium, realized, delta notional).
+    `placements` = every symbol traded and its row; `placed: false` + `open` is
+    what the chart asks the user about (portfolio_themes.py).
     """
     import portfolio_rotation as pr
+    import portfolio_themes
+
+    placed = portfolio_themes.load()
 
     base = report_currency(base_currency)
     where, params = [], []
@@ -4623,28 +4400,32 @@ def get_portfolio_rotation(
             return trade_value_in_report(t, amount, base, when="entry", conn=conn)
 
         if group == "theme":
-            key_of, order = pr.theme_of, pr.THEME_ORDER
+            key_of = lambda t: pr.theme_of(t, placed)  # noqa: E731
+            order = [*portfolio_themes.theme_names(placed), portfolio_themes.UNPLACED]
         elif group == "sector":
-            key_of, order = pr.sector_of, None
+            key_of, order = (lambda t: pr.sector_of(t, placed)), None
         else:
             key_of, order = (lambda t: names.get(t.get("account_id"), t.get("account_id") or "?")), None
         out = pr.build_rotation(trades, key_of, cost_of, order=order,
-                                is_base=pr.is_legacy if base_mode == "legacy" else None)
+                                is_base=(lambda t: pr.is_legacy(t, placed)) if base_mode == "legacy" else None)
 
         # Options bucket by their underlying: its theme, the sector its stock
         # lots carry, or the account.
-        sector_of = {}
+        clean = portfolio_themes.clean_symbol
+        row_of: dict[str, str] = {}
+        open_symbols: set[str] = set()
         for t in sorted(trades, key=lambda t: str(t.get("date_entry") or "")):
-            if (t.get("sector") or "").strip() or str(t.get("symbol") or "").upper() in pr.EXPOSURE_SECTOR:
-                sector_of[str(t.get("symbol") or "").upper()] = pr.sector_of(t)
+            sym = clean(t.get("symbol"))
+            if group != "sector" or sym not in row_of or key_of(t) != "UNKNOWN":
+                row_of[sym] = key_of(t)
+            if not t.get("date_exit") and t.get("win_loss") not in ("W", "L"):
+                open_symbols.add(sym)
 
         def opt_key(row: dict) -> str:
-            u = str(row.get("underlying") or "").upper()
-            if group == "theme":
-                return pr.theme_of({"symbol": u, "market": "US"})
-            if group == "sector":
-                return sector_of.get(u, "UNKNOWN")
-            return names.get(row.get("account_id"), row.get("account_id") or "?")
+            if group == "account":
+                return names.get(row.get("account_id"), row.get("account_id") or "?")
+            u = clean(row.get("underlying"))
+            return row_of.setdefault(u, key_of({"symbol": u}))
 
         o_sql, o_params = account_scope.where(account_id, "t.account_id")
         o_rows = [dict(r) for r in conn.execute(
@@ -4685,10 +4466,13 @@ def get_portfolio_rotation(
             events.append(ev)
         out["options"] = pr.option_lane(out["weeks"], events)
     out.update({"base_currency": base, "group": group, "basis": "open_lot_entry_cost",
-                "base_mode": base_mode})
+                "base_mode": base_mode, "views": {},
+                "placements": [] if group == "account" else pr.placements(row_of, open_symbols, group, placed),
+                "choices": [] if group == "account" else pr.choices(group, placed)})
     if group == "theme":
-        out["taxonomy"] = {k: list(v) for k, v in pr.THEMES.items()}
-        out["views"] = pr.THEME_VIEWS
+        out["views"] = {portfolio_themes.BASE_THEME: portfolio_themes.BASE_VIEW,
+                        portfolio_themes.UNPLACED: portfolio_themes.UNPLACED_VIEW,
+                        **{t["name"]: t["view"] for t in placed["themes"]}}
     return out
 
 
@@ -4809,9 +4593,11 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
             if r["account_id"] in active
         ]
         # USD (any non-THB) cash revalued at each day's rate — the derived cash
-        # below holds every amount at the rate of the day it moved (cash_fx.py).
-        import cash_fx
-        fx_reval = cash_fx.nav_revaluation(conn, active, [str(r["snapshot_date"])[:10] for r in rows])
+        # below holds every amount at the rate of the day it moved (cash_fx.py);
+        # an account set from the broker reads its wallets from that day on.
+        import broker_opening
+        fx_reval, opening_flow = broker_opening.nav_cash(
+            conn, active, [str(r["snapshot_date"])[:10] for r in rows], adjustments, basis)
     # Invested capital is re-derived from TODAY's cash_ledger by date, for the
     # same reason as dividends below. The snapshot froze whatever the ledger
     # said at capture: a withdrawal typed in after today's capture never showed
@@ -4828,18 +4614,8 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
     # restatement (2026-07-28: USD dividends re-tagged, cumulative 40k → 147k THB)
     # or a backfilled old dividend landed as one day's "return" on the next
     # capture. Same THB conversion as _maybe_capture_nav.
-    dividend_events = sorted(
-        (
-            str(d.get("pay_date") or d.get("ex_date") or "")[:10],
-            convert_amount(
-                _to_float_or_zero(d.get("total_received")),
-                d.get("currency") or d.get("acc_currency"),
-                "THB",
-                date=d.get("pay_date") or d.get("ex_date"),
-            ),
-        )
-        for d in dividend_rows
-    )
+    days_shown = [str(r["snapshot_date"])[:10] for r in rows]
+    dividends_by = dict(zip(days_shown, dividend_core.compute(dividend_rows, days=days_shown)["by_day"]))
     out = []
     for r in reversed(rows):
         row = dict(r)
@@ -4850,7 +4626,7 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
         # valued on the Monday) — /nav-index treats that part as start-of-day.
         row["invested_before_day"] = round(sum(v for d, v in flow_events if d and d < day), 2)
         row["dividends_stored"] = row.get("dividends")
-        row["dividends"] = round(sum(v for d, v in dividend_events if d and d <= day), 2)
+        row["dividends"] = round(dividends_by[day], 2)
         # Each offset at the rate of its own date, like every other amount in
         # this sum. At the snapshot's date it was revalued daily, and /nav-index
         # read that drift as a deposit or withdrawal (±฿10–130 flows on days
@@ -4859,7 +4635,7 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
             convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB", "THB",
                            date=str(a.get("date") or "")[:10] or day)
             for a in adjustments if str(a.get("date") or "")[:10] <= day
-        )
+        ) + opening_flow.get(day, 0.0)
         reval = fx_reval.get(day, 0.0)
         row["cash_fx_reval"] = reval
         cash = (

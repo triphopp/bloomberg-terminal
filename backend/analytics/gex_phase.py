@@ -22,7 +22,7 @@ read with the Ising analogy the user proposed — measured, never simulated.
                           read on λ/σ (`relationNorm`).
                           Beside it, from the same rows (2026-12-10 check of INTC against
                           Yahoo 1-minute bars and a live session):
-                            lambdaQuote  λ on Webull-sided prints only. The tick rule signs a
+                            lambdaQuote  λ on quote-sided prints only. The tick rule signs a
                                          print by the price move, the same move r is made of,
                                          so `all` carries some of r into f; on INTC quote-only
                                          λ ran 30–60 % lower. Where they part, the gap is that.
@@ -57,8 +57,8 @@ read with the Ising analogy the user proposed — measured, never simulated.
     H  external field     net customer gamma demand — not built yet (needs the option
                           flow logs summed with gamma per day)
 
-Everything comes from the recorded tape (tape_store) and the GEX readings it keeps
-per day. λ and VR are a few hundred bars a day — numpy; reading the prints into
+Everything comes from the session's prints (sip_prints) and the GEX readings kept
+per day (gex_log). λ and VR are a few hundred bars a day — numpy; reading the prints into
 bars is already the Rust `tape` kernel. Context for how moves may behave on a day,
 never a direction or a trade.
 """

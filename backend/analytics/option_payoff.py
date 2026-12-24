@@ -26,13 +26,14 @@ without a branch, which is precisely why it is worth keeping the sign.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Mapping, Optional, Sequence
 
 import numpy as np
 
 from analytics import american_iv
-from greeks import _RISK_FREE_RATE, _days_to_expiry
+from greeks import _days_to_expiry
+from risk_free import FALLBACK_USD_CONTINUOUS
 
 # Below this the numbers are noise rather than signal.
 _EPS = 1e-9
@@ -49,7 +50,7 @@ class LegPricing:
     solved on, so that a leg priced at its own IV comes back at its mid.
     """
     model: str = "black_scholes"
-    rate: float = _RISK_FREE_RATE
+    rate: float = FALLBACK_USD_CONTINUOUS
     q: float = 0.0
     time_years: Optional[float] = None
     dividends: tuple[tuple[float, float], ...] = ()
@@ -170,6 +171,8 @@ GREEK_FIT_MAX = 0.10
 #: Vol bump for vega (absolute: 0.01 = one vol point, the unit vega is quoted
 #: in), taken both ways: a one-sided point carries the volga of an ITM option.
 GREEK_VOL_BUMP = 0.01
+#: The same for rho: 0.01 = one percentage point of the short rate.
+GREEK_RATE_BUMP = 0.01
 
 
 def _fit_half_width(iv: float, t_years: float) -> float:
@@ -182,7 +185,7 @@ def leg_greeks(
     spot: float,
     iv: Optional[float],
     pricing: Optional[LegPricing] = None,
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
 ) -> Optional[dict]:
     """Per-share price and greeks of one leg, priced the way `values_at` prices it.
 
@@ -193,7 +196,8 @@ def leg_greeks(
 
     Units match `greeks.compute_greeks`: delta per $1 of spot, gamma per $1 of
     spot, theta = the price change over one calendar day (dividends going ex
-    that day included), vega per vol point. Delta and gamma are the slopes at
+    that day included), vega per vol point, rho per 1pp of the short rate (the
+    residual yield held). Delta and gamma are the slopes at
     spot of a cubic fitted across ±w of spot (see GREEK_FIT_*), every spot of
     it in one tree call; vega a central difference of ±GREEK_VOL_BUMP, theta one
     call.
@@ -215,7 +219,12 @@ def leg_greeks(
     up_vol = _leg_prices(leg, np.array([spot]), iv, pricing, 0.0, GREEK_VOL_BUMP, r)
     down_vol = _leg_prices(leg, np.array([spot]), iv, pricing, 0.0, -GREEK_VOL_BUMP, r)
     next_day = _leg_prices(leg, np.array([spot]), iv, pricing, 1.0 / 365.0, 0.0, r)
-    if curve is None or up_vol is None or down_vol is None or next_day is None:
+    up_rate, down_rate = (
+        _leg_prices(leg, np.array([spot]), iv,
+                    replace(pricing, rate=pricing.rate + b) if pricing is not None else None, 0.0, 0.0, r + b)
+        for b in (GREEK_RATE_BUMP, -GREEK_RATE_BUMP))
+    if curve is None or up_vol is None or down_vol is None or next_day is None \
+            or up_rate is None or down_rate is None:
         return None
     p0 = float(curve[GREEK_FIT_POINTS // 2])
     coef = np.polynomial.polynomial.polyfit(x, curve, 3)
@@ -225,6 +234,7 @@ def leg_greeks(
         "gamma": float(2 * coef[2]),
         "theta": float(next_day[0]) - p0,
         "vega": (float(up_vol[0]) - float(down_vol[0])) / 2,
+        "rho": (float(up_rate[0]) - float(down_rate[0])) / 2,
         "model": pricing.model if pricing is not None else "black_scholes",
     }
 
@@ -237,7 +247,7 @@ def values_at(
     pricing: Optional[Sequence[Optional[LegPricing]]] = None,
     days_forward: float = 0.0,
     iv_shift: float = 0.0,
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
 ) -> Optional[np.ndarray]:
     """Mark-to-model P&L at every spot in `spots`, `days_forward` days from now,
     with every leg's implied vol moved by `iv_shift` (absolute, 0.05 = +5 vol
@@ -269,7 +279,7 @@ def value_at(
     pricing: Optional[Sequence[Optional[LegPricing]]] = None,
     days_forward: float = 0.0,
     iv_shift: float = 0.0,
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
 ) -> Optional[float]:
     """`values_at` at one spot."""
     out = values_at(legs, [spot], ivs, pricing=pricing, days_forward=days_forward,
@@ -281,7 +291,7 @@ def value_today(
     legs: Sequence[Mapping],
     spot: float,
     ivs: Sequence[Optional[float]],
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
     pricing: Optional[Sequence[Optional[LegPricing]]] = None,
 ) -> Optional[float]:
     """Mark-to-model P&L if the underlying were at `spot` RIGHT NOW."""
@@ -323,7 +333,7 @@ def scenario_grid(
     horizons: Sequence[Mapping],
     moves: Sequence[float] = DEFAULT_MOVES,
     iv_shift: float = 0.0,
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
     pricing: Optional[Sequence[Optional[LegPricing]]] = None,
 ) -> list[dict]:
     """P&L for each (underlying move, horizon) pair. `None` where a live leg has no IV."""
@@ -461,7 +471,7 @@ def probability_of_profit(
     spot: float,
     sigma: Optional[float],
     T: float,
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
     breakevens: Optional[Sequence[float]] = None,
 ) -> Optional[float]:
     """P(payoff at expiry > 0), integrating the lognormal over profitable ranges.
@@ -496,7 +506,7 @@ def build_payoff(
     *,
     points: int = 121,
     range_pct: float = 0.35,
-    r: float = _RISK_FREE_RATE,
+    r: float = FALLBACK_USD_CONTINUOUS,
     days_forward: float = 0.0,
     iv_shift: float = 0.0,
     moves: Optional[Sequence[float]] = None,

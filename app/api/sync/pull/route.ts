@@ -1,16 +1,4 @@
-import { PYTHON_API as API } from "@/lib/constants";
-import { NextResponse } from "next/server";
-
-export async function POST() {
-  try {
-    const r = await fetch(`${API}/api/sync/pull`, {
-      method: "POST",
-      signal: AbortSignal.timeout(60_000),
-    });
-    const d = await r.json();
-    return NextResponse.json(d, { status: r.status });
-  } catch (err) {
-    console.error("[sync pull]", err);
-    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
-  }
+import { backendProxy } from "@/lib/backend-proxy";
+export function POST(req: Request) {
+  return backendProxy(req, "/api/sync/pull", { timeoutMs: 60_000 });
 }

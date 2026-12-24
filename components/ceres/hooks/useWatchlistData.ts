@@ -2,14 +2,7 @@
 
 import { useMarketQueryResults, usePrefetchLoop } from "./useMarketQueryResults";
 
-import {
-  type StockQuote,
-  fetchQuoteFirstPaint,
-  marketRetry,
-  marketRetryDelay,
-  quoteQueryOptions,
-  sparklineBatcher,
-} from "@/lib/market-data-client";
+import { type StockQuote, fetchQuoteFirstPaint, quoteQueryOptions } from "@/lib/market-data-client";
 import { type QueryObserverResult, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useMemo } from "react";
@@ -116,40 +109,5 @@ export function useWatchlistQuotes(
   return {
     ...combined,
     total: unique.length,
-    refresh: () =>
-      client.refetchQueries(
-        {
-          predicate: (query) =>
-            query.queryKey[0] === "stock" &&
-            query.queryKey[1] === "quote" &&
-            unique.includes(String(query.queryKey[2])),
-        },
-        { cancelRefetch: false }
-      ),
   };
-}
-
-export function useWatchlistSparklines(symbols: string[], enabled: boolean) {
-  const key = [...new Set(symbols)].sort().join(",");
-  const unique = useMemo(() => (key ? key.split(",") : []), [key]);
-  const options = useMemo(
-    () =>
-      unique.map((symbol) => ({
-        queryKey: ["watchlist-sparkline", symbol],
-        queryFn: ({ signal }: { signal: AbortSignal }) => sparklineBatcher.request(symbol, signal),
-        enabled,
-        staleTime: 300_000,
-        gcTime: 30 * 60_000,
-        retry: marketRetry,
-        retryDelay: marketRetryDelay,
-      })),
-    [unique, enabled]
-  );
-  const combine = useCallback(
-    (queries: QueryObserverResult<number[]>[]) =>
-      Object.fromEntries(queries.flatMap((q, i) => (q.data ? [[unique[i], q.data]] : []))),
-    [unique]
-  );
-  const results = useMarketQueryResults(options);
-  return useMemo(() => combine(results), [combine, results]);
 }

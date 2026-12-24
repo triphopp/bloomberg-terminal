@@ -125,6 +125,24 @@ function readEasternParts(now: Date) {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/**
+ * Start (epoch ms) of the overnight session in progress — Sunday–Thursday 20:00
+ * ET to the next day's 04:00 — else null. Same window as the backend's
+ * `overnight_quotes.window_start`; holidays are not modelled there either (no
+ * trade prints, so nothing shows). No DST change falls inside a session.
+ */
+export function overnightStart(now: Date): number | null {
+  const et = readEasternParts(now);
+  const minutes = et.hour * 60 + et.minute;
+  let since: number;
+  if (minutes >= AFTER_CLOSE && et.weekday !== "Fri" && et.weekday !== "Sat") {
+    since = minutes - AFTER_CLOSE;
+  } else if (minutes < PRE_OPEN && et.weekday !== "Sat" && et.weekday !== "Sun") {
+    since = minutes + 24 * 60 - AFTER_CLOSE;
+  } else return null;
+  return now.getTime() - (since * 60 + et.second) * 1000 - now.getMilliseconds();
+}
+
 export function computeSession(now: Date): SessionState {
   const et = readEasternParts(now);
   const etDateKey = `${et.year}-${et.month}-${et.day}`;

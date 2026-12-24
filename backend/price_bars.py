@@ -16,15 +16,21 @@ What goes out, and when:
   * nothing at all while `upstream_cooldown` says Yahoo is throttling this IP,
     and a 429 here starts that cooldown for every process.
 
-The newest bar is re-read on the next pass (it may have been fetched before
-the session closed); older bars are final.
+A bar is stored only once its own market has closed (`final_at`). The rule was
+"before today" by this machine's date until 2026-12-23: past midnight in
+Bangkok New York is still trading, so a noon price was kept as the close and,
+the day being marked as checked, not read again until the next session. A day
+checked before its close is asked again after it. When Yahoo's daily bar for a
+closed session is still blank (hours, some mornings) the quote's regular-session
+price stands in (source = 'quote') until the next pass reads the bar.
 """
 from __future__ import annotations
 
 import logging
 import math
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Optional
+from zoneinfo import ZoneInfo
 
 import upstream_cooldown as cooldown
 
@@ -32,16 +38,65 @@ logger = logging.getLogger(__name__)
 
 CHUNK = 25
 SOURCE = "yfinance"
+SOURCE_QUOTE = "quote"
+RETRY_BLANK = timedelta(minutes=30)  # a closed session Yahoo has no price for yet
+SETTLE = timedelta(minutes=30)       # after the bell: closing auction + a 15-min-delayed feed
+
+# Yahoo suffix → (time zone, regular close). Anything else trades in New York.
+_CLOSES = {
+    ".BK": ("Asia/Bangkok", time(17, 0)),
+    ".T": ("Asia/Tokyo", time(15, 30)),
+    ".HK": ("Asia/Hong_Kong", time(16, 10)),
+    ".KS": ("Asia/Seoul", time(15, 30)),
+    "=X": ("Europe/London", time(23, 59)),
+    "=F": ("America/New_York", time(17, 0)),
+}
+_NEW_YORK = ("America/New_York", time(16, 0))
 
 
-def last_session(today: Optional[date] = None) -> str:
-    """The newest weekday strictly before `today` — the last session whose
-    close is final when the capture runs (09:00 Bangkok: US closed at 04:00,
-    SET has not opened)."""
+def _utcnow() -> datetime:
+    """Patched in tests."""
+    return datetime.now(timezone.utc)
+
+
+def final_at(day: str, symbol: str = "") -> datetime:
+    """When the close of `day` is final in the market `symbol` trades in (a half
+    day is final earlier; waiting for the usual bell costs nothing)."""
+    s = symbol.upper()
+    tz, bell = next((v for k, v in _CLOSES.items() if s.endswith(k)), _NEW_YORK)
+    return datetime.combine(date.fromisoformat(day), bell, ZoneInfo(tz)) + SETTLE
+
+
+def last_session(today: Optional[date] = None, symbol: str = "") -> str:
+    """The newest weekday before today whose close is final for `symbol` (none
+    given = New York, the last to close). A given `today` is taken as its
+    morning in Bangkok, when every session of the day before is over."""
     d = (today or date.today()) - timedelta(days=1)
-    while d.weekday() >= 5:
+    while d.weekday() >= 5 or (today is None and _utcnow() < final_at(d.isoformat(), symbol)):
         d -= timedelta(days=1)
     return d.isoformat()
+
+
+def _aware(stamp: str) -> datetime:
+    """`checked_at` / `fetched_at` are written in this machine's local time."""
+    return datetime.fromisoformat(stamp).astimezone()
+
+
+def _quoted_closes(symbols: list[str], day: str) -> dict[str, Optional[float]]:
+    """symbol → its regular-session price when its last trade was on `day`; None
+    when it did not trade that day (a holiday). A symbol without a quote is left
+    out: nothing is known. One request per 50 symbols. Patched in tests."""
+    from market_snapshots import v7_quotes
+
+    out: dict[str, Optional[float]] = {}
+    for sym, q in v7_quotes(symbols).items():
+        ts, px, tz = q.get("regularMarketTime"), q.get("regularMarketPrice"), q.get("exchangeTimezoneName")
+        if not ts or not px or not tz:
+            continue
+        traded = datetime.fromtimestamp(float(ts), ZoneInfo(tz)).date().isoformat()
+        if traded <= day:
+            out[sym] = float(px) if traded == day else None
+    return out
 
 
 def _download(symbols: list[str], start: str, end: str):
@@ -199,11 +254,11 @@ def splits_for(conn, symbols: Iterable[str]) -> dict[str, list[tuple[str, float]
 
 def plan(conn, symbols: Iterable[str], start: str, today: Optional[date] = None) -> dict[str, str]:
     """symbol → first date to request, for the symbols that need a request."""
-    target = last_session(today)
     out: dict[str, str] = {}
     for sym in sorted({s for s in symbols if s}):
+        target = last_session(today, sym)
         cov = conn.execute(
-            "SELECT covered_from, checked_through FROM price_bars_coverage WHERE symbol = ?", (sym,)
+            "SELECT covered_from, checked_through, checked_at FROM price_bars_coverage WHERE symbol = ?", (sym,)
         ).fetchone()
         if cov is None:
             out[sym] = start
@@ -211,7 +266,14 @@ def plan(conn, symbols: Iterable[str], start: str, today: Optional[date] = None)
         covered_from, checked_through = cov[0], cov[1]
         if covered_from > start:
             out[sym] = start  # asked for less history than is needed now
-        elif checked_through < target:
+            continue
+        asked = _aware(cov[2])
+        # Checked while that session was still trading: what was stored is not its close.
+        early = checked_through >= target and asked < final_at(checked_through, sym)
+        # Asked after the close and Yahoo had nothing: not again on every view.
+        waiting = checked_through < target and asked >= final_at(target, sym) \
+            and _utcnow() - asked < RETRY_BLANK
+        if early or (checked_through < target and not waiting):
             newest = conn.execute(
                 "SELECT MAX(date) FROM price_bars_daily WHERE symbol = ?", (sym,)
             ).fetchone()[0]
@@ -238,15 +300,15 @@ def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[dat
 
     from sources.errors import is_rate_limit
 
-    end_excl = (today or date.today()).isoformat()  # yfinance `end` is exclusive
-    target = last_session(today)
-    # One request per chunk of symbols that start on the same day keeps the
-    # common case (everything one day behind) to a single request.
-    by_start: dict[str, list[str]] = {}
+    # One request per chunk of symbols that start and end on the same day keeps
+    # the common case (everything one day behind) to a single request.
+    by_span: dict[tuple[str, str], list[str]] = {}
     for sym, s in todo.items():
-        by_start.setdefault(s, []).append(sym)
+        by_span.setdefault((s, last_session(today, sym)), []).append(sym)
     now = datetime.now().isoformat(timespec="seconds")
-    for s, syms in sorted(by_start.items()):
+    for (s, target), syms in sorted(by_span.items()):
+        # yfinance `end` is exclusive: the last closed session is the last bar asked for.
+        end_excl = (date.fromisoformat(target) + timedelta(days=1)).isoformat()
         for i in range(0, len(syms), CHUNK):
             chunk = syms[i:i + CHUNK]
             report["requests"] += 1
@@ -270,6 +332,14 @@ def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[dat
                         if v is None or (isinstance(v, float) and math.isnan(v)):
                             continue
                         rows.append((sym, d.isoformat(), float(v), SOURCE, now))
+            # Closed, yet no bar: the quote says what it closed at, or that it did not trade.
+            have = {r[0] for r in rows if r[1] == target}
+            blank = [sym for sym in chunk if sym not in have] if today is None else []
+            unknown: set[str] = set()
+            if blank:
+                quoted = _quoted_closes(blank, target)
+                unknown = {sym for sym in blank if sym not in quoted}
+                rows += [(sym, target, px, SOURCE_QUOTE, now) for sym, px in quoted.items() if px]
             conn.executemany(
                 """INSERT INTO price_bars_daily (symbol, date, close, source, fetched_at)
                    VALUES (?, ?, ?, ?, ?)
@@ -283,7 +353,9 @@ def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[dat
             if found:
                 stale.update(_record_splits(conn, found, now))
             # A chunk that answered (even with no rows: holiday, delisted)
-            # counts as checked, so it is not asked again until the next session.
+            # counts as checked, so it is not asked again until the next session —
+            # except a symbol nothing is known about, asked again in RETRY_BLANK.
+            before = (date.fromisoformat(target) - timedelta(days=1)).isoformat()
             for sym in chunk:
                 conn.execute(
                     """INSERT INTO price_bars_coverage (symbol, covered_from, checked_through, checked_at)
@@ -292,8 +364,11 @@ def ensure_bars(conn, symbols: Iterable[str], start: str, *, today: Optional[dat
                            covered_from    = MIN(price_bars_coverage.covered_from, excluded.covered_from),
                            checked_through = MAX(price_bars_coverage.checked_through, excluded.checked_through),
                            checked_at      = excluded.checked_at""",
-                    (sym, s, target, now),
+                    (sym, s, before if sym in unknown else target, now),
                 )
+                if sym in unknown:
+                    conn.execute("UPDATE price_bars_coverage SET checked_through = ? WHERE symbol = ?",
+                                 (before, sym))
     if stale and _refetch:
         _drop_bars(conn, stale)
         again = ensure_bars(conn, sorted(stale), start, today=today, who=who, _refetch=False)
@@ -312,7 +387,7 @@ def refresh_fx(conn, *, today: Optional[date] = None, who: str = "price_bars") -
     ran once per process; a dated conversion after its last row silently used
     that row's rate (the table stopped at 2026-07-14).
     """
-    target = last_session(today)
+    target = last_session(today, "THB=X")
     last = conn.execute(
         "SELECT MAX(date) FROM fx_rates WHERE base = 'USD' AND quote = 'THB'"
     ).fetchone()[0]
@@ -325,7 +400,7 @@ def refresh_fx(conn, *, today: Optional[date] = None, who: str = "price_bars") -
 
     start = (date.fromisoformat(last) - timedelta(days=3)).isoformat() if last else "2016-01-01"
     try:
-        closes = _download(["THB=X"], start, (today or date.today()).isoformat())
+        closes = _download(["THB=X"], start, (date.fromisoformat(target) + timedelta(days=1)).isoformat())
     except Exception as exc:  # noqa: BLE001
         if is_rate_limit(exc):
             cooldown.trip(cooldown.YAHOO, reason=str(exc)[:120], set_by=who, conn=conn)

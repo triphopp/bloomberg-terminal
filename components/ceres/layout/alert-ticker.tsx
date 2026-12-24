@@ -9,6 +9,7 @@ import {
   calendarHeadline,
   isCalendarEvent,
 } from "../alerts/calendar-alert";
+import { isLoanEvent, isLoanTrouble, loanHeadline, loanIdOf, loanWhen } from "../alerts/loan-alert";
 import {
   type AlertTarget,
   alertLinkLabel,
@@ -255,13 +256,17 @@ function groupRuleEvents(events: AlertEvent[]): SymbolAlertGroup[] {
     const webull = isWebullEvent(event);
     // A WEBULL notice about a date still ahead is a reminder too; one that has
     // ended is a thing not working, and ranks with the breaches.
-    const reminder = calendar || (webull && !isWebullEnded(event));
-    // WEBULL: one line per kind — today's "token ends" replaces yesterday's.
+    const loan = isLoanEvent(event);
+    const reminder =
+      calendar || (webull && !isWebullEnded(event)) || (loan && !isLoanTrouble(event));
+    // WEBULL: one line per kind — today's "token ends" replaces yesterday's. LOAN: per loan too.
     const key = calendar
       ? `cal#${event.id}`
       : webull
         ? event.ruleId
-        : ruleDisplayName(event.ruleName, event.symbol) || `#${event.id}`;
+        : loan
+          ? `${event.ruleId}#${loanIdOf(event)}`
+          : ruleDisplayName(event.ruleName, event.symbol) || `#${event.id}`;
     const prev = rules.get(key);
     if (prev && prev.latestId >= event.id) {
       prev.count += 1;
@@ -273,13 +278,17 @@ function groupRuleEvents(events: AlertEvent[]): SymbolAlertGroup[] {
         ? calendarHeadline(event)
         : webull
           ? webullHeadline(event)
-          : ruleDisplayName(event.ruleName, event.symbol),
+          : loan
+            ? loanHeadline(event)
+            : ruleDisplayName(event.ruleName, event.symbol),
       // Worded from the date as it is read: "tomorrow" becomes "today" overnight.
       values: calendar
         ? alertWhen(calendarDateOf(event))
         : webull
           ? webullWhen(event)
-          : snapshotValues(event),
+          : loan
+            ? loanWhen(event)
+            : snapshotValues(event),
       count: (prev?.count ?? 0) + 1,
       latestId: event.id,
       target: alertTargetOf(event),

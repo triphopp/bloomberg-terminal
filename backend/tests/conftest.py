@@ -24,9 +24,9 @@ os.environ["FACT_SHEET_AUTO"] = "0"
 # whose backend/.env sets OPLOG_ENABLED=true failed every sync test with
 # status "disabled". Tests that want op-log mode set it themselves.
 os.environ["OPLOG_ENABLED"] = "false"
-# The tape recorder (tape_store.py) starts with `import main` and would pull
-# Webull into the real backend/cache/tape a minute later. Tests drive it by hand.
-os.environ["TAPE_INTERVAL"] = "0"
+# The SIP archive (sip_archive.py) starts with `import main` and would file GEX and pull
+# Alpaca into the real backend/cache a minute later. Tests drive it by hand.
+os.environ["SIP_ARCHIVE"] = "off"
 # Same for the news archive (news_archive.py): every NEWS test would write headlines
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
@@ -57,6 +57,25 @@ def _no_v7_quote_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_dividend_dates(monkeypatch):
+    """No test asks SETTRADE, Alpaca or Yahoo for a pay date (dividend_dates.py)."""
+    import dividend_dates
+    monkeypatch.setattr(dividend_dates, "_source", lambda symbol: None)
+    monkeypatch.setattr(dividend_dates, "_from_yahoo_calendar", lambda symbol, ex_date: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_short_rate(monkeypatch):
+    """The US short rate comes from FRED / Yahoo (risk_free.py): tests get its fallback."""
+    import risk_free
+    monkeypatch.setattr(risk_free, "from_fred", lambda: None)
+    monkeypatch.setattr(risk_free, "from_tbill", lambda: None)
+    risk_free._cache.clear()
+    yield
+    risk_free._cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_gcal_token(tmp_path, monkeypatch):
     """No test reads or writes this machine's Google Calendar token (gcal_sync.py):
     the calendar scheduler's tick calls gcal_sync.run_if_connected()."""
@@ -71,13 +90,35 @@ def _no_real_persisted_cache(tmp_path, monkeypatch):
     real copy read back would answer a test instead of its stub."""
     import cache
     monkeypatch.setattr(cache, "PERSIST_DIR", tmp_path / "persisted-cache")
+    # The last open book (book_last.py): the real one must never meet a test, nor a test's the app.
+    import book_last
+    from persist_cache import PersistentStore
+    monkeypatch.setattr(book_last, "_store", PersistentStore(None, max_age=book_last.MAX_AGE_S))
+    import overnight_quotes
+    monkeypatch.setattr(overnight_quotes, "_kept", PersistentStore(None, max_age=8 * 3600))
 
 
 @pytest.fixture(autouse=True)
 def _no_real_alpaca(monkeypatch):
-    """No test pulls SIP prints from Alpaca with this machine's keys: `source=auto`
-    (tape tests) and the order-flow routes then mean the Webull recorder / 424.
+    """No test pulls SIP prints from Alpaca with this machine's keys: the order-flow
+    routes then answer 424.
     A test that needs the keys monkeypatches `alpaca_client.configured` itself."""
     import config
     monkeypatch.setattr(config, "ALPACA_API_KEY_ID", "")
     monkeypatch.setattr(config, "ALPACA_API_SECRET_KEY", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_rotation_themes(tmp_path, monkeypatch):
+    """No test reads or writes the user's own theme list (portfolio_themes.py)."""
+    import portfolio_themes
+    monkeypatch.setattr(portfolio_themes, "LOCAL_ROOT", tmp_path / "rotation-themes")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_gex_log(tmp_path, monkeypatch):
+    """No test reads or files a GEX reading in this machine's cache (gex_log.py)."""
+    import gex_log
+    monkeypatch.setattr(gex_log, "CACHE_DIR", tmp_path / "gex-readings")
+    gex_log._listed.clear()
+    gex_log._no_backfill.clear()

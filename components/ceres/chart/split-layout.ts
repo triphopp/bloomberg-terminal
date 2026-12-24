@@ -168,11 +168,6 @@ export function removePane(tree: SplitNode, id: string): SplitNode {
   return walk(tree);
 }
 
-/** Close every extra pane — back to the main chart alone. */
-export function resetSplit(): SplitNode {
-  return INITIAL_SPLIT;
-}
-
 export function setRatio(tree: SplitNode, splitId: string, ratio: number): SplitNode {
   const r = Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, ratio));
   const walk = (n: SplitNode): SplitNode => {

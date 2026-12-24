@@ -89,19 +89,45 @@ def test_reconcile_stores_offset_and_keeps_deriving(pv2):
     assert mod.get_summary(base_currency="THB")["accounts"][0]["cash_base"] == 102500
 
 
+def _store_rates(conn, rates):
+    """Both directions, from before the first lot: with a rate missing, the Python twin fetches the real history."""
+    conn.executemany("INSERT INTO fx_rates (date, base, quote, rate, source) VALUES (?,?,?,?,'t')",
+                     [row for day, r in rates for row in ((day, "USD", "THB", r), (day, "THB", "USD", 1 / r))])
+
+
 def test_reconcile_in_usd_converts(pv2):
-    mod, _ = pv2
-    # Cost basis converts at the entry-date rate, so the USD figure is not simply
-    # 70k / 35 — assert the reconcile lands exactly where the user said instead.
-    before = _acct(mod.get_summary(base_currency="USD"))["cash_base"]
+    mod, db = pv2
+    with db.get_db() as conn:
+        conn.execute("DELETE FROM fx_rates")
+        _store_rates(conn, [("2026-01-01", 35.0)])
+    # The baht cash at the live rate, though the lot was bought at another one.
+    assert _acct(mod.get_summary(base_currency="USD"))["cash_base"] == 2000
     res = mod.reconcile_cash(mod.CashReconcileIn(
         account_id="acc", actual_balance=1990, currency="USD",
     ))
-    assert res["amount"] == pytest.approx(1990 - before, abs=0.01)
-    assert _acct(mod.get_summary(base_currency="USD"))["cash_base"] == pytest.approx(1990, abs=0.01)
-    # Seen from THB the offset is worth amount × 35.
-    thb = _acct(mod.get_summary(base_currency="THB"))
-    assert thb["cash_adjustment_base"] == pytest.approx(res["amount"] * 35, abs=0.01)
+    assert res["amount"] == -10
+    assert _acct(mod.get_summary(base_currency="USD"))["cash_base"] == 1990
+    # Seen from THB the offset is worth amount x the rate of its day.
+    assert _acct(mod.get_summary(base_currency="THB"))["cash_adjustment_base"] == -350
+
+
+@pytest.mark.parametrize("day, booked_at", [("2026-02-02", 32.0), (None, 34.0)])
+def test_a_dollar_reconcile_lands_in_both_views_and_stays(pv2, monkeypatch, day, booked_at):
+    # The offset is held at the rate of its own day, the screen is at the live one (35).
+    mod, db = pv2
+    with db.get_db() as conn:
+        conn.execute("DELETE FROM fx_rates")
+        _store_rates(conn, [("2026-01-01", 35.0), ("2026-02-02", 32.0), ("2026-03-02", 34.0)])
+    mod.reconcile_cash(mod.CashReconcileIn(account_id="acc", actual_balance=1990, currency="USD", date=day))
+    thb, usd = (_acct(mod.get_summary(base_currency=c)) for c in ("THB", "USD"))
+    assert usd["cash_base"] == pytest.approx(1990, abs=0.01)
+    assert thb["cash_base"] == pytest.approx(1990 * 35, abs=0.35)
+    with db.get_db() as conn:
+        amount = conn.execute("SELECT amount FROM cash_adjustments").fetchone()[0]
+    assert thb["cash_adjustment_base"] == pytest.approx(amount * booked_at, abs=0.01)
+    # The dollar moves: the baht cash of an account without a dollar wallet does not.
+    monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 36.0)
+    assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == thb["cash_base"]
 
 
 def test_nav_history_adds_cash_so_a_sale_is_flat(pv2):
@@ -279,3 +305,68 @@ def test_capital_xirr_treats_edit_offsets_as_flows(pv2, monkeypatch):
     assert r["nav_now"] == 120000          # 30k holdings + 70k cash + 20k offset
     assert r["net_deposited"] == 120000
     assert abs(r["xirr_capital_pct"]) < 0.01
+
+
+# ── foreign cash at today's rate (cash_fx.py) ────────────────────────────────
+
+
+def _dollars_in_a_wallet(db, amount=1000.0):
+    """The account keeps a cash ledger: `amount` USD since 2026-02-02, booked at 34; the rate is 35 now."""
+    with db.get_db() as conn:
+        conn.execute("DELETE FROM fx_rates")
+        conn.execute("INSERT INTO fx_rates (date, base, quote, rate, source) VALUES ('2026-02-02','USD','THB',34,'t')")
+        conn.execute("UPDATE portfolio_accounts SET ledger_mode='SHADOW' WHERE id='acc'")
+    import cash_fx
+
+    return cash_fx, [("acc/USD", "USD", "2026-02-02", amount)]
+
+
+def test_live_cash_counts_the_fx_gain_and_a_reconcile_does_not_double_it(pv2, monkeypatch):
+    mod, db = pv2
+    cash_fx, events = _dollars_in_a_wallet(db)
+    monkeypatch.setattr(cash_fx, "ledger_events", lambda conn, ids: events if "acc" in ids else [])
+    s = mod.get_summary(base_currency="THB")
+    assert _acct(s)["cash_fx_base"] == 1000          # 1,000 USD x (35 - 34)
+    assert _acct(s)["cash_base"] == 71000 == s["total_cash_base"]
+    assert _acct(s)["cash_derived_base"] == 70000
+
+    # The offset is typed balance - cash on screen, so the gain is in it once.
+    res = mod.reconcile_cash(mod.CashReconcileIn(account_id="acc", actual_balance=71500, currency="THB"))
+    assert res["amount"] == 500
+    assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 71500
+    # The dollar moves on: only the new move is added.
+    monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 35.5)
+    assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 72000
+
+
+def test_live_cash_equals_the_restated_history(pv2, monkeypatch):
+    from datetime import date
+
+    mod, db = pv2
+    cash_fx, events = _dollars_in_a_wallet(db)
+    monkeypatch.setattr(cash_fx, "ledger_events", lambda conn, ids: events if "acc" in ids else [])
+    today = date.today().isoformat()
+    with db.get_db() as conn:
+        conn.execute("INSERT INTO fx_rates (date, base, quote, rate, source) VALUES (?,'USD','THB',35,'t')", (today,))
+        conn.execute(
+            """INSERT INTO portfolio_nav_snapshots
+                   (snapshot_date, account_id, total_value, open_cost_basis, unrealized_pnl,
+                    realized_pnl, invested_capital, dividends, source)
+               VALUES (?, 'acc', 30000, 30000, 0, 0, 100000, 0, 'live')""", (today,))
+    last = mod.get_nav_history(account_id="acc", days=5)[-1]
+    assert last["cash_fx_reval"] == 1000
+    assert last["cash_balance"] == _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 71000
+
+
+def test_summary_answer_matches_its_model(pv2):
+    import api_schemas
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    mod, _ = pv2
+    app = FastAPI()
+    app.include_router(mod.router)
+    route = next(r for r in mod.router.routes if r.path.endswith("/summary"))
+    body = TestClient(app).get(route.path).json()
+    assert api_schemas.PortfolioSummaryOut.model_validate(body).accounts
+    assert route.responses[200]["model"] is api_schemas.PortfolioSummaryOut

@@ -191,6 +191,7 @@ def _levels(bins: dict, step: float) -> list[dict]:
             "buyVol": round(buy.get(k, 0.0), 6),
             "sellVol": round(sell.get(k, 0.0), 6),
             "offVol": None,
+            "neutralVol": None,
         }
         for k in sorted(set(buy) | set(sell))
     ]
