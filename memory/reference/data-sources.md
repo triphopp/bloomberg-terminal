@@ -1,6 +1,6 @@
 # Data Sources — หาข้อมูลที่นี่ก่อนออกไปข้างนอก
 
-**อัปเดตล่าสุด:** 2026-12-11 (§2 `/api/company/debt`; §3 OpenFIGI; §6 TRACE 401, ก.ล.ต. ไทย bond cursor) · 2026-10-13 (§1 เพิ่ม `get_calendar` / `calendar_add`; §3.2 หน้าประกาศวันงบของ Intel; §6 เว็บข่าวที่ต้องอ่านผ่าน Jina Reader) · 2026-10-10 (เพิ่ม §2 งบดุล / หนี้ / กระแสเงินสดของผู้ซื้อศูนย์ข้อมูล และวิธีอ่าน 10-K / 10-Q ทั้งฉบับ; §3.2 ส่วนผสมลูกค้าจากไฟลิ่ง; §6 กับดัก ir-stress และ XBRL รายไตรมาส) · 2026-10-09 (เพิ่ม §3.6 อุปสงค์ AI: รายได้ compute และผู้ใช้ของ AI lab; §6 cnbc transcript / amd blog) · 2026-10-07 (§3.4 ผู้ผลิตหน่วยความจำเกาหลี–ญี่ปุ่น; §3.5 หุ้นไทย; §6 Kabutan / invezz / barchart)
+**อัปเดตล่าสุด:** 2026-12-23 (§3.8 credit rating) · 2026-12-11 (§2 `/api/company/debt`; §3 OpenFIGI; §6 TRACE 401, ก.ล.ต. ไทย bond cursor) · 2026-10-13 (§1 เพิ่ม `get_calendar` / `calendar_add`; §3.2 หน้าประกาศวันงบของ Intel; §6 เว็บข่าวที่ต้องอ่านผ่าน Jina Reader) · 2026-10-10 (เพิ่ม §2 งบดุล / หนี้ / กระแสเงินสดของผู้ซื้อศูนย์ข้อมูล และวิธีอ่าน 10-K / 10-Q ทั้งฉบับ; §3.2 ส่วนผสมลูกค้าจากไฟลิ่ง; §6 กับดัก ir-stress และ XBRL รายไตรมาส) · 2026-10-09 (เพิ่ม §3.6 อุปสงค์ AI: รายได้ compute และผู้ใช้ของ AI lab; §6 cnbc transcript / amd blog) · 2026-10-07 (§3.4 ผู้ผลิตหน่วยความจำเกาหลี–ญี่ปุ่น; §3.5 หุ้นไทย; §6 Kabutan / invezz / barchart)
 **ใช้เมื่อ:** ต้องหาข้อมูลอะไรก็ตาม — ตัวเลขมหภาค ประเทศ ดอกเบี้ย บริษัท ข่าว — ก่อนค้นเว็บ
 **ใช้กับ:** ทุก agent (Claude, Codex, DeepSeek, …) ทั้งใน repo และผ่าน MCP
 **ส่งผ่าน MCP:** ไฟล์นี้คือแหล่งเดียว — MCP `ceres` อ่านไฟล์นี้ตอนเรียก ให้บริการเป็น tool `get_data_sources` และ resource `spec://data-sources` (แก้ไฟล์แล้วมีผลทันที)
@@ -224,8 +224,26 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 |---|---|---|---|
 | **State Street holdings รายวัน** | `https://www.ssga.com/library-content/products/fund-data/etfs/us/holdings-daily-us-en-<ticker>.xlsx` (xlk, xlf, kbe, xhb, xrt, spy …) | holdings ทุกตัว: ชื่อ ticker CUSIP SEDOL น้ำหนัก จำนวนหุ้น + วันที่ "As of" | ✅ GET ธรรมดา ไม่ต้องมี key · อ่านผ่าน `/api/rotation/constituents` แล้ว (§2) · ตัด cash / money market / futures ออก |
 | **SET sector composition** | หน้า `set.or.th/en/market/index/set/<industry>/<sector>` → XHR `/api/set/index/<sector>/composition?lang=en` | สมาชิกทุกตัวของหมวด + industry + sector + market cap ของ SET เอง | ⚠️ เปิดได้ใน browser เท่านั้น — script โดน 403 (Incapsula) ห้ามหาทางเลี่ยง · snapshot อยู่ที่ `backend/reference_data/set_sectors.tsv` |
+| **วันจ่ายปันผลหุ้นไทย** (2026-12-23) | `https://www.settrade.com/th/equities/quote/<SYM>/rights-benefits` | XD · record · **วันจ่าย** · บาท/หุ้น ย้อนหลัง ~3 ปี + ที่ประกาศแล้ว (ข้อมูลของ SET เอง) | ✅ script เปิดได้, robots.txt อนุญาต — ข้อมูลอยู่ใน `window.__NUXT__` (ค่าเป็น argument ของฟังก์ชัน; ตัวอ่าน `backend/dividend_dates.py`). ❌ `/api/set/…` ของ settrade และ set.or.th ตอบ 403 |
+| **วันจ่ายปันผลหุ้น / ETF US** (2026-12-23) | `https://data.alpaca.markets/v1/corporate-actions?types=cash_dividend` | `ex_date` `payable_date` `rate` รวมงวดที่ประกาศล่วงหน้า | ✅ แผนฟรีใช้ได้ (`alpaca_client.cash_dividends`). Yahoo `calendar` จับคู่ XD กับการจ่ายงวดถัดไปได้ (MU) |
 | Yahoo `funds_data.top_holdings` | yfinance | top 10 ของกองทุนใดก็ได้ + น้ำหนัก | ✅ แค่ 10 ตัว — ต้องบอกว่าเป็น top 10 |
 | ❌ Yahoo `sector` / heatmap sectors | `info.sector`, screener | หมวดแบบ Morningstar | ไม่ใช่ GICS ไม่ใช่ SET — ห้ามใช้จัดกลุ่ม |
+
+### 3.8 Credit rating (ทดสอบ 2026-12-23)
+
+| แหล่ง | URL | ได้อะไร | ผล |
+|---|---|---|---|
+| **ก.ล.ต. ไทย** | `/api/sec/v2/bond/credit-ratings?efft_date=YYYY-MM-DD` หรือ `?bond_id=` | rating หุ้นกู้ไทยรายตัว + วันที่มีผล (ไม่บอกว่าใครเป็นผู้จัด) · จับคู่ผู้ออกด้วย `/bond/involve-parties?bond_id=` | ✅ `efft_date` ในการทดสอบคืนรายการตั้งแต่วันนั้นเป็นต้นไป · หน้าละ 100 · `cursor` หน้าถัดไปยัง 400 (§6) |
+| **FRED — ICE BofA OAS แยกชั้น rating** | `BAMLC0A1CAAA` · `BAMLC0A2CAA` · `BAMLC0A3CA` · `BAMLC0A4CBBB` · `BAMLH0A1HYBB` · `BAMLH0A2HYB` · `BAMLH0A3HYC` | spread รายวันของแต่ละชั้น AAA → CCC | ✅ เป็นรายชั้น ไม่ใช่รายบริษัท |
+| **Damodaran — ประเทศ** | `pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/ctryprem.html` | rating ประเทศของ Moody's + default spread | ✅ ไฟล์ที่เห็นลงวันที่ 2026-01-05 — ไม่ใช่ rating ปัจจุบัน |
+| **Damodaran — ตาราง ICR → rating** | `.../datafile/ratings.html` | ช่วง interest coverage → rating สังเคราะห์ + spread | ✅ ใช้กับ ICR ของ `/api/ir-stress/{symbol}/exposure` ได้ — เป็นค่าประมาณ ห้ามเรียกว่า rating ของ S&P |
+| **SEC full-text search** | `efts.sec.gov/LATEST/search-index?q=…&forms=10-K` | หาไฟลิ่งที่บริษัทพูดถึง rating ของตัวเอง | ⚠️ การค้นใช้ได้ (200) แต่ยังไม่ได้ยืนยันว่าอ่านตัวอักษร rating ออกมาได้ — ลองเปิด 10-K 2 ฉบับ (DPL, KDP) อ่านได้ไม่ถึงส่วนหนี้ |
+| **Egan-Jones 17g-7** | `17g7-xbrl.egan-jones.com/download-xbrl` → zip | ประวัติ rating ของ Egan-Jones | ⚠️ ลิงก์เปิดโดยไม่ต้อง login (ไฟล์ 2026-12-21) — ยังไม่ได้เปิดไฟล์หรืออ่านเงื่อนไขการใช้ |
+| **Google News RSS — การปรับ credit rating** | `news.google.com/rss/search?q=<บริษัท> S&P credit rating when:30d` | พาดหัวข่าวการปรับเกรด / CreditWatch / outlook พร้อมวันที่ (NVDA AA → AA- 2026-12-22 ขึ้นในวันเดียวกัน) | ✅ จับเหตุการณ์ได้ · เป็นข่าว ไม่ใช่ข้อมูลจาก S&P ตรง · บริษัทที่ไม่มีข่าวจะไม่รู้เกรดปัจจุบัน |
+| ❌ S&P Global Ratings | `disclosure.spglobal.com/ratings/en/regulatory/ratingshistory` | ประวัติ rating ตามกฎ SEC 17g-7(b) (ช้า 12 เดือน) | script โดน 403 · browser เด้งไปหน้า login — ห้ามหาทางเลี่ยง |
+| ❌ S&P Quality Rankings (เกรดหุ้นสามัญ A+ → D — คนละตัวกับ credit rating) | — | เกรดจากการเติบโตและความสม่ำเสมอของกำไร + ปันผล 10 ปี | ยังไม่พบแหล่งฟรีให้เครื่องอ่าน (ค้น 2026-12-23) · ปรากฏใน CFRA STARS report (คู่มือฉบับ 2026 หน้า 6: `schwab.wallst.com/Client/Content/Documents/CFRAStockReportGuide.pdf`) ซึ่งโบรกเกอร์บางเจ้าให้ลูกค้าอ่าน |
+| ❌ ESMA European Rating Platform | `registers.esma.europa.eu` | rating รายตัวจากหลายเจ้า | มี captcha และไม่มีช่องให้เครื่องอ่าน (ESMA80-196-5819 ข้อ 39–42) — คนเปิดดูเองได้ |
+| ❌ ratingshistory.info | — | CSV รวมทุกเจ้า | 403 (ตรวจ 2026-12-23) |
 
 ## 4. ฟรีแต่ต้องมี key
 
@@ -299,7 +317,7 @@ thesis `MEM-KRJP` (Samsung · SK hynix · Kioxia) ใช้แหล่งชุ
 - **Option chain นอกเวลาตลาดสหรัฐ: Yahoo ให้ OI = 0, bid/ask = 0, IV เป็นค่าหลอก** (ตรวจ 2026-12-02 04:40 ET: SPY 288/288, INTC 182/182 สัญญา) — OI ใช้ได้เฉพาะ 09:30–16:00 ET; ของที่ต้องใช้ OI ทั้งวันอ่านจาก snapshot ของรอบตลาดล่าสุด (`backend/option_oi.py`, `/api/options/{symbol}/gex`)
 - **CBOE delayed quotes** `cdn.cboe.com/api/global/delayed_quotes/options/<SYM>.json` → 307 ไป `cdn-api.cboe.com` → **403 (Cloudflare bot)** จาก curl (ตรวจ 2026-12-02) — ห้ามพยายามเลี่ยง; ยังไม่มีแหล่ง OI/gamma ฟรีที่อ่านได้นอกเวลาตลาด
 - **cnbc.com (บทความข่าว), techspot.com, news.futunn.com** — WebFetch ตรงได้ 403 หรือหน้าว่าง แต่ผ่าน `r.jina.ai/<url>` อ่านได้ (ตรวจ 2026-10-13) · **thestreet.com, stocktwits.com/news-articles, benzinga.com, computerweekly.com, technetbooks.com → 403** ทั้งตรงและไม่ได้ลองทางอื่น — ใช้ฉบับที่ลงซ้ำบน `finance.yahoo.com` (Benzinga, Motley Fool) หรือ `tradingview.com/news` (Stocktwits) แทน
-- **หุ้นกู้สหรัฐรายตัว — สิ่งที่ไม่ฟรี** (ตรวจ 2026-12-11): ราคา / yield / ปริมาณซื้อขายของ FINRA TRACE (`api.finra.org`) → **401** ต้องมีบัญชี; rating รายตัวไม่มีแหล่งฟรี · AAPL ติด tag หุ้นกู้ใน 10-K แค่ 2 แถว (รวมยอด) — รายตัวมาจาก OpenFIGI โดยไม่มียอด ใช้ยอดรวมจาก Yahoo แทน
+- **หุ้นกู้สหรัฐรายตัว — สิ่งที่ไม่ฟรี** (ตรวจ 2026-12-11): ราคา / yield / ปริมาณซื้อขายของ FINRA TRACE (`api.finra.org`) → **401** ต้องมีบัญชี; rating รายตัวของ S&P ดึงฟรีด้วยเครื่องไม่ได้ (ดู §3.8) · AAPL ติด tag หุ้นกู้ใน 10-K แค่ 2 แถว (รวมยอด) — รายตัวมาจาก OpenFIGI โดยไม่มียอด ใช้ยอดรวมจาก Yahoo แทน
 - **ก.ล.ต. ไทย หุ้นกู้** (ตรวจ 2026-12-11): `/api/sec/bond/*` (v1) เป็น stub ตอบ 500 · v2 ใช้ได้ แต่ส่ง `cursor` หน้าถัดไปแล้วได้ 400 "Invalid query parameters: cursor" — ได้แค่หน้าแรก
 - **OpenAI ไม่เปิดเผยจำนวนผู้ใช้รายประเทศ และ Anthropic ไม่เปิดเผยจำนวนผู้ใช้หรือผู้จ่ายเงิน** (ตรวจ 2026-10-09) — ตัวเลขผู้ใช้สหรัฐและผู้ใช้ Claude Code ที่เห็นในเว็บรวมสถิติเป็นค่าประมาณจาก traffic ไม่มีต้นทาง ใช้ได้แค่ลำดับขนาด
 
