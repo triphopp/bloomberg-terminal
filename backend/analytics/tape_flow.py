@@ -39,10 +39,10 @@ Source (2026-12-18)
 last ~1000 prints a pull, holes between pulls). `source="sip"` = every print of
 the session from Alpaca's SIP (sip_prints.py: all venues, no holes, signed by the
 NBBO quote rule — `quote` = the NBBO decided it, `tick` = the tick rule at the
-midpoint or with no usable quote), on the same days the recorder kept GEX
-readings for. A SIP day not pulled yet is queued and left out until it is held.
-SIP bars are whole minutes (bar_s a multiple of 60). `resolve_source("auto")` =
-SIP when Alpaca keys are set.
+midpoint or with no usable quote), on the days with a GEX reading (gex_log.py).
+A SIP day not pulled yet is queued and left out until it is held. SIP bars are
+whole minutes (bar_s a multiple of 60). `resolve_source("auto")` = SIP: the
+recorder stopped on 2026-12-24 and its days are kept only to compare.
 
 Engine
 ------
@@ -59,7 +59,6 @@ from datetime import date, datetime, timezone
 
 import numpy as np
 
-import alpaca_client
 import sip_prints
 import tape_store
 import us_session
@@ -86,19 +85,21 @@ SOURCES = ("sip", "webull")
 
 
 def resolve_source(source: str = "auto") -> str:
-    """auto → SIP when Alpaca keys are set, else the Webull recorder."""
+    """auto → SIP. `webull` = the prints recorded until 2026-12-24 (tape_store.py)."""
     if source == "auto":
-        return "sip" if alpaca_client.configured() else "webull"
+        return "sip"
     if source not in SOURCES:
         raise ValueError(f"source must be auto or one of {SOURCES}")
     return source
 
 
 def days(symbol: str, source: str = "webull") -> list[str]:
-    """The days a test can read: the recorder's days (they carry the GEX readings);
-    for SIP only those whose session is held — the rest are queued for a pull."""
+    """The days a test can read: `webull` = the recorded ones; SIP = the days with a GEX
+    reading whose session is held — the rest are queued for a pull."""
+    if source == "webull":
+        return tape_store.print_days(symbol)
     stored = tape_store.days(symbol)
-    if source == "webull" or not stored:
+    if not stored:
         return stored
     held, _ = sip_prints.sessions(symbol, [date.fromisoformat(d) for d in stored])
     have = {s.day.isoformat() for s in held}
@@ -106,7 +107,7 @@ def days(symbol: str, source: str = "webull") -> list[str]:
 
 
 def sip_state(symbol: str) -> dict:
-    """What the SIP source still has to pull for this symbol's recorded days."""
+    """What the SIP source still has to pull for this symbol's days with a GEX reading."""
     stored = tape_store.days(symbol)
     if not stored:
         return {"pending": 0, "progress": [], "errors": []}

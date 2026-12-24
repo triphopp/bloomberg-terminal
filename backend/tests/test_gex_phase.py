@@ -83,7 +83,9 @@ def _db(i, x, bars=200):
 def fake_tape(monkeypatch):
     xs = [0.6, -0.6, 0.3, -0.3, 0.1, -0.1]
     days = [f"2026-11-{i + 1:02d}" for i in range(len(xs))]
-    monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: days if s == "AAPL" else [])
+    monkeypatch.setattr(tape_router.tape_store, "days", lambda s: days if s == "AAPL" else [])
+    monkeypatch.setattr(tape_flow, "days", lambda s, source: days if s == "AAPL" else [])
+    monkeypatch.setattr(tape_flow, "sip_state", lambda s: {"pending": 0, "progress": [], "errors": []})
     monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60, src="webull": _db(days.index(d), xs[days.index(d)]))
     return days, xs
 
@@ -134,7 +136,7 @@ def test_phase_says_when_d_is_not_measured(fake_tape, monkeypatch):
     days, _ = fake_tape
     full = gex_phase.phase("AAPL")["days"][0]["distance"]
     assert full["days"] == 6 and full["gap"] != "days" and full["measured"] == (full["gap"] is None)
-    monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: days[:2])
+    monkeypatch.setattr(tape_flow, "days", lambda s, source: days[:2])
     few = gex_phase.phase("AAPL")["days"][0]["distance"]
     assert few is None or (few["gap"] == "days" and not few["measured"])
 
@@ -197,7 +199,7 @@ def test_lambda_quote_leaves_tick_signed_prints_out(monkeypatch):
     tick = rng.uniform(-1, 1, bars)                          # a second, unrelated tick-signed flow
     db.cols["buyTick"] = (1 + tick) / 2 * v
     db.cols["sellTick"] = (1 - tick) / 2 * v
-    monkeypatch.setattr(gex_phase.tape_store, "days", lambda s: [db.day])
+    monkeypatch.setattr(tape_flow, "days", lambda s, source: [db.day])
     monkeypatch.setattr(tape_flow, "day_bars", lambda s, d, b=60, src="webull": db)
     d = gex_phase.phase("AAPL")["days"][0]
     _, _, r_q, f_q = tape_flow.day_rows_at(db, "quote")

@@ -5,11 +5,11 @@ import {
   type HedgeTest,
   type TapeBars,
   type TapeStatus,
+  archiveLine,
   flowSeries,
   fmtAgo,
   groupDays,
   minuteLabel,
-  recorderLine,
   verdict,
 } from "../tape-check.ts";
 
@@ -41,9 +41,9 @@ function hedge(over: Partial<HedgeTest>): HedgeTest {
     flow: "all",
     gexBy: "all",
     engine: "rust",
-    source: "webull",
+    source: "sip",
     asOf: "",
-    sipPending: null,
+    sipPending: 0,
     sipProgress: [],
     sipErrors: [],
     daysStored: 3,
@@ -66,6 +66,15 @@ test("group days count only days with usable bars", () => {
 
 test("verdict while collecting, then by the t of short − long", () => {
   assert.equal(verdict(null).kind, "none");
+  // still loading, or failed, is not "no data"
+  assert.equal(verdict(undefined, { isPending: true, error: null }).kind, "loading");
+  const failed = verdict(undefined, { isPending: false, error: new Error("backend down") });
+  assert.equal(failed.kind, "error");
+  assert.match(failed.detail, /backend down/);
+  assert.equal(verdict(null, { isPending: false, error: null }).chip, "TAPE: NO GEX DAY YET");
+  // a failed refetch keeps the last good answer
+  assert.equal(verdict(hedge({}), { error: new Error("x") }).kind, "collecting");
+  assert.match(verdict(hedge({ sipPending: 3 })).detail, /3 more sessions being pulled/);
   assert.equal(verdict(hedge({ daysStored: 0, days: [] })).kind, "none");
   const collecting = verdict(hedge({}));
   assert.equal(collecting.kind, "collecting");
@@ -100,61 +109,56 @@ test("ago", () => {
 });
 
 const status = (over: Partial<TapeStatus>): TapeStatus => ({
-  state: "recording",
+  state: "idle",
   error: null,
-  interval: 20,
+  pulling: null,
+  left: 0,
   symbols: ["SPY"],
-  stored: { SPY: 3 },
-  drive: { state: "writer", device: "user" },
-  last: {
-    SPY: {
-      new: 10,
-      pulled: 1000,
-      full: true,
-      hole: null,
-      at: "2026-12-02T15:00:00Z",
-      day: "2026-12-02",
-    },
-  },
-  engine: "rust",
+  stored: { SPY: 14 },
+  held: { SPY: 13 },
+  configured: true,
+  drive: { root: "G:/x", device: "user", lease: null },
   ...over,
 });
 
-test("recorder line says who records and what is missing", () => {
-  const now = Date.parse("2026-12-02T15:00:40Z");
-  const live = recorderLine(status({}), "spy", now);
-  assert.equal(live.tone, "live");
-  assert.match(live.text, /RECORDING HERE · shared on Drive · last pull 40s ago · 3 days stored/);
-  assert.match(
-    recorderLine(status({ last: { SPY: { ...status({}).last.SPY, hole: [1, 2] } } }), "SPY", now)
-      .text,
-    /HOLE/
+test("archive line says what is held and what is being done", () => {
+  const now = Date.parse("2026-12-24T02:00:40Z");
+  assert.equal(
+    archiveLine(status({}), "spy", now).text,
+    "UP TO DATE · SPY: 14 days with GEX · prints held for 13 · pulled after each close"
   );
-  const reader = recorderLine(
+  const pulling = archiveLine(
+    status({ state: "pulling", pulling: { symbol: "MSFT", day: "2026-12-22" }, left: 1 }),
+    "SPY",
+    now
+  );
+  assert.equal(pulling.tone, "live");
+  assert.match(pulling.text, /PULLING MSFT 2026-12-22 · 1 session to go/);
+  const reader = archiveLine(
     status({
       state: "reader",
-      drive: { state: "reader", lease: { device: "mac", heartbeat: now / 1000 - 30 } },
+      drive: {
+        root: "G:/x",
+        device: "user",
+        lease: { device: "mac", heartbeat: now / 1000 - 30 },
+      },
     }),
     "SPY",
     now
   );
-  assert.equal(reader.tone, "idle");
-  assert.match(reader.text, /READER · recorded by mac · heartbeat 30s ago/);
-  assert.match(recorderLine(status({}), "NVDA", now).text, /NVDA NOT RECORDED/);
-  assert.equal(recorderLine(status({ state: "off" }), "SPY", now).tone, "warn");
-  const starting = recorderLine(status({ state: "idle", drive: { state: "unknown" } }), "SPY", now);
-  assert.equal(starting.tone, "idle");
-  assert.match(starting.text, /STARTING/);
-  assert.match(recorderLine(status({ state: "waiting_token" }), "SPY", now).text, /WEBULL TOKEN/);
+  assert.match(reader.text, /PULLED BY mac \(seen 30s ago\)/);
+  assert.match(archiveLine(status({}), "ORCL", now).text, /ORCL: 0 days .* not in WATCHLIST/);
+  assert.equal(archiveLine(status({ configured: false }), "SPY", now).tone, "warn");
+  assert.equal(archiveLine(status({ state: "off" }), "SPY", now).tone, "warn");
   assert.match(
-    recorderLine(status({ state: "closed" }), "SPY", now).text,
-    /market shut · 3 days stored/
+    archiveLine(status({ state: "error", error: "disk" }), "SPY", now).text,
+    /ERROR: disk/
   );
   assert.match(
-    recorderLine(status({ stored: {}, state: "closed" }), "SPY", now).text,
-    /0 days stored/
+    archiveLine(status({ drive: { root: null, device: "user", lease: null } }), "SPY", now).text,
+    /no Drive/
   );
-  assert.equal(recorderLine(null, "SPY", now).tone, "idle");
+  assert.equal(archiveLine(null, "SPY", now).tone, "idle");
 });
 
 test("flow series by side only or with the tick rule, masked outside coverage", () => {

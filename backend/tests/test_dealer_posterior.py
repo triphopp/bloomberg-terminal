@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import tape_store
 import us_session
 from analytics import dealer_posterior as dp
 from analytics import hedge_power, hedge_sim
@@ -125,23 +124,21 @@ def test_days_without_gex_or_bars_are_listed_without_a_posterior():
     assert res["days"][0]["posterior"] is not None
 
 
-# ── the recorder keeps the flow reading ───────────────────────────────────────
+# ── the GEX log keeps the flow reading ───────────────────────────────────────
 
-def test_record_gex_keeps_the_flow_reading(tmp_path, monkeypatch):
+def test_record_gex_keeps_the_flow_reading(monkeypatch):
+    import gex_log
     import option_oi
-    import tape_drive
     from routers import options as options_router
 
-    monkeypatch.setattr(tape_store, "CACHE_DIR", tmp_path / "tape")
-    monkeypatch.setattr(tape_drive, "root", lambda: None)
     now = datetime(2026, 12, 4, 16, 0, tzinfo=timezone.utc)
     day = us_session.session_date(now).isoformat()
     monkeypatch.setattr(option_oi, "load", lambda s: {"sessionDate": day, "capturedAt": "c1"})
     signs = []
 
-    def fake_gex(symbol, max_dte=60, refresh=False, sign="convention", cells=None):
+    def fake_gex(symbol, max_dte=60, refresh=False, sign="convention", cells=None, saved=""):
         assert isinstance(sign, str), "a Query default leaked into a direct call"
-        assert cells is False, "a Query default leaked into a direct call"
+        assert cells is False and saved is None, "a Query default leaked into a direct call"
         signs.append(sign)
         out = {"available": True, "oiAsOf": day, "capturedAt": "c1", "spot": 100.0, "net": 5.0, "gross": 9.0}
         if sign == "flow":
@@ -150,8 +147,8 @@ def test_record_gex_keeps_the_flow_reading(tmp_path, monkeypatch):
 
     monkeypatch.setattr(options_router, "options_gex", fake_gex)
     monkeypatch.setattr(options_router, "options_dte_buckets", lambda *a, **k: {"available": False})
-    tape_store.Recorder().record_gex("AAPL", now)
-    g = tape_store.read_meta("AAPL", day, drive=False)["gex"][0]
+    assert gex_log.record("AAPL", now) and not gex_log.record("AAPL", now)      # once per capture
+    g = gex_log.readings("AAPL", day)[0]
     assert signs == ["convention", "flow"]
     assert g["net"] == 5.0 and g["flow"] == {"net": -2.0, "signedShare": 0.4, "consecutivePairs": 2}
 

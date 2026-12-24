@@ -33,7 +33,8 @@ What is kept for a session — not the prints (NVDA: ~2 M a day), but
           they come within 20 ms on one side, ≥ $50k
 Every interval of whole minutes, the day profile and the levels are sums of
 these, exact. A file per session: `backend/cache/sip_prints/<SYM>/<day>.npz` —
-a cache file, never a table, never committed. A closed session is final; the
+a cache file, never a table, never committed. A closed session is final and is copied to
+the shared Drive (sip_archive.py), where every machine reads it and 90 sessions stay; the
 session in progress is read up to what the plan allows (now − 15 min on the
 free plan) and topped up a whole minute at a time, so no minute is split. While
 a chart watches a stock, `sip_stream.py` extends the same session from the
@@ -57,6 +58,7 @@ import logging
 import math
 import threading
 import time
+import zipfile
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -69,6 +71,7 @@ import numpy as np
 import alpaca_client
 import call_origin
 import config
+import sip_archive
 from native_ext import load_logged
 
 log = logging.getLogger(__name__)
@@ -465,11 +468,36 @@ def save(sess: Session) -> None:
     tmp = path.with_suffix(".tmp.npz")
     np.savez_compressed(tmp, meta=np.array(json.dumps(meta)), **arrays)
     tmp.replace(path)
+    if sess.complete:
+        sip_archive.put(path, sess.symbol, sess.day)
     _prune(sess.symbol)
 
 
+def read_header(path: Path) -> dict | None:
+    """What a session file says of itself; None when missing, unreadable or of another FORMAT."""
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            meta = json.loads(str(z["meta"]))
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+        return None
+    return meta if meta.get("format") == FORMAT else None
+
+
 def load(symbol: str, day: date) -> Session | None:
-    path = _path(symbol, day)
+    """The session as filed: this machine's when it is whole, else the Drive's finished one,
+    else what this machine has of it."""
+    here = _read(_path(symbol, day))
+    if here is not None and here.complete:
+        return here
+    if day.isoformat() in sip_archive.held_days(symbol):
+        shared = sip_archive.path_of(symbol, day)
+        there = _read(shared) if shared else None
+        if there is not None and there.complete:
+            return there
+    return here
+
+
+def _read(path: Path) -> Session | None:
     if not path.exists():
         return None
     try:
@@ -487,15 +515,22 @@ def load(symbol: str, day: date) -> Session | None:
                 last_price=meta.get("last_price"), last_sign=int(meta.get("last_sign") or 0),
                 mid=z["mid"],
             )
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as exc:
         log.warning("sip_prints: unreadable %s (%s) — pulled again", path.name, exc)
         return None
 
 
 def _prune(symbol: str) -> None:
+    """With the Drive: SIP_KEEP_DAYS sessions here, and never one the Drive has not got.
+    Without it this is the only copy, so it keeps what the Drive would."""
     folder = CACHE_DIR / symbol.upper()
     files = sorted(folder.glob("????-??-??.npz"))
-    for old in files[: max(0, len(files) - config.SIP_KEEP_DAYS)]:
+    if sip_archive.root() is None:
+        old_files = files[:-max(config.SIP_KEEP_DAYS, config.SIP_ARCHIVE_DAYS)]
+    else:
+        sent = sip_archive.held_days(symbol)
+        old_files = [p for p in files[:-config.SIP_KEEP_DAYS] if p.stem in sent] + files[:-config.SIP_ARCHIVE_DAYS]
+    for old in dict.fromkeys(old_files):
         try:
             old.unlink()
         except OSError:
@@ -656,6 +691,9 @@ _workers: list[threading.Thread] = []
 _jobs: dict[tuple[str, date], dict] = {}
 _lock = threading.Lock()
 _mem: dict[tuple[str, date], Session] = {}
+#: Sessions kept decoded (1–6 MB each), least recently used dropped first. Without a limit a
+#: watchlist of 90-session studies would hold gigabytes.
+MEM_SESSIONS = 160
 #: A session in progress is topped up at most this often. Below the chart's 60 s poll:
 #: at 60 the file was always a few seconds too young, and every second poll did nothing.
 TOPUP_S = 45
@@ -670,7 +708,9 @@ def held(symbol: str, day: date) -> Session | None:
     """The session as stored (memory, then file), without asking for anything."""
     key = (symbol.upper(), day)
     with _lock:
-        sess = _mem.get(key)
+        sess = _mem.pop(key, None)
+        if sess is not None:
+            _mem[key] = sess            # used now: last to be dropped
     if sess is None:
         sess = load(*key)
         if sess is not None:
@@ -685,7 +725,11 @@ def _keep(sess: Session) -> Session:
         cur = _mem.get(key)
         if cur is not None and cur.until_ns >= sess.until_ns:
             return cur
+        _mem.pop(key, None)
         _mem[key] = sess
+        if len(_mem) > MEM_SESSIONS:    # one in progress stays: its file may be a minute behind
+            for old in [k for k, s in _mem.items() if s.complete and k != key][: len(_mem) - MEM_SESSIONS]:
+                del _mem[old]
         return sess
 
 
@@ -705,7 +749,8 @@ def in_progress(day: date, now: datetime | None = None) -> bool:
 
 
 def _next_job(current_only: bool = False) -> tuple[str, date, dict]:
-    """The queued session to pull next: the one in progress (a top-up before a first
+    """The queued session to pull next: anything a page asked for before what is fetched
+    ahead (`behind`); then the one in progress (a top-up before a first
     pull), then a symbol not being pulled, then the one asked for most recently, its
     newest day first."""
     with _wake:
@@ -715,6 +760,7 @@ def _next_job(current_only: bool = False) -> tuple[str, date, dict]:
                           if j["state"] == "queued" and (j.get("current") or not current_only)]
             if queued:
                 (sym, day), job = max(queued, key=lambda kj: (
+                    not kj[1].get("behind"),
                     bool(kj[1].get("current")), bool(kj[1].get("topup")),
                     _running_syms[kj[0][0]] == 0, kj[1].get("asked", 0.0), kj[0][1]))
                 job["state"] = "running"
@@ -769,7 +815,22 @@ def _queue(key: tuple[str, date], now: float, topup: bool) -> tuple[dict | None,
             running = True
         if job is not None and job["state"] == "queued":
             job["asked"] = now
+            job.pop("behind", None)     # a page waits for it now
         return job, running
+
+
+def pull_behind(symbol: str, day: date) -> dict:
+    """Queue a session nobody is waiting for, after everything a page asks (sip_archive.py).
+    Returns its job; `state` ends as done or error."""
+    key, now = (symbol.upper(), day), time.time()
+    with _lock:
+        job = _jobs.get(key)
+        if job is None or job["state"] not in ("queued", "running"):
+            job = _jobs[key] = {"state": "queued", "pages": 0, "quotes": 0, "prints": 0, "started": now,
+                                "asked": now, "current": False, "topup": False, "behind": True,
+                                "run": call_origin.carry(_run)}
+    _wake_workers()
+    return job
 
 
 def _wake_workers() -> None:

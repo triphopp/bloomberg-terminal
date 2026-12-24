@@ -302,18 +302,6 @@ export const chartShowFootprintAtom = atomWithStorage<boolean>(
   }
 );
 /** DARK on the chart: off-exchange levels, block prints, sweeps of a US stock (chart/indicators/dark-flow.ts). */
-/** OPT → TAPE / PHASE: where the prints come from — auto (SIP when Alpaca keys are set),
- *  sip (every print, Alpaca) or webull (the recorder). 2026-12-18. */
-export type TapeSource = "auto" | "sip" | "webull";
-export const tapeSourceAtom = atomWithStorage<TapeSource>(
-  "bloomberg_tape_source",
-  "auto",
-  undefined,
-  {
-    getOnInit: true,
-  }
-);
-
 export const chartShowDarkFlowAtom = atomWithStorage<boolean>("chart:dark-flow", false, undefined, {
   getOnInit: true,
 });

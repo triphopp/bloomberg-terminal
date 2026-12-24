@@ -660,7 +660,7 @@ class HedgeDay(_Shape):
     holes: int
     prints: int
     volume: float
-    quoteSidedShare: float | None = Field(description="share of volume the quote decided (Webull side / NBBO)")
+    quoteSidedShare: float | None = Field(description="share of volume the best bid / ask decided")
     retAutocorr: float | None
     hedgeSharesPer1Pct: float | None
     hedgeShareOfVolume: float | None
@@ -674,8 +674,8 @@ class HedgeTestOut(_Shape):
     flow: Literal["all", "quote"]
     gexBy: Literal["all", "0-1", "30-45"]
     engine: str
-    source: str = Field(description="sip (every print, Alpaca) | webull (the recorder)")
-    daysStored: int = Field(description="days the recorder kept (GEX readings)")
+    source: str = Field(description="sip (every print, Alpaca) | webull (prints recorded until 2026-12-24)")
+    daysStored: int = Field(description="days with a GEX reading")
     daysUsed: int
     groups: HedgeGroups
     difference: HedgeDifference | None
@@ -685,7 +685,7 @@ class HedgeTestOut(_Shape):
     model: str
     reading: str
     asOf: str
-    sipPending: int | None = Field(description="SIP sessions still to pull for the recorded days; null for webull")
+    sipPending: int | None = Field(description="SIP sessions still to pull for those days; null for webull")
     sipProgress: list[OrderflowProgress]
     sipErrors: list[OrderflowDayError]
 

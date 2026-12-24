@@ -213,7 +213,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                 "position); per expiry ATM IV, 25-delta call / put IV, skew (call - put) and the +-1 sigma move. "
                 "IVs and shares are fractions; money in USD of underlying per 1% move"),
         "tape": ("/api/tape/{symbol}/hedge-test", {},
-                 "OPT TAPE · HEDGE CHECK: does the stock's recorded Webull tape show the hedging the GEX sign "
+                 "OPT TAPE · HEDGE CHECK: do the stock's own prints (every SIP print) show the hedging the GEX sign "
                  "assumes — next-bar order flow on the last move (b) on long- vs short-gamma days, short − long "
                  "with its t, whether there are enough days (20 a group), per-day rows (newest first). A check on "
                  "an assumption, never a direction"),
@@ -234,7 +234,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                       "lambda is mostly noise: it explained < 1% of the next hour's price response, the usual one "
                       "~7%; neither was found to predict volatility); lambdaNorm = "
                       "lambda ÷ sigma (sd of the same bars' returns, takes out the day's volatility); lambdaQuote = "
-                      "lambda on Webull-sided prints only (the tick rule lifts lambda — trust lambda less the "
+                      "lambda on quote-sided prints only (the tick rule lifts lambda — trust lambda less the "
                       "further the two are apart); lambdaOpen / lambdaRest = lambda over the first openMinutes / "
                       "the rest of the session (impact is 2–4× higher after the open; compare days on lambdaRest); "
                       "lambda is per unit of flow share, so it grows with the bar and one day's value is only a "

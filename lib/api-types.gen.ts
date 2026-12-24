@@ -537,7 +537,7 @@ export interface components {
             prints: number;
             /**
              * Quotesidedshare
-             * @description share of volume the quote decided (Webull side / NBBO)
+             * @description share of volume the best bid / ask decided
              */
             quoteSidedShare: number | null;
             /** Retautocorr */
@@ -600,7 +600,7 @@ export interface components {
             days: components["schemas"]["HedgeDay"][];
             /**
              * Daysstored
-             * @description days the recorder kept (GEX readings)
+             * @description days with a GEX reading
              */
             daysStored: number;
             /** Daysused */
@@ -631,14 +631,14 @@ export interface components {
             sipErrors: components["schemas"]["OrderflowDayError"][];
             /**
              * Sippending
-             * @description SIP sessions still to pull for the recorded days; null for webull
+             * @description SIP sessions still to pull for those days; null for webull
              */
             sipPending: number | null;
             /** Sipprogress */
             sipProgress: components["schemas"]["OrderflowProgress"][];
             /**
              * Source
-             * @description sip (every print, Alpaca) | webull (the recorder)
+             * @description sip (every print, Alpaca) | webull (prints recorded until 2026-12-24)
              */
             source: string;
             /** Symbol */

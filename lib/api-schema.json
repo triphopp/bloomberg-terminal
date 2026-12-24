@@ -1449,7 +1449,7 @@
                 "type": "null"
               }
             ],
-            "description": "share of volume the quote decided (Webull side / NBBO)",
+            "description": "share of volume the best bid / ask decided",
             "title": "Quotesidedshare"
           },
           "retAutocorr": {
@@ -1671,7 +1671,7 @@
             "type": "array"
           },
           "daysStored": {
-            "description": "days the recorder kept (GEX readings)",
+            "description": "days with a GEX reading",
             "title": "Daysstored",
             "type": "integer"
           },
@@ -1745,7 +1745,7 @@
                 "type": "null"
               }
             ],
-            "description": "SIP sessions still to pull for the recorded days; null for webull",
+            "description": "SIP sessions still to pull for those days; null for webull",
             "title": "Sippending"
           },
           "sipProgress": {
@@ -1756,7 +1756,7 @@
             "type": "array"
           },
           "source": {
-            "description": "sip (every print, Alpaca) | webull (the recorder)",
+            "description": "sip (every print, Alpaca) | webull (prints recorded until 2026-12-24)",
             "title": "Source",
             "type": "string"
           },

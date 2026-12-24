@@ -19,7 +19,6 @@
 
 import type { components } from "@/lib/api-types.gen";
 import { useQuery } from "@tanstack/react-query";
-import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import {
   Area,
@@ -35,7 +34,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { tapeSourceAtom } from "../../atoms";
 import { dSide, notMeasured, readDistance } from "../../lib/gex-phase-read";
 import { fmtPriceStd } from "../../lib/number-format";
 import { SCROLLBAR_THIN_LIGHTER } from "../../lib/style-constants";
@@ -96,11 +94,10 @@ function useGexCells(symbol: string, maxDte: number, sign: GexSign, saved: strin
 }
 
 function usePhase(symbol: string) {
-  const source = useAtomValue(tapeSourceAtom);
   return useQuery<Phase | null, Error>({
-    queryKey: ["tape", "phase", symbol, source],
+    queryKey: ["tape", "phase", symbol],
     queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams({ symbol, source });
+      const qs = new URLSearchParams({ symbol });
       const res = await fetch(`/api/tape/phase?${qs}`, { signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Phase failed (${res.status})`);
@@ -425,7 +422,7 @@ export function GexPhase({
 
       {ph.isPending ? (
         <div className="px-2 py-2" style={sec}>
-          Reading the recorded days…
+          Reading the sessions…
         </div>
       ) : ph.error ? (
         <div className="px-2 py-2" style={sec}>
@@ -433,8 +430,8 @@ export function GexPhase({
         </div>
       ) : !ph.data ? (
         <div className="px-2 py-2" style={sec}>
-          No tape recorded for {symbol} yet — M, χ and the flip distance come from the recorded
-          days.
+          No session of {symbol} with a GEX reading yet — M, χ and the flip distance are read per
+          day from the next US session on.
         </div>
       ) : (
         <>
@@ -748,7 +745,7 @@ export function GexPhase({
             ))}
             {ph.data.daysUsed < 5 && (
               <div style={TINT.accent}>
-                {ph.data.daysUsed} day(s) recorded — each series gains a point per session.
+                {ph.data.daysUsed} day(s) read — each series gains a point per session.
               </div>
             )}
             <div>{ph.data.reading}</div>

@@ -24,9 +24,9 @@ os.environ["FACT_SHEET_AUTO"] = "0"
 # whose backend/.env sets OPLOG_ENABLED=true failed every sync test with
 # status "disabled". Tests that want op-log mode set it themselves.
 os.environ["OPLOG_ENABLED"] = "false"
-# The tape recorder (tape_store.py) starts with `import main` and would pull
-# Webull into the real backend/cache/tape a minute later. Tests drive it by hand.
-os.environ["TAPE_INTERVAL"] = "0"
+# The SIP archive (sip_archive.py) starts with `import main` and would file GEX and pull
+# Alpaca into the real backend/cache a minute later. Tests drive it by hand.
+os.environ["SIP_ARCHIVE"] = "off"
 # Same for the news archive (news_archive.py): every NEWS test would write headlines
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
@@ -78,9 +78,18 @@ def _no_real_persisted_cache(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_alpaca(monkeypatch):
-    """No test pulls SIP prints from Alpaca with this machine's keys: `source=auto`
-    (tape tests) and the order-flow routes then mean the Webull recorder / 424.
+    """No test pulls SIP prints from Alpaca with this machine's keys: the order-flow
+    routes then answer 424.
     A test that needs the keys monkeypatches `alpaca_client.configured` itself."""
     import config
     monkeypatch.setattr(config, "ALPACA_API_KEY_ID", "")
     monkeypatch.setattr(config, "ALPACA_API_SECRET_KEY", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_gex_log(tmp_path, monkeypatch):
+    """No test reads or files a GEX reading in this machine's cache (gex_log.py)."""
+    import gex_log
+    monkeypatch.setattr(gex_log, "CACHE_DIR", tmp_path / "gex-readings")
+    gex_log._listed.clear()
+    gex_log._no_backfill.clear()

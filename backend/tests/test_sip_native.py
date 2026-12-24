@@ -294,7 +294,8 @@ def test_sip_day_bars_keep_the_recorders_gex_and_have_no_holes(monkeypatch):
     assert db.meta["holes"] == [] and db.meta["gex"][0]["net"] == 5.0 and db.meta["source"] == "sip"
     assert db.covered.all()
     assert tape_flow.days("TEST", "sip") == [DAY.isoformat()]        # 12-16 not held → left out
-    assert tape_flow.days("TEST", "webull") == [DAY.isoformat(), "2026-12-16"]
+    monkeypatch.setattr(tape_flow.tape_store, "print_days", lambda s: ["2026-12-16"])
+    assert tape_flow.days("TEST", "webull") == ["2026-12-16"]          # what the recorder left
     sess.complete, sess.until_ns = False, START + 100 * 60 * 10**9
     db = tape_flow.day_bars("TEST", DAY.isoformat(), 60, "sip")
     assert db.covered.sum() == 100                                     # bars after the pull are not covered

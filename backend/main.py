@@ -109,7 +109,7 @@ import system_status
 import iv_scheduler
 import chain_store
 import option_oi
-import tape_store
+import sip_archive
 import series_scheduler
 import fact_sheet_scheduler
 import tail_snapshots
@@ -225,9 +225,9 @@ option_oi.start_background_capture()
 # above), a second look after the close, and the live check (chain_canary.py).
 chain_store.start_background()
 
-# ── Time and sales: Webull lists only the last ≤1000 prints — kept day by day for the
-# dealer-hedging test (tape_store.py, analytics/tape_flow.py). TAPE_INTERVAL=0 disables.
-tape_store.start_background_recorder()
+# GEX of every session (gex_log.py) and the WATCHLIST's signed SIP prints on the shared Drive
+# (sip_archive.py), read by OPT → TAPE. Pulls only while the US market is shut. SIP_ARCHIVE=off disables.
+sip_archive.start_background()
 
 # Memory spot/contract prices and anything else added to series_sources. Same
 # reason as the IV recorder above: the publishers show only today's number and
