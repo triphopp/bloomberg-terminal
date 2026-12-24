@@ -25,11 +25,6 @@ export interface LineFit {
   intercept: number;
 }
 
-/** Evaluate a fitted line at an x position. */
-export function evalLine(fit: LineFit, x: number): number {
-  return fit.intercept + fit.slope * x;
-}
-
 /** Ordinary least squares — the channel centre, and the IRLS starting point. */
 export function leastSquares(xs: number[], ys: number[]): LineFit {
   const n = xs.length;

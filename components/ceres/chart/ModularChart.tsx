@@ -45,7 +45,7 @@ import {
 } from "../chartkit/adapters/lightweight-charts";
 import { outlineBars } from "./bar-borders";
 import { type BarsDelta, barColumns, barsDelta } from "./columns.ts";
-import { createEventRailOverlay } from "./event-rail-overlay";
+import { EVENT_RAIL_PX, createEventRailOverlay } from "./event-rail-overlay";
 import { placeEvents } from "./event-reaction";
 import { FutureTimeAxisPrimitive } from "./future-time-axis";
 import { createHeatmapOverlay } from "./heatmap-overlay";
@@ -72,7 +72,7 @@ import {
 } from "./pane-layout";
 import { PointLabelsPrimitive } from "./point-labels-primitive";
 import { createPriceGridOverlay } from "./price-grid-overlay";
-import { bottomScaleMargin, marginChanged } from "./price-margins";
+import { STRIP_AIR_PX, bottomScaleMargin, marginChanged, volumeBand } from "./price-margins";
 import { type BuildInputs, changedBuildInputs } from "./rebuild-guard";
 import {
   fillSeries,
@@ -90,6 +90,7 @@ import type {
   ChartIndicator,
   OhlcvBar,
 } from "./types";
+import { VolumeLabelPrimitive, lastVolume } from "./volume-label-primitive";
 
 // ── Props ────────────────────────────────────────────────────────────────────
 
@@ -310,6 +311,10 @@ const RAIL_SCALE_MARGIN = 0.1;
  * `__tests__/conflation-rule.test.ts` holds every `addSeries` to one of the two.
  */
 const NO_CONFLATION = { conflationThresholdFactor: 0 } as const;
+
+/** Font of the axis figures; what is painted onto an axis uses the same. */
+const AXIS_FONT_SIZE = 10;
+const AXIS_FONT = `${AXIS_FONT_SIZE}px monospace`;
 const M4_LINE = { lineVisible: false } as const;
 /** A histogram drawn by the M4 primitive rides on a hidden line (see m4-primitive.ts). */
 const M4_BARS = { lineVisible: false, crosshairMarkerVisible: false } as const;
@@ -619,7 +624,7 @@ export function ModularChart({
         background: { color: "transparent" },
         textColor: colors.textSecondary,
         fontFamily: "monospace",
-        fontSize: 10,
+        fontSize: AXIS_FONT_SIZE,
         attributionLogo: false,
       },
       // The library's grid is chart-wide — every pane or none — so it is off,
@@ -721,6 +726,9 @@ export function ModularChart({
       return true;
     });
 
+    // ── Volume: bars along the floor of the price pane, on their own scale ──
+    let volume: { series: ISeriesApi<SeriesType>; label: VolumeLabelPrimitive } | null = null;
+
     // ── Render overlay indicators on main pane ──
     for (const indicator of overlayIndicators) {
       if (data.length < indicator.minBars) {
@@ -728,7 +736,7 @@ export function ModularChart({
         // no refill of its own it stayed off the chart for every symbol and
         // window that followed (the chart survives those), until the user
         // toggled it by hand.
-        refills.push((bars) => refillSeries(indicator, [], bars, ["line"]));
+        refills.push((bars) => refillSeries(indicator, [], bars, ["line", "histogram"]));
         continue;
       }
       const outputs = indicatorOutputs(indicator, data);
@@ -738,7 +746,34 @@ export function ModularChart({
       const built: ISeriesApi<SeriesType>[] = [];
       const labelers: (PointLabelsPrimitive | null)[] = [];
       for (const output of outputs) {
-        if (output.type === "line") {
+        if (output.type === "histogram") {
+          const series = chart.addSeries(LineSeries, {
+            ...M4_BARS,
+            priceFormat: { type: "volume" },
+            priceScaleId: output.priceScaleId ?? "vol",
+            priceLineVisible: false,
+            lastValueVisible: false,
+          });
+          fillSeries(series, output, data, seriesGroup);
+          series.attachPrimitive(new M4Primitive("bars"));
+          // Behind the candles and the lines, whatever was added first.
+          series.setSeriesOrder(0);
+          built.push(series);
+          labelers.push(null);
+          const label = new VolumeLabelPrimitive({
+            text: colors.text,
+            background: colors.surface,
+            font: AXIS_FONT,
+          });
+          // On the candles: the axis paints only what is on its own scale.
+          candleSeries.attachPrimitive(label);
+          label.setVolume(lastVolume(barColumns(data).volume));
+          volume = { series, label };
+          refills.push((bars) => {
+            label.setVolume(lastVolume(barColumns(bars).volume));
+            return true;
+          });
+        } else if (output.type === "line") {
           const m4 = isColumns(output);
           const series = chart.addSeries(LineSeries, {
             ...(m4 ? M4_LINE : NO_CONFLATION),
@@ -766,7 +801,7 @@ export function ModularChart({
         }
       }
       refills.push((bars, delta) =>
-        refillSeries(indicator, built, bars, ["line"], labelers, delta, seriesGroup)
+        refillSeries(indicator, built, bars, ["line", "histogram"], labelers, delta, seriesGroup)
       );
     }
 
@@ -783,7 +818,7 @@ export function ModularChart({
         continue;
       }
       const outputs = indicatorOutputs(indicator, data);
-      // Nothing to draw (Volume on an index) → no pane, or it is an empty band.
+      // Nothing to draw (RVOL on an index) → no pane, or it is an empty band.
       // The refill rebuilds the chart once new bars give it something to draw.
       if (!outputsDrawAnything(outputs)) {
         refills.push((bars) => !outputsDrawAnything(indicatorOutputs(indicator, bars)));
@@ -812,8 +847,6 @@ export function ModularChart({
       let paneRefillable = true;
 
       for (const output of outputs) {
-        const isVolume = output.priceScaleId === "vol";
-
         if (!isColumns(output) && output.type === "heatmap") {
           // The heatmap's columns, its anchor points and its primitive are all
           // built from the bars, so new bars mean a new pane — not a refill.
@@ -858,9 +891,7 @@ export function ModularChart({
         }
 
         if (output.type === "histogram") {
-          const priceFormat = isVolume
-            ? ({ type: "volume" } as const)
-            : ({ type: "price", precision: 4, minMove: 0.0001 } as const);
+          const priceFormat = { type: "price", precision: 4, minMove: 0.0001 } as const;
           if (isColumns(output)) {
             // Drawn by the primitive; the hidden line carries the data.
             const series = subPane.addSeries(LineSeries, {
@@ -927,14 +958,31 @@ export function ModularChart({
 
     subPaneKeysRef.current = builtPanes.map((p) => p.key);
 
+    /** Pixels an overlay keeps on the price pane's floor (the footprint's strip). */
+    let stripPx = 0;
+    /** Stand the volume bars on whatever is on the floor: the rail, a strip, or nothing. */
+    const applyVolumeBand = () => {
+      if (!volume) return;
+      const floor = (hasRail ? EVENT_RAIL_PX : 0) + (stripPx > 0 ? stripPx + STRIP_AIR_PX : 0);
+      const band = volumeBand(mainPaneHeight, floor);
+      try {
+        volume.series
+          .priceScale()
+          .applyOptions({ scaleMargins: { top: band.top, bottom: band.bottom } });
+        volume.label.setY(band.centre);
+      } catch {
+        /* chart torn down mid-call */
+      }
+    };
+
     /**
      * Size every pane to the current layout. Stretch factors, not
      * `pane.setHeight()`: see `paneStretchFactors` — setHeight works from the
      * last layout's heights and settles somewhere else whenever the chart has
      * not been laid out since (just built, just resized).
      */
+    let mainPaneHeight = 0;
     const applyPaneLayout = () => {
-      if (builtPanes.length === 0) return;
       const heightOf = heightForRef.current;
       let axisHeight = 0;
       try {
@@ -947,6 +995,9 @@ export function ModularChart({
         axisHeight > 0 ? axisHeight : TIME_AXIS_FALLBACK,
         builtPanes.map((p) => heightOf(p.key))
       );
+      mainPaneHeight = factors[0];
+      applyVolumeBand();
+      if (builtPanes.length === 0) return;
       try {
         chart.panes()[0]?.setStretchFactor(factors[0]);
         builtPanes.forEach((p, i) => p.pane.setStretchFactor(factors[i + 1]));
@@ -1062,12 +1113,12 @@ export function ModularChart({
     // given that much more bottom margin so the candles end above it. The strip
     // reports its height after each paint (it follows the zoom and the pane's
     // height); the margin is applied a frame later, never inside the paint.
-    let stripPx = 0;
     let stripPaneH = 0;
     let appliedBottom = hasRail ? RAIL_SCALE_MARGIN : 0.05;
     let marginFrame = 0;
     const applyScaleMargins = () => {
       marginFrame = 0;
+      applyVolumeBand();
       const next = bottomScaleMargin(hasRail ? RAIL_SCALE_MARGIN : 0.05, stripPx, stripPaneH);
       if (!marginChanged(appliedBottom, next)) return;
       appliedBottom = next;
@@ -1254,6 +1305,23 @@ export function ModularChart({
       }
     };
     chart.subscribeCrosshairMove(moveHandler);
+
+    // The volume figure follows the crosshair, and is the last bar's again when
+    // it leaves. `setVolume` repaints on a change only, so the crosshair event
+    // that repaint re-emits ends there.
+    const volumeHandler = (param: {
+      time?: unknown;
+      seriesData: ReadonlyMap<ISeriesApi<SeriesType>, unknown>;
+    }) => {
+      if (!volume) return;
+      if (param.time === undefined || !param.seriesData.has(candleSeries)) {
+        volume.label.setVolume(lastVolume(barColumns(dataRef.current).volume));
+        return;
+      }
+      const bar = param.seriesData.get(volume.series) as { value?: number } | undefined;
+      volume.label.setVolume(bar?.value ?? 0);
+    };
+    if (volume) chart.subscribeCrosshairMove(volumeHandler);
 
     // Viewport readings for the caller (auto-extend lives outside the chart —
     // only the caller knows what "more history" means for its data source).
@@ -1456,6 +1524,7 @@ export function ModularChart({
       overlayUnsubscribe?.();
       chart.unsubscribeClick(clickHandler);
       chart.unsubscribeCrosshairMove(moveHandler);
+      chart.unsubscribeCrosshairMove(volumeHandler);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;

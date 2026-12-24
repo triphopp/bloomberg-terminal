@@ -6,25 +6,16 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
-  ChevronUp,
   Edit3,
-  ExternalLink,
-  GripVertical,
   Layers,
-  LayoutGrid,
-  LayoutList,
   Loader2,
-  MessageSquare,
   Pin,
   Plus,
-  RefreshCw,
   Tag,
   Trash2,
   X,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertBellCell } from "../alerts/AlertBellCell";
 import { SymbolContextMenu } from "../alerts/SymbolContextMenu";
 import { WatchlistAlertsBadge } from "../alerts/WatchlistAlertsBadge";
 import {
@@ -39,24 +30,10 @@ import {
   stockSearchSymbolAtom,
 } from "../atoms";
 import { openChartWindowAtom } from "../atoms/chart-windows";
-import {
-  SessionGlyph,
-  extendedSessionMove,
-  sessionConfig,
-  staleMoveStyle,
-} from "../core/market-session";
-import {
-  type PredictionSummary,
-  probColor,
-  useStockPredictionSummaries,
-} from "../hooks/useStockPredictions";
+import { extendedSessionMove, sessionConfig, staleMoveStyle } from "../core/market-session";
 import { useVisibleSymbols } from "../hooks/useVisibleSymbols";
-import { useWatchlistQuotes, useWatchlistSparklines } from "../hooks/useWatchlistData";
-import {
-  type TrendState,
-  type WatchlistSignal,
-  useWatchlistSignals,
-} from "../hooks/useWatchlistSignals";
+import { useWatchlistQuotes } from "../hooks/useWatchlistData";
+import { useWatchlistSignals } from "../hooks/useWatchlistSignals";
 import { ceresColors } from "../lib/theme-config";
 
 type ThemeColors = typeof ceresColors.dark;
@@ -71,19 +48,8 @@ const LS_SORT_KEY = "bloomberg_pin_sort_key";
 const LS_SORT_DIR = "bloomberg_pin_sort_dir";
 /** Columns whose first click sorts high → low (volume: most traded on top). */
 const DESC_FIRST_SORTS = new Set(["volume", "score", "pctChange", "price"]);
-const LS_VIEW_MODE = "bloomberg_watchlist_view";
+const SORT_KEYS = new Set(["symbol", ...DESC_FIRST_SORTS]);
 const LS_FOLDED_GROUPS = "bloomberg_watchlist_folded_groups";
-
-/** compact = MARKET MONITOR-style one-line rows (default) · table = full signal grid · cards */
-type WatchlistViewMode = "compact" | "table" | "cards";
-const VIEW_MODES: WatchlistViewMode[] = ["compact", "table", "cards"];
-const VIEW_MODE_LABEL: Record<WatchlistViewMode, string> = {
-  compact: "LIST",
-  table: "TABLE",
-  cards: "CARDS",
-};
-const nextViewMode = (m: WatchlistViewMode) =>
-  VIEW_MODES[(VIEW_MODES.indexOf(m) + 1) % VIEW_MODES.length];
 
 const PALETTE = [
   { label: "Gold", hex: "#f59e0b" },
@@ -97,7 +63,7 @@ const PALETTE = [
 ];
 
 import { fmtPriceStd } from "../lib/number-format";
-import { displayName, displaySymbol } from "../lib/symbol-display";
+import { displaySymbol } from "../lib/symbol-display";
 import { TICK_HEAD, TICK_REGION, TICK_TABLE } from "../lib/tick-grammar";
 import {
   DEFAULT_WATCHLIST_GROUP as DEFAULT_GROUP,
@@ -124,40 +90,6 @@ function fmtVol(n: number | null | undefined): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
   return n.toFixed(0);
-}
-
-/**
- * Extended-hours line for a watchlist row.
- *
- * Renders only outside regular trading, because that is the only time the
- * regular-session price above it has gone stale. During the session it returns
- * null and the row keeps its normal single-line shape — nothing shifts.
- *
- * Venues without a pre/post concept (SET, crypto) simply never match.
- */
-function SessionRow({ quote, colors }: { quote: Quote | undefined; colors: ThemeColors }) {
-  const move = extendedSessionMove(quote);
-  if (!move) return null;
-  const up = (move.pct ?? move.change ?? 0) >= 0;
-  return (
-    <div
-      className="font-mono whitespace-nowrap leading-tight text-[8px] flex items-center gap-0.5"
-      title={move.label}
-    >
-      {/* Text tag, not the emoji — the SessionGlyph on the price line above
-          already carries it, and two identical glyphs read as a rendering bug. */}
-      <span style={{ color: colors.textSecondary, opacity: 0.7 }}>{move.short}</span>
-      <span className="font-bold" style={{ color: colors.textSecondary }}>
-        ${fmtPrice(move.price)}
-      </span>
-      {move.pct != null && (
-        <span style={{ color: up ? "#00FF00" : "#FF4444" }}>
-          {up ? "▲" : "▼"}
-          {fmtPct(move.pct)}
-        </span>
-      )}
-    </div>
-  );
 }
 
 // ── Order persistence ────────────────────────────────────────────────────────
@@ -282,281 +214,6 @@ function TagChip({ tag }: { tag: PinTag }) {
     >
       {tag.name}
     </span>
-  );
-}
-
-// ── Volume Bar ────────────────────────────────────────────────────────────────
-
-function VolumeBar({
-  current,
-  avg,
-  rvol,
-  colors,
-}: {
-  current: number | null | undefined;
-  avg: number | null | undefined;
-  /** RVOL from the daily scan (vs the trailing 20d average) — preferred over the
-   *  quote's 3-month average when available. */
-  rvol?: number | null;
-  colors: typeof ceresColors.dark;
-}) {
-  const ratio = rvol ?? (current && avg ? current / avg : null);
-  if (!current || ratio == null)
-    return (
-      <span className="text-[9px] font-mono" style={{ color: colors.textSecondary }}>
-        —
-      </span>
-    );
-  const barW = Math.min(100, ratio * 100);
-  const barColor = ratio >= 2 ? "#ff9900" : ratio > 1 ? "#4ade80" : "#555";
-  return (
-    <div className="flex items-center gap-1 justify-end">
-      <span className="text-[9px] font-mono w-[32px] text-right" style={{ color: colors.text }}>
-        {fmtVol(current)}
-      </span>
-      <div className="w-[30px] h-[3px] relative" style={{ background: "#222" }}>
-        <div
-          className="absolute top-0 left-0 h-full"
-          style={{ width: `${barW}%`, background: barColor }}
-        />
-      </div>
-      <span
-        className="text-[8px] font-mono"
-        style={{ color: ratio >= 2 ? "#ff9900" : ratio >= 1 ? "#4ade80" : "#f87171" }}
-        title={rvol != null ? "RVOL vs 20-day average volume" : "Volume vs 3-month average"}
-      >
-        {ratio.toFixed(1)}x
-      </span>
-    </div>
-  );
-}
-
-// ── Polymarket implied direction ─────────────────────────────────────────────
-
-/**
- * P(up) from Polymarket's single-name equity markets, with the horizon it applies
- * to — "62% 17d" reads as "the market charges 62c for this finishing higher inside
- * 17 days". Blank when no live market exists for the symbol, which is most of them.
- */
-function PredictionCell({
-  summary,
-  colors,
-}: {
-  summary: PredictionSummary | undefined;
-  colors: typeof ceresColors.dark;
-}) {
-  if (!summary || summary.prob_up == null)
-    return (
-      <span className="text-[9px] font-mono" style={{ color: "#222" }}>
-        —
-      </span>
-    );
-
-  const prob = summary.prob_up;
-  const clr = probColor(prob);
-  const horizon = summary.horizon_days;
-  const basis =
-    summary.prob_up_source === "updown"
-      ? "closes up today"
-      : summary.prob_up_source === "cdf"
-        ? "closes above spot"
-        : summary.nearest_up
-          ? `trades ${summary.nearest_up.strike}`
-          : "implied up";
-
-  const body = (
-    <div className="flex items-center gap-1 justify-end">
-      <span className="text-[9px] font-mono font-bold" style={{ color: clr }}>
-        {Math.round(prob * 100)}%
-      </span>
-      {horizon != null && (
-        <span className="text-[8px] font-mono" style={{ color: colors.textSecondary }}>
-          {Math.round(horizon)}d
-        </span>
-      )}
-    </div>
-  );
-
-  const title = `Polymarket: ${Math.round(prob * 100)}% ${basis}${
-    horizon != null ? ` · ${horizon}d left` : ""
-  }${summary.skew != null ? ` · skew ${(summary.skew * 100).toFixed(0)}pp` : ""}${
-    summary.event_title ? `\n${summary.event_title}` : ""
-  }`;
-
-  return summary.url ? (
-    <a href={summary.url} target="_blank" rel="noopener noreferrer" title={title}>
-      {body}
-    </a>
-  ) : (
-    <span title={title}>{body}</span>
-  );
-}
-
-// ── Signal cells (daily technical scan) ──────────────────────────────────────
-
-/**
- * Track widths for the 3×2 signal grid, shared by the header, every row and the
- * footer so all three line up. Every cell is abbreviated to a glyph or 2-3 chars
- * with the full reading in its `title`, so the block stays narrow enough to sit
- * right beside the ticker.
- */
-const SIGNAL_GRID_COLS = "grid-cols-[26px_24px_22px]";
-
-const DASH = (
-  <span className="text-[9px]" style={{ color: "#333" }}>
-    —
-  </span>
-);
-
-/** Composite score chip. Backend range is roughly [-6, +6]. */
-function ScoreChip({ score }: { score: number | undefined }) {
-  if (score == null) return DASH;
-  const color =
-    score >= 3
-      ? "#22c55e"
-      : score >= 1
-        ? "#4ade80"
-        : score <= -3
-          ? "#ef4444"
-          : score <= -1
-            ? "#f87171"
-            : "#888";
-  return (
-    <span
-      className="text-[9px] font-bold px-0.5 tabular-nums"
-      style={{ background: `${color}1a`, color, border: `1px solid ${color}44` }}
-      title={`Composite signal score ${score} (trend + EMA cross + RSI + MACD + breakout)`}
-    >
-      {score > 0 ? `+${score}` : score}
-    </span>
-  );
-}
-
-function TrendCell({ state }: { state: TrendState | undefined }) {
-  if (!state) return DASH;
-  const map = {
-    UP: { glyph: "▲", color: "#4ade80", label: "UP — price above EMA20 > EMA50" },
-    DOWN: { glyph: "▼", color: "#f87171", label: "DOWN — price below EMA20 < EMA50" },
-    FLAT: { glyph: "→", color: "#888", label: "FLAT — EMAs not stacked" },
-  } as const;
-  const s = map[state];
-  return (
-    <span className="text-[10px] font-bold" style={{ color: s.color }} title={`Trend: ${s.label}`}>
-      {s.glyph}
-    </span>
-  );
-}
-
-function RsiCell({ rsi }: { rsi: WatchlistSignal["rsi"] | undefined }) {
-  if (!rsi || rsi.value == null) return DASH;
-  // Colour carries the OB/OS state — no room for the label next to the number.
-  const color = rsi.state === "OB" ? "#ff9900" : rsi.state === "OS" ? "#4ade80" : "#ccc";
-  return (
-    <span
-      className="text-[9px] font-mono tabular-nums"
-      style={{ color, fontWeight: rsi.state === "NEUTRAL" ? 400 : 700 }}
-      title={`RSI(14) ${rsi.value.toFixed(1)} — ${rsi.state === "OB" ? "overbought" : rsi.state === "OS" ? "oversold" : "neutral"}`}
-    >
-      {rsi.value.toFixed(0)}
-    </span>
-  );
-}
-
-/** Direction glyph + bars since the cross ("▲6" = bullish for 6 sessions). */
-function MacdCell({ macd }: { macd: WatchlistSignal["macd"] | undefined }) {
-  if (!macd || macd.state === "NONE") return DASH;
-  const bull = macd.state === "BULL";
-  const color = bull ? "#4ade80" : "#f87171";
-  const fresh = macd.barsSinceCross != null && macd.barsSinceCross <= 3;
-  return (
-    <span
-      className="text-[9px] font-mono tabular-nums"
-      style={{ color, fontWeight: fresh ? 700 : 400 }}
-      title={`MACD(12,26,9) histogram ${bull ? "bullish" : "bearish"} for ${macd.barsSinceCross ?? "?"} bars${fresh ? " — fresh cross" : ""}`}
-    >
-      {bull ? "▲" : "▼"}
-      {macd.barsSinceCross ?? ""}
-    </span>
-  );
-}
-
-/** Donchian break if one fired, otherwise the position inside the 52-week range. */
-function BreakoutCell({ sig }: { sig: WatchlistSignal | undefined }) {
-  if (!sig) return DASH;
-  if (sig.breakout.state !== "NONE") {
-    const up = sig.breakout.state === "UP";
-    return (
-      <span
-        className="text-[9px] font-bold px-0.5"
-        style={{ background: up ? "#22c55e22" : "#ef444422", color: up ? "#4ade80" : "#f87171" }}
-        title={
-          up
-            ? `Breakout — closed above the prior 20-day high (${sig.breakout.high?.toFixed(2)})`
-            : `Breakdown — closed below the prior 20-day low (${sig.breakout.low?.toFixed(2)})`
-        }
-      >
-        {up ? "▲B" : "▼B"}
-      </span>
-    );
-  }
-  const pos = sig.range52w.pct;
-  if (pos == null) return DASH;
-  const p = Math.round(pos * 100);
-  const color = p >= 95 ? "#4ade80" : p <= 5 ? "#f87171" : "#888";
-  return (
-    <span
-      className="text-[9px] font-mono tabular-nums"
-      style={{ color }}
-      title={`${p}% of the 52-week range (${sig.range52w.low}–${sig.range52w.high}) — no 20-day breakout`}
-    >
-      {p}
-    </span>
-  );
-}
-
-function AtrCell({ atrPct }: { atrPct: number | null | undefined }) {
-  if (atrPct == null) return DASH;
-  const color = atrPct >= 5 ? "#ff9900" : atrPct >= 2.5 ? "#ccc" : "#4ade80";
-  return (
-    <span
-      className="text-[9px] font-mono tabular-nums"
-      style={{ color }}
-      title={`ATR(14) = ${atrPct.toFixed(2)}% of price — daily range budget for stops`}
-    >
-      {atrPct.toFixed(1)}
-    </span>
-  );
-}
-
-// ── Mini Sparkline ────────────────────────────────────────────────────────────
-
-function MiniSparkline({ prices, isUp }: { prices: number[]; isUp: boolean }) {
-  if (prices.length < 2) return <div style={{ height: 36 }} />;
-  const W = 100;
-  const H = 34;
-  const min = Math.min(...prices);
-  const max = Math.max(...prices);
-  const range = max - min || 1;
-  const pts = prices
-    .map((p, i) => {
-      const x = (i / (prices.length - 1)) * W;
-      const y = H - 2 - ((p - min) / range) * (H - 4);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-  const color = isUp ? "#00FF00" : "#FF4444";
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H, display: "block" }}>
-      <title>{isUp ? "Price trend up" : "Price trend down"}</title>
-      <polyline
-        points={pts}
-        fill="none"
-        stroke={color}
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-    </svg>
   );
 }
 
@@ -1203,7 +860,7 @@ function EditCardForm({
 //
 // Same grammar as the MKT MARKET MONITOR board: one mono line (lib/tick-grammar), five columns —
 // SYM · LAST · CHG · VOL (today's session volume) · SIG. Company name, pin return, targets and comment move
-// into the tooltip, so a squeezed panel shows ~3x the rows the table view does.
+// into the tooltip, so a squeezed panel still shows many rows.
 
 const COMPACT_COLS = 5;
 const COMPACT_CELL = "pl-1 pr-0.5 py-0 text-right whitespace-nowrap tabular-nums";
@@ -1226,6 +883,7 @@ const CompactWatchRow = memo(function CompactWatchRow({
   score,
   quoteError,
   colors,
+  tagNames,
   onOpen,
   onEdit,
   onRemove,
@@ -1242,6 +900,8 @@ const CompactWatchRow = memo(function CompactWatchRow({
   score: number | undefined;
   quoteError: string | undefined;
   colors: ThemeColors;
+  /** the pin's tags, already joined (a string keeps the memo) */
+  tagNames: string;
   onOpen: (symbol: string, e?: { shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }) => void;
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
@@ -1283,6 +943,7 @@ const CompactWatchRow = memo(function CompactWatchRow({
       : null,
     pin.buyTarget != null ? `buy ${fmtPrice(pin.buyTarget)}` : null,
     pin.sellTarget != null ? `sell ${fmtPrice(pin.sellTarget)}` : null,
+    tagNames ? `tags: ${tagNames}` : null,
     pin.comment || null,
     stale?.title ?? null,
     quoteError ? `price delayed: ${quoteError}` : null,
@@ -1297,7 +958,7 @@ const CompactWatchRow = memo(function CompactWatchRow({
       onOpen={onOpen}
       onRemove={() => onRemove(pin.id)}
     >
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: row click is a shortcut; the symbol opens from the keyboard via the context menu and the TABLE view */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: row click is a shortcut; the symbol opens from the keyboard via the context menu */}
       <tr
         data-wl-sym={pin.symbol}
         className="cursor-pointer hover:bg-[#111]"
@@ -1394,7 +1055,6 @@ export const PinnedAssets = memo(function PinnedAssets({
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const pageSize = 100;
-  const [collapsed, setCollapsed] = useState(false);
   const [showGroupMgr, setShowGroupMgr] = useState(false);
   const [showTagMgr, setShowTagMgr] = useState(false);
   /** Last failed group/pin write — shown in the header so an optimistic update
@@ -1407,6 +1067,8 @@ export const PinnedAssets = memo(function PinnedAssets({
   const [sortKey, setSortKey] = useState<string>("volume");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const restoreSort = (key: string) => {
+    // A key saved by a column that is gone (TABLE's RSI, PM …) keeps the default.
+    if (key !== "manual" && !SORT_KEYS.has(key)) return;
     setSortKey(key);
     try {
       const d = localStorage.getItem(LS_SORT_DIR);
@@ -1414,31 +1076,20 @@ export const PinnedAssets = memo(function PinnedAssets({
     } catch {}
   };
   const [filterGroup, setFilterGroup] = useState<string>("all");
-  const [expandedComment, setExpandedComment] = useState<string | null>(null);
 
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "ok" | "error">("idle");
   const [syncError, setSyncError] = useState<string>("");
-  const [viewMode, setViewMode] = useState<WatchlistViewMode>("compact");
   const [foldedGroups, setFoldedGroups] = useState<string[]>([]);
   // Restored after mount, not in the initializer: the server renders the
   // default, and a different first client render is a hydration mismatch.
   useEffect(() => {
     try {
-      const v = localStorage.getItem(LS_VIEW_MODE);
-      if (v === "compact" || v === "table" || v === "cards") setViewMode(v);
       const g = JSON.parse(localStorage.getItem(LS_FOLDED_GROUPS) ?? "[]");
       if (Array.isArray(g)) setFoldedGroups(g.filter((x) => typeof x === "string"));
     } catch {
       /* private mode — keep defaults */
     }
   }, []);
-  const cycleViewMode = () => {
-    const next = nextViewMode(viewMode);
-    setViewMode(next);
-    try {
-      localStorage.setItem(LS_VIEW_MODE, next);
-    } catch {}
-  };
   const toggleGroupFold = (id: string) => {
     setFoldedGroups((prev) => {
       const next = prev.includes(id) ? prev.filter((g) => g !== id) : [...prev, id];
@@ -1452,7 +1103,7 @@ export const PinnedAssets = memo(function PinnedAssets({
   // Drag-to-reorder state
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
-  /** LIST view: group header the dragged row is hovering — the drop target for a group move. */
+  /** group header the dragged row is hovering — the drop target for a group move. */
   const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
 
   // ── localStorage helpers ──────────────────────────────────────────────────
@@ -1653,10 +1304,10 @@ export const PinnedAssets = memo(function PinnedAssets({
   // All groups share per-symbol queries. Metadata edits/reordering do not refetch.
   const symbolKey = [...new Set(pins.map((p) => p.symbol))].sort().join(",");
   const signalSymbols = useMemo(() => (symbolKey ? symbolKey.split(",") : []), [symbolKey]);
-  // Rows on screen (± one screen) get live ticks, the 60 s poll and Polymarket;
+  // Rows on screen (± one screen) get live ticks and the 60 s poll;
   // the rest stay rendered (ASK reads them) and refresh slowly.
   const rootRef = useRef<HTMLDivElement>(null);
-  const visibleSymbols = useVisibleSymbols(rootRef, !collapsed);
+  const visibleSymbols = useVisibleSymbols(rootRef);
   const {
     quotes,
     loading: loadingQuotes,
@@ -1665,31 +1316,14 @@ export const PinnedAssets = memo(function PinnedAssets({
     total: quoteTotal,
     cached: quotesCached,
     cachedAgeMs: quotesCachedAgeMs,
-    refresh: fetchQuotes,
-  } = useWatchlistQuotes(signalSymbols, !collapsed, visibleSymbols);
+  } = useWatchlistQuotes(signalSymbols, true, visibleSymbols);
   const {
     signals,
     isLoading: signalsLoading,
     errors: signalErrors,
     cached: signalsCached,
     tooShort: signalsTooShort,
-  } = useWatchlistSignals(signalSymbols, !collapsed);
-  // Polymarket is shown only by the TABLE view; sorting by PM needs every row,
-  // otherwise only the rows on screen are searched (1.4–4 s per 10 symbols).
-  const pmShown = viewMode === "table" || sortKey === "pm";
-  const predictionSymbols = useMemo(() => {
-    const eligible = signalSymbols.filter(
-      (s) => /^[A-Z][A-Z.\-]{0,5}$/.test(s) && !s.includes(".")
-    );
-    if (sortKey === "pm" || visibleSymbols === null) return eligible;
-    const onScreen = new Set(visibleSymbols);
-    return eligible.filter((s) => onScreen.has(s));
-  }, [signalSymbols, sortKey, visibleSymbols]);
-  const { summaries: pmSummaries, errors: pmErrors } = useStockPredictionSummaries(
-    predictionSymbols,
-    !collapsed && pmShown
-  );
-
+  } = useWatchlistSignals(signalSymbols);
   // ── CRUD Handlers ─────────────────────────────────────────────────────────
 
   // Group writes are optimistic, but a failed write used to be swallowed by a
@@ -1933,20 +1567,11 @@ export const PinnedAssets = memo(function PinnedAssets({
     (pin: PinnedAsset, key: string): number | string => {
       const q = quotes[pin.symbol];
       const s = signals[pin.symbol];
-      // Rank order for the categorical signal columns, so sorting groups
-      // bullish → neutral → bearish instead of sorting the label alphabetically.
-      const TREND_RANK = { UP: 1, FLAT: 0, DOWN: -1 } as const;
       switch (key) {
         case "symbol":
           return pin.symbol;
-        // "priority" has no column any more (edit the stars in the edit row), but a
-        // localStorage sort key saved before that change can still arrive here.
-        case "priority":
-          return pin.priority ?? 0;
         case "price":
           return extendedSessionMove(q)?.price ?? q?.regularMarketPrice ?? 0;
-        case "change":
-          return q?.regularMarketChange ?? 0;
         case "pctChange": {
           const ext = extendedSessionMove(q);
           return (ext ? ext.pct : q?.regularMarketChangePercent) ?? 0;
@@ -1955,37 +1580,11 @@ export const PinnedAssets = memo(function PinnedAssets({
           return q?.regularMarketVolume ?? 0;
         case "score":
           return s?.score ?? -99;
-        case "trend":
-          return s ? TREND_RANK[s.trend.state] : -99;
-        case "rsi":
-          return s?.rsi.value ?? -1;
-        case "macd":
-          return s ? (s.macd.state === "BULL" ? 1 : s.macd.state === "BEAR" ? -1 : 0) : -99;
-        case "breakout":
-          return s
-            ? s.breakout.state === "UP"
-              ? 2
-              : s.breakout.state === "DOWN"
-                ? -2
-                : (s.range52w.pct ?? 0)
-            : -99;
-        case "rvol":
-          return s?.rvol ?? -1;
-        case "pm":
-          return pmSummaries[pin.symbol]?.prob_up ?? -1;
-        case "atr":
-          return s?.atrPct ?? -1;
-        case "sincePin": {
-          const price = q?.regularMarketPrice;
-          if (price && pin.priceAtPin && pin.priceAtPin > 0)
-            return ((price - pin.priceAtPin) / pin.priceAtPin) * 100;
-          return -9999;
-        }
         default:
           return 0;
       }
     },
-    [quotes, signals, pmSummaries]
+    [quotes, signals]
   );
 
   // ── Derived ─────────────────────────────────────────────────────────────
@@ -2014,7 +1613,7 @@ export const PinnedAssets = memo(function PinnedAssets({
             });
       const reordered = [...displayed];
       const [picked] = reordered.splice(fromIdx, 1);
-      // A LIST-view drop onto a row of another group also moves it into that group.
+      // A drop onto a row of another group also moves it into that group.
       const moved = patch ? { ...picked, ...patch } : picked;
       reordered.splice(toIdx, 0, moved);
       const reorderedIds = new Set(reordered.map((p) => p.id));
@@ -2087,7 +1686,7 @@ export const PinnedAssets = memo(function PinnedAssets({
   const currentPage = Math.min(page, pageCount - 1);
   const pageOffset = currentPage * pageSize;
   const displayedPins = sortedPins.slice(pageOffset, pageOffset + pageSize);
-  // LIST-view drag-to-reorder. Callbacks are stable (ref-backed) so the
+  // drag-to-reorder. Callbacks are stable (ref-backed) so the
   // memoised rows only re-render when their own drag highlight changes.
   const dragFromRef = useRef<number | null>(null);
   const reorderCtx = useRef({
@@ -2157,11 +1756,6 @@ export const PinnedAssets = memo(function PinnedAssets({
     [rowDragEnd]
   );
 
-  const sparklines = useWatchlistSparklines(
-    viewMode === "cards" ? displayedPins.map((p) => p.symbol) : [],
-    !collapsed && viewMode === "cards"
-  );
-
   const totalAlerts = pins.filter((p) => {
     const q = quotes[p.symbol];
     if (!q) return false;
@@ -2213,13 +1807,7 @@ export const PinnedAssets = memo(function PinnedAssets({
         className="flex flex-wrap items-center gap-1 px-1 py-0.5 border-b"
         style={{ borderColor: colors.border, background: "#111" }}
       >
-        {/* No "WATCHLIST" caption here: the panel this sits inside already
-            carries that heading, and repeating it read as two nested sections. */}
-        <Pin className="h-3 w-3 shrink-0" style={{ color: colors.accent }} />
-        <span className="text-[10px] font-mono" style={{ color: colors.textSecondary }}>
-          ({pins.length})
-        </span>
-
+        {/* No caption and no count here: the panel's WATCH tab carries both. */}
         {/* Actions sit first: the panel is used squeezed, and when they lived
             after the signal summary ADD/GRP were clipped off the right edge. */}
         <div className="flex items-center gap-1 shrink-0">
@@ -2376,20 +1964,6 @@ export const PinnedAssets = memo(function PinnedAssets({
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            title="Refresh"
-            className="p-0.5 hover:opacity-70"
-            onClick={fetchQuotes}
-            disabled={loadingQuotes}
-          >
-            {loadingQuotes ? (
-              <Loader2 className="h-3 w-3 animate-spin" style={{ color: colors.textSecondary }} />
-            ) : (
-              <RefreshCw className="h-3 w-3" style={{ color: colors.textSecondary }} />
-            )}
-          </button>
-
           <div className="relative">
             <button
               aria-pressed={showTagMgr}
@@ -2411,1131 +1985,241 @@ export const PinnedAssets = memo(function PinnedAssets({
               />
             )}
           </div>
-
-          <button
-            type="button"
-            title={`View: ${VIEW_MODE_LABEL[viewMode]} — click for ${VIEW_MODE_LABEL[nextViewMode(viewMode)]}`}
-            className="text-[8px] font-bold tracking-wider px-0.5 hover:opacity-80"
-            style={{ color: colors.textSecondary }}
-            onClick={cycleViewMode}
-          >
-            {VIEW_MODE_LABEL[viewMode]}
-          </button>
-
-          <button
-            aria-pressed={collapsed}
-            type="button"
-            className="p-0.5 hover:opacity-70"
-            onClick={() => setCollapsed((v) => !v)}
-          >
-            {collapsed ? (
-              <ChevronDown className="h-3 w-3" style={{ color: colors.textSecondary }} />
-            ) : (
-              <ChevronUp className="h-3 w-3" style={{ color: colors.textSecondary }} />
-            )}
-          </button>
         </div>
       </div>
 
-      {!collapsed && (
-        <div>
-          {/* Add / Edit forms — shown above both table and card views */}
-          {showAddRow && (
-            <AddCardForm
-              groupId={groups[0]?.id ?? "watchlist"}
-              groups={groups}
-              colors={colors}
-              onAdd={handleAddPin}
-              onCancel={() => setShowAddRow(false)}
-            />
-          )}
-          {editingId &&
-            !showAddRow &&
-            (() => {
-              const editPin = pins.find((p) => p.id === editingId);
-              return editPin ? (
-                <EditCardForm
-                  pin={editPin}
-                  groups={groups}
-                  allTags={tags}
-                  colors={colors}
-                  onSave={handleSaveEdit}
-                  onCancel={() => setEditingId(null)}
-                  onDelete={handleDeletePin}
-                />
-              ) : null;
-            })()}
+      <div>
+        {/* Add / Edit forms — shown above the list */}
+        {showAddRow && (
+          <AddCardForm
+            groupId={groups[0]?.id ?? "watchlist"}
+            groups={groups}
+            colors={colors}
+            onAdd={handleAddPin}
+            onCancel={() => setShowAddRow(false)}
+          />
+        )}
+        {editingId &&
+          !showAddRow &&
+          (() => {
+            const editPin = pins.find((p) => p.id === editingId);
+            return editPin ? (
+              <EditCardForm
+                pin={editPin}
+                groups={groups}
+                allTags={tags}
+                colors={colors}
+                onSave={handleSaveEdit}
+                onCancel={() => setEditingId(null)}
+                onDelete={handleDeletePin}
+              />
+            ) : null;
+          })()}
 
-          {pins.length === 0 && !showAddRow && (
-            <div className="py-4 text-center" style={{ color: colors.textSecondary }}>
-              <div className="text-[10px]">
-                No symbols. Press <span style={{ color: colors.accent }}>+ADD</span> or pin from
-                EQUITY view.
-              </div>
+        {pins.length === 0 && !showAddRow && (
+          <div className="py-4 text-center" style={{ color: colors.textSecondary }}>
+            <div className="text-[10px]">
+              No symbols. Press <span style={{ color: colors.accent }}>+ADD</span> or pin from
+              EQUITY view.
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Progress line only until everything has loaded, or while an update is delayed — a
+        {/* Progress line only until everything has loaded, or while an update is delayed — a
               permanent "PRICES 17/17 · SIGNALS 17/17" cost a row for nothing. */}
-          {quoteTotal > 0 &&
-            (quotesLoaded < quoteTotal ||
-              quotesCached > 0 ||
-              Object.keys(quoteErrors).length > 0 ||
-              signalErrors.length > 0 ||
-              pmErrors.length > 0) && (
-              <output
-                className="px-2 py-1 text-[9px] flex flex-wrap gap-x-3"
-                style={{ color: colors.textSecondary }}
-              >
-                <span>
-                  PRICES {quotesLoaded}/{quoteTotal}
-                  {quotesCached > 0 && (
-                    <span
-                      style={{ color: "#f59e0b" }}
-                      title="Shown from this browser's last session until the fresh quote arrives"
-                    >
-                      {` · ${quotesCached} cached ${fmtCachedAge(quotesCachedAgeMs)}`}
-                    </span>
-                  )}
-                  {loadingQuotes ? " · updating" : ""}
-                </span>
-                <span>
-                  SIGNALS {Object.keys(signals).length}/{quoteTotal}
-                  {signalsCached > 0 && signalsLoading ? ` · ${signalsCached} cached` : ""}
-                  {signalsLoading ? " · updating" : ""}
-                  {signalsTooShort.length > 0 && (
-                    <span
-                      title={`Listed too recently for signals — fewer than 30 daily bars: ${signalsTooShort.join(", ")}`}
-                    >
-                      {` · ${signalsTooShort.length} too new`}
-                    </span>
-                  )}
-                </span>
-                {(Object.keys(quoteErrors).length > 0 ||
-                  signalErrors.length > 0 ||
-                  pmErrors.length > 0) && (
-                  <span
-                    style={{ color: "#f59e0b" }}
-                    title={[...Object.values(quoteErrors), ...signalErrors, ...pmErrors].join("\n")}
-                  >
-                    UPDATE DELAYED · {Object.keys(quoteErrors).length} prices /{" "}
-                    {signalErrors.length} signals / {pmErrors.length} PM — previous values retained
-                  </span>
-                )}
-              </output>
-            )}
-          {pageCount > 1 && (
-            <div
-              className="px-2 py-1 flex items-center justify-between text-[10px]"
+        {quoteTotal > 0 &&
+          (quotesLoaded < quoteTotal ||
+            quotesCached > 0 ||
+            Object.keys(quoteErrors).length > 0 ||
+            signalErrors.length > 0) && (
+            <output
+              className="px-2 py-1 text-[9px] flex flex-wrap gap-x-3"
               style={{ color: colors.textSecondary }}
             >
-              <button
-                type="button"
-                disabled={currentPage === 0}
-                onClick={() => setPage(currentPage - 1)}
-                className="disabled:opacity-30"
-              >
-                ← PREV
-              </button>
               <span>
-                {pageOffset + 1}–{Math.min(pageOffset + pageSize, sortedPins.length)} /{" "}
-                {sortedPins.length} · sorted across the full list
-              </span>
-              <button
-                type="button"
-                disabled={currentPage + 1 === pageCount}
-                onClick={() => setPage(currentPage + 1)}
-                className="disabled:opacity-30"
-              >
-                NEXT →
-              </button>
-            </div>
-          )}
-
-          {/* ── CARD VIEW ─────────────────────────────────────────────────── */}
-          {(pins.length > 0 || showAddRow) && viewMode === "cards" && (
-            <div
-              className="grid gap-px overflow-y-auto"
-              style={{
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                background: colors.border,
-                maxHeight: "calc(100vh - 200px)",
-              }}
-            >
-              {displayedPins.map((pin, pageIdx) => {
-                const visualIdx = pageOffset + pageIdx;
-                const q = quotes[pin.symbol];
-                const group = groups.find((g) => g.id === pin.groupId);
-                const dotColor = group?.color ?? "#94a3b8";
-                const price = q?.regularMarketPrice;
-                const pct = q?.regularMarketChangePercent ?? 0;
-                const isUp = pct >= 0;
-                const pctColor = isUp ? "#00FF00" : "#FF4444";
-                const buyAlert = price != null && pin.buyTarget != null && price <= pin.buyTarget;
-                const sellAlert =
-                  price != null && pin.sellTarget != null && price >= pin.sellTarget;
-                const hasAlert = buyAlert || sellAlert;
-                const sincePin =
-                  price != null && pin.priceAtPin != null && pin.priceAtPin > 0
-                    ? ((price - pin.priceAtPin) / pin.priceAtPin) * 100
-                    : null;
-                const spark = sparklines[pin.symbol] ?? [];
-                const cardSig = signals[pin.symbol];
-                const isDragOver = dragOverIdx === visualIdx && dragIdx !== visualIdx;
-
-                // Editing pin is shown above the grid — hide the card
-                if (editingId === pin.id) return null;
-
-                return (
-                  <SymbolContextMenu
-                    key={pin.id}
-                    symbol={pin.symbol}
-                    colors={colors}
-                    onOpen={handleSymbolClick}
-                    onRemove={() => handleDeletePin(pin.id)}
-                  >
-                    <div
-                      // biome-ignore lint/a11y/useSemanticElements: a real <button> cannot be the drag source for the reorder handlers this card carries
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          handleSymbolClick(pin.symbol, e);
-                        }
-                      }}
-                      data-wl-sym={pin.symbol}
-                      draggable
-                      onDragStart={() => setDragIdx(visualIdx)}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setDragOverIdx(visualIdx);
-                      }}
-                      onDrop={() => {
-                        if (dragIdx !== null) handleReorder(dragIdx, visualIdx);
-                        setDragIdx(null);
-                        setDragOverIdx(null);
-                      }}
-                      onDragEnd={() => {
-                        setDragIdx(null);
-                        setDragOverIdx(null);
-                      }}
-                      className="group/card flex flex-col cursor-pointer transition-opacity p-1.5 min-h-[90px] hover:brightness-125"
-                      style={{
-                        background: hasAlert ? (sellAlert ? "#ef444408" : "#22c55e08") : "#000",
-                        borderTop: isDragOver ? "2px solid #00FFFF" : `2px solid ${dotColor}`,
-                        opacity: dragIdx === visualIdx ? 0.4 : 1,
-                      }}
-                      onClick={(e) => handleSymbolClick(pin.symbol, e)}
-                    >
-                      {/* Top row: symbol + alert + action icons */}
-                      <div className="flex items-start justify-between gap-0.5 mb-0.5">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-0.5 flex-wrap">
-                            <span
-                              className="text-[10px] font-bold font-mono leading-tight"
-                              style={{ color: colors.accent }}
-                            >
-                              {displaySymbol(pin)}
-                            </span>
-                            {quoteErrors[pin.symbol] && (
-                              <span
-                                className="text-[8px] text-amber-400"
-                                title={quoteErrors[pin.symbol]}
-                              >
-                                PRICE DELAYED
-                              </span>
-                            )}
-                            {hasAlert && (
-                              <span
-                                className="text-[7px] px-0.5 font-bold animate-pulse"
-                                style={{
-                                  background: sellAlert ? "#ef444420" : "#22c55e20",
-                                  color: sellAlert ? "#ef4444" : "#4ade80",
-                                }}
-                              >
-                                {sellAlert ? "SELL" : "BUY"}
-                              </span>
-                            )}
-                            {/* biome-ignore lint/a11y/useKeyWithClickEvents: the trigger button inside stops propagation and is itself keyboard-reachable */}
-                            <span onClick={(e) => e.stopPropagation()}>
-                              <AlertBellCell
-                                symbol={pin.symbol}
-                                colors={colors}
-                                hoverVisibilityClass="group-hover/card:opacity-40"
-                              />
-                            </span>
-                          </div>
-                          {q?.shortName && (
-                            <div
-                              className="text-[7px] truncate leading-tight"
-                              style={{ color: colors.textSecondary }}
-                            >
-                              {displayName({ symbol: pin.symbol, shortname: q.shortName })}
-                            </div>
-                          )}
-                        </div>
-                        {/* Edit / delete — visible on hover */}
-                        {/* biome-ignore lint/a11y/useKeyWithClickEvents: not a control — the handler only stops the card's click from firing; the buttons inside are keyboard-reachable on their own */}
-                        <div
-                          className="flex gap-0.5 shrink-0 opacity-0 group-hover/card:opacity-100 transition-opacity"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button type="button" title="Edit" onClick={() => setEditingId(pin.id)}>
-                            <Edit3
-                              className="h-2.5 w-2.5"
-                              style={{ color: colors.textSecondary }}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete"
-                            onClick={() => handleDeletePin(pin.id)}
-                          >
-                            <Trash2 className="h-2 w-2 text-red-400" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* %Change */}
-                      <div className="flex items-baseline gap-1">
-                        {(() => {
-                          const stale = staleMoveStyle(q);
-                          return (
-                            <>
-                              <span
-                                className="text-[9px] font-bold font-mono"
-                                style={{ color: pctColor, opacity: stale?.opacity }}
-                                title={stale?.title}
-                              >
-                                {isUp ? "▲" : "▼"}
-                                {fmtPct(pct)}
-                              </span>
-                              {stale?.tag && (
-                                <span
-                                  className="text-[7px] font-bold font-mono"
-                                  style={{ color: colors.textSecondary }}
-                                >
-                                  {stale.tag}
-                                </span>
-                              )}
-                            </>
-                          );
-                        })()}
-                        <SessionGlyph state={q?.marketState} />
-                        {sincePin != null && (
-                          <span
-                            className="text-[7px] font-mono"
-                            style={{ color: sincePin >= 0 ? "#4ade8066" : "#f8717166" }}
-                          >
-                            {sincePin >= 0 ? "+" : ""}
-                            {sincePin.toFixed(1)}% pin
-                          </span>
-                        )}
-                      </div>
-                      <SessionRow quote={q} colors={colors} />
-
-                      {/* Signals — same daily scan as the table view, compacted */}
-                      {cardSig && (
-                        <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                          <ScoreChip score={cardSig.score} />
-                          <TrendCell state={cardSig.trend.state} />
-                          <RsiCell rsi={cardSig.rsi} />
-                          {cardSig.breakout.state !== "NONE" && <BreakoutCell sig={cardSig} />}
-                        </div>
-                      )}
-
-                      {/* Sparkline */}
-                      <div className="mt-auto pt-0.5">
-                        <MiniSparkline prices={spark} isUp={isUp} />
-                      </div>
-
-                      {/* Comment */}
-                      {pin.comment && (
-                        <div
-                          className="text-[7px] truncate mt-0.5"
-                          style={{ color: `${dotColor}88` }}
-                        >
-                          {pin.comment}
-                        </div>
-                      )}
-                    </div>
-                  </SymbolContextMenu>
-                );
-              })}
-
-              {/* Summary footer — spans all 3 columns */}
-              {pins.length > 0 && (
-                <div
-                  className="col-span-3 px-2 py-1 flex items-center gap-3 text-[9px] font-mono"
-                  style={{
-                    background: "#0a0a0a",
-                    borderTop: `1px solid ${colors.border}`,
-                    color: colors.textSecondary,
-                  }}
-                >
-                  <span style={{ color: colors.accent }}>TOTAL {filteredPins.length}</span>
-                  {(() => {
-                    const pcts = filteredPins
-                      .map((p) => quotes[p.symbol]?.regularMarketChangePercent)
-                      .filter((v): v is number => v != null);
-                    if (!pcts.length) return null;
-                    const avg = pcts.reduce((a, b) => a + b, 0) / pcts.length;
-                    return (
-                      <span style={{ color: avg >= 0 ? "#00FF00" : "#FF0000" }}>
-                        Avg {fmtPct(avg)}
-                      </span>
-                    );
-                  })()}
-                  {(() => {
-                    const rets = filteredPins
-                      .map((p) => {
-                        const q = quotes[p.symbol];
-                        if (!q?.regularMarketPrice || !p.priceAtPin || p.priceAtPin <= 0)
-                          return null;
-                        return ((q.regularMarketPrice - p.priceAtPin) / p.priceAtPin) * 100;
-                      })
-                      .filter((v): v is number => v != null);
-                    if (!rets.length) return null;
-                    const avg = rets.reduce((a, b) => a + b, 0) / rets.length;
-                    return (
-                      <span
-                        className="font-bold ml-auto"
-                        style={{ color: avg >= 0 ? "#00FF00" : "#FF0000" }}
-                      >
-                        PIN RTN {fmtPct(avg)}
-                      </span>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ── COMPACT VIEW (default) — MARKET MONITOR grammar ─────────────────── */}
-          {pins.length > 0 &&
-            viewMode === "compact" &&
-            (() => {
-              const sortHead = (label: string, key: string, left = false) => (
-                // biome-ignore lint/a11y/useKeyWithClickEvents: sort header in a dense board; the same sorts are keyboard-reachable in the TABLE view
-                <th
-                  className={`px-1 py-0 cursor-pointer select-none hover:opacity-80 ${left ? "text-left" : "text-right"}`}
-                  style={{ color: sortKey === key ? "#00FFFF" : undefined }}
-                  onClick={() => handleSort(key)}
-                >
-                  {label}
-                  {sortKey === key ? (sortDir === "asc" ? "▲" : "▼") : ""}
-                </th>
-              );
-              // More than one group and no filter → groups become foldable
-              // sections like MARKET MONITOR's regions; sort order holds inside each.
-              // While a row is being dragged every group shows its header —
-              // empty ones too — because the header is where a group move lands.
-              const draggedPin = dragIdx != null ? sortedPins[dragIdx] : undefined;
-              const hoverRowGroup = dragOverIdx != null ? sortedPins[dragOverIdx]?.groupId : null;
-              const dropGroupId = draggedPin ? (dragOverGroup ?? hoverRowGroup ?? null) : null;
-              const sections =
-                groups.length > 1 && filterGroup === "all"
-                  ? groups
-                      .map((g) => ({
-                        group: g as PinGroup | null,
-                        rows: displayedPins.filter((p) => p.groupId === g.id),
-                      }))
-                      .filter((sec) => sec.rows.length > 0 || draggedPin)
-                  : [{ group: null as PinGroup | null, rows: displayedPins }];
-              const cols = COMPACT_COLS;
-              const rowFor = (pin: PinnedAsset) => {
-                const idx = pageOffset + displayedPins.indexOf(pin);
-                return (
-                  <CompactWatchRow
-                    key={pin.id}
-                    pin={pin}
-                    quote={quotes[pin.symbol]}
-                    score={signals[pin.symbol]?.score}
-                    quoteError={quoteErrors[pin.symbol]}
-                    colors={colors}
-                    onOpen={stableOpen}
-                    onEdit={setEditingId}
-                    onRemove={stableRemove}
-                    index={idx}
-                    isDragging={dragIdx === idx}
-                    isDragOver={dragOverIdx === idx && dragIdx !== idx}
-                    onDragStartRow={rowDragStart}
-                    onDragOverRow={rowDragOver}
-                    onDropRow={rowDrop}
-                    onDragEndRow={rowDragEnd}
-                  />
-                );
-              };
-              return (
-                <table className={TICK_TABLE} style={{ borderCollapse: "collapse" }}>
-                  <thead>
-                    <tr
-                      className={TICK_HEAD}
-                      style={{ background: "#050505", color: colors.textSecondary }}
-                    >
-                      {sortHead("SYM", "symbol", true)}
-                      {sortHead("LAST", "price")}
-                      {sortHead("CHG", "pctChange")}
-                      {sortHead("VOL", "volume")}
-                      {sortHead("SIG", "score")}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sections.map(({ group, rows }) => {
-                      if (!group) return rows.map(rowFor);
-                      const folded = foldedGroups.includes(group.id);
-                      const isDropTarget =
-                        dropGroupId === group.id && draggedPin?.groupId !== group.id;
-                      return [
-                        <tr
-                          key={`g-${group.id}`}
-                          onDragOver={(e) => {
-                            if (!draggedPin) return;
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            groupDragOver(group.id);
-                          }}
-                          onDrop={(e) => {
-                            if (!draggedPin) return;
-                            e.preventDefault();
-                            groupDrop(group.id);
-                          }}
-                        >
-                          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the fold header mirrors MARKET MONITOR's RegionHeader; the SYM/LAST sort and the table view stay keyboard-reachable */}
-                          <td
-                            colSpan={cols}
-                            className={`px-1 py-0 cursor-pointer hover:bg-[#141414] ${TICK_REGION}`}
-                            style={{
-                              background: isDropTarget ? "#00FFFF1f" : "#0a0a0a",
-                              color: group.color,
-                              borderBottom: `1px solid ${colors.border}`,
-                              boxShadow: isDropTarget ? "inset 0 0 0 1px #00FFFF" : undefined,
-                            }}
-                            title="Drop a row here to move it into this group"
-                            onClick={() => toggleGroupFold(group.id)}
-                          >
-                            {folded ? "▸" : "▾"} {group.name.toUpperCase()}{" "}
-                            <span style={{ color: colors.textSecondary }}>{rows.length}</span>
-                            {isDropTarget && draggedPin && (
-                              <span style={{ color: "#00FFFF" }}> ← {draggedPin.symbol}</span>
-                            )}
-                          </td>
-                        </tr>,
-                        ...(folded ? [] : rows.map(rowFor)),
-                      ];
-                    })}
-                  </tbody>
-                </table>
-              );
-            })()}
-
-          {/* ── TABLE VIEW ───────────────────────────────────────── */}
-          {(pins.length > 0 || showAddRow) &&
-            viewMode === "table" &&
-            (() => {
-              const SortTh = ({
-                label,
-                sortId,
-                align = "right",
-              }: { label: string; sortId: string; align?: "left" | "right" }) => (
-                <th
-                  className="px-1 py-0.5 cursor-pointer select-none whitespace-nowrap hover:opacity-80"
-                  style={{
-                    color: sortKey === sortId ? "#00FFFF" : colors.textSecondary,
-                    textAlign: align,
-                  }}
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: the header cell IS the sort control; it has to be focusable for the handler below to be reachable
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter" && e.key !== " ") return;
-                    e.preventDefault();
-                    if (sortKey === sortId) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                    else {
-                      setSortKey(sortId);
-                      setSortDir("asc");
-                    }
-                  }}
-                  onClick={() => {
-                    if (sortKey === sortId) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                    else {
-                      setSortKey(sortId);
-                      setSortDir("asc");
-                    }
-                  }}
-                >
-                  <span className="text-[9px] font-bold tracking-wider">
-                    {label}
-                    {sortKey === sortId ? (sortDir === "asc" ? " ▲" : " ▼") : ""}
-                  </span>
-                </th>
-              );
-              /** Same sort behaviour as SortTh but renders inline, so several can
-               *  share one header cell (the signal grid, TICKER/Δ%/LAST). */
-              const SortChip = ({
-                label,
-                sortId,
-                defaultDir = "asc",
-                dim = false,
-                tiny = false,
-              }: {
-                label: string;
-                sortId: string;
-                defaultDir?: "asc" | "desc";
-                dim?: boolean;
-                tiny?: boolean;
-              }) => {
-                const active = sortKey === sortId;
-                return (
+                PRICES {quotesLoaded}/{quoteTotal}
+                {quotesCached > 0 && (
                   <span
-                    className={`${tiny ? "text-[8px]" : "text-[9px] tracking-wider"} font-bold cursor-pointer select-none hover:opacity-80`}
-                    style={{
-                      color: active
-                        ? "#00FFFF"
-                        : dim
-                          ? `${colors.textSecondary}88`
-                          : colors.textSecondary,
-                    }}
-                    title={`Sort by ${label}`}
-                    // biome-ignore lint/a11y/noNoninteractiveTabindex: inline sort control — several share one header cell, so each needs its own focus stop
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter" && e.key !== " ") return;
-                      e.preventDefault();
-                      if (active) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                      else {
-                        setSortKey(sortId);
-                        setSortDir(defaultDir);
-                      }
-                    }}
-                    onClick={() => {
-                      if (active) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                      else {
-                        setSortKey(sortId);
-                        setSortDir(defaultDir);
-                      }
-                    }}
+                    style={{ color: "#f59e0b" }}
+                    title="Shown from this browser's last session until the fresh quote arrives"
                   >
-                    {label}
-                    {active ? (sortDir === "asc" ? "▲" : "▼") : ""}
+                    {` · ${quotesCached} cached ${fmtCachedAge(quotesCachedAgeMs)}`}
                   </span>
-                );
-              };
-              return (
-                <div className="overflow-x-auto">
-                  <table
-                    className="w-full text-[10px] font-mono"
-                    style={{ borderCollapse: "collapse" }}
+                )}
+                {loadingQuotes ? " · updating" : ""}
+              </span>
+              <span>
+                SIGNALS {Object.keys(signals).length}/{quoteTotal}
+                {signalsCached > 0 && signalsLoading ? ` · ${signalsCached} cached` : ""}
+                {signalsLoading ? " · updating" : ""}
+                {signalsTooShort.length > 0 && (
+                  <span
+                    title={`Listed too recently for signals — fewer than 30 daily bars: ${signalsTooShort.join(", ")}`}
                   >
-                    <thead>
+                    {` · ${signalsTooShort.length} too new`}
+                  </span>
+                )}
+              </span>
+              {(Object.keys(quoteErrors).length > 0 || signalErrors.length > 0) && (
+                <span
+                  style={{ color: "#f59e0b" }}
+                  title={[...Object.values(quoteErrors), ...signalErrors].join("\n")}
+                >
+                  UPDATE DELAYED · {Object.keys(quoteErrors).length} prices / {signalErrors.length}{" "}
+                  signals — previous values retained
+                </span>
+              )}
+            </output>
+          )}
+        {pageCount > 1 && (
+          <div
+            className="px-2 py-1 flex items-center justify-between text-[10px]"
+            style={{ color: colors.textSecondary }}
+          >
+            <button
+              type="button"
+              disabled={currentPage === 0}
+              onClick={() => setPage(currentPage - 1)}
+              className="disabled:opacity-30"
+            >
+              ← PREV
+            </button>
+            <span>
+              {pageOffset + 1}–{Math.min(pageOffset + pageSize, sortedPins.length)} /{" "}
+              {sortedPins.length} · sorted across the full list
+            </span>
+            <button
+              type="button"
+              disabled={currentPage + 1 === pageCount}
+              onClick={() => setPage(currentPage + 1)}
+              className="disabled:opacity-30"
+            >
+              NEXT →
+            </button>
+          </div>
+        )}
+
+        {/* ── The list — MARKET MONITOR grammar ─────────────────── */}
+        {pins.length > 0 &&
+          (() => {
+            const sortHead = (label: string, key: string, left = false) => (
+              // biome-ignore lint/a11y/useKeyWithClickEvents: sort header in a dense board; keyboard sorting is not built for it yet
+              <th
+                className={`px-1 py-0 cursor-pointer select-none hover:opacity-80 ${left ? "text-left" : "text-right"}`}
+                style={{ color: sortKey === key ? "#00FFFF" : undefined }}
+                onClick={() => handleSort(key)}
+              >
+                {label}
+                {sortKey === key ? (sortDir === "asc" ? "▲" : "▼") : ""}
+              </th>
+            );
+            // More than one group and no filter → groups become foldable
+            // sections like MARKET MONITOR's regions; sort order holds inside each.
+            // While a row is being dragged every group shows its header —
+            // empty ones too — because the header is where a group move lands.
+            const draggedPin = dragIdx != null ? sortedPins[dragIdx] : undefined;
+            const hoverRowGroup = dragOverIdx != null ? sortedPins[dragOverIdx]?.groupId : null;
+            const dropGroupId = draggedPin ? (dragOverGroup ?? hoverRowGroup ?? null) : null;
+            const sections =
+              groups.length > 1 && filterGroup === "all"
+                ? groups
+                    .map((g) => ({
+                      group: g as PinGroup | null,
+                      rows: displayedPins.filter((p) => p.groupId === g.id),
+                    }))
+                    .filter((sec) => sec.rows.length > 0 || draggedPin)
+                : [{ group: null as PinGroup | null, rows: displayedPins }];
+            const cols = COMPACT_COLS;
+            const rowFor = (pin: PinnedAsset) => {
+              const idx = pageOffset + displayedPins.indexOf(pin);
+              return (
+                <CompactWatchRow
+                  key={pin.id}
+                  pin={pin}
+                  quote={quotes[pin.symbol]}
+                  score={signals[pin.symbol]?.score}
+                  quoteError={quoteErrors[pin.symbol]}
+                  colors={colors}
+                  tagNames={tags
+                    .filter((t) => pin.tags?.includes(t.id))
+                    .map((t) => t.name)
+                    .join(", ")}
+                  onOpen={stableOpen}
+                  onEdit={setEditingId}
+                  onRemove={stableRemove}
+                  index={idx}
+                  isDragging={dragIdx === idx}
+                  isDragOver={dragOverIdx === idx && dragIdx !== idx}
+                  onDragStartRow={rowDragStart}
+                  onDragOverRow={rowDragOver}
+                  onDropRow={rowDrop}
+                  onDragEndRow={rowDragEnd}
+                />
+              );
+            };
+            return (
+              <table className={TICK_TABLE} style={{ borderCollapse: "collapse" }}>
+                <thead>
+                  <tr
+                    className={TICK_HEAD}
+                    style={{ background: "#050505", color: colors.textSecondary }}
+                  >
+                    {sortHead("SYM", "symbol", true)}
+                    {sortHead("LAST", "price")}
+                    {sortHead("CHG", "pctChange")}
+                    {sortHead("VOL", "volume")}
+                    {sortHead("SIG", "score")}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sections.map(({ group, rows }) => {
+                    if (!group) return rows.map(rowFor);
+                    const folded = foldedGroups.includes(group.id);
+                    const isDropTarget =
+                      dropGroupId === group.id && draggedPin?.groupId !== group.id;
+                    return [
                       <tr
-                        style={{
-                          background: "#0a0a0a",
-                          borderBottom: `1px solid ${colors.border}`,
+                        key={`g-${group.id}`}
+                        onDragOver={(e) => {
+                          if (!draggedPin) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          groupDragOver(group.id);
+                        }}
+                        onDrop={(e) => {
+                          if (!draggedPin) return;
+                          e.preventDefault();
+                          groupDrop(group.id);
                         }}
                       >
-                        <th className="px-0.5 py-0.5 w-3" />
-                        <th className="px-1 py-0.5 w-4" />
-                        {/* CHG / %CHG live inside TICKER now — the panel is too narrow
-                          to spend two columns on them. The Δ% chip keeps the
-                          sort-by-change affordance that the dropped column had. */}
-                        <th className="px-1 py-0.5 text-left whitespace-nowrap select-none">
-                          <SortChip label="TICKER" sortId="symbol" />
-                          <span className="ml-1">
-                            <SortChip label="Δ%" sortId="pctChange" defaultDir="desc" dim />
-                          </span>
-                          <span className="ml-1">
-                            <SortChip label="LAST" sortId="price" defaultDir="desc" dim />
-                          </span>
-                        </th>
-                        {/* Six signals share one column as a 3×2 grid — the panel is
-                          too narrow for six separate columns. Each label still sorts. */}
-                        <th className="px-0.5 py-0.5 select-none whitespace-nowrap">
-                          {/* Fixed track widths, not 1fr: inside an auto-layout table
-                            the cell collapses and fr columns resolve to 0. The same
-                            template is used by the body so the two grids line up. */}
-                          <div className={`grid ${SIGNAL_GRID_COLS} gap-x-1 text-right`}>
-                            <SortChip label="SIG" sortId="score" defaultDir="desc" tiny />
-                            <SortChip label="TRD" sortId="trend" defaultDir="desc" tiny />
-                            <SortChip label="RSI" sortId="rsi" defaultDir="desc" tiny />
-                            <SortChip label="MCD" sortId="macd" defaultDir="desc" tiny />
-                            <SortChip label="BRK" sortId="breakout" defaultDir="desc" tiny />
-                            <SortChip label="ATR" sortId="atr" defaultDir="desc" tiny />
-                          </div>
-                        </th>
-                        <SortTh label="VOLUME" sortId="rvol" />
-                        {/* Polymarket implied P(up) over that market's own horizon */}
-                        <SortTh label="PM" sortId="pm" />
-                        <th className="px-1 py-0.5 text-right whitespace-nowrap">
-                          <span
-                            className="text-[9px] font-bold tracking-wider"
-                            style={{ color: "#4ade80" }}
-                          >
-                            BUY
-                          </span>
-                          <span
-                            className="text-[9px] mx-0.5"
-                            style={{ color: colors.textSecondary }}
-                          >
-                            /
-                          </span>
-                          <span
-                            className="text-[9px] font-bold tracking-wider"
-                            style={{ color: "#f87171" }}
-                          >
-                            SELL
-                          </span>
-                        </th>
-                        <SortTh label="PIN RTN" sortId="sincePin" />
-                        <th className="px-1 py-0.5 w-6" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {displayedPins.map((pin, pageIdx) => {
-                        const visualIdx = pageOffset + pageIdx;
-                        const q = quotes[pin.symbol];
-                        const sig = signals[pin.symbol];
-                        const group = groups.find((g) => g.id === pin.groupId);
-                        const dotColor = group?.color ?? "#94a3b8";
-                        const price = q?.regularMarketPrice;
-                        const pct = q?.regularMarketChangePercent ?? 0;
-                        const chg = q?.regularMarketChange ?? 0;
-                        const isUp = pct >= 0;
-                        const pctColor = isUp ? "#00FF00" : "#FF0000";
-                        const buyAlert =
-                          price != null && pin.buyTarget != null && price <= pin.buyTarget;
-                        const sellAlert =
-                          price != null && pin.sellTarget != null && price >= pin.sellTarget;
-                        const hasAlert = buyAlert || sellAlert;
-                        const sincePin =
-                          price != null && pin.priceAtPin != null && pin.priceAtPin > 0
-                            ? ((price - pin.priceAtPin) / pin.priceAtPin) * 100
-                            : null;
-                        const pinTagObjects = (pin.tags ?? [])
-                          .map((tid) => tags.find((t) => t.id === tid))
-                          .filter(Boolean) as PinTag[];
-                        const isEditing = editingId === pin.id;
-                        const isDragOver = dragOverIdx === visualIdx && dragIdx !== visualIdx;
-
-                        return (
-                          <SymbolContextMenu
-                            key={pin.id}
-                            symbol={pin.symbol}
-                            colors={colors}
-                            onOpen={handleSymbolClick}
-                            onRemove={() => handleDeletePin(pin.id)}
-                          >
-                            <tr
-                              data-wl-sym={pin.symbol}
-                              draggable
-                              onDragStart={() => setDragIdx(visualIdx)}
-                              onDragOver={(e) => {
-                                e.preventDefault();
-                                setDragOverIdx(visualIdx);
-                              }}
-                              onDrop={() => {
-                                if (dragIdx !== null) handleReorder(dragIdx, visualIdx);
-                                setDragIdx(null);
-                                setDragOverIdx(null);
-                              }}
-                              onDragEnd={() => {
-                                setDragIdx(null);
-                                setDragOverIdx(null);
-                              }}
-                              className="group/row hover:bg-[#111] transition-colors"
-                              style={{
-                                borderBottom: "1px solid #1a1a1a",
-                                borderTop: isDragOver ? "2px solid #00FFFF" : undefined,
-                                opacity: dragIdx === visualIdx ? 0.4 : 1,
-                                background: isEditing
-                                  ? `${colors.accent}15`
-                                  : hasAlert
-                                    ? sellAlert
-                                      ? "#ef444408"
-                                      : "#22c55e08"
-                                    : undefined,
-                              }}
-                            >
-                              <td className="px-0.5 py-0.5 cursor-grab active:cursor-grabbing">
-                                <GripVertical
-                                  className="h-2.5 w-2.5"
-                                  style={{ color: colors.textSecondary, opacity: 0.4 }}
-                                />
-                              </td>
-                              <td className="px-1 py-0.5 text-center">
-                                {/* Group indicator: was a flat colour square that read as
-                                    decoration until you had a second group to compare it
-                                    against. An icon plus tooltip says what it is on its
-                                    own, same glyph as the "New group" toolbar button. */}
-                                <Layers
-                                  className="h-2.5 w-2.5 inline-block"
-                                  style={{ color: dotColor }}
-                                  aria-label={group?.name ?? "Watchlist"}
-                                >
-                                  <title>{group?.name ?? "Watchlist"}</title>
-                                </Layers>
-                              </td>
-                              <td className="px-1 py-0.5">
-                                <div className="flex items-center gap-1 min-w-0">
-                                  <button
-                                    type="button"
-                                    className="font-bold hover:opacity-70 flex items-center gap-0.5 shrink-0"
-                                    style={{ color: colors.accent }}
-                                    onClick={(e) => handleSymbolClick(pin.symbol, e)}
-                                  >
-                                    {displaySymbol(pin)}
-                                    {quoteErrors[pin.symbol] && (
-                                      <span
-                                        className="text-[8px] text-amber-400"
-                                        title={quoteErrors[pin.symbol]}
-                                      >
-                                        !
-                                      </span>
-                                    )}
-                                    <ExternalLink className="h-2 w-2 opacity-0 group-hover/row:opacity-50" />
-                                  </button>
-                                  {/* Company name inline, not on its own row — at this
-                                      size it read as a caption under every ticker and
-                                      cost a full line per row for something secondary.
-                                      Shrinks and truncates before anything else does. */}
-                                  {q?.shortName && (
-                                    <span
-                                      className="text-[8px] truncate min-w-0"
-                                      style={{ color: colors.textSecondary, flexShrink: 100 }}
-                                      title={q.shortName}
-                                    >
-                                      {displayName({ symbol: pin.symbol, shortname: q.shortName })}
-                                    </span>
-                                  )}
-                                  {hasAlert && (
-                                    <span
-                                      className="text-[8px] px-1 py-0 font-bold animate-pulse"
-                                      style={{
-                                        background: sellAlert ? "#ef444422" : "#22c55e22",
-                                        color: sellAlert ? "#ef4444" : "#4ade80",
-                                        border: `1px solid ${sellAlert ? "#ef444444" : "#22c55e44"}`,
-                                      }}
-                                    >
-                                      {sellAlert ? "SELL" : "BUY"}
-                                    </span>
-                                  )}
-                                  {pinTagObjects.map((t) => (
-                                    <TagChip key={t.id} tag={t} />
-                                  ))}
-                                  <AlertBellCell symbol={pin.symbol} colors={colors} />
-                                </div>
-                                {/* LAST / %CHG / CHG sit on their own line under the
-                                symbol — as columns they pushed the signal grid far
-                                away from the ticker in a ~370px panel. */}
-                                {q &&
-                                  (() => {
-                                    // A move from a session that has already ended
-                                    // is dimmed and dated, so it cannot be read as
-                                    // today's.
-                                    const stale = staleMoveStyle(q);
-                                    return (
-                                      <div
-                                        className="font-mono whitespace-nowrap leading-tight"
-                                        title={stale?.title}
-                                      >
-                                        {price != null && (
-                                          <span
-                                            className="font-bold"
-                                            style={{ color: colors.text }}
-                                          >
-                                            ${fmtPrice(price)}
-                                          </span>
-                                        )}
-                                        <span
-                                          className="ml-1"
-                                          style={{ color: pctColor, opacity: stale?.opacity }}
-                                        >
-                                          <span className="text-[8px]">{isUp ? "▲" : "▼"}</span>
-                                          <span className="font-bold">{fmtPct(pct)}</span>
-                                          <span
-                                            className="text-[8px] ml-0.5"
-                                            style={{ opacity: 0.75 }}
-                                          >
-                                            {isUp ? "+" : ""}
-                                            {chg.toFixed(2)}
-                                          </span>
-                                        </span>
-                                        {stale?.tag && (
-                                          <span
-                                            className="text-[7px] ml-0.5 font-bold"
-                                            style={{ color: colors.textSecondary }}
-                                          >
-                                            {stale.tag}
-                                          </span>
-                                        )}
-                                        <SessionGlyph state={q.marketState} className="ml-1" />
-                                      </div>
-                                    );
-                                  })()}
-                                <SessionRow quote={q} colors={colors} />
-                                {pin.comment && (
-                                  <button
-                                    type="button"
-                                    className="flex items-center gap-0.5 text-[8px] hover:opacity-70 max-w-[120px]"
-                                    style={{ color: `${dotColor}99` }}
-                                    onClick={() =>
-                                      setExpandedComment(expandedComment === pin.id ? null : pin.id)
-                                    }
-                                  >
-                                    <MessageSquare className="h-2 w-2 shrink-0" />
-                                    <span
-                                      className={
-                                        expandedComment === pin.id
-                                          ? "whitespace-pre-wrap"
-                                          : "truncate"
-                                      }
-                                    >
-                                      {pin.comment}
-                                    </span>
-                                  </button>
-                                )}
-                              </td>
-                              {/* 3×2 signal grid — column order matches the header chips */}
-                              <td className="px-0.5 py-0.5 whitespace-nowrap">
-                                <div
-                                  className={`grid ${SIGNAL_GRID_COLS} gap-x-1 gap-y-0 text-right leading-tight`}
-                                >
-                                  <span>
-                                    <ScoreChip score={sig?.score} />
-                                  </span>
-                                  <span>
-                                    <TrendCell state={sig?.trend.state} />
-                                  </span>
-                                  <span>
-                                    <RsiCell rsi={sig?.rsi} />
-                                  </span>
-                                  <span>
-                                    <MacdCell macd={sig?.macd} />
-                                  </span>
-                                  <span>
-                                    <BreakoutCell sig={sig} />
-                                  </span>
-                                  <span>
-                                    <AtrCell atrPct={sig?.atrPct} />
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="px-1 py-0.5 text-right">
-                                <VolumeBar
-                                  current={q?.regularMarketVolume}
-                                  avg={q?.averageDailyVolume3Month}
-                                  rvol={sig?.rvol}
-                                  colors={colors}
-                                />
-                              </td>
-                              <td className="px-1 py-0.5 text-right">
-                                <PredictionCell summary={pmSummaries[pin.symbol]} colors={colors} />
-                              </td>
-                              <td className="px-1 py-0.5 text-right">
-                                <div className="flex items-center justify-end gap-1">
-                                  {pin.buyTarget != null ? (
-                                    <span
-                                      style={{ color: buyAlert ? "#4ade80" : colors.textSecondary }}
-                                    >
-                                      <span className="text-[8px]">B</span>$
-                                      {fmtPrice(pin.buyTarget)}
-                                      {price != null && (
-                                        <span
-                                          className="text-[8px] ml-0.5"
-                                          style={{ color: colors.textSecondary }}
-                                        >
-                                          ({(((pin.buyTarget - price) / price) * 100).toFixed(0)}%)
-                                        </span>
-                                      )}
-                                    </span>
-                                  ) : (
-                                    <span style={{ color: "#222" }}>—</span>
-                                  )}
-                                  <span style={{ color: "#333" }}>|</span>
-                                  {pin.sellTarget != null ? (
-                                    <span
-                                      style={{
-                                        color: sellAlert ? "#ef4444" : colors.textSecondary,
-                                      }}
-                                    >
-                                      <span className="text-[8px]">S</span>$
-                                      {fmtPrice(pin.sellTarget)}
-                                      {price != null && (
-                                        <span
-                                          className="text-[8px] ml-0.5"
-                                          style={{ color: colors.textSecondary }}
-                                        >
-                                          ({(((pin.sellTarget - price) / price) * 100).toFixed(0)}%)
-                                        </span>
-                                      )}
-                                    </span>
-                                  ) : (
-                                    <span style={{ color: "#222" }}>—</span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="px-1 py-0.5 text-right font-bold">
-                                {sincePin != null ? (
-                                  <div>
-                                    <span style={{ color: sincePin >= 0 ? "#00FF00" : "#FF0000" }}>
-                                      {fmtPct(sincePin)}
-                                    </span>
-                                    {pin.priceAtPin != null && (
-                                      <div
-                                        className="text-[8px]"
-                                        style={{ color: colors.textSecondary }}
-                                      >
-                                        @{fmtPrice(pin.priceAtPin)}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span style={{ color: colors.textSecondary }}>—</span>
-                                )}
-                              </td>
-                              <td className="px-1 py-0.5 text-center">
-                                <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
-                                  <button
-                                    type="button"
-                                    title="Edit"
-                                    onClick={() => setEditingId(isEditing ? null : pin.id)}
-                                  >
-                                    <Edit3
-                                      className="h-2.5 w-2.5"
-                                      style={{
-                                        color: isEditing ? colors.accent : colors.textSecondary,
-                                      }}
-                                    />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Delete"
-                                    onClick={() => handleDeletePin(pin.id)}
-                                  >
-                                    <Trash2 className="h-2.5 w-2.5 text-red-400" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          </SymbolContextMenu>
-                        );
-                      })}
-
-                      {/* Footer row */}
-                      {pins.length > 0 && (
-                        <tr
-                          style={{ borderTop: `1px solid ${colors.border}`, background: "#0a0a0a" }}
+                        {/* biome-ignore lint/a11y/useKeyWithClickEvents: the fold header mirrors MARKET MONITOR's RegionHeader; a keyboard fold is not built yet */}
+                        <td
+                          colSpan={cols}
+                          className={`px-1 py-0 cursor-pointer hover:bg-[#141414] ${TICK_REGION}`}
+                          style={{
+                            background: isDropTarget ? "#00FFFF1f" : "#0a0a0a",
+                            color: group.color,
+                            borderBottom: `1px solid ${colors.border}`,
+                            boxShadow: isDropTarget ? "inset 0 0 0 1px #00FFFF" : undefined,
+                          }}
+                          title="Drop a row here to move it into this group"
+                          onClick={() => toggleGroupFold(group.id)}
                         >
-                          <td className="px-1 py-0.5" colSpan={3}>
-                            <span
-                              className="text-[9px] font-bold tracking-wider"
-                              style={{ color: colors.accent }}
-                            >
-                              TOTAL {filteredPins.length} ASSETS
-                            </span>
-                            {(() => {
-                              const pcts = filteredPins
-                                .map((p) => quotes[p.symbol]?.regularMarketChangePercent)
-                                .filter((v): v is number => v != null);
-                              if (!pcts.length) return null;
-                              const avg = pcts.reduce((a, b) => a + b, 0) / pcts.length;
-                              return (
-                                <span
-                                  className="text-[9px] font-mono ml-2"
-                                  style={{ color: avg >= 0 ? "#00FF00" : "#FF0000" }}
-                                >
-                                  Avg:{fmtPct(avg)}
-                                </span>
-                              );
-                            })()}
-                          </td>
-                          {/* Signal grid — mean score + trend split, aligned to the
-                            first two cells of the 3-column grid above. */}
-                          <td className="px-0.5 py-0.5 whitespace-nowrap">
-                            <div
-                              className={`grid ${SIGNAL_GRID_COLS} gap-x-1 text-right text-[9px] font-mono`}
-                            >
-                              <span>
-                                {(() => {
-                                  const vals = filteredPins
-                                    .map((p) => signals[p.symbol]?.score)
-                                    .filter((v): v is number => v != null);
-                                  if (!vals.length) return null;
-                                  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-                                  return (
-                                    <span
-                                      className="font-bold"
-                                      style={{
-                                        color:
-                                          avg > 0
-                                            ? "#4ade80"
-                                            : avg < 0
-                                              ? "#f87171"
-                                              : colors.textSecondary,
-                                      }}
-                                    >
-                                      {avg > 0 ? "+" : ""}
-                                      {avg.toFixed(1)}
-                                    </span>
-                                  );
-                                })()}
-                              </span>
-                              <span>
-                                {(() => {
-                                  const states = filteredPins
-                                    .map((p) => signals[p.symbol]?.trend.state)
-                                    .filter(Boolean);
-                                  if (!states.length) return null;
-                                  const up = states.filter((s) => s === "UP").length;
-                                  const dn = states.filter((s) => s === "DOWN").length;
-                                  return (
-                                    <>
-                                      <span style={{ color: "#4ade80" }}>▲{up}</span>
-                                      <span style={{ color: colors.textSecondary }}>/</span>
-                                      <span style={{ color: "#f87171" }}>▼{dn}</span>
-                                    </>
-                                  );
-                                })()}
-                              </span>
-                              <span />
-                            </div>
-                          </td>
-                          {/* VOLUME · PM · BUY/SELL */}
-                          <td colSpan={3} />
-                          <td className="px-1 py-0.5 text-right text-[9px]">
-                            {(() => {
-                              const rets = filteredPins
-                                .map((p) => {
-                                  const q = quotes[p.symbol];
-                                  if (!q?.regularMarketPrice || !p.priceAtPin || p.priceAtPin <= 0)
-                                    return null;
-                                  return (
-                                    ((q.regularMarketPrice - p.priceAtPin) / p.priceAtPin) * 100
-                                  );
-                                })
-                                .filter((v): v is number => v != null);
-                              if (!rets.length) return null;
-                              const avg = rets.reduce((a, b) => a + b, 0) / rets.length;
-                              return (
-                                <span
-                                  className="font-bold"
-                                  style={{ color: avg >= 0 ? "#00FF00" : "#FF0000" }}
-                                >
-                                  Avg:{fmtPct(avg)}
-                                </span>
-                              );
-                            })()}
-                          </td>
-                          <td />
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            })()}
-        </div>
-      )}
+                          {folded ? "▸" : "▾"} {group.name.toUpperCase()}{" "}
+                          <span style={{ color: colors.textSecondary }}>{rows.length}</span>
+                          {isDropTarget && draggedPin && (
+                            <span style={{ color: "#00FFFF" }}> ← {draggedPin.symbol}</span>
+                          )}
+                        </td>
+                      </tr>,
+                      ...(folded ? [] : rows.map(rowFor)),
+                    ];
+                  })}
+                </tbody>
+              </table>
+            );
+          })()}
+      </div>
     </div>
   );
 });

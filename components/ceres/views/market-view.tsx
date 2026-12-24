@@ -1070,31 +1070,60 @@ function FieldChip({ field, colors }: { field: QuoteField; colors: typeof ceresC
   );
 }
 
-/** Static fundamentals, revealed on demand so they cost no vertical space. */
-function QuoteStatsPopover({
+/**
+ * Static fundamentals, revealed on demand so they cost no vertical space —
+ * behind the header price itself (2026-12-21; was a DETAILS button beside it).
+ * Hover opens after a beat (a pointer crossing the header must not flash it),
+ * leaving closes after a grace period long enough to move into the panel, and a
+ * click / tap toggles it, so a phone without hover still reaches it.
+ */
+const STATS_OPEN_MS = 200;
+const STATS_CLOSE_MS = 250;
+
+function QuotePriceDetails({
   fields,
   colors,
-}: { fields: QuoteField[]; colors: typeof ceresColors.dark }) {
-  const { open, toggle, pos, wrapRef, triggerRef } = useAnchoredPanel();
+  children,
+}: { fields: QuoteField[]; colors: typeof ceresColors.dark; children: React.ReactNode }) {
+  const { open, setOpen, toggle, pos, wrapRef, triggerRef } = useAnchoredPanel();
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  // Unmount: drop a pending open / close so it never fires on a gone panel.
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    []
+  );
 
-  if (fields.length === 0) return null;
+  if (fields.length === 0) return <>{children}</>;
 
+  const later = (ms: number, fn: () => void) => {
+    clear();
+    timer.current = setTimeout(fn, ms);
+  };
   return (
-    <div className="shrink-0" ref={wrapRef}>
+    <span
+      className="shrink-0"
+      ref={wrapRef}
+      onMouseEnter={() => later(STATS_OPEN_MS, () => !open && toggle())}
+      onMouseLeave={() => later(STATS_CLOSE_MS, () => setOpen(false))}
+    >
       <button
         ref={triggerRef}
         type="button"
-        className="flex items-center gap-0.5 px-1 text-[9px] font-mono border hover:opacity-70"
-        style={{
-          borderColor: open ? colors.accent : colors.border,
-          color: open ? colors.accent : colors.textSecondary,
-          background: open ? `${colors.accent}15` : "transparent",
+        className="cursor-default"
+        aria-expanded={open}
+        aria-label="Price — hover or click for fundamentals & reference data"
+        onClick={() => {
+          clear();
+          toggle();
         }}
-        onClick={toggle}
-        title="Fundamentals & reference data"
       >
-        DETAILS
-        <ChevronDown className="h-2.5 w-2.5" />
+        {children}
       </button>
       {open && pos && (
         <div
@@ -1113,7 +1142,7 @@ function QuoteStatsPopover({
           ))}
         </div>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -3188,12 +3217,14 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               {selectedLabel || displaySymbol({ symbol: selectedSymbol })}
             </button>
             {quote && (
-              <span
-                className="text-sm font-bold font-mono whitespace-nowrap shrink-0"
-                style={{ color: colors.text }}
-              >
-                {fmtQuote(selectedSymbol, quote.regularMarketPrice)}
-              </span>
+              <QuotePriceDetails fields={quoteFields.stat} colors={colors}>
+                <span
+                  className="text-sm font-bold font-mono whitespace-nowrap shrink-0"
+                  style={{ color: colors.text }}
+                >
+                  {fmtQuote(selectedSymbol, quote.regularMarketPrice)}
+                </span>
+              </QuotePriceDetails>
             )}
           </span>
           {quote && (
@@ -3224,7 +3255,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   <FieldChip key={f.label} field={f} colors={colors} />
                 ))}
               </span>
-              <QuoteStatsPopover fields={quoteFields.stat} colors={colors} />
               {/* Pre-buy CHECK of the chart symbol — opens STRUCTURE → CHECK
                       (the STRUCTURE panel lives under the watchlist). */}
               <CheckChip

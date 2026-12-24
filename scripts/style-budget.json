@@ -3,7 +3,6 @@
   "files": {
     "app/boot-watchdog.tsx": 1,
     "app/layout.tsx": 5,
-    "components/ceres/alerts/AlertBellCell.tsx": 1,
     "components/ceres/alerts/AlertPickerDialog.tsx": 6,
     "components/ceres/alerts/AlertsOnSymbolSubmenu.tsx": 1,
     "components/ceres/alerts/RuleErrorMark.tsx": 1,
@@ -98,7 +97,7 @@
     "components/ceres/views/calendar/FomcDotPlot.tsx": 3,
     "components/ceres/views/calendar/GooglePanel.tsx": 5,
     "components/ceres/views/calendar/index.tsx": 9,
-    "components/ceres/views/check-panel.tsx": 31,
+    "components/ceres/views/check-panel.tsx": 27,
     "components/ceres/views/depth-panel.tsx": 36,
     "components/ceres/views/discover-lists.tsx": 8,
     "components/ceres/views/fund/SlipBox.tsx": 1,
@@ -127,7 +126,7 @@
     "components/ceres/views/options/tape-posterior.tsx": 3,
     "components/ceres/views/options/tape-power.tsx": 2,
     "components/ceres/views/options/term-panel.tsx": 12,
-    "components/ceres/views/pinned-assets.tsx": 150,
+    "components/ceres/views/pinned-assets.tsx": 61,
     "components/ceres/views/portfolio/constants.ts": 15,
     "components/ceres/views/portfolio/helpers.ts": 4,
     "components/ceres/views/portfolio/index.tsx": 15,
@@ -233,5 +232,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 5546
+  "styleTotal": 5458
 }

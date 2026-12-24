@@ -28,6 +28,8 @@ const RAIL_HEIGHT = 18;
 const ICON_SIZE = 11;
 /** Gap between the rail and the bottom edge of the pane. */
 const RAIL_BOTTOM_PAD = 3;
+/** Pixels of the pane's floor the rail takes — the volume bars stand above it. */
+export const EVENT_RAIL_PX = RAIL_HEIGHT + RAIL_BOTTOM_PAD;
 /** Horizontal padding inside a chip. */
 const CHIP_PAD_X = 3;
 /** Every icon chip is the same width — nothing has to be measured to lay them out. */

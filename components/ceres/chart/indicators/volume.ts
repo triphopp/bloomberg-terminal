@@ -1,7 +1,8 @@
 /**
  * Volume Histogram Indicator
  *
- * Pane indicator rendering volume bars colored by candle direction.
+ * Volume bars colored by candle direction, drawn behind the candles along the
+ * floor of the price pane on a scale of their own (`priceScaleId: "vol"`).
  */
 
 import { columnar } from "../series-columns.ts";
@@ -16,7 +17,7 @@ export const createVolume: IndicatorFactory = (overrides = {}) => {
     id: "volume",
     name: "Volume",
     category: "volume",
-    type: "pane",
+    type: "overlay",
     description: "Volume histogram colored by price direction",
     minBars: 1,
     params: [

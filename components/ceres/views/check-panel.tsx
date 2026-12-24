@@ -8,7 +8,8 @@
  *
  * A list of conflicts, not a score: nothing here averages a lagging sector
  * against a calm VIX, and nothing says buy / sell / hold. The tier only sizes
- * (A ×1 · B ×0.5 · C ×0), capped by TRADE GUARD. plans/pre-buy-check.md.
+ * (A ×1 · B ×0.5 · C ×0), capped by TRADE GUARD, and its letter is not shown:
+ * the risks are named instead (lib/check-risk.ts). plans/pre-buy-check.md.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -27,6 +28,13 @@ import {
   useSymbolNews,
 } from "../hooks/usePrebuyCheck";
 import { apiGet } from "../lib/api";
+import {
+  type RiskLevel,
+  riskHeadline,
+  riskMeaning,
+  riskTooltip,
+  sizeCapText,
+} from "../lib/check-risk";
 import { QUAD_COLOR, QUAD_MEANING } from "../lib/rrg-quadrant";
 import { type RsSymbolOut, rsCell, rsPath, rsTrend, sessionLabel } from "../lib/rs-rating";
 import type { ceresColors } from "../lib/theme-config";
@@ -47,7 +55,14 @@ const STATE_MARK: Record<PrebuyCheckItem["state"], string> = {
   PASS: "✓",
   PENDING: "…",
 };
-const TIER_COLOR = { A: "#4CAF50", B: "#FFB300", C: "#FF4444" } as const;
+/** One risk amber, two or more red — the colours the tiers B and C had. */
+const LEVEL_COLOR: Record<RiskLevel, string> = {
+  none: STATE_COLOR.PASS,
+  open: STATE_COLOR.OPEN,
+  one: STATE_COLOR.OPEN,
+  many: STATE_COLOR.CONFLICT,
+  loading: STATE_COLOR.PENDING,
+};
 const CAT_COLOR: Record<PrebuyEvent["category"], string> = {
   COMPANY: "#FF4444",
   MACRO: "#FFB300",
@@ -160,26 +175,6 @@ function ImpactDetail({
   );
 }
 
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
-
-/** "CHECK C · 3 conflicts" — the chip text and its colour, or null for no chip. */
-export function checkHeadline(
-  data: PrebuyCheck | undefined
-): { text: string; color: string } | null {
-  if (!data || !data.applicable) return null;
-  const n = data.counts?.conflict ?? 0;
-  if (!data.tier)
-    return { text: `CHECK … ${n ? plural(n, "conflict") : "loading"}`, color: "#888888" };
-  const tail = n
-    ? plural(n, "conflict")
-    : (data.counts?.open ?? 0)
-      ? plural(data.counts?.open ?? 0, "open question")
-      : "no conflicts";
-  return { text: `CHECK ${data.tier} · ${tail}`, color: TIER_COLOR[data.tier] };
-}
-
 // ── Chart-header chip ────────────────────────────────────────────────────────
 
 export const CheckChip = memo(function CheckChip({
@@ -191,15 +186,14 @@ export const CheckChip = memo(function CheckChip({
 }) {
   const applies = checkApplies(symbol);
   const { data } = usePrebuyCheck(checkTarget(symbol), applies);
-  const head = checkHeadline(data);
-  if (!applies || !head) return null;
-  const conflicts = data?.checks.filter((c) => c.state === "CONFLICT").map((c) => c.title) ?? [];
+  const head = riskHeadline(data);
+  if (!applies || !head || !data) return null;
   return (
     <button
       type="button"
       className="text-[9px] font-bold font-mono whitespace-nowrap shrink-0 hover:opacity-70"
-      style={{ color: head.color }}
-      title={`${conflicts.length ? conflicts.join(" · ") : "Nothing measured argues against buying now"}\nOpen STRUCTURE → CHECK`}
+      style={{ color: LEVEL_COLOR[head.level] }}
+      title={riskTooltip(data)}
       onClick={onOpen}
     >
       {head.text}
@@ -233,7 +227,7 @@ export const CheckPanel = memo(function CheckPanel({
   const proxyOf = target && symbol && target !== symbol.toUpperCase() ? symbol.toUpperCase() : null;
   const { data, isLoading, isError, error, refetch } = usePrebuyCheck(target, applies);
   const news = useSymbolNews(target, applies);
-  // RS Rating — momentum against the whole US market, context only (not a check, not counted).
+  // RS Rating — momentum against its own market, context only (not a check, not counted).
   const rs = useQuery<RsSymbolOut>({
     queryKey: ["rs-symbol", target],
     queryFn: ({ signal }) => apiGet(`/api/rs/symbol/${encodeURIComponent(target ?? "")}`, signal),
@@ -305,7 +299,7 @@ export const CheckPanel = memo(function CheckPanel({
     );
   }
 
-  const head = checkHeadline(data);
+  const head = riskHeadline(data);
   const guard = data?.guard;
   const today = data?.as_of ?? new Date().toISOString().slice(0, 10);
 
@@ -336,16 +330,16 @@ export const CheckPanel = memo(function CheckPanel({
           </span>
         )}
         {head && (
-          <span className="font-bold" style={{ color: head.color }}>
-            {head.text.replace(/^CHECK /, "")}
+          <span className="font-bold" style={{ color: LEVEL_COLOR[head.level] }}>
+            {head.text}
           </span>
         )}
         {data?.size_multiplier != null && (
           <span
             style={{ color: colors.textSecondary }}
-            title="Size the tier allows, capped by TRADE GUARD"
+            title="Most of a normal-size buy these risks leave room for: none 100% · one risk, or two unanswered 50% · two risks 0% — and never above TRADE GUARD"
           >
-            size ×{data.size_multiplier}
+            {sizeCapText(data.size_multiplier)}
           </span>
         )}
         {guard && guard.light !== "GREEN" && (
@@ -396,6 +390,9 @@ export const CheckPanel = memo(function CheckPanel({
             </span>
             <span className="min-w-0">
               <CheckTitle c={c} color={c.state === "PASS" ? colors.textSecondary : colors.text} />
+              {riskMeaning(c) && (
+                <span className={`block ${fsSmall} text-bb-text-sec`}>{riskMeaning(c)}</span>
+              )}
               {c.detail && (
                 <span
                   className={`block truncate ${fsSmall}`}
@@ -618,7 +615,7 @@ function MonthStrip({
   );
 }
 
-/** RS against every ranked US stock (backend/rs_rating.py) — context, not a check. */
+/** RS against the ranked shares of its own market (backend/rs_rating.py) — context, not a check. */
 function RsBlock({ d, cls }: { d: RsSymbolOut; cls: string }) {
   const r = d.row;
   const trend = r ? rsTrend(r.rs, r.rs_3m) : null;
@@ -628,7 +625,7 @@ function RsBlock({ d, cls }: { d: RsSymbolOut; cls: string }) {
       <div className={`flex items-center gap-2 ${cls} text-bb-text-sec`}>
         <span
           className="whitespace-nowrap"
-          title="Relative strength vs SPY, percentile among the S&P 500 members"
+          title={`Relative strength vs ${d.reference}, percentile among ${d.market === "TH" ? "SET shares" : "the S&P 500 members"}`}
         >
           RS · {d.universe?.name ?? "US"} · CLOSE {sessionLabel(d.session).toUpperCase()}
         </span>
@@ -636,7 +633,11 @@ function RsBlock({ d, cls }: { d: RsSymbolOut; cls: string }) {
       </div>
       {!r ? (
         <div className={`${cls} text-bb-text-dim`}>
-          not ranked — not an S&P 500 member, or under 120 sessions of history
+          not ranked —{" "}
+          {d.market === "TH"
+            ? "a fund, a mai share, listed after our SET list, suspended"
+            : "not an S&P 500 member"}
+          , or under 120 sessions of history
         </div>
       ) : (
         <>
@@ -652,7 +653,7 @@ function RsBlock({ d, cls }: { d: RsSymbolOut; cls: string }) {
             {r.ret3m !== undefined && (
               <span
                 className={`${cls} whitespace-nowrap text-bb-text-sec`}
-                title="The price's own 3-month return, not against SPY — RS is relative, so a low RS can still be a rising price"
+                title="The price's own 3-month return, not against the market — RS is relative, so a low RS can still be a rising price"
               >
                 price 3M {r.ret3m == null ? "—" : `${r.ret3m > 0 ? "+" : ""}${r.ret3m.toFixed(1)}%`}{" "}
                 abs
