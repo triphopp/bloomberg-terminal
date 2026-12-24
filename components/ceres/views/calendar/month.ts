@@ -144,6 +144,8 @@ const KIND_SHORT: Record<string, string> = {
   TRACK: "ตัวเลข",
   EXPIRY: "OPT หมดอายุ",
   REVIEW: "ทบทวน HOLD",
+  RENEWAL: "ต้นทุน",
+  LOAN: "เงินกู้",
   // Fed Board appearances (backend/fed_board_calendar.py) — the macro codes stay as they are.
   FEDSPEAK: "Fed พูด",
   TESTIMONY: "Fed ให้การ",
@@ -187,8 +189,13 @@ const MONTHS_TH_SHORT = [
   "ธ.ค.",
 ] as const;
 
+/** "28 ต.ค. 2026" */
+export function shortDay(day: string): string {
+  const { y, m0, d } = parts(day);
+  return `${d} ${MONTHS_TH_SHORT[m0]} ${y}`;
+}
+
 /** "พ. 28 ต.ค. 2026" */
 export function dayTitle(day: string): string {
-  const { y, m0, d } = parts(day);
-  return `${WEEKDAYS[weekdayMon0(day)]}. ${d} ${MONTHS_TH_SHORT[m0]} ${y}`;
+  return `${WEEKDAYS[weekdayMon0(day)]}. ${shortDay(day)}`;
 }

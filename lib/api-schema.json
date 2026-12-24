@@ -2765,6 +2765,1291 @@
         "title": "HedgeTestOut",
         "type": "object"
       },
+      "LoanCase": {
+        "additionalProperties": false,
+        "properties": {
+          "case": {
+            "description": "NOW = carrying on",
+            "enum": [
+              "NOW",
+              "ONCE",
+              "ONCE_SMALLER",
+              "EACH",
+              "CLOSE",
+              "RATE"
+            ],
+            "title": "Case",
+            "type": "string"
+          },
+          "interest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "still to come",
+            "title": "Interest"
+          },
+          "months_sooner": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "negative = later",
+            "title": "Months Sooner"
+          },
+          "paid_now": {
+            "description": "today, the penalty with it",
+            "title": "Paid Now",
+            "type": "number"
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "each payment after today; FLEXIBLE: a month",
+            "title": "Payment"
+          },
+          "payments": {
+            "title": "Payments",
+            "type": "integer"
+          },
+          "payoff_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoff Date"
+          },
+          "penalty": {
+            "title": "Penalty",
+            "type": "number"
+          },
+          "rate": {
+            "description": "percent a year from tomorrow, as a reducing rate",
+            "title": "Rate",
+            "type": "number"
+          },
+          "saved": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "interest and penalty less than NOW; negative = more",
+            "title": "Saved"
+          },
+          "to_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "from today to the end, paid_now with it",
+            "title": "To Pay"
+          }
+        },
+        "required": [
+          "case",
+          "rate",
+          "payment",
+          "payments",
+          "payoff_date",
+          "paid_now",
+          "penalty",
+          "to_pay",
+          "interest",
+          "saved",
+          "months_sooner"
+        ],
+        "title": "LoanCase",
+        "type": "object"
+      },
+      "LoanCostOut": {
+        "additionalProperties": false,
+        "properties": {
+          "arrears": {
+            "title": "Arrears",
+            "type": "number"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "left of the credit limit",
+            "title": "Available"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "number"
+          },
+          "effective_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "with the fees kept back, over the agreed plan",
+            "title": "Effective Rate"
+          },
+          "fee_cost": {
+            "title": "Fee Cost",
+            "type": "number"
+          },
+          "fees_due": {
+            "title": "Fees Due",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installment"
+          },
+          "interest_cost": {
+            "description": "all interest so far, paid or not",
+            "title": "Interest Cost",
+            "type": "number"
+          },
+          "interest_due": {
+            "title": "Interest Due",
+            "type": "number"
+          },
+          "interest_left": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "still to come until payoff_date",
+            "title": "Interest Left"
+          },
+          "interest_month": {
+            "description": "a month's interest now: pay less and the debt grows",
+            "title": "Interest Month",
+            "type": "number"
+          },
+          "needed_per_month": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEXIBLE with a due date: to be done by then",
+            "title": "Needed Per Month"
+          },
+          "next_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Amount"
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Date"
+          },
+          "overdue_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overdue Since"
+          },
+          "overpaid": {
+            "description": "paid above all that was owed: an entry must be wrong",
+            "title": "Overpaid",
+            "type": "number"
+          },
+          "owed": {
+            "description": "principal + interest + fees, today",
+            "title": "Owed",
+            "type": "number"
+          },
+          "pace": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEXIBLE: paid a month lately; null = under 3 months of record",
+            "title": "Pace"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "number"
+          },
+          "paid_fees": {
+            "title": "Paid Fees",
+            "type": "number"
+          },
+          "paid_interest": {
+            "title": "Paid Interest",
+            "type": "number"
+          },
+          "paid_principal": {
+            "title": "Paid Principal",
+            "type": "number"
+          },
+          "paid_this_month": {
+            "title": "Paid This Month",
+            "type": "number"
+          },
+          "payoff_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEXIBLE: an estimate from `pace`",
+            "title": "Payoff Date"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "number"
+          },
+          "rate": {
+            "description": "percent a year today, as a reducing rate",
+            "title": "Rate",
+            "type": "number"
+          },
+          "schedule": {
+            "description": "the payments still to come",
+            "items": {
+              "$ref": "#/components/schemas/LoanPlanned"
+            },
+            "title": "Schedule",
+            "type": "array"
+          },
+          "share": {
+            "description": "how much of the money received went into the portfolio, 0 to 1",
+            "title": "Share",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "upcoming",
+              "open",
+              "overdue",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "to_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "all the payments still to come until payoff_date",
+            "title": "To Pay"
+          },
+          "whole_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "interest and fees from the first day to payoff_date",
+            "title": "Whole Cost"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "principal",
+          "interest_due",
+          "fees_due",
+          "owed",
+          "drawn",
+          "paid",
+          "paid_principal",
+          "paid_interest",
+          "paid_fees",
+          "interest_cost",
+          "fee_cost",
+          "rate",
+          "effective_rate",
+          "installment",
+          "next_date",
+          "next_amount",
+          "days_left",
+          "arrears",
+          "overdue_since",
+          "payoff_date",
+          "interest_left",
+          "interest_month",
+          "paid_this_month",
+          "pace",
+          "needed_per_month",
+          "available",
+          "overpaid",
+          "to_pay",
+          "whole_cost",
+          "share",
+          "schedule"
+        ],
+        "title": "LoanCostOut",
+        "type": "object"
+      },
+      "LoanEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "adjusted": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CHECK: the lender's figure less ours",
+            "title": "Adjusted"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "principal owed after it",
+            "title": "Balance"
+          },
+          "book_amount": {
+            "description": "how much of it went into or came out of the portfolio",
+            "title": "Book Amount",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "fee": {
+            "description": "DRAW: kept back by the lender",
+            "title": "Fee",
+            "type": "number"
+          },
+          "fees": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fees"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "interest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest"
+          },
+          "kind": {
+            "description": "CHECK = the lender's own balance",
+            "enum": [
+              "DRAW",
+              "PAYMENT",
+              "FEE",
+              "CHECK"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "paid_from": {
+            "anyOf": [
+              {
+                "enum": [
+                  "POCKET",
+                  "BOOK"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid From"
+          },
+          "prepay_effect": {
+            "anyOf": [
+              {
+                "const": "SMALLER",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepay Effect"
+          },
+          "principal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal"
+          },
+          "reversed": {
+            "description": "undone: counted nowhere, the split is null",
+            "title": "Reversed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "kind",
+          "amount",
+          "fee",
+          "book_amount",
+          "prepay_effect",
+          "paid_from",
+          "account_id",
+          "note",
+          "reversed",
+          "principal",
+          "interest",
+          "fees",
+          "balance",
+          "adjusted"
+        ],
+        "title": "LoanEntry",
+        "type": "object"
+      },
+      "LoanInvested": {
+        "additionalProperties": false,
+        "description": "The part of all loans that is in the portfolio, each by its `share`.",
+        "properties": {
+          "cost": {
+            "description": "interest and fees so far, paid or not",
+            "title": "Cost",
+            "type": "number"
+          },
+          "owed": {
+            "description": "principal + interest + fees not paid yet",
+            "title": "Owed",
+            "type": "number"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "number"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percent a year with fees, weighted by principal; null = nothing owed",
+            "title": "Rate"
+          }
+        },
+        "required": [
+          "principal",
+          "owed",
+          "cost",
+          "rate"
+        ],
+        "title": "LoanInvested",
+        "type": "object"
+      },
+      "LoanOut": {
+        "additionalProperties": false,
+        "properties": {
+          "arrears": {
+            "title": "Arrears",
+            "type": "number"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "left of the credit limit",
+            "title": "Available"
+          },
+          "compound_unpaid": {
+            "title": "Compound Unpaid",
+            "type": "boolean"
+          },
+          "contract_installment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "typed from the contract; null = worked out",
+            "title": "Contract Installment"
+          },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Limit"
+          },
+          "day_count": {
+            "enum": [
+              "ACTUAL",
+              "MONTHLY"
+            ],
+            "title": "Day Count",
+            "type": "string"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "number"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "effective_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "with the fees kept back, over the agreed plan",
+            "title": "Effective Rate"
+          },
+          "entries": {
+            "description": "oldest first",
+            "items": {
+              "$ref": "#/components/schemas/LoanEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "fee_cost": {
+            "title": "Fee Cost",
+            "type": "number"
+          },
+          "fees_due": {
+            "title": "Fees Due",
+            "type": "number"
+          },
+          "first_payment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Payment"
+          },
+          "frequency_months": {
+            "title": "Frequency Months",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installment"
+          },
+          "interest_cost": {
+            "description": "all interest so far, paid or not",
+            "title": "Interest Cost",
+            "type": "number"
+          },
+          "interest_due": {
+            "title": "Interest Due",
+            "type": "number"
+          },
+          "interest_left": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "still to come until payoff_date",
+            "title": "Interest Left"
+          },
+          "interest_month": {
+            "description": "a month's interest now: pay less and the debt grows",
+            "title": "Interest Month",
+            "type": "number"
+          },
+          "lender": {
+            "title": "Lender",
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "ANNUITY",
+              "EQUAL_PRINCIPAL",
+              "INTEREST_ONLY",
+              "BULLET",
+              "FLEXIBLE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "min_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Payment"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needed_per_month": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEXIBLE with a due date: to be done by then",
+            "title": "Needed Per Month"
+          },
+          "next_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Amount"
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Date"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "overdue_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overdue Since"
+          },
+          "overpaid": {
+            "description": "paid above all that was owed: an entry must be wrong",
+            "title": "Overpaid",
+            "type": "number"
+          },
+          "owed": {
+            "description": "principal + interest + fees, today",
+            "title": "Owed",
+            "type": "number"
+          },
+          "pace": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEXIBLE: paid a month lately; null = under 3 months of record",
+            "title": "Pace"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "number"
+          },
+          "paid_fees": {
+            "title": "Paid Fees",
+            "type": "number"
+          },
+          "paid_interest": {
+            "title": "Paid Interest",
+            "type": "number"
+          },
+          "paid_principal": {
+            "title": "Paid Principal",
+            "type": "number"
+          },
+          "paid_this_month": {
+            "title": "Paid This Month",
+            "type": "number"
+          },
+          "payoff_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEXIBLE: an estimate from `pace`",
+            "title": "Payoff Date"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "number"
+          },
+          "rate": {
+            "description": "percent a year today, as a reducing rate",
+            "title": "Rate",
+            "type": "number"
+          },
+          "rate_basis": {
+            "enum": [
+              "REDUCING",
+              "FLAT"
+            ],
+            "title": "Rate Basis",
+            "type": "string"
+          },
+          "rates": {
+            "description": "oldest first, as agreed (a flat rate stays flat here)",
+            "items": {
+              "$ref": "#/components/schemas/LoanRate"
+            },
+            "title": "Rates",
+            "type": "array"
+          },
+          "schedule": {
+            "description": "the payments still to come",
+            "items": {
+              "$ref": "#/components/schemas/LoanPlanned"
+            },
+            "title": "Schedule",
+            "type": "array"
+          },
+          "share": {
+            "description": "how much of the money received went into the portfolio, 0 to 1",
+            "title": "Share",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "upcoming",
+              "open",
+              "overdue",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "term_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Months"
+          },
+          "to_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "all the payments still to come until payoff_date",
+            "title": "To Pay"
+          },
+          "whole_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "interest and fees from the first day to payoff_date",
+            "title": "Whole Cost"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "principal",
+          "interest_due",
+          "fees_due",
+          "owed",
+          "drawn",
+          "paid",
+          "paid_principal",
+          "paid_interest",
+          "paid_fees",
+          "interest_cost",
+          "fee_cost",
+          "rate",
+          "effective_rate",
+          "installment",
+          "next_date",
+          "next_amount",
+          "days_left",
+          "arrears",
+          "overdue_since",
+          "payoff_date",
+          "interest_left",
+          "interest_month",
+          "paid_this_month",
+          "pace",
+          "needed_per_month",
+          "available",
+          "overpaid",
+          "to_pay",
+          "whole_cost",
+          "share",
+          "schedule",
+          "name",
+          "lender",
+          "method",
+          "frequency_months",
+          "term_months",
+          "first_payment",
+          "rates",
+          "rate_basis",
+          "day_count",
+          "compound_unpaid",
+          "contract_installment",
+          "min_payment",
+          "credit_limit",
+          "due_date",
+          "note",
+          "entries"
+        ],
+        "title": "LoanOut",
+        "type": "object"
+      },
+      "LoanPaymentPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "arrears": {
+            "title": "Arrears",
+            "type": "number"
+          },
+          "fees": {
+            "title": "Fees",
+            "type": "number"
+          },
+          "interest": {
+            "title": "Interest",
+            "type": "number"
+          },
+          "interest_due": {
+            "title": "Interest Due",
+            "type": "number"
+          },
+          "interest_left": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Left"
+          },
+          "interest_left_before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Left Before"
+          },
+          "overpaid": {
+            "title": "Overpaid",
+            "type": "number"
+          },
+          "owed": {
+            "description": "after it",
+            "title": "Owed",
+            "type": "number"
+          },
+          "payoff_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoff Before"
+          },
+          "payoff_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoff Date"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "number"
+          }
+        },
+        "required": [
+          "principal",
+          "interest",
+          "fees",
+          "overpaid",
+          "owed",
+          "interest_due",
+          "arrears",
+          "payoff_date",
+          "payoff_before",
+          "interest_left",
+          "interest_left_before"
+        ],
+        "title": "LoanPaymentPreview",
+        "type": "object"
+      },
+      "LoanPlanned": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "balance": {
+            "description": "principal owed after it",
+            "title": "Balance",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "fees": {
+            "title": "Fees",
+            "type": "number"
+          },
+          "interest": {
+            "title": "Interest",
+            "type": "number"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "amount",
+          "principal",
+          "interest",
+          "fees",
+          "balance"
+        ],
+        "title": "LoanPlanned",
+        "type": "object"
+      },
+      "LoanRate": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "the first day at this rate",
+            "title": "From",
+            "type": "string"
+          },
+          "rate": {
+            "description": "percent a year",
+            "title": "Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "rate"
+        ],
+        "title": "LoanRate",
+        "type": "object"
+      },
+      "LoanTotalsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "fee_cost": {
+            "title": "Fee Cost",
+            "type": "number"
+          },
+          "interest_cost": {
+            "title": "Interest Cost",
+            "type": "number"
+          },
+          "invested": {
+            "$ref": "#/components/schemas/LoanInvested"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "owed": {
+            "title": "Owed",
+            "type": "number"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "number"
+          }
+        },
+        "required": [
+          "open",
+          "owed",
+          "principal",
+          "interest_cost",
+          "fee_cost",
+          "invested"
+        ],
+        "title": "LoanTotalsOut",
+        "type": "object"
+      },
+      "LoanWhatIfOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "NOW first",
+            "items": {
+              "$ref": "#/components/schemas/LoanCase"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "LoanWhatIfOut",
+        "type": "object"
+      },
+      "LoansOut": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "description": "late first, then the soonest payment, closed last",
+            "items": {
+              "$ref": "#/components/schemas/LoanOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LoanTotalsOut"
+          }
+        },
+        "required": [
+          "as_of",
+          "items",
+          "totals"
+        ],
+        "title": "LoansOut",
+        "type": "object"
+      },
       "NetDeltaOut": {
         "additionalProperties": false,
         "properties": {
@@ -6118,6 +7403,401 @@
           "rows"
         ],
         "title": "SpfTable",
+        "type": "object"
+      },
+      "SubscriptionCostOut": {
+        "additionalProperties": false,
+        "properties": {
+          "can_resume": {
+            "description": "cancelled, and undoing it adds no charge of a past day",
+            "title": "Can Resume",
+            "type": "boolean"
+          },
+          "charges": {
+            "description": "how many times it has been charged",
+            "title": "Charges",
+            "type": "integer"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "days to next_date, or else to renew_on; below 0 = waiting to be renewed",
+            "title": "Days Left"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Date"
+          },
+          "next_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the price on next_date, or else on renew_on",
+            "title": "Next Price"
+          },
+          "paid_thb": {
+            "description": "each charge at the rate of its own day",
+            "title": "Paid Thb",
+            "type": "number"
+          },
+          "paid_this_year_thb": {
+            "title": "Paid This Year Thb",
+            "type": "number"
+          },
+          "per_month_thb": {
+            "description": "0 once nothing more is charged for",
+            "title": "Per Month Thb",
+            "type": "number"
+          },
+          "price": {
+            "description": "today's price, in the subscription's currency",
+            "title": "Price",
+            "type": "number"
+          },
+          "renew_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a term paid in full: the day of the next charge if the user renews; not counted until then",
+            "title": "Renew On"
+          },
+          "status": {
+            "description": "paid = paid once, done",
+            "enum": [
+              "upcoming",
+              "active",
+              "ended",
+              "paid"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usable_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "paid up to this day; only when no charge follows",
+            "title": "Usable Until"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "price",
+          "charges",
+          "paid_thb",
+          "paid_this_year_thb",
+          "per_month_thb",
+          "next_date",
+          "renew_on",
+          "next_price",
+          "days_left",
+          "usable_until",
+          "can_resume"
+        ],
+        "title": "SubscriptionCostOut",
+        "type": "object"
+      },
+      "SubscriptionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "can_resume": {
+            "description": "cancelled, and undoing it adds no charge of a past day",
+            "title": "Can Resume",
+            "type": "boolean"
+          },
+          "cancelled_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled On"
+          },
+          "charges": {
+            "description": "how many times it has been charged",
+            "title": "Charges",
+            "type": "integer"
+          },
+          "currency": {
+            "enum": [
+              "THB",
+              "USD"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "cycle_months": {
+            "description": "0 = paid once, on start_date",
+            "title": "Cycle Months",
+            "type": "integer"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "days to next_date, or else to renew_on; below 0 = waiting to be renewed",
+            "title": "Days Left"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "taken for this many months; null = until cancelled",
+            "title": "Months"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Date"
+          },
+          "next_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the price on next_date, or else on renew_on",
+            "title": "Next Price"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "paid_thb": {
+            "description": "each charge at the rate of its own day",
+            "title": "Paid Thb",
+            "type": "number"
+          },
+          "paid_this_year_thb": {
+            "title": "Paid This Year Thb",
+            "type": "number"
+          },
+          "per_month_thb": {
+            "description": "0 once nothing more is charged for",
+            "title": "Per Month Thb",
+            "type": "number"
+          },
+          "price": {
+            "description": "today's price, in the subscription's currency",
+            "title": "Price",
+            "type": "number"
+          },
+          "prices": {
+            "description": "oldest first",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionPrice"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "renew_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a term paid in full: the day of the next charge if the user renews; not counted until then",
+            "title": "Renew On"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          },
+          "status": {
+            "description": "paid = paid once, done",
+            "enum": [
+              "upcoming",
+              "active",
+              "ended",
+              "paid"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usable_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "paid up to this day; only when no charge follows",
+            "title": "Usable Until"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "price",
+          "charges",
+          "paid_thb",
+          "paid_this_year_thb",
+          "per_month_thb",
+          "next_date",
+          "renew_on",
+          "next_price",
+          "days_left",
+          "usable_until",
+          "can_resume",
+          "name",
+          "currency",
+          "cycle_months",
+          "start_date",
+          "months",
+          "cancelled_on",
+          "prices",
+          "note"
+        ],
+        "title": "SubscriptionOut",
+        "type": "object"
+      },
+      "SubscriptionPrice": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "the first charge at this price",
+            "title": "From",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "price"
+        ],
+        "title": "SubscriptionPrice",
+        "type": "object"
+      },
+      "SubscriptionTotalsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "paid_thb": {
+            "title": "Paid Thb",
+            "type": "number"
+          },
+          "paid_this_year_thb": {
+            "title": "Paid This Year Thb",
+            "type": "number"
+          },
+          "per_month_thb": {
+            "title": "Per Month Thb",
+            "type": "number"
+          },
+          "per_year_thb": {
+            "title": "Per Year Thb",
+            "type": "number"
+          }
+        },
+        "required": [
+          "active",
+          "per_month_thb",
+          "per_year_thb",
+          "paid_thb",
+          "paid_this_year_thb"
+        ],
+        "title": "SubscriptionTotalsOut",
+        "type": "object"
+      },
+      "SubscriptionsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "description": "the soonest charge first",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SubscriptionTotalsOut"
+          }
+        },
+        "required": [
+          "as_of",
+          "items",
+          "totals"
+        ],
+        "title": "SubscriptionsOut",
         "type": "object"
       }
     }

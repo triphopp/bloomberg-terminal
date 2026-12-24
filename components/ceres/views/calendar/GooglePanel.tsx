@@ -210,7 +210,7 @@ export function GooglePanel({ colors }: { colors: Colors }) {
               disabled={busy !== null}
               title={
                 c === "PORT"
-                  ? "วันหมดอายุ option และ HOLD review — ข้อมูลพอร์ตจะไปอยู่ใน Google"
+                  ? "วันหมดอายุ option, HOLD review วันจ่ายต้นทุนการลงทุน และวันจ่ายเงินกู้ — ข้อมูลพอร์ตจะไปอยู่ใน Google"
                   : undefined
               }
               onClick={() =>

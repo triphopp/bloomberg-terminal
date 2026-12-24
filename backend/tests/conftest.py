@@ -57,6 +57,14 @@ def _no_v7_quote_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_dividend_dates(monkeypatch):
+    """No test asks SETTRADE, Alpaca or Yahoo for a pay date (dividend_dates.py)."""
+    import dividend_dates
+    monkeypatch.setattr(dividend_dates, "_source", lambda symbol: None)
+    monkeypatch.setattr(dividend_dates, "_from_yahoo_calendar", lambda symbol, ex_date: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_short_rate(monkeypatch):
     """The US short rate comes from FRED / Yahoo (risk_free.py): tests get its fallback."""
     import risk_free

@@ -1027,6 +1027,202 @@ class BrokerOpeningResult(_Shape):
     latest_after: list[BrokerOpeningEntry]
 
 
+# ── /api/v2/portfolio/subscriptions (backend/subscriptions.py) ───────────────
+
+
+class SubscriptionPrice(_Shape):
+    from_: str = Field(alias="from", description="the first charge at this price")
+    price: float
+
+
+class SubscriptionCostOut(_Shape):
+    id: str
+    status: Literal["upcoming", "active", "ended", "paid"] = Field(description="paid = paid once, done")
+    price: float = Field(description="today's price, in the subscription's currency")
+    charges: int = Field(description="how many times it has been charged")
+    paid_thb: float = Field(description="each charge at the rate of its own day")
+    paid_this_year_thb: float
+    per_month_thb: float = Field(description="0 once nothing more is charged for")
+    next_date: str | None
+    renew_on: str | None = Field(description="a term paid in full: the day of the next charge if the user renews; not counted until then")
+    next_price: float | None = Field(description="the price on next_date, or else on renew_on")
+    days_left: int | None = Field(description="days to next_date, or else to renew_on; below 0 = waiting to be renewed")
+    usable_until: str | None = Field(description="paid up to this day; only when no charge follows")
+    can_resume: bool = Field(description="cancelled, and undoing it adds no charge of a past day")
+
+
+class SubscriptionOut(SubscriptionCostOut):
+    name: str
+    currency: Literal["THB", "USD"]
+    cycle_months: int = Field(description="0 = paid once, on start_date")
+    start_date: str
+    months: int | None = Field(description="taken for this many months; null = until cancelled")
+    cancelled_on: str | None
+    prices: list[SubscriptionPrice] = Field(description="oldest first")
+    note: str
+
+
+class SubscriptionTotalsOut(_Shape):
+    active: int
+    per_month_thb: float
+    per_year_thb: float
+    paid_thb: float
+    paid_this_year_thb: float
+
+
+class SubscriptionsOut(_Shape):
+    as_of: str
+    items: list[SubscriptionOut] = Field(description="the soonest charge first")
+    totals: SubscriptionTotalsOut
+
+
+# ── /api/v2/portfolio/loans (backend/loans.py) ───────────────────────────────
+
+
+class LoanRate(_Shape):
+    from_: str = Field(alias="from", description="the first day at this rate")
+    rate: float = Field(description="percent a year")
+
+
+class LoanPlanned(_Shape):
+    date: str
+    amount: float
+    principal: float
+    interest: float
+    fees: float
+    balance: float = Field(description="principal owed after it")
+
+
+class LoanEntry(_Shape):
+    id: str
+    date: str
+    kind: Literal["DRAW", "PAYMENT", "FEE", "CHECK"] = Field(description="CHECK = the lender's own balance")
+    amount: float
+    fee: float = Field(description="DRAW: kept back by the lender")
+    book_amount: float = Field(description="how much of it went into or came out of the portfolio")
+    prepay_effect: Literal["SMALLER"] | None
+    paid_from: Literal["POCKET", "BOOK"] | None
+    account_id: str | None
+    note: str
+    reversed: bool = Field(description="undone: counted nowhere, the split is null")
+    principal: float | None
+    interest: float | None
+    fees: float | None
+    balance: float | None = Field(description="principal owed after it")
+    adjusted: float | None = Field(description="CHECK: the lender's figure less ours")
+
+
+class LoanCostOut(_Shape):
+    id: str
+    status: Literal["upcoming", "open", "overdue", "closed"]
+    principal: float
+    interest_due: float
+    fees_due: float
+    owed: float = Field(description="principal + interest + fees, today")
+    drawn: float
+    paid: float
+    paid_principal: float
+    paid_interest: float
+    paid_fees: float
+    interest_cost: float = Field(description="all interest so far, paid or not")
+    fee_cost: float
+    rate: float = Field(description="percent a year today, as a reducing rate")
+    effective_rate: float | None = Field(description="with the fees kept back, over the agreed plan")
+    installment: float | None
+    next_date: str | None
+    next_amount: float | None
+    days_left: int | None
+    arrears: float
+    overdue_since: str | None
+    payoff_date: str | None = Field(description="FLEXIBLE: an estimate from `pace`")
+    interest_left: float | None = Field(description="still to come until payoff_date")
+    interest_month: float = Field(description="a month's interest now: pay less and the debt grows")
+    paid_this_month: float
+    pace: float | None = Field(description="FLEXIBLE: paid a month lately; null = under 3 months of record")
+    needed_per_month: float | None = Field(description="FLEXIBLE with a due date: to be done by then")
+    available: float | None = Field(description="left of the credit limit")
+    overpaid: float = Field(description="paid above all that was owed: an entry must be wrong")
+    to_pay: float | None = Field(description="all the payments still to come until payoff_date")
+    whole_cost: float | None = Field(description="interest and fees from the first day to payoff_date")
+    share: float = Field(description="how much of the money received went into the portfolio, 0 to 1")
+    schedule: list[LoanPlanned] = Field(description="the payments still to come")
+
+
+class LoanOut(LoanCostOut):
+    name: str
+    lender: str
+    method: Literal["ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "BULLET", "FLEXIBLE"]
+    frequency_months: int
+    term_months: int | None
+    first_payment: str | None
+    rates: list[LoanRate] = Field(description="oldest first, as agreed (a flat rate stays flat here)")
+    rate_basis: Literal["REDUCING", "FLAT"]
+    day_count: Literal["ACTUAL", "MONTHLY"]
+    compound_unpaid: bool
+    contract_installment: float | None = Field(description="typed from the contract; null = worked out")
+    min_payment: float | None
+    credit_limit: float | None
+    due_date: str | None
+    note: str
+    entries: list[LoanEntry] = Field(description="oldest first")
+
+
+class LoanInvested(_Shape):
+    """The part of all loans that is in the portfolio, each by its `share`."""
+
+    principal: float
+    owed: float = Field(description="principal + interest + fees not paid yet")
+    cost: float = Field(description="interest and fees so far, paid or not")
+    rate: float | None = Field(description="percent a year with fees, weighted by principal; null = nothing owed")
+
+
+class LoanTotalsOut(_Shape):
+    open: int
+    owed: float
+    principal: float
+    interest_cost: float
+    fee_cost: float
+    invested: LoanInvested
+
+
+class LoansOut(_Shape):
+    as_of: str
+    items: list[LoanOut] = Field(description="late first, then the soonest payment, closed last")
+    totals: LoanTotalsOut
+
+
+class LoanCase(_Shape):
+    case: Literal["NOW", "ONCE", "ONCE_SMALLER", "EACH", "CLOSE", "RATE"] = Field(description="NOW = carrying on")
+    rate: float = Field(description="percent a year from tomorrow, as a reducing rate")
+    payment: float | None = Field(description="each payment after today; FLEXIBLE: a month")
+    payments: int
+    payoff_date: str | None
+    paid_now: float = Field(description="today, the penalty with it")
+    penalty: float
+    to_pay: float | None = Field(description="from today to the end, paid_now with it")
+    interest: float | None = Field(description="still to come")
+    saved: float | None = Field(description="interest and penalty less than NOW; negative = more")
+    months_sooner: int | None = Field(description="negative = later")
+
+
+class LoanWhatIfOut(_Shape):
+    items: list[LoanCase] = Field(description="NOW first")
+
+
+class LoanPaymentPreview(_Shape):
+    principal: float
+    interest: float
+    fees: float
+    overpaid: float
+    owed: float = Field(description="after it")
+    interest_due: float
+    arrears: float
+    payoff_date: str | None
+    payoff_before: str | None
+    interest_left: float | None
+    interest_left_before: float | None
+
+
 class DividendAmounts(_Shape):
     """Received = the pay date has come; pending = declared, not paid yet."""
 
@@ -1073,6 +1269,7 @@ SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
     ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
-    BrokerOpeningsOut, BrokerOpeningResult,
+    BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
+    LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut,
     DividendTotalsOut,
 ]

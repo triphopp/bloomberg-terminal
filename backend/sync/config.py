@@ -37,6 +37,13 @@ SYNC_TABLES: list[tuple[str, list[str]]] = [
     # Cash reconciliation offsets. uuid PK; rows are created and deleted, never
     # edited, so last-write-wins is a union.
     ("cash_adjustments",        ["id"]),
+    # What the user signed up for (PORT → CASH). uuid PK, one small head row each,
+    # edited in place → LWW; its charges are worked out on read, never stored.
+    ("subscriptions",           ["id"]),
+    # Loans (PORT → CASH): the terms, LWW; events are added and undone by another
+    # event, so a merge is a union.
+    ("loans",                   ["id"]),
+    ("loan_events",             ["id"]),
     ("broker_statements",        ["id"]),  # cited, versioned broker evidence
     ("broker_executions",         ["id"]),  # cited broker fills; no implied cash/wallet
     # Ledger v2 (plans/port-ledger-v2.md). Journal + period closes are
@@ -232,7 +239,7 @@ APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_
 # deleted trade is silent and gone. Everything else keeps delete-wins-on-tie.
 MONEY_TABLES: frozenset[str] = frozenset({
     "transactions", "trades", "cash_ledger", "cash_adjustments", "broker_statements",
-    "broker_executions", "dividends",
+    "broker_executions", "dividends", "subscriptions", "loans", "loan_events",
     "option_trades", "option_trade_matches", "trade_fee_items",
     "portfolio_accounts", "position_cost_overrides",
     "ledger_events", "ledger_period_close", "ledger_wallets",

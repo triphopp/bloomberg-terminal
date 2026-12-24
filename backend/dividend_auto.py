@@ -1,6 +1,6 @@
 """
 AUTO DIVIDEND — an ex-dividend date has passed and we held the stock → the
-dividend is booked in PORT → CASH → DIVIDENDS by itself.
+dividend is booked in PORT → CASH by itself.
 
 What a pass does, per account and per symbol traded in it:
 
@@ -16,8 +16,8 @@ What a pass does, per account and per symbol traded in it:
 4. Otherwise insert one row: per-unit = the market figure, total = held ×
    per-unit (GROSS — how this book records dividends, recent rows show
    received ÷ (held × per-unit) = 1.0), currency = the instrument's,
-   pay date = Yahoo's declared pay date when its calendar names this ex-date,
-   else the ex-date (the same placeholder DIV SUGGESTIONS used).
+   pay date = the one announced (`dividend_dates`: SETTRADE for Thai shares,
+   Alpaca for US ones), else the ex-date as a placeholder.
 
 The id is deterministic (`auto-div-<hash of account|asset|ex-date>`) and the
 insert is OR IGNORE, so two machines syncing the same book can both run it and
@@ -98,26 +98,9 @@ def _market_dividends(yf_symbol: str) -> list:
 
 
 def _declared_pay_date(yf_symbol: str, ex_date: str) -> Optional[str]:
-    """Yahoo's pay date, only when its calendar is about THIS ex-date."""
-    try:
-        from sources import market_data
+    import dividend_dates
 
-        cal = market_data.get_ticker(yf_symbol).calendar or {}
-    except Exception:
-        return None
-    if not isinstance(cal, dict):
-        return None
-
-    def iso(v) -> Optional[str]:
-        if v is None:
-            return None
-        v = v.date() if hasattr(v, "date") and not isinstance(v, date) else v
-        return v.strftime("%Y-%m-%d") if hasattr(v, "strftime") else str(v)[:10]
-
-    if iso(cal.get("Ex-Dividend Date")) != ex_date[:10]:
-        return None
-    pay = iso(cal.get("Dividend Date"))
-    return pay if pay and pay >= ex_date[:10] else None
+    return dividend_dates.pay_date(yf_symbol, ex_date)[0]
 
 
 # ── the plan ─────────────────────────────────────────────────────────────────

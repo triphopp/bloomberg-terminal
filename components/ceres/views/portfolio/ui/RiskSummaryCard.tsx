@@ -13,6 +13,8 @@
  * Headings are English and every multiple or % names its base (2026-12-23):
  * "1.50× เงิน" did not say whose money. The line above the figures names the
  * account and its NAV, because the page follows the account picked at the top.
+ * With a loan in the book the same figures are said against NET EQUITY too: a loss
+ * falls on the user's own money, the lender is owed the same.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -21,7 +23,9 @@ import type { components } from "@/lib/api-types.gen";
 import { daySwing, levelOf } from "../../../lib/risk-line-view";
 import type { Colors } from "../helpers";
 import { fmtAmt, fundScopeOf, pnlColor } from "../helpers";
+import { netEquity } from "../own-money";
 import { portfolioQueries } from "../queries";
+import { useBorrowed } from "../useBorrowed";
 import type { RebalData } from "./RebalancePanel";
 import { LEVEL_CLASS, LEVEL_TH } from "./RiskLinePanel";
 import { Kpi } from "./Section";
@@ -65,6 +69,11 @@ export function RiskKpis({
   const usual = daySwing(line?.sigma_median);
   const size = guard?.size_multiplier;
   const scope = useScopeName(accountId);
+  const borrowed = useBorrowed(accountId, "THB");
+  const own = borrowed && last?.nav != null ? netEquity(last.nav, borrowed.owed) : null;
+  /** `v` is said against NAV; this is the same amount against the user's own money. */
+  const ofOwn = (v: number, text: (x: number) => string) =>
+    own?.times == null ? "" : ` · ${text(v * own.times)} NET EQUITY`;
   return (
     <div className="grid gap-x-6 gap-y-3 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 pb-3 border-b border-bb-border-mid">
       <div className="col-span-full text-[9px] font-mono text-bb-text-sec">
@@ -73,6 +82,15 @@ export function RiskKpis({
           <>
             {" · NAV "}
             <span className="font-bold text-bb-text">฿{fmtAmt(last.nav)}</span> ({last.date})
+          </>
+        )}
+        {own && borrowed && (
+          <>
+            {` · เงินกู้ ฿${fmtAmt(borrowed.owed)} · NET EQUITY `}
+            <span className="font-bold text-bb-text">
+              {own.equity < 0 ? "−" : ""}฿{fmtAmt(Math.abs(own.equity))}
+            </span>
+            {own.times == null ? " (หนี้มากกว่าพอร์ต)" : ` (NAV = ${own.times.toFixed(2)}×)`}
           </>
         )}
         {" — ตัวเลขข้างล่างคิดจากเงินก้อนนี้"}
@@ -92,7 +110,11 @@ export function RiskKpis({
         colors={colors}
         label="DAILY SWING"
         value={swing == null ? "—" : `±${swing.toFixed(2)}% NAV`}
-        sub={swing != null && last ? `±฿${fmtAmt((swing / 100) * last.nav)} ต่อวัน` : "\u00a0"}
+        sub={
+          swing != null && last
+            ? `±฿${fmtAmt((swing / 100) * last.nav)} ต่อวัน${ofOwn(swing, (x) => `±${x.toFixed(2)}%`)}`
+            : "\u00a0"
+        }
         title="ราว 2 ใน 3 ของวัน พอร์ตจะขึ้นหรือลงไม่เกินค่านี้"
       />
       <Kpi
@@ -100,7 +122,11 @@ export function RiskKpis({
         label="BAD DAY · CVaR 95"
         value={last?.cvar_thb == null ? "—" : `−฿${fmtAmt(last.cvar_thb)}`}
         sub={
-          last?.cvar == null ? "\u00a0" : `−${(last.cvar * 100).toFixed(2)}% NAV · วันแย่สุด 1 ใน 20`
+          last?.cvar == null
+            ? "\u00a0"
+            : `−${(last.cvar * 100).toFixed(2)}% NAV${
+                ofOwn(last.cvar * 100, (x) => `−${x.toFixed(2)}%`) || " · วันแย่สุด 1 ใน 20"
+              }`
         }
         title="ขาดทุนเฉลี่ยของ 5% วันที่แย่ที่สุดใน 250 วัน ถ้าถือพอร์ตนี้ (CVaR 95%)"
       />
@@ -109,9 +135,10 @@ export function RiskKpis({
         label="EXPOSURE"
         value={last?.gross == null ? "—" : `${last.gross.toFixed(2)}× NAV`}
         sub={
-          last?.options_share
+          (last?.options_share
             ? `ออปชัน ${(last.options_share * 100).toFixed(2)}% ของ EXPOSURE`
-            : "ไม่มีออปชัน"
+            : "ไม่มีออปชัน") +
+          (last?.gross == null ? "" : ofOwn(last.gross, (x) => `${x.toFixed(2)}×`))
         }
         title="มูลค่าทุกสถานะรวมกัน ÷ NAV — ออปชันนับเป็นจำนวนหุ้นที่มันขยับตาม (delta ตัวเดียวกับ POSITIONS) ไม่ใช่ค่า premium"
       />

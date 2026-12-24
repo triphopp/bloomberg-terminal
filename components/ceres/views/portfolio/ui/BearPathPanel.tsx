@@ -33,6 +33,8 @@ import {
 import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/LazyResponsiveContainer";
 import type { Colors } from "../helpers";
 import { fmtAmt } from "../helpers";
+import { netEquity } from "../own-money";
+import { useBorrowed } from "../useBorrowed";
 import { Shell } from "./WhatIfSimPanel";
 
 interface BearHorizon {
@@ -99,6 +101,8 @@ const HORIZON_LABEL: Record<number, string> = {
 
 const pct = (v: number, d = 1) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(d)}%`;
 const money = (v: number, sym: string) => `${v >= 0 ? "+" : "−"}${sym}${fmtAmt(Math.abs(v))}`;
+
+const amount = (v: number, sym: string) => `${v < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(v))}`;
 
 function loadTilt(): number {
   if (typeof window === "undefined") return 0.6;
@@ -188,6 +192,7 @@ export function BearPathPanel({
 }) {
   const { data, error, isFetching } = useBearPaths(accountId, currency, tilt);
   const [showModel, setShowModel] = useState(false);
+  const borrowed = useBorrowed(accountId, currency);
   const sym = currency === "THB" ? "฿" : "$";
   const dark = colors.bg === "#000000";
   const C_BASE = dark ? "#3b8fd9" : "#2a7bc4";
@@ -273,6 +278,11 @@ export function BearPathPanel({
               {th("เป็นเงิน", "ผลกลางๆ เป็นเงิน")}
               {th("แย่ 5%", "1 ใน 20 เส้นทางจบแย่กว่านี้")}
               {th("เป็นเงิน ", "ผลแย่ 5% เป็นเงิน")}
+              {borrowed &&
+                th(
+                  "เงินเราเองเหลือ",
+                  `NET EQUITY ถ้าจบแบบแย่ 5% = มูลค่าพอร์ตตอนนั้น − เงินกู้ที่ยังค้าง ${sym}${fmtAmt(borrowed.owed)} (หนี้ไม่ลดตามพอร์ต)`
+                )}
               {th("ดี 5%", "1 ใน 20 เส้นทางจบดีกว่านี้ — แม้วันลงจะมากกว่า")}
               {th("จบติดลบ", "ส่วนของเส้นทางที่จบต่ำกว่าวันนี้")}
               {th("< −10%", "โอกาสที่พอร์ตจบต่ำกว่าวันนี้เกิน 10%")}
@@ -307,6 +317,13 @@ export function BearPathPanel({
                   <td className="px-1 text-right" style={{ color: colors.text }}>
                     {money(h.amount_p5, sym)}
                   </td>
+                  {borrowed && (
+                    <td className="px-1 text-right font-bold text-bb-text">
+                      {data.nav == null
+                        ? "—"
+                        : amount(netEquity(data.nav + h.amount_p5, borrowed.owed).equity, sym)}
+                    </td>
+                  )}
                   <td
                     className="px-1 text-right"
                     style={{ color: h.p95 >= 0 ? colors.positive : colors.negative }}

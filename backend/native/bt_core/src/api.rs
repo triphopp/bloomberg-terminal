@@ -14,10 +14,12 @@ use serde::{Deserialize, Serialize};
 use crate::book::{value_book, value_options, BookInput, OptionsInput};
 use crate::currency::{FxRow, FxTable};
 use crate::dividend::{dividends, DividendsInput};
+use crate::loan::{loans, what_if, LoansInput, WhatIfInput};
 use crate::lot::Lot;
 use crate::mark::{mark_nav, MarkInput, MarkOutput};
 use crate::nav::{replay_nav, trading_days, NavReplay, Series};
 use crate::perf::{bench_rebase, nav_index, trade_analytics, NavIndexRow, StatRow};
+use crate::subscription::{subscriptions, SubscriptionsInput};
 use crate::summary::{summarize, SummaryInput};
 use crate::wallet::{cash_days, CashDaysInput};
 
@@ -254,6 +256,32 @@ pub fn cash_days_json(payload: &str) -> Result<String, String> {
     let inp: CashDaysIn = serde_json::from_str(payload).map_err(err)?;
     let fx = fx_table(inp.fx)?;
     serde_json::to_string(&cash_days(&inp.cash, &fx)).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct SubscriptionsIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    subs: SubscriptionsInput,
+}
+
+/// What the loans cost (`loan::loans`). Baht only: no FX table.
+pub fn loans_json(payload: &str) -> Result<String, String> {
+    let inp: LoansInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&loans(&inp)).map_err(err)
+}
+
+/// Paying more, paying off, another rate — against carrying on (`loan::what_if`).
+pub fn loan_what_if_json(payload: &str) -> Result<String, String> {
+    let inp: WhatIfInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&what_if(&inp)).map_err(err)
+}
+
+/// What the subscriptions cost (`subscription::subscriptions`).
+pub fn subscriptions_json(payload: &str) -> Result<String, String> {
+    let inp: SubscriptionsIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&subscriptions(&inp.subs, &fx)).map_err(err)
 }
 
 #[cfg(test)]

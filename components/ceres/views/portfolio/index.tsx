@@ -2,10 +2,15 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { installLedgerCorrectionRetry } from "@/lib/ledger-correction";
 import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isDarkModeAtom, portfolioTabRequestAtom, toolsRequestAtom } from "../../atoms";
+import {
+  cashRequestAtom,
+  isDarkModeAtom,
+  portfolioTabRequestAtom,
+  toolsRequestAtom,
+} from "../../atoms";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { useTabShortcuts } from "../../hooks/useTabShortcuts";
 import { ceresColors } from "../../lib/theme-config";
@@ -129,7 +134,14 @@ export function PortfolioView() {
   // CALENDAR alert → the thesis it belongs to, or the question waiting on it.
   // Read into the initial state for the same reason as the tab request above.
   const [toolsRequest, setToolsRequest] = useAtom(toolsRequestAtom);
-  const [portfolioSub, setPortfolioSub] = useState<PortfolioSub>("positions");
+  // A loan another screen asked for lives on CASH; LoansPanel there picks it and clears the request.
+  const cashRequest = useAtomValue(cashRequestAtom);
+  const [portfolioSub, setPortfolioSub] = useState<PortfolioSub>(
+    cashRequest ? "cash" : "positions"
+  );
+  useEffect(() => {
+    if (cashRequest) setPortfolioSub("cash");
+  }, [cashRequest]);
   // OPTIONS → ADD / CLOSE hand the contract to ENTRY; seq makes a repeat click refill.
   const [optionPrefill, setOptionPrefill] = useState<(OptionEntryPrefill & { seq: number }) | null>(
     null

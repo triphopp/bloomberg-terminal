@@ -145,6 +145,13 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                        "RISK → down-tilted paths: the book held as is through random paths with more losing days than "
                        "winning ones at 3 / 5 / 7 / 21 / 42 trading days — median, worst 5%, chance of ending down, "
                        "drawdown on the way, the neutral run beside it, which holdings cost most. A stress, not a forecast"),
+        "subscriptions": ("/api/v2/portfolio/subscriptions", {},
+                          "CASH → investing costs: subscriptions and things paid once (cycle_months 0, status paid) — price, how often, since when, next charge, "
+                          "renew_on (paid up, waiting for the user to renew), paid so far, cost per month and year in THB. Paid from their own pocket: not in cash, NAV or P&L"),
+        "loans": ("/api/v2/portfolio/loans", {},
+                  "CASH → loans: money the user borrowed — owed, rate and the rate with fees, next payment, arrears, what "
+                  "was paid split into principal / interest / fees, the payments to come. A debt, not in NAV; never "
+                  "advise borrowing"),
         "decisions": ("/api/v2/portfolio/risk/decisions", {"limit": 60},
                       "RISK → decision journal: why a stop-loss or a rebalance was held, followed or changed — the "
                       "reason typed, the numbers at that moment, the review date, whether the hold is still live"),

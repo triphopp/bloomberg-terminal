@@ -2,6 +2,7 @@ import type { components } from "@/lib/api-types.gen";
 import type { QueryClient } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
 import type { SigmaPayload } from "./day-context";
+import type { Loans } from "./loan-view";
 import type { OptionLot } from "./tabs/OptionsTab";
 import type { Trade } from "./types";
 
@@ -23,6 +24,10 @@ import type { Trade } from "./types";
 
 const acctParam = (accountId: string) =>
   accountId !== "all" ? `?account_id=${encodeURIComponent(accountId)}` : "";
+
+export type Subscriptions = components["schemas"]["SubscriptionsOut"];
+
+export type DividendTotals = components["schemas"]["DividendTotalsOut"];
 
 export type BookTotals = components["schemas"]["BookTotalsOut"];
 
@@ -91,6 +96,32 @@ export const portfolioQueries = {
         }`,
         signal
       ),
+    staleTime: 60_000,
+  }),
+
+  /** What the user pays for to invest (PORT → CASH). Belongs to no account. */
+  loans: () => ({
+    queryKey: ["portfolio", "loans"] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) =>
+      apiGet<Loans>("/api/v2/portfolio/loans", signal),
+    staleTime: 5 * 60_000,
+  }),
+
+  subscriptions: () => ({
+    queryKey: ["portfolio", "subscriptions"] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) =>
+      apiGet<Subscriptions>("/api/v2/portfolio/subscriptions", signal),
+    staleTime: 5 * 60_000,
+  }),
+
+  /** Every dividend total the pages show, received and awaited (backend/dividend_core.py). */
+  dividendTotals: (currency: string, accountId: string) => ({
+    queryKey: ["portfolio", "dividend-totals", currency, accountId] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => {
+      const qs = new URLSearchParams({ base_currency: currency });
+      if (accountId !== "all") qs.set("account_id", accountId);
+      return apiGet<DividendTotals>(`/api/v2/portfolio/dividends/totals?${qs}`, signal);
+    },
     staleTime: 60_000,
   }),
 

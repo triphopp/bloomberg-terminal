@@ -1103,6 +1103,509 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** LoanCase */
+        LoanCase: {
+            /**
+             * Case
+             * @description NOW = carrying on
+             * @enum {string}
+             */
+            case: "NOW" | "ONCE" | "ONCE_SMALLER" | "EACH" | "CLOSE" | "RATE";
+            /**
+             * Interest
+             * @description still to come
+             */
+            interest: number | null;
+            /**
+             * Months Sooner
+             * @description negative = later
+             */
+            months_sooner: number | null;
+            /**
+             * Paid Now
+             * @description today, the penalty with it
+             */
+            paid_now: number;
+            /**
+             * Payment
+             * @description each payment after today; FLEXIBLE: a month
+             */
+            payment: number | null;
+            /** Payments */
+            payments: number;
+            /** Payoff Date */
+            payoff_date: string | null;
+            /** Penalty */
+            penalty: number;
+            /**
+             * Rate
+             * @description percent a year from tomorrow, as a reducing rate
+             */
+            rate: number;
+            /**
+             * Saved
+             * @description interest and penalty less than NOW; negative = more
+             */
+            saved: number | null;
+            /**
+             * To Pay
+             * @description from today to the end, paid_now with it
+             */
+            to_pay: number | null;
+        };
+        /** LoanCostOut */
+        LoanCostOut: {
+            /** Arrears */
+            arrears: number;
+            /**
+             * Available
+             * @description left of the credit limit
+             */
+            available: number | null;
+            /** Days Left */
+            days_left: number | null;
+            /** Drawn */
+            drawn: number;
+            /**
+             * Effective Rate
+             * @description with the fees kept back, over the agreed plan
+             */
+            effective_rate: number | null;
+            /** Fee Cost */
+            fee_cost: number;
+            /** Fees Due */
+            fees_due: number;
+            /** Id */
+            id: string;
+            /** Installment */
+            installment: number | null;
+            /**
+             * Interest Cost
+             * @description all interest so far, paid or not
+             */
+            interest_cost: number;
+            /** Interest Due */
+            interest_due: number;
+            /**
+             * Interest Left
+             * @description still to come until payoff_date
+             */
+            interest_left: number | null;
+            /**
+             * Interest Month
+             * @description a month's interest now: pay less and the debt grows
+             */
+            interest_month: number;
+            /**
+             * Needed Per Month
+             * @description FLEXIBLE with a due date: to be done by then
+             */
+            needed_per_month: number | null;
+            /** Next Amount */
+            next_amount: number | null;
+            /** Next Date */
+            next_date: string | null;
+            /** Overdue Since */
+            overdue_since: string | null;
+            /**
+             * Overpaid
+             * @description paid above all that was owed: an entry must be wrong
+             */
+            overpaid: number;
+            /**
+             * Owed
+             * @description principal + interest + fees, today
+             */
+            owed: number;
+            /**
+             * Pace
+             * @description FLEXIBLE: paid a month lately; null = under 3 months of record
+             */
+            pace: number | null;
+            /** Paid */
+            paid: number;
+            /** Paid Fees */
+            paid_fees: number;
+            /** Paid Interest */
+            paid_interest: number;
+            /** Paid Principal */
+            paid_principal: number;
+            /** Paid This Month */
+            paid_this_month: number;
+            /**
+             * Payoff Date
+             * @description FLEXIBLE: an estimate from `pace`
+             */
+            payoff_date: string | null;
+            /** Principal */
+            principal: number;
+            /**
+             * Rate
+             * @description percent a year today, as a reducing rate
+             */
+            rate: number;
+            /**
+             * Schedule
+             * @description the payments still to come
+             */
+            schedule: components["schemas"]["LoanPlanned"][];
+            /**
+             * Share
+             * @description how much of the money received went into the portfolio, 0 to 1
+             */
+            share: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "upcoming" | "open" | "overdue" | "closed";
+            /**
+             * To Pay
+             * @description all the payments still to come until payoff_date
+             */
+            to_pay: number | null;
+            /**
+             * Whole Cost
+             * @description interest and fees from the first day to payoff_date
+             */
+            whole_cost: number | null;
+        };
+        /** LoanEntry */
+        LoanEntry: {
+            /** Account Id */
+            account_id: string | null;
+            /**
+             * Adjusted
+             * @description CHECK: the lender's figure less ours
+             */
+            adjusted: number | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Balance
+             * @description principal owed after it
+             */
+            balance: number | null;
+            /**
+             * Book Amount
+             * @description how much of it went into or came out of the portfolio
+             */
+            book_amount: number;
+            /** Date */
+            date: string;
+            /**
+             * Fee
+             * @description DRAW: kept back by the lender
+             */
+            fee: number;
+            /** Fees */
+            fees: number | null;
+            /** Id */
+            id: string;
+            /** Interest */
+            interest: number | null;
+            /**
+             * Kind
+             * @description CHECK = the lender's own balance
+             * @enum {string}
+             */
+            kind: "DRAW" | "PAYMENT" | "FEE" | "CHECK";
+            /** Note */
+            note: string;
+            /** Paid From */
+            paid_from: ("POCKET" | "BOOK") | null;
+            /** Prepay Effect */
+            prepay_effect: "SMALLER" | null;
+            /** Principal */
+            principal: number | null;
+            /**
+             * Reversed
+             * @description undone: counted nowhere, the split is null
+             */
+            reversed: boolean;
+        };
+        /**
+         * LoanInvested
+         * @description The part of all loans that is in the portfolio, each by its `share`.
+         */
+        LoanInvested: {
+            /**
+             * Cost
+             * @description interest and fees so far, paid or not
+             */
+            cost: number;
+            /**
+             * Owed
+             * @description principal + interest + fees not paid yet
+             */
+            owed: number;
+            /** Principal */
+            principal: number;
+            /**
+             * Rate
+             * @description percent a year with fees, weighted by principal; null = nothing owed
+             */
+            rate: number | null;
+        };
+        /** LoanOut */
+        LoanOut: {
+            /** Arrears */
+            arrears: number;
+            /**
+             * Available
+             * @description left of the credit limit
+             */
+            available: number | null;
+            /** Compound Unpaid */
+            compound_unpaid: boolean;
+            /**
+             * Contract Installment
+             * @description typed from the contract; null = worked out
+             */
+            contract_installment: number | null;
+            /** Credit Limit */
+            credit_limit: number | null;
+            /**
+             * Day Count
+             * @enum {string}
+             */
+            day_count: "ACTUAL" | "MONTHLY";
+            /** Days Left */
+            days_left: number | null;
+            /** Drawn */
+            drawn: number;
+            /** Due Date */
+            due_date: string | null;
+            /**
+             * Effective Rate
+             * @description with the fees kept back, over the agreed plan
+             */
+            effective_rate: number | null;
+            /**
+             * Entries
+             * @description oldest first
+             */
+            entries: components["schemas"]["LoanEntry"][];
+            /** Fee Cost */
+            fee_cost: number;
+            /** Fees Due */
+            fees_due: number;
+            /** First Payment */
+            first_payment: string | null;
+            /** Frequency Months */
+            frequency_months: number;
+            /** Id */
+            id: string;
+            /** Installment */
+            installment: number | null;
+            /**
+             * Interest Cost
+             * @description all interest so far, paid or not
+             */
+            interest_cost: number;
+            /** Interest Due */
+            interest_due: number;
+            /**
+             * Interest Left
+             * @description still to come until payoff_date
+             */
+            interest_left: number | null;
+            /**
+             * Interest Month
+             * @description a month's interest now: pay less and the debt grows
+             */
+            interest_month: number;
+            /** Lender */
+            lender: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "BULLET" | "FLEXIBLE";
+            /** Min Payment */
+            min_payment: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Needed Per Month
+             * @description FLEXIBLE with a due date: to be done by then
+             */
+            needed_per_month: number | null;
+            /** Next Amount */
+            next_amount: number | null;
+            /** Next Date */
+            next_date: string | null;
+            /** Note */
+            note: string;
+            /** Overdue Since */
+            overdue_since: string | null;
+            /**
+             * Overpaid
+             * @description paid above all that was owed: an entry must be wrong
+             */
+            overpaid: number;
+            /**
+             * Owed
+             * @description principal + interest + fees, today
+             */
+            owed: number;
+            /**
+             * Pace
+             * @description FLEXIBLE: paid a month lately; null = under 3 months of record
+             */
+            pace: number | null;
+            /** Paid */
+            paid: number;
+            /** Paid Fees */
+            paid_fees: number;
+            /** Paid Interest */
+            paid_interest: number;
+            /** Paid Principal */
+            paid_principal: number;
+            /** Paid This Month */
+            paid_this_month: number;
+            /**
+             * Payoff Date
+             * @description FLEXIBLE: an estimate from `pace`
+             */
+            payoff_date: string | null;
+            /** Principal */
+            principal: number;
+            /**
+             * Rate
+             * @description percent a year today, as a reducing rate
+             */
+            rate: number;
+            /**
+             * Rate Basis
+             * @enum {string}
+             */
+            rate_basis: "REDUCING" | "FLAT";
+            /**
+             * Rates
+             * @description oldest first, as agreed (a flat rate stays flat here)
+             */
+            rates: components["schemas"]["LoanRate"][];
+            /**
+             * Schedule
+             * @description the payments still to come
+             */
+            schedule: components["schemas"]["LoanPlanned"][];
+            /**
+             * Share
+             * @description how much of the money received went into the portfolio, 0 to 1
+             */
+            share: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "upcoming" | "open" | "overdue" | "closed";
+            /** Term Months */
+            term_months: number | null;
+            /**
+             * To Pay
+             * @description all the payments still to come until payoff_date
+             */
+            to_pay: number | null;
+            /**
+             * Whole Cost
+             * @description interest and fees from the first day to payoff_date
+             */
+            whole_cost: number | null;
+        };
+        /** LoanPaymentPreview */
+        LoanPaymentPreview: {
+            /** Arrears */
+            arrears: number;
+            /** Fees */
+            fees: number;
+            /** Interest */
+            interest: number;
+            /** Interest Due */
+            interest_due: number;
+            /** Interest Left */
+            interest_left: number | null;
+            /** Interest Left Before */
+            interest_left_before: number | null;
+            /** Overpaid */
+            overpaid: number;
+            /**
+             * Owed
+             * @description after it
+             */
+            owed: number;
+            /** Payoff Before */
+            payoff_before: string | null;
+            /** Payoff Date */
+            payoff_date: string | null;
+            /** Principal */
+            principal: number;
+        };
+        /** LoanPlanned */
+        LoanPlanned: {
+            /** Amount */
+            amount: number;
+            /**
+             * Balance
+             * @description principal owed after it
+             */
+            balance: number;
+            /** Date */
+            date: string;
+            /** Fees */
+            fees: number;
+            /** Interest */
+            interest: number;
+            /** Principal */
+            principal: number;
+        };
+        /** LoanRate */
+        LoanRate: {
+            /**
+             * From
+             * @description the first day at this rate
+             */
+            from: string;
+            /**
+             * Rate
+             * @description percent a year
+             */
+            rate: number;
+        };
+        /** LoanTotalsOut */
+        LoanTotalsOut: {
+            /** Fee Cost */
+            fee_cost: number;
+            /** Interest Cost */
+            interest_cost: number;
+            invested: components["schemas"]["LoanInvested"];
+            /** Open */
+            open: number;
+            /** Owed */
+            owed: number;
+            /** Principal */
+            principal: number;
+        };
+        /** LoanWhatIfOut */
+        LoanWhatIfOut: {
+            /**
+             * Items
+             * @description NOW first
+             */
+            items: components["schemas"]["LoanCase"][];
+        };
+        /** LoansOut */
+        LoansOut: {
+            /** As Of */
+            as_of: string;
+            /**
+             * Items
+             * @description late first, then the soonest payment, closed last
+             */
+            items: components["schemas"]["LoanOut"][];
+            totals: components["schemas"]["LoanTotalsOut"];
+        };
         /** NetDeltaOut */
         NetDeltaOut: {
             /**
@@ -2367,6 +2870,188 @@ export interface components {
             rows: components["schemas"]["SpfRow"][];
             /** Title */
             title: string;
+        };
+        /** SubscriptionCostOut */
+        SubscriptionCostOut: {
+            /**
+             * Can Resume
+             * @description cancelled, and undoing it adds no charge of a past day
+             */
+            can_resume: boolean;
+            /**
+             * Charges
+             * @description how many times it has been charged
+             */
+            charges: number;
+            /**
+             * Days Left
+             * @description days to next_date, or else to renew_on; below 0 = waiting to be renewed
+             */
+            days_left: number | null;
+            /** Id */
+            id: string;
+            /** Next Date */
+            next_date: string | null;
+            /**
+             * Next Price
+             * @description the price on next_date, or else on renew_on
+             */
+            next_price: number | null;
+            /**
+             * Paid Thb
+             * @description each charge at the rate of its own day
+             */
+            paid_thb: number;
+            /** Paid This Year Thb */
+            paid_this_year_thb: number;
+            /**
+             * Per Month Thb
+             * @description 0 once nothing more is charged for
+             */
+            per_month_thb: number;
+            /**
+             * Price
+             * @description today's price, in the subscription's currency
+             */
+            price: number;
+            /**
+             * Renew On
+             * @description a term paid in full: the day of the next charge if the user renews; not counted until then
+             */
+            renew_on: string | null;
+            /**
+             * Status
+             * @description paid = paid once, done
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended" | "paid";
+            /**
+             * Usable Until
+             * @description paid up to this day; only when no charge follows
+             */
+            usable_until: string | null;
+        };
+        /** SubscriptionOut */
+        SubscriptionOut: {
+            /**
+             * Can Resume
+             * @description cancelled, and undoing it adds no charge of a past day
+             */
+            can_resume: boolean;
+            /** Cancelled On */
+            cancelled_on: string | null;
+            /**
+             * Charges
+             * @description how many times it has been charged
+             */
+            charges: number;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "THB" | "USD";
+            /**
+             * Cycle Months
+             * @description 0 = paid once, on start_date
+             */
+            cycle_months: number;
+            /**
+             * Days Left
+             * @description days to next_date, or else to renew_on; below 0 = waiting to be renewed
+             */
+            days_left: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Months
+             * @description taken for this many months; null = until cancelled
+             */
+            months: number | null;
+            /** Name */
+            name: string;
+            /** Next Date */
+            next_date: string | null;
+            /**
+             * Next Price
+             * @description the price on next_date, or else on renew_on
+             */
+            next_price: number | null;
+            /** Note */
+            note: string;
+            /**
+             * Paid Thb
+             * @description each charge at the rate of its own day
+             */
+            paid_thb: number;
+            /** Paid This Year Thb */
+            paid_this_year_thb: number;
+            /**
+             * Per Month Thb
+             * @description 0 once nothing more is charged for
+             */
+            per_month_thb: number;
+            /**
+             * Price
+             * @description today's price, in the subscription's currency
+             */
+            price: number;
+            /**
+             * Prices
+             * @description oldest first
+             */
+            prices: components["schemas"]["SubscriptionPrice"][];
+            /**
+             * Renew On
+             * @description a term paid in full: the day of the next charge if the user renews; not counted until then
+             */
+            renew_on: string | null;
+            /** Start Date */
+            start_date: string;
+            /**
+             * Status
+             * @description paid = paid once, done
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended" | "paid";
+            /**
+             * Usable Until
+             * @description paid up to this day; only when no charge follows
+             */
+            usable_until: string | null;
+        };
+        /** SubscriptionPrice */
+        SubscriptionPrice: {
+            /**
+             * From
+             * @description the first charge at this price
+             */
+            from: string;
+            /** Price */
+            price: number;
+        };
+        /** SubscriptionTotalsOut */
+        SubscriptionTotalsOut: {
+            /** Active */
+            active: number;
+            /** Paid Thb */
+            paid_thb: number;
+            /** Paid This Year Thb */
+            paid_this_year_thb: number;
+            /** Per Month Thb */
+            per_month_thb: number;
+            /** Per Year Thb */
+            per_year_thb: number;
+        };
+        /** SubscriptionsOut */
+        SubscriptionsOut: {
+            /** As Of */
+            as_of: string;
+            /**
+             * Items
+             * @description the soonest charge first
+             */
+            items: components["schemas"]["SubscriptionOut"][];
+            totals: components["schemas"]["SubscriptionTotalsOut"];
         };
     };
     responses: never;

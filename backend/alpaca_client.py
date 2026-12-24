@@ -28,7 +28,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterator
 
 import requests
@@ -169,6 +169,20 @@ def pages(kind: str, symbol: str, start: datetime, end: datetime, feed: str = "s
         token = body.get("next_page_token")
         if not token:
             return
+
+
+def cash_dividends(symbol: str, start: date, end: date) -> list[dict]:
+    """Cash dividends with an ex-date in [start, end], declared ones included:
+    `{ex_date, payable_date, record_date, rate, special, …}`. On the free plan too."""
+    params = {"symbols": to_alpaca_symbol(symbol), "types": "cash_dividend",
+              "start": start.isoformat(), "end": end.isoformat(), "limit": 1000}
+    rows: list[dict] = []
+    while True:
+        body = _get("/v1/corporate-actions", params)
+        rows += (body.get("corporate_actions") or {}).get("cash_dividends") or []
+        if not body.get("next_page_token"):
+            return rows
+        params["page_token"] = body["next_page_token"]
 
 
 def exchanges() -> dict[str, str]:

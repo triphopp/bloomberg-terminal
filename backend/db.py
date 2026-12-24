@@ -744,6 +744,68 @@ def init_portfolio_v2() -> None:
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_cash_adj_account ON cash_adjustments(account_id)")
         _ensure_column(conn, "cash_adjustments", "category", "category TEXT NOT NULL DEFAULT 'UNKNOWN'")
+        # What the user pays for to invest (backend/subscriptions.py). Belongs to no
+        # account and never touches cash or NAV. `prices` = JSON, oldest first:
+        # [{"from": day, "price": n}]; charges are worked out on read.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS subscriptions (
+                id            TEXT PRIMARY KEY,
+                name          TEXT NOT NULL,
+                currency      TEXT NOT NULL DEFAULT 'THB',
+                cycle_months  INTEGER NOT NULL DEFAULT 1,
+                start_date    TEXT NOT NULL,
+                months        INTEGER,
+                cancelled_on  TEXT,
+                prices        TEXT NOT NULL,
+                note          TEXT NOT NULL DEFAULT '',
+                created_at    TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        # Money borrowed (backend/loans.py): the terms, and what really happened. Interest,
+        # splits, what is due and the status are worked out on read. `rates` = JSON, oldest
+        # first: [{"from": day, "rate": percent a year}]. An event is never edited: a
+        # REVERSAL row names the one it undoes. `cash_ledger_id` = its deposit / withdrawal.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS loans (
+                id                TEXT PRIMARY KEY,
+                name              TEXT NOT NULL,
+                lender            TEXT NOT NULL DEFAULT '',
+                currency          TEXT NOT NULL DEFAULT 'THB',
+                method            TEXT NOT NULL,
+                frequency_months  INTEGER NOT NULL DEFAULT 1,
+                term_months       INTEGER,
+                first_payment     TEXT,
+                rates             TEXT NOT NULL,
+                rate_basis        TEXT NOT NULL DEFAULT 'REDUCING',
+                day_count         TEXT NOT NULL DEFAULT 'ACTUAL',
+                compound_unpaid   INTEGER NOT NULL DEFAULT 0,
+                installment       REAL,
+                min_payment       REAL,
+                credit_limit      REAL,
+                due_date          TEXT,
+                note              TEXT NOT NULL DEFAULT '',
+                created_at        TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS loan_events (
+                id                  TEXT PRIMARY KEY,
+                loan_id             TEXT NOT NULL,
+                date                TEXT NOT NULL,
+                kind                TEXT NOT NULL,
+                amount              REAL NOT NULL,
+                fee                 REAL NOT NULL DEFAULT 0,
+                prepay_effect       TEXT,
+                paid_from           TEXT,
+                account_id          TEXT,
+                cash_ledger_id      TEXT,
+                statement_interest  REAL,
+                reverses_id         TEXT,
+                note                TEXT NOT NULL DEFAULT '',
+                created_at          TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_loan_events_loan ON loan_events(loan_id)")
         # Broker evidence is versioned by append, so a correction retains the
         # original statement and points to it via supersedes_id. Currency is
         # the account's native currency; positions are a complete day-end list.
@@ -2555,6 +2617,9 @@ AUDITED_TABLES: tuple[str, ...] = (
     "trades",
     "cash_ledger",
     "cash_adjustments",
+    "subscriptions",
+    "loans",
+    "loan_events",
     "broker_statements",
     "broker_executions",
     "dividends",

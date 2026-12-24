@@ -1,5 +1,6 @@
 "use client";
 import { whenText } from "../../alerts/calendar-alert";
+import { useOpenCash } from "../../alerts/useOpenCash";
 import type { Colors } from "../portfolio/helpers";
 import { NOTE_KIND_COLOR, type NoteKind } from "../portfolio/tabs/theses/types";
 import { type AddDraft, AddEventForm } from "./AddEventForm";
@@ -59,6 +60,8 @@ function EventRow({
     e.kind === "NOTE" && e.tag ? (NOTE_KIND_COLOR[e.tag as NoteKind] ?? color) : color;
   // A macro or company date becomes a thesis's own by writing a dated note there.
   const canTie = e.ref == null;
+  const openCash = useOpenCash();
+  const loanId = e.ref?.type === "loan" ? e.ref.id : null;
 
   return (
     <div
@@ -189,6 +192,16 @@ function EventRow({
             thesis {t.symbol} →
           </button>
         ))}
+        {loanId && (
+          <button
+            type="button"
+            onClick={() => openCash(loanId)}
+            className="text-[9px] font-bold text-bb-accent hover:opacity-80"
+            title="เปิดเงินกู้ก้อนนี้ใน PORT → CASH"
+          >
+            เปิดเงินกู้ →
+          </button>
+        )}
         {canTie && (
           <button
             type="button"

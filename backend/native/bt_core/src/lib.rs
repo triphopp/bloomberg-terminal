@@ -28,6 +28,10 @@
 //!   summary  — per account realized P&L, income and derived cash (GET /summary)
 //!   wallet   — an account's cash day by day: derived from the trades, and from the
 //!              broker's own balances once they were set (backend/broker_opening.py)
+//!   subscription — what the user's subscriptions have cost and will cost
+//!              (backend/subscriptions.py)
+//!   loan     — what a loan costs, each payment split, the payments to come, what-if cases
+//!              (backend/loans.py)
 //!   api      — JSON in / JSON out for the Python binding (bt_native.acct)
 //!   dates    — ISO date ↔ day number, weekday (no chrono dependency)
 
@@ -36,11 +40,13 @@ pub mod book;
 pub mod currency;
 pub mod dates;
 pub mod dividend;
+pub mod loan;
 pub mod lot;
 pub mod mark;
 pub mod nav;
 pub mod option_model;
 pub mod perf;
+pub mod subscription;
 pub mod summary;
 pub mod wallet;
 

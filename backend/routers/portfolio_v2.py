@@ -2266,10 +2266,12 @@ def list_cash(account_id: Optional[str] = Query(None)):
     sql += " ORDER BY date DESC, created_at DESC"
     with get_db() as conn:
         rows = conn.execute(sql, params).fetchall()
+        of_loan = dict(conn.execute("SELECT cash_ledger_id, loan_id FROM loan_events WHERE cash_ledger_id IS NOT NULL"))
     out = []
     for r in rows:
         d = dict(r)
         d["flow_type"] = _cash_flow_type(d)
+        d["loan_id"] = of_loan.get(d["id"])
         out.append(d)
     return out
 
@@ -2305,7 +2307,7 @@ def _same_request(stored, sent: dict) -> None:
     if any(plain(stored[k]) != plain(v) for k, v in sent.items()):
         raise HTTPException(status_code=409, detail={
             "code": "request_id_used",
-            "message": "รายการนี้บันทึกไปแล้วด้วยตัวเลขชุดก่อน — ปิดฟอร์มแล้วแก้ที่รายการเดิมในตาราง"})
+            "message": "Already saved with the earlier figures. Close this form and edit the entry in the list."})
 
 
 def _entry_day(value: Optional[str], field: str = "date") -> str:
@@ -2418,6 +2420,7 @@ def update_cash(entry_id: str, body: CashIn):
         _require_account(conn, body.account_id)
         _same_book(conn, row["account_id"], body.account_id)
         _not_fund_capital(conn, entry_id)
+        _not_loan_money(conn, entry_id)
         wallet = _moved_wallet(conn, row, body.account_id, "THB", None, body.wallet)
         conn.execute("""
             UPDATE cash_ledger SET account_id=?, date=?, income=?, investment=?,
@@ -2438,6 +2441,14 @@ def _not_fund_capital(conn, entry_id: str) -> None:
             "message": "This row is a member's deposit in a fund — reverse it in the FUND view."})
 
 
+def _not_loan_money(conn, entry_id: str) -> None:
+    """Written with a loan's entry: changed alone, the debt and the cash would disagree."""
+    if conn.execute("SELECT 1 FROM loan_events WHERE cash_ledger_id = ?", (entry_id,)).fetchone():
+        raise HTTPException(status_code=409, detail={
+            "code": "loan_money",
+            "message": "This row belongs to a loan — undo it in the loan's history."})
+
+
 @router.delete("/cash/{entry_id}")
 def delete_cash(entry_id: str):
     with get_db() as conn:
@@ -2447,6 +2458,7 @@ def delete_cash(entry_id: str):
         if not row:
             raise HTTPException(status_code=404, detail="Cash entry not found")
         _not_fund_capital(conn, entry_id)
+        _not_loan_money(conn, entry_id)
         if row["entry_type"] == "TRANSFER" and row["linked_id"]:
             conn.execute("DELETE FROM cash_ledger WHERE linked_id = ?", (row["linked_id"],))
         else:
@@ -2642,10 +2654,22 @@ def _guard_dividend(body: DividendIn, currency: str, dividend_id: Optional[str] 
 @router.post("/dividends/check")
 def check_dividend(body: DividendIn):
     """Dry check of a dividend entry: per-unit vs the market's dividend for
-    that ex-date, total vs units held then. Never writes."""
+    that ex-date, total vs units held then. Never writes.
+
+    `market_dividend` = the dividend the entry is about, with its announced pay
+    date (dividend_dates.for_entry) — what the form fills its dates from."""
+    import dividend_dates
+
     with get_db() as conn:
         currency = _dividend_currency(conn, body)
-    return _run_dividend_check(body, currency)
+    result = _run_dividend_check(body, currency)
+    try:
+        result["market_dividend"] = dividend_dates.for_entry(
+            account_id=body.account_id, asset=body.asset, ex_date=body.ex_date)
+    except Exception:
+        logger.exception("dividend dates failed for %s", body.asset)
+        result["market_dividend"] = None
+    return result
 
 
 def _dividend_days(body: DividendIn) -> None:
@@ -2835,7 +2859,7 @@ def get_dividend_suggestions(account_id: Optional[str] = Query(None)):
                         "account_id": acct,
                         "amount_per_unit": round(d.amount, 6),
                         "ex_date": d.ex_date,
-                        "pay_date": d.ex_date,  # ex-date used for pay_date
+                        "pay_date": "",  # the form asks /dividends/check for the announced one
                         "currency": _position_currency(dict(r)),
                         "source": "yfinance",
                     })

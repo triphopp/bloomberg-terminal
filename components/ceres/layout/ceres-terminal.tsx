@@ -15,6 +15,7 @@ import {
   showYTDAtom,
   stockSearchSymbolAtom,
 } from "../atoms";
+import { quickCashAtom } from "../atoms/quick-cash";
 import {
   addWatchlistAtom,
   closeConfirmModalAtom,
@@ -187,6 +188,8 @@ function CeresTerminal() {
   const [, confirmAndCloseModal] = useAtom(confirmAndCloseModalAtom);
   const [, addWatchlist] = useAtom(addWatchlistAtom);
   const [, setIsGlobalSearchOpen] = useAtom(isGlobalSearchOpenAtom);
+  const setQuickCash = useSetAtom(quickCashAtom);
+  const openQuickCash = () => setQuickCash({ text: "" });
   const [, setShowYTD] = useAtom(showYTDAtom);
   const [, setGlobalChartType] = useAtom(chartTypeAtom);
   const [, signalHeatmapSearch] = useAtom(focusHeatmapSearchAtom);
@@ -347,6 +350,11 @@ function CeresTerminal() {
     { key: "b", action: handleBondView, description: "Bond Monitor (price vs supply)" },
     { key: "c", action: handleAsk, description: "Ask (chat)" },
     {
+      key: "m",
+      action: openQuickCash,
+      description: "Record money (deposit · withdraw · transfer · convert)",
+    },
+    {
       key: "O",
       shiftKey: true,
       action: openOptionsView,
@@ -404,6 +412,7 @@ function CeresTerminal() {
           onSearchClick={() => setIsGlobalSearchOpen(true)}
           onHelpClick={handleHelpClick}
           onAskClick={handleAsk}
+          onCashClick={openQuickCash}
           centerSlot={
             VIEW_SUBTITLES[currentView] ? (
               <span

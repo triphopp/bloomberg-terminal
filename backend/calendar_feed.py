@@ -11,7 +11,8 @@ its own screen, and none of them knew about the others:
   COMPANY  earnings and dividends per symbol, from Yahoo (stock view, chart rail)
   THESIS   thesis_notes.watch_date and question_dates, with the tracked numbers
            that wait on them (PORT → TOOLS)
-  PORT     option expiries of open lots, HOLD review dates
+  PORT     option expiries of open lots, HOLD review dates, the days a
+           subscription is charged (subscriptions.py), loan payments (loans.py)
 
 `build()` reads them into one list in one shape and says which theses each event
 belongs to — a note through its thesis, a question date through its questions
@@ -45,6 +46,8 @@ import event_calendar as ec
 import fed_board_calendar
 import fomc_decisions
 import fred_release_dates
+import loans
+import subscriptions
 from db import get_db
 from persist_cache import PersistentStore
 
@@ -602,6 +605,79 @@ def port_events(conn, by_symbol: dict[str, list[dict]], start: date, end: date) 
             f"HOLD review ({str(r['kind']).lower()})", symbol=r["symbol"],
             detail=_short(r["reason"]), source="risk decision journal",
             theses=_theses_for_symbol(by_symbol, r["symbol"], r["yf_symbol"])))
+    return out + subscription_events(conn, start, end) + loan_events(conn, start, end)
+
+
+def subscription_events(conn, start: date, end: date) -> list[dict]:
+    """The days an investing cost is charged (PORT → CASH), those already paid marked done,
+    and the day one taken for a number of months has to be renewed."""
+    try:
+        rows = {r["id"]: r for r in subscriptions.rows(conn)}
+    except sqlite3.OperationalError:
+        return []
+    if not rows:
+        return []
+    today = date.today()
+    out = []
+    cost = subscriptions.compute(conn, list(rows.values()), today, window=(start, end))
+    for c in cost["window"]:
+        r = rows[c["id"]]
+        out.append(_event(
+            f"sub:{r['id']}:{c['date']}", c["date"], "PORT", "RENEWAL",
+            f"{'ตัดเงินค่าสมาชิก' if r['cycle_months'] else 'จ่าย'} {_short(r['name'], 60)}",
+            detail=f"{c['price']:,.2f} {r['currency']}", source="subscriptions",
+            done=c["date"] < today.isoformat()))
+    for i in cost["items"]:
+        if i["renew_on"] and start.isoformat() <= i["renew_on"] <= end.isoformat():
+            r = rows[i["id"]]
+            # The id this day's charge has once it is renewed.
+            out.append(_event(
+                f"sub:{r['id']}:{i['renew_on']}", i["renew_on"], "PORT", "RENEWAL",
+                f"ครบกำหนดต่อสมาชิก {_short(r['name'], 60)}",
+                detail=f"{i['next_price']:,.2f} {r['currency']} ถ้าต่อ", source="subscriptions"))
+    return out
+
+
+def loan_events(conn, start: date, end: date) -> list[dict]:
+    """Payments of the user's loans (PORT → CASH): those recorded, the ones agreed and still
+    to come, what is late, and the days a rate changes. What a pay-what-you-can loan may be
+    paid later is a guess, so only its agreed days are here."""
+    try:
+        rows = loans.rows(conn)
+    except sqlite3.OperationalError:
+        return []
+    if not rows:
+        return []
+    lo, hi, out = start.isoformat(), end.isoformat(), []
+    for r, c in zip(rows, loans.compute(rows, date.today())["items"]):
+        name, ref = _short(r["name"], 60), {"type": "loan", "id": r["id"]}
+
+        def add(day: Optional[str], title: str, detail: str, key: str = "", **more) -> None:
+            if day and lo <= day <= hi:
+                out.append(_event(f"loan:{r['id']}:{day}{key}", day, "PORT", "LOAN", f"{title} {name}",
+                                  detail=detail, source="loans", ref=ref, **more))
+
+        paid: dict[str, float] = {}
+        for e in r["events"]:
+            if e["kind"] == "PAYMENT" and not e["reversed"]:
+                paid[e["date"]] = paid.get(e["date"], 0.0) + e["amount"]
+        for day, amount in paid.items():
+            add(day, "จ่ายแล้ว", f"{amount:,.2f} {r['currency']}", ":paid", done=True)
+        if c["status"] == "closed":
+            continue
+        if c["arrears"] > 0:
+            add(c["overdue_since"], "ค้างจ่าย", f"{c['arrears']:,.2f} {r['currency']}", ":late", due=True)
+        if r["method"] == "FLEXIBLE":
+            if c["next_date"] and c["next_date"] != r["due_date"]:
+                add(c["next_date"], "จ่ายขั้นต่ำ", f"{c['next_amount']:,.2f} {r['currency']}")
+            add(r["due_date"], "ครบกำหนดคืน", f"วันนี้ค้างอยู่ {c['owed']:,.2f} {r['currency']}")
+        else:
+            lump = r["method"] in ("BULLET", "INTEREST_ONLY")
+            for i, p in enumerate(c["schedule"], 1):
+                add(p["date"], "ครบกำหนดคืน" if lump and i == len(c["schedule"]) else "จ่ายงวด",
+                    f"{p['amount']:,.2f} {r['currency']} · เงินต้น {p['principal']:,.2f} · ดอก {p['interest']:,.2f}")
+        for x in r["rates"][1:]:
+            add(x["from"], "ดอกเบี้ยเปลี่ยน", f"เป็น {x['rate']:g}% ต่อปี", ":rate", done=x["from"] < date.today().isoformat())
     return out
 
 
@@ -673,8 +749,8 @@ FIELDS = {
     "date": "the day, YYYY-MM-DD. Company dates from Yahoo are US dates — an after-close release is the next morning in Asia",
     "days_until": "days from `as_of` (negative = past)",
     "category": "MACRO (releases, FOMC, rule dates) · COMPANY (earnings, ex-dividend, splits of thesis symbols and holdings) · "
-                "THESIS (dated notes, question-calendar dates, tracked numbers) · PORT (option expiries, HOLD reviews)",
-    "kind": "what it is inside the category (CPI, FOMC, FEDSPEAK, TESTIMONY, BEIGE, EARNINGS, DIVIDEND, NOTE, QDATE, TRACK, EXPIRY, REVIEW, …). "
+                "THESIS (dated notes, question-calendar dates, tracked numbers) · PORT (option expiries, HOLD reviews, investing costs, loan payments)",
+    "kind": "what it is inside the category (CPI, FOMC, FEDSPEAK, TESTIMONY, BEIGE, EARNINGS, DIVIDEND, NOTE, QDATE, TRACK, EXPIRY, REVIEW, RENEWAL, LOAN, …). "
             "FEDSPEAK / TESTIMONY = a Fed Board member (Chair, Vice Chair, Governor) speaking or before Congress; "
             "the twelve Reserve Bank presidents are NOT on this calendar",
     "tag": "sub-kind: a note's kind (CATALYST, RISK, …), a question date's kind (EARNINGS, FILING, …), a metric's role, "
@@ -817,7 +893,7 @@ def alertable(events: list[dict], today: date) -> list[dict]:
     it "today" / "tomorrow" from the date."""
     out = []
     for e in events:
-        if e["done"]:
+        if e["done"] or e["kind"] == "LOAN":     # loans say it themselves, sooner (loan_alerts.py)
             continue
         day = _d(e["date"])
         if day < today or ec.business_days_between(today, day) > ALERT_LEAD_BDAYS:

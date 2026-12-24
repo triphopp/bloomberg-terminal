@@ -138,9 +138,8 @@
     "components/ceres/views/portfolio/modals/SellModal.tsx": 20,
     "components/ceres/views/portfolio/modals/StockCardModal.tsx": 2,
     "components/ceres/views/portfolio/modals/TradeEditModal.tsx": 51,
-    "components/ceres/views/portfolio/tabs/AnalyticsTab.tsx": 122,
+    "components/ceres/views/portfolio/tabs/AnalyticsTab.tsx": 113,
     "components/ceres/views/portfolio/tabs/AuditTab.tsx": 8,
-    "components/ceres/views/portfolio/tabs/CashTab.tsx": 72,
     "components/ceres/views/portfolio/tabs/ImportTab.tsx": 35,
     "components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx": 49,
     "components/ceres/views/portfolio/tabs/OptionsTab.tsx": 15,
@@ -185,7 +184,6 @@
     "components/ceres/views/portfolio/ui/GuardInboxPanel.tsx": 7,
     "components/ceres/views/portfolio/ui/GuardSizePicker.tsx": 15,
     "components/ceres/views/portfolio/ui/JournalDayPanel.tsx": 2,
-    "components/ceres/views/portfolio/ui/LedgerFilterBar.tsx": 6,
     "components/ceres/views/portfolio/ui/LedgerPanel.tsx": 12,
     "components/ceres/views/portfolio/ui/MarginCard.tsx": 8,
     "components/ceres/views/portfolio/ui/MonteCarloPanel.tsx": 8,
@@ -226,5 +224,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 5077
+  "styleTotal": 4938
 }

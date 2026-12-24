@@ -45,7 +45,9 @@ import {
   riskTargetOf,
   severityOf,
 } from "../alerts/guard-alert";
+import { describeLoan, isLoanEvent, loanHeadline, loanIdOf } from "../alerts/loan-alert";
 import { useOpenDepth } from "../alerts/useOpenAlertTarget";
+import { useOpenCash } from "../alerts/useOpenCash";
 import { useOpenRisk } from "../alerts/useOpenRisk";
 import { useOpenCalendarTarget } from "../alerts/useOpenTools";
 import { describeWebull, isWebullEvent, webullHeadline } from "../alerts/webull-alert";
@@ -128,6 +130,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
   const openRisk = useOpenRisk();
   const openCalendarTarget = useOpenCalendarTarget();
   const openDepth = useOpenDepth();
+  const openCash = useOpenCash();
 
   const announce = useCallback(
     (event: AlertEvent) => {
@@ -151,6 +154,12 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
             style: { "--bb-toast-rule": "#FF9800" } as CSSProperties,
             action: { label: "OPEN DEPTH →", onClick: openDepth },
           });
+        } else if (isLoanEvent(event)) {
+          toast(loanHeadline(event), {
+            description: describeLoan(event),
+            style: { "--bb-toast-rule": "var(--bb-warn)" } as CSSProperties,
+            action: { label: "OPEN LOAN →", onClick: () => openCash(loanIdOf(event)) },
+          });
         } else {
           toast(`${event.symbol} · ${ruleDisplayName(event.ruleName, event.symbol)}`, {
             description: describe(event),
@@ -161,7 +170,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
         playBeep();
       }
     },
-    [enqueueModal, openRisk, openDepth]
+    [enqueueModal, openRisk, openDepth, openCash]
   );
 
   useEffect(() => {

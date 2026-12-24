@@ -86,6 +86,8 @@ export interface CashEntry {
   linked_id?: string;
   /** Direction, derived server-side — legacy 'CASH' rows carry it only in the sign of `investment`. */
   flow_type?: CashFlowType;
+  /** Written by a loan's entry, and only undone with it. */
+  loan_id?: string | null;
 }
 
 export type CashFlowType = "DEPOSIT" | "WITHDRAW" | "TRANSFER_IN" | "TRANSFER_OUT";
@@ -117,6 +119,8 @@ export interface Dividend {
   reinvest_price: number;
   reinvest_units: number;
   currency: string;
+  /** Its pay date has come. false = declared and awaited: not cash yet. */
+  received?: boolean;
 }
 
 /** One account of `/summary` — generated from backend/api_schemas.py. */

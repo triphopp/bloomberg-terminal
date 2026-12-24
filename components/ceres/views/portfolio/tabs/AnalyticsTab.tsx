@@ -1,11 +1,10 @@
 "use client";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Area,
-  AreaChart,
   Bar,
-  BarChart,
   CartesianGrid,
   Cell,
   ComposedChart,
@@ -15,10 +14,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { errorText } from "../../../lib/api";
 // Charts below the fold mount when scrolled near — see LazyResponsiveContainer.
 import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/LazyResponsiveContainer";
-import { ANALYTICS_SIDE_COLS } from "../constants";
+import { ANALYTICS_SIDE_COLS, PAGE_COLUMN } from "../constants";
 import { type Colors, fmtAmt, fmtAxis, isBookScope, pnlColor } from "../helpers";
+import { inCurrency, netEquity, ownReturn } from "../own-money";
+import { portfolioQueries } from "../queries";
 import type { Dividend, DividendReinvest, Summary, Trade } from "../types";
 import { AccBadge } from "../ui/AccBadge";
 import { AllocationBasisCard } from "../ui/AllocationBasisCard";
@@ -33,12 +35,8 @@ import {
   type RotationBase,
   type RotationGroup,
 } from "../ui/PortfolioRotationChart";
-import {
-  type GrowthMode,
-  dividendGrowth,
-  dividendsByPeriod,
-  rollingTtm,
-} from "../ui/dividend-growth";
+import { BandSwatch, Card, CardTabs, Kpi, LedgerRow, LineSwatch, Seg } from "../ui/Section";
+import { type GrowthMode, dividendGrowth, rollingTtm } from "../ui/dividend-growth";
 import {
   INDEX_RANGES,
   type IndexRange,
@@ -281,9 +279,9 @@ interface TradeStats {
 
 /** Signed percent for the small corner figure. null when the backend had no
  *  cost basis to divide by, so the caller can drop the element entirely
- *  instead of printing a misleading 0.0%. */
+ *  instead of printing a misleading 0.00%. */
 const fmtPct = (n: number | null | undefined): string | null =>
-  n == null ? null : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}%`;
+  n == null ? null : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(2)}%`;
 
 /** The four lines of the NAV card, in the order they are read.
  *
@@ -815,40 +813,8 @@ const BEHIND_COLOR = "#ef4444";
 /** Right margin that holds the end-of-line name tags. */
 const TAG_ROOM = 76;
 
-function LineSwatch({
-  color,
-  width,
-  dashed = false,
-}: {
-  color: string;
-  width: number;
-  dashed?: boolean;
-}) {
-  return (
-    <svg width={18} height={6} className="inline-block align-middle mr-1" aria-hidden="true">
-      <line
-        x1={0}
-        y1={3}
-        x2={18}
-        y2={3}
-        stroke={color}
-        strokeWidth={width}
-        strokeDasharray={dashed ? "5 3" : undefined}
-      />
-    </svg>
-  );
-}
-
-function BandSwatch({ color }: { color: string }) {
-  return (
-    <svg width={10} height={8} className="inline-block align-middle" aria-hidden="true">
-      <rect x={0} y={0} width={10} height={8} fill={color} fillOpacity={0.35} />
-    </svg>
-  );
-}
-
 /** Signed percent with two decimals for KPI tiles; "—" when unknown. */
-const sgnPct = (n: number | null | undefined, digits = 1): string =>
+const sgnPct = (n: number | null | undefined, digits = 2): string =>
   n == null ? "—" : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(digits)}%`;
 
 // A flagged XIRR is still reported by the API, but it is not a return:
@@ -871,7 +837,7 @@ const XIRR_FLAG_TEXT: Record<string, { hide: boolean; text: string }> = {
 };
 
 /** XIRR for display: "—" + reason when the flag says it is not a return. */
-function xirrView(pct: number | null | undefined, flag?: string | null, digits = 1) {
+function xirrView(pct: number | null | undefined, flag?: string | null, digits = 2) {
   const f = flag ? XIRR_FLAG_TEXT[flag] : undefined;
   if (pct == null || f?.hide) {
     return { text: "—", color: "#555", title: f?.text ?? "Not enough cashflows to solve" };
@@ -888,7 +854,7 @@ const ytdPeriod = (r?: ReturnsRow | null): PeriodReturn | undefined =>
   r?.periods?.find((p) => p.ytd) ?? r?.periods?.at(-1);
 
 /** "+30.0%" with "~" when part of the period is rebuilt from closes. */
-function periodView(p?: PeriodReturn, digits = 1) {
+function periodView(p?: PeriodReturn, digits = 2) {
   if (!p) return { text: "—", color: "#555", title: "No NAV snapshots for this period yet" };
   const v = xirrView(p.xirr_pct, p.flag === "short_period" ? null : p.flag, digits);
   const est = p.estimated ? "~" : "";
@@ -919,108 +885,6 @@ const NAV_RANGE_KEY = "bloomberg_nav_chart_range";
 const INDEX_RANGE_KEY = "bloomberg_nav_index_range";
 const MONTHLY_VIEW_KEY = "bloomberg_analytics_monthly_view";
 
-/** One panel of the ANALYTICS dashboard. Every card shares the header row —
- *  title, a short grey subtitle, controls on the right — and keeps its long
- *  methodology text behind ⓘ so the numbers are what the eye lands on. */
-/** One section of the ANALYTICS page (2026-12-09): no box — a heading line
- *  with a rule under it, then the content, like a page of notes. The page has
- *  one pattern: a section's picture on the left, its own figures in the
- *  fixed right column (`ANALYTICS_SIDE_COLS`, constants.ts), tables full width. */
-function Card({
-  title,
-  tabs,
-  sub,
-  right,
-  note,
-  colors,
-  className = "",
-  children,
-}: {
-  title: React.ReactNode;
-  /** Tabs of a merged card — drawn in place of the title (CardTabs). */
-  tabs?: React.ReactNode;
-  sub?: React.ReactNode;
-  right?: React.ReactNode;
-  note?: React.ReactNode;
-  colors: Colors;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  const [showNote, setShowNote] = useState(false);
-  return (
-    <section className={`flex flex-col min-w-0 ${className}`}>
-      <header
-        className="flex items-center gap-2 pb-1.5 border-b flex-wrap"
-        style={{ borderColor: "#262626" }}
-      >
-        {tabs ?? (
-          <h3 className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
-            {title}
-          </h3>
-        )}
-        {sub && (
-          <span className="text-[8px] font-mono" style={{ color: "#666" }}>
-            {sub}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          {right}
-          {note && (
-            <button
-              type="button"
-              onClick={() => setShowNote((v) => !v)}
-              className="text-[9px] font-mono"
-              style={{ color: showNote ? colors.accent : "#666" }}
-              title="How this is calculated"
-              aria-expanded={showNote}
-            >
-              ⓘ
-            </button>
-          )}
-        </div>
-      </header>
-      <div className="pt-3 flex-1 min-w-0">{children}</div>
-      {note && showNote && (
-        <div className="pt-2 text-[8px] leading-relaxed font-mono" style={{ color: "#777" }}>
-          {note}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** Tabs of a merged card, set like the card title it replaces. 2026-12-09: the
- *  ANALYTICS page put related views in separate cards (ACCOUNTS / BY SUB-PORT /
- *  CAPM, ROTATION / ALLOCATION, …); each group is now one card with tabs. */
-function CardTabs<T extends string>({
-  options,
-  value,
-  onChange,
-  colors,
-}: {
-  options: readonly (readonly [string, T])[];
-  value: T;
-  onChange: (v: T) => void;
-  colors: Colors;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      {options.map(([label, v]) => (
-        <button
-          type="button"
-          key={v}
-          onClick={() => onChange(v)}
-          aria-pressed={value === v}
-          className="text-[9px] font-bold tracking-widest"
-          style={{ color: value === v ? colors.accent : "#555" }}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /** A tab choice kept in localStorage (read in the initializer, written on change). */
 function useStoredTab<T extends string>(key: string, initial: T) {
   const [v, setV] = useState<T>(() => {
@@ -1046,119 +910,6 @@ function useStoredTab<T extends string>(key: string, initial: T) {
 /** The wanted tab when it has something to show, else the first that does. */
 function pickTab<T extends string>(want: T, avail: readonly (readonly [string, T])[]): T | null {
   return avail.some(([, k]) => k === want) ? want : (avail[0]?.[1] ?? null);
-}
-
-/** Text-only segmented control — state is the colour, never a fill. */
-function Seg<T extends string | number>({
-  options,
-  value,
-  onChange,
-  colors,
-}: {
-  options: readonly (readonly [string, T])[];
-  value: T;
-  onChange: (v: T) => void;
-  colors: Colors;
-}) {
-  return (
-    <div className="flex items-center gap-1.5">
-      {options.map(([label, v]) => (
-        <button
-          type="button"
-          key={label}
-          onClick={() => onChange(v)}
-          aria-pressed={value === v}
-          className="text-[8px] font-bold font-mono"
-          style={{ color: value === v ? colors.accent : "#666" }}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Headline figure for the KPI strip. */
-function Kpi({
-  label,
-  value,
-  sub,
-  color,
-  title,
-  colors,
-}: {
-  label: string;
-  value: React.ReactNode;
-  sub?: React.ReactNode;
-  color?: string;
-  title?: string;
-  colors: Colors;
-}) {
-  return (
-    <div className="py-1 min-w-0" title={title}>
-      <div className="text-[8px] font-mono tracking-wider" style={{ color: colors.textSecondary }}>
-        {label}
-      </div>
-      <div
-        className="text-[15px] font-mono font-bold leading-tight mt-0.5 truncate"
-        style={{ color: color ?? colors.text }}
-      >
-        {value}
-      </div>
-      {sub && (
-        <div className="text-[8px] font-mono mt-0.5 truncate" style={{ color: "#666" }}>
-          {sub}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** One line of the CAPITAL ledger: label left, figure right. */
-function LedgerRow({
-  label,
-  hint,
-  value,
-  color,
-  strong,
-  rule,
-  title,
-  colors,
-}: {
-  label: string;
-  hint?: string;
-  value: React.ReactNode;
-  color?: string;
-  strong?: boolean;
-  rule?: boolean;
-  title?: string;
-  colors: Colors;
-}) {
-  return (
-    <div
-      className={`flex items-baseline justify-between gap-2 py-[3px] ${rule ? "border-t mt-1 pt-1.5" : ""}`}
-      style={{ borderColor: "#222" }}
-      title={title}
-    >
-      <span
-        className={`text-[9px] font-mono ${strong ? "font-bold" : ""}`}
-        style={{ color: strong ? colors.text : colors.textSecondary }}
-      >
-        {label}
-        {hint && (
-          <span className="ml-1 text-[7px] font-normal" style={{ color: "#555" }}>
-            {hint}
-          </span>
-        )}
-      </span>
-      <span
-        className={`font-mono text-right ${strong ? "text-[11px] font-bold" : "text-[10px]"}`}
-        style={{ color: color ?? colors.text }}
-      >
-        {value}
-      </span>
-    </div>
-  );
 }
 
 // Memoised chart panels: AnalyticsTab re-renders once per data load while it
@@ -1540,8 +1291,8 @@ export function AnalyticsTab({
   const totalPnl = cumulativeData.at(-1)?.cumPnl ?? 0;
   const totalEconomicPnl = cumulativeData.at(-1)?.economicCumPnl ?? totalPnl;
 
-  // DIVIDENDS: per month / quarter / year, each bar split by asset (2026-12-09).
-  const divBars = useMemo(() => dividendsByPeriod(dividends, divPeriod), [dividends, divPeriod]);
+  // Every dividend total, as CASH shows it: received, and what is still awaited.
+  const divTotals = useQuery(portfolioQueries.dividendTotals(currency, accountId)).data;
 
   // Dividend growth is measured up to today (local date), the same day the
   // ledger's auto-dividends are booked on.
@@ -1561,6 +1312,14 @@ export function AnalyticsTab({
     : accStats.filter((a) => a.account.id === accountId);
 
   // Capital snapshot — backend has already normalized every component to the active report currency.
+  // Subscriptions are tied to no account and paid from the user's own pocket, so
+  // they are set against the personal book only: not one account, not a fund
+  // (`isBookScope` is true for a fund too).
+  const personalBook = accountId === "all";
+  const subs = useQuery({ ...portfolioQueries.subscriptions(), enabled: personalBook });
+  // Loans too: only the part of them that went into the portfolio counts here.
+  const loans = useQuery({ ...portfolioQueries.loans(), enabled: personalBook });
+
   const capital = useMemo(() => {
     const realized = filteredStats.reduce((s, a) => s + (a.pnl_base ?? 0), 0);
     const economicRealized = filteredStats.reduce(
@@ -1595,8 +1354,9 @@ export function AnalyticsTab({
     openCost += optionsOpenCost;
     unrealized += optionsUnrealized;
     // The backend computes this from the same inputs; prefer it so ANALYTICS,
-    // the header chip and the CASH tab cannot drift apart.
-    const cash = summary?.total_cash_base ?? invested + realized + dividends - openCost;
+    // the header chip and the CASH tab cannot drift apart. Summed over the accounts
+    // shown: the book's total beside one account's holdings was a NAV of neither.
+    const cash = filteredStats.reduce((s, a) => s + a.cash_base, 0);
     return {
       realized,
       economicRealized,
@@ -1610,7 +1370,7 @@ export function AnalyticsTab({
       dividends,
       cash,
     };
-  }, [filteredStats, openPos, summary]);
+  }, [filteredStats, openPos]);
 
   // Per-account unrealized P&L + open cost basis (THB base), keyed by account id.
   const perAcctOpen = useMemo(() => {
@@ -1720,75 +1480,29 @@ export function AnalyticsTab({
   const statsYearShown = yearStats ? statsYear : "ALL";
   const hitShown = statsYearShown === "ALL" ? hitRate : null;
 
-  const capitalTiles: Array<{
-    label: string;
-    value: number;
-    tone: "pnl" | "pos" | "neutral";
-    hint: string;
-    title?: string;
-    secondaryLabel?: string;
-    secondaryValue?: number;
-    secondaryTitle?: string;
-  }> = [
-    {
-      label: "REALIZED P&L",
-      value: capital.realized,
-      tone: "pnl",
-      hint: "closed · broker-style",
-      title:
-        "Realized trading P&L = native closed-trade P&L × exit-date FX. Excludes principal FX attribution.",
-      secondaryLabel: "ECON",
-      secondaryValue: capital.economicRealized,
-      secondaryTitle: economicPnlTitle,
-    },
-    { label: "UNREALIZED P&L", value: capital.unrealized, tone: "pnl", hint: "open" },
-    {
-      label: "TOTAL P&L",
-      value: capital.totalPnl,
-      tone: "pnl",
-      hint: "realized + unrealized",
-      secondaryLabel: "ECON TOTAL",
-      secondaryValue: capital.economicTotalPnl,
-      secondaryTitle: `${economicPnlTitle} Total economic P&L adds current unrealized P&L.`,
-    },
-    { label: "DIVIDENDS", value: capital.dividends, tone: "pos", hint: "received" },
-    {
-      label: "OPEN COST BASIS",
-      value: capital.openCost,
-      tone: "neutral",
-      hint: "capital deployed",
-    },
-    {
-      label: "MARKET VALUE",
-      value: capital.marketValue,
-      tone: "neutral",
-      hint: "cost + unrealized",
-      secondaryLabel: "+ CASH",
-      secondaryValue: capital.marketValueWithCash,
-      secondaryTitle: "Market value including estimated idle cash (see CASH tile).",
-    },
-    {
-      label: "CASH",
-      value: capital.cash,
-      tone: "pnl",
-      hint: "calculated · not tracked directly",
-      title:
-        "Approximate idle cash = invested capital + realized P&L (equities AND options) + dividends − open cost basis (equities AND options). Blind to commissions, taxes and margin interest that were never recorded, so treat as an estimate, not a broker balance.",
-    },
-    {
-      label: "INVESTED CAPITAL",
-      value: capital.invested,
-      tone: "neutral",
-      hint: "deposits",
-    },
-  ];
-
   const money = (v: number, signed = false) =>
     `${signed ? (v >= 0 ? "+" : "−") : v < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(v))}`;
   const capBase = capital.invested > 0 ? capital.invested : capital.openCost;
   const capBaseLabel = capital.invested > 0 ? "invested" : "cost basis";
   const totalReturnAmt = capital.totalPnl + capital.dividends;
   const totalReturnPct = capBase > 0 ? (totalReturnAmt / capBase) * 100 : null;
+  const subsPaid = subs.data ? toDisp(subs.data.totals.paid_thb) : null;
+  const borrowed = loans.data ? inCurrency(loans.data.totals.invested, toDisp) : null;
+  const inDebt = !!borrowed && borrowed.owed > 0;
+  const own = netEquity(capital.marketValueWithCash, borrowed?.owed ?? 0);
+  const ownRet = borrowed
+    ? ownReturn({
+        invested: capital.invested,
+        totalReturn: totalReturnAmt,
+        costs: subsPaid ?? 0,
+        borrowed,
+      })
+    : null;
+  const loanCost = borrowed?.cost ?? 0;
+  // One unread half of the costs would make the total too small: then it is not said.
+  const costsPaid = subsPaid == null || borrowed == null ? null : subsPaid + loanCost;
+  const afterCostsAmt = ownRet?.after ?? totalReturnAmt;
+  const afterCostsPct = capBase > 0 ? (afterCostsAmt / capBase) * 100 : null;
   const realizedPct = capBase > 0 ? (capital.realized / capBase) * 100 : null;
   const regimeColor = (r: VolRegime | undefined) =>
     r === "STRESSED" ? "#f87171" : r === "ELEVATED" ? "#fbbf24" : r === "CALM" ? "#4ade80" : "#555";
@@ -1883,7 +1597,7 @@ export function AnalyticsTab({
   );
   const divOpts = [
     ...(divTtm.length > 0 ? ([["DIVIDEND GROWTH", "GROWTH"]] as const) : []),
-    ...(divBars.bars.length > 0 ? ([["DIVIDENDS", "PERIOD"]] as const) : []),
+    ...(divTotals?.months.length ? ([["DIVIDENDS", "PERIOD"]] as const) : []),
     ...(dividends.length > 0 || (reinvest?.lots.length ?? 0) > 0
       ? ([["REINVEST", "REINVEST"]] as const)
       : []),
@@ -1938,7 +1652,7 @@ export function AnalyticsTab({
                           : "#f87171",
                   }}
                 >
-                  {b.mid === "cnt" ? r.cnt : `${r.win_rate.toFixed(0)}%`}
+                  {b.mid === "cnt" ? r.cnt : `${r.win_rate.toFixed(2)}%`}
                 </td>
                 <td
                   className="text-right py-0.5 px-1.5 font-bold"
@@ -1959,7 +1673,7 @@ export function AnalyticsTab({
     <div className="overflow-y-auto overflow-x-hidden" style={{ maxHeight: "calc(100vh - 220px)" }}>
       {/* ANALYTICS reads as a page (2026-12-09): a margin each side, a column
           that stops widening, sections spaced instead of boxed. */}
-      <div className="mx-auto w-full max-w-[1560px] px-4 md:px-8 xl:px-14 py-5 flex flex-col gap-9">
+      <div className={PAGE_COLUMN}>
         {/* ── KPI strip — the eight numbers a book is judged on ─────────────── */}
         {hasCapital && (
           <div
@@ -2001,7 +1715,12 @@ export function AnalyticsTab({
               label="DIVIDENDS"
               value={money(capital.dividends)}
               color="#4ade80"
-              sub="received"
+              sub={
+                divTotals?.total.pending
+                  ? `received · รอรับ ${money(divTotals.total.pending)}`
+                  : "received"
+              }
+              title="นับเมื่อถึงวันจ่าย ก่อนนั้นเป็นรอรับ ยังไม่อยู่ในเงินสด NAV และผลตอบแทน"
             />
             {(() => {
               const yp = ytdPeriod(rets?.total);
@@ -2025,7 +1744,7 @@ export function AnalyticsTab({
             <Kpi
               colors={colors}
               label="WIN RATE"
-              value={ts?.win_rate == null ? "—" : `${ts.win_rate.toFixed(1)}%`}
+              value={ts?.win_rate == null ? "—" : `${ts.win_rate.toFixed(2)}%`}
               color={ts?.win_rate == null ? "#555" : ts.win_rate >= 50 ? "#4ade80" : "#f87171"}
               sub={
                 ts
@@ -2037,14 +1756,14 @@ export function AnalyticsTab({
             <Kpi
               colors={colors}
               label="VOLATILITY"
-              value={vol ? `${vol.volatility_annual_pct.toFixed(1)}%` : "—"}
+              value={vol ? `${vol.volatility_annual_pct.toFixed(2)}%` : "—"}
               color={vol ? regimeColor(vol.vol_regime) : "#555"}
               sub={
                 vol
                   ? `σ ann · ${vol.volatility_daily_pct.toFixed(2)}%/d${vol.vol_regime !== "UNKNOWN" ? ` · ${vol.vol_regime}` : ""}`
                   : "σ unavailable"
               }
-              title="Standard deviation of the open book's daily log returns, 252d lookback"
+              title="Standard deviation of the open book's daily log returns, 252d lookback, on NAV · options count by delta"
             />
           </div>
         )}
@@ -2108,7 +1827,7 @@ export function AnalyticsTab({
                               return (
                                 <option key={b.sym} value={b.sym}>
                                   {b.tag} · {b.label}
-                                  {held ? ` ● ${held.toFixed(0)}%` : ""}
+                                  {held ? ` ● ${held.toFixed(2)}%` : ""}
                                 </option>
                               );
                             })}
@@ -2307,7 +2026,7 @@ export function AnalyticsTab({
                               Cumulative {money(row.cumPnl ?? 0, true)}
                             </div>
                             {row.win_rate != null && (
-                              <div style={{ color: "#aaa" }}>Win {row.win_rate.toFixed(0)}%</div>
+                              <div style={{ color: "#aaa" }}>Win {row.win_rate.toFixed(2)}%</div>
                             )}
                           </div>
                         );
@@ -2374,7 +2093,7 @@ export function AnalyticsTab({
                             className="text-right py-0.5 px-1.5"
                             style={{ color: m.win_rate >= 50 ? "#4ade80" : "#f87171" }}
                           >
-                            {m.win_rate != null ? `${m.win_rate.toFixed(0)}%` : "—"}
+                            {m.win_rate != null ? `${m.win_rate.toFixed(2)}%` : "—"}
                           </td>
                           <td
                             className="text-right py-0.5 px-1.5"
@@ -2434,7 +2153,7 @@ export function AnalyticsTab({
                 {[
                   {
                     label: "WIN RATE",
-                    value: tsShown.win_rate == null ? "—" : `${tsShown.win_rate.toFixed(1)}%`,
+                    value: tsShown.win_rate == null ? "—" : `${tsShown.win_rate.toFixed(2)}%`,
                     pct: null as string | null,
                     color:
                       tsShown.win_rate == null
@@ -2446,7 +2165,7 @@ export function AnalyticsTab({
                   },
                   {
                     label: "HIT RATE",
-                    value: hitShown == null ? "—" : `${hitShown.pct.toFixed(1)}%`,
+                    value: hitShown == null ? "—" : `${hitShown.pct.toFixed(2)}%`,
                     pct: null,
                     color: hitShown == null ? "#555" : hitShown.pct >= 50 ? "#4ade80" : "#f87171",
                     hint:
@@ -2544,7 +2263,7 @@ export function AnalyticsTab({
               className={perfMode ? "" : "xl:col-span-2"}
               title="CAPITAL"
               sub={`${currency} · report currency`}
-              note="Approximate idle cash = invested capital + realized P&L (equities AND options) + dividends − open cost basis (equities AND options). Blind to commissions, taxes and margin interest that were never recorded, so treat as an estimate, not a broker balance. Realized P&L already includes closed options."
+              note="Approximate idle cash = invested capital + realized P&L (equities AND options) + dividends − open cost basis (equities AND options) + your cash edits + FX gain on foreign cash. Blind to commissions, taxes and margin interest that were never recorded, so treat as an estimate, not a broker balance. Realized P&L already includes closed options."
             >
               <LedgerRow
                 colors={colors}
@@ -2583,6 +2302,39 @@ export function AnalyticsTab({
                 value={money(capital.marketValueWithCash)}
                 strong
               />
+              {personalBook && (inDebt || loans.error) && (
+                <LedgerRow
+                  colors={colors}
+                  label="− LOANS"
+                  hint="still owed · CASH"
+                  value={borrowed ? money(-borrowed.owed) : "—"}
+                  title={
+                    errorText(loans.error) ??
+                    "เงินต้น + ดอกเบี้ยที่ยังไม่ได้จ่าย เฉพาะส่วนที่เอาเข้าพอร์ต (PORT → CASH → Loans) ยอดกู้ margin ไม่อยู่ในนี้ เพราะหักอยู่ใน CASH แล้ว"
+                  }
+                />
+              )}
+              {inDebt && (
+                <LedgerRow
+                  colors={colors}
+                  label="= NET EQUITY"
+                  hint={
+                    own.times != null ? `NAV = ${own.times.toFixed(2)}× NET EQUITY` : "NAV < LOANS"
+                  }
+                  value={money(own.equity)}
+                  strong
+                  title="เงินของเราเองในพอร์ตหลังหักหนี้"
+                />
+              )}
+              {inDebt && ownRet && (
+                <LedgerRow
+                  colors={colors}
+                  label="OWN CAPITAL"
+                  hint="deposits − principal owed"
+                  value={money(ownRet.capital)}
+                  title="INVESTED CAPITAL นับเงินกู้ที่ฝากเข้าพอร์ตด้วย บรรทัดนี้หักเงินต้นที่ยังไม่ได้คืนออก"
+                />
+              )}
 
               <LedgerRow
                 colors={colors}
@@ -2623,6 +2375,50 @@ export function AnalyticsTab({
                 color={pnlColor(totalReturnAmt)}
                 strong
               />
+              {personalBook && (
+                <LedgerRow
+                  colors={colors}
+                  label="− INVESTING COSTS"
+                  hint={
+                    costsPaid === 0
+                      ? "none yet · CASH"
+                      : loanCost > 0
+                        ? `loan interest ${money(loanCost)}`
+                        : "own pocket"
+                  }
+                  value={costsPaid == null ? "—" : money(-costsPaid)}
+                  title={
+                    errorText(subs.error) ??
+                    errorText(loans.error) ??
+                    `ค่าสมาชิกและรายการจ่ายครั้งเดียวที่จ่ายไปแล้ว ${money(subsPaid ?? 0)} + ดอกเบี้ยและค่าธรรมเนียมของเงินกู้ส่วนที่เข้าพอร์ต ${money(loanCost)} (PORT → CASH) ไม่รวมค่าคอมมิชชัน ต้นทุนหุ้น และเงินต้นที่คืน — ไม่หักจาก NAV และ XIRR`
+                  }
+                />
+              )}
+              {personalBook && costsPaid != null && costsPaid > 0 && (
+                <LedgerRow
+                  colors={colors}
+                  label="= AFTER COSTS"
+                  hint={`÷ ${capBaseLabel}`}
+                  value={`${sgnPct(afterCostsPct, 2)} ${money(afterCostsAmt, true)}`}
+                  color={pnlColor(afterCostsAmt)}
+                  strong
+                  title="TOTAL RETURN หักต้นทุนการลงทุน"
+                />
+              )}
+              {inDebt && ownRet && costsPaid != null && (
+                <LedgerRow
+                  colors={colors}
+                  label="RETURN ON OWN CAPITAL"
+                  hint="AFTER COSTS ÷ OWN CAPITAL"
+                  value={ownRet.pct == null ? "—" : sgnPct(ownRet.pct, 2)}
+                  color={ownRet.pct == null ? undefined : pnlColor(ownRet.after)}
+                  title={
+                    ownRet.pct == null
+                      ? "เงินในพอร์ตเป็นเงินกู้ทั้งหมด ไม่มีเงินของเราเองให้เทียบ จึงไม่มี %"
+                      : "กำไรหลังต้นทุน เทียบกับเงินของเราเองเท่านั้น ไม่นับเงินกู้เป็นทุน"
+                  }
+                />
+              )}
 
               <LedgerRow
                 colors={colors}
@@ -2685,6 +2481,15 @@ export function AnalyticsTab({
                   }
                   color={xirrView(rets.total.xirr_capital_pct, rets.total.xirr_capital_flag).color}
                   title={`IRR of the money put in: each deposit/withdrawal in CASH on its date, today's NAV as the final inflow. Blind to trade history.${xirrView(rets.total.xirr_capital_pct, rets.total.xirr_capital_flag).title ? `\n${xirrView(rets.total.xirr_capital_pct, rets.total.xirr_capital_flag).title}` : ""}`}
+                />
+              )}
+              {inDebt && borrowed.rate != null && (
+                <LedgerRow
+                  colors={colors}
+                  label="LOAN RATE"
+                  hint="a year with fees · beside XIRR CAPITAL"
+                  value={`${borrowed.rate.toFixed(2)}%`}
+                  title="ดอกเบี้ยที่แท้จริงต่อปีของเงินกู้ในพอร์ต ถ่วงตามเงินต้นที่ค้าง ผลตอบแทนของพอร์ตไม่แน่นอน แต่ดอกเบี้ยต้องจ่ายแน่"
                 />
               )}
             </Card>
@@ -2828,7 +2633,7 @@ export function AnalyticsTab({
                           className={td}
                           style={{ color: s.win_rate >= 50 ? "#4ade80" : "#f87171" }}
                         >
-                          {s.win_rate.toFixed(1)}%
+                          {s.win_rate.toFixed(2)}%
                         </td>
                         <td className={td} style={{ color: colors.textSecondary }}>
                           {s.wins} / {s.losses}
@@ -2900,7 +2705,7 @@ export function AnalyticsTab({
                           {av ? (
                             <>
                               {av.volatility_daily_pct.toFixed(2)}% /{" "}
-                              {av.volatility_annual_pct.toFixed(1)}%
+                              {av.volatility_annual_pct.toFixed(2)}%
                               {av.vol_regime !== "UNKNOWN" && (
                                 <span
                                   className="ml-1"
@@ -3223,7 +3028,7 @@ export function AnalyticsTab({
                       >
                         {row.return_annual_pct == null
                           ? "—"
-                          : `${row.return_annual_pct >= 0 ? "+" : ""}${row.return_annual_pct.toFixed(1)}%`}
+                          : `${row.return_annual_pct >= 0 ? "+" : ""}${row.return_annual_pct.toFixed(2)}%`}
                       </td>
                       <td
                         className="text-right py-0.5"
@@ -3236,12 +3041,12 @@ export function AnalyticsTab({
                       >
                         {row.index_annual_pct == null
                           ? "—"
-                          : `${row.index_annual_pct >= 0 ? "+" : ""}${row.index_annual_pct.toFixed(1)}%`}
+                          : `${row.index_annual_pct >= 0 ? "+" : ""}${row.index_annual_pct.toFixed(2)}%`}
                       </td>
                       <td className="text-right py-0.5" style={{ color: colors.textSecondary }}>
                         {row.expected_annual_pct == null
                           ? "—"
-                          : `${row.expected_annual_pct >= 0 ? "+" : ""}${row.expected_annual_pct.toFixed(1)}%`}
+                          : `${row.expected_annual_pct >= 0 ? "+" : ""}${row.expected_annual_pct.toFixed(2)}%`}
                       </td>
                       <td
                         className="text-right py-0.5 font-bold"
@@ -3261,7 +3066,7 @@ export function AnalyticsTab({
                       >
                         {row.alpha_annual_pct == null
                           ? "—"
-                          : `${row.alpha_annual_pct >= 0 ? "+" : ""}${row.alpha_annual_pct.toFixed(1)}%`}
+                          : `${row.alpha_annual_pct >= 0 ? "+" : ""}${row.alpha_annual_pct.toFixed(2)}%`}
                       </td>
                       <td
                         className="text-right py-0.5"
@@ -3339,7 +3144,7 @@ export function AnalyticsTab({
               </Card>
             )}
 
-            {divTab === "PERIOD" && (
+            {divTab === "PERIOD" && divTotals && (
               <Card
                 colors={colors}
                 tabs={divTabs}
@@ -3359,7 +3164,7 @@ export function AnalyticsTab({
                 }
               >
                 <DividendsByPeriodPanel
-                  rows={dividends}
+                  totals={divTotals}
                   period={divPeriod}
                   colors={colors}
                   sym={sym}

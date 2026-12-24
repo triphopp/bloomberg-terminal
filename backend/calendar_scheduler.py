@@ -13,7 +13,8 @@ UNIQUE(rule_id, symbol, bar_time) with bar_time = "<date>#<event hash>" makes
 it one row per event however often the scan runs; a date that moves is a new
 event. A reminder whose day has passed is acknowledged here — nobody should
 have to dismiss yesterday. `CALENDAR_SCAN_INTERVAL=0` disables (default 1800 s) —
-the Google Calendar push (`gcal_sync.run_if_connected`) rides the same tick.
+the Google Calendar push (`gcal_sync.run_if_connected`) and the loan reminders
+(`loan_alerts.run_once`) ride the same tick.
 """
 from __future__ import annotations
 
@@ -73,6 +74,10 @@ def apply(conn, events: list[dict], today: date, now: datetime | None = None) ->
 
 def run_once() -> dict:
     from db import get_db
+
+    # Loans keep longer notice than the calendar does, and must not wait on its sources.
+    import loan_alerts
+    loan_alerts.run_once()
 
     today = date.today()
     payload = feed.build(today, today + timedelta(days=LOOKAHEAD_DAYS), today)
