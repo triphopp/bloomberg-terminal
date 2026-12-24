@@ -10,8 +10,8 @@
  *          (`lib/search-stats.ts` → `/api/search-stats/*`, SQLite `search_hits`)
  * - ACTIVE today's most-traded US stocks by share volume
  *          (`/api/most-active`, Yahoo `most_actives` screener)
- * - RS     every US stock ranked by relative strength against SPY, computed once per
- *          session after the close (`/api/rs/*`, backend/rs_rating.py) — momentum as
+ * - RS     one market's shares ranked by relative strength against that market (US = S&P 500
+ *          vs SPY, TH = SET vs TDEX; never mixed), computed once per session after the close (`/api/rs/*`, backend/rs_rating.py) — momentum as
  *          context, sortable by one rule at a time, never a score or a buy call
  */
 
@@ -27,18 +27,21 @@ import { useWatchlistQuotes } from "../hooks/useWatchlistData";
 import { apiGet, apiSend, errorText } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 import {
+  RS_MARKETS,
   RS_SORTS,
   type RsListOut,
+  type RsMarket,
   type RsSort,
   type RsStatusOut,
   fallMark,
   fallNote,
   rsCell,
+  rsHeadline,
   rsTooltip,
   rsTrend,
-  sessionLabel,
 } from "../lib/rs-rating";
 import { SEARCH_HIT_EVENT } from "../lib/search-stats";
+import { displaySymbol } from "../lib/symbol-display";
 import type { ceresColors } from "../lib/theme-config";
 import { TICK_HEAD, TICK_NOTE, TICK_TABLE } from "../lib/tick-grammar";
 
@@ -85,6 +88,7 @@ function Notice({ text, colors, warn }: { text: string; colors: Colors; warn?: b
 
 const FeedRow = memo(function FeedRow({
   symbol,
+  label,
   price,
   pct,
   dim,
@@ -97,6 +101,8 @@ const FeedRow = memo(function FeedRow({
   ext,
 }: {
   symbol: string;
+  /** what the SYM cell shows when it is not the symbol itself (PTT for PTT.BK) */
+  label?: string;
   price: number | null | undefined;
   pct: number | null | undefined;
   /** dim the move — it belongs to a session that has already ended */
@@ -138,7 +144,7 @@ const FeedRow = memo(function FeedRow({
           className="px-1 py-0 text-left font-bold truncate max-w-0 w-full min-w-[5ch]"
           style={{ color: colors.accent }}
         >
-          {symbol}
+          {label ?? symbol}
         </td>
         <td className={CELL} style={{ color: colors.text }}>
           {shownPrice != null ? fmtPrice(shownPrice) : "—"}
@@ -361,12 +367,20 @@ export const MostActiveList = memo(function MostActiveList({
 const LS_RS = "bloomberg_mkt_rs_view";
 const RS_LIMIT = 100;
 
-function readRsView(): { sort: RsSort } {
-  const fallback = { sort: "rs" as RsSort };
+interface RsView {
+  sort: RsSort;
+  market: RsMarket;
+  /** TH only: list the names that trade enough (every S&P 500 member does) */
+  liquid: boolean;
+}
+
+function readRsView(): RsView {
+  const fallback: RsView = { sort: "rs", market: "US", liquid: true };
   if (typeof window === "undefined") return fallback;
   try {
     const v = JSON.parse(localStorage.getItem(LS_RS) ?? "null");
-    if (v && RS_SORTS.some((s) => s.key === v.sort)) return { sort: v.sort };
+    if (v && RS_SORTS.some((s) => s.key === v.sort))
+      return { sort: v.sort, market: v.market === "TH" ? "TH" : "US", liquid: v.liquid !== false };
   } catch {
     /* ignore */
   }
@@ -385,18 +399,23 @@ export const RsRankList = memo(function RsRankList({
     localStorage.setItem(LS_RS, JSON.stringify(view));
   }, [view]);
 
+  const { market } = view;
+  // Every S&P 500 member is liquid; about four in five SET shares are not.
+  const liquid = market === "TH" && view.liquid;
   const { data, isLoading, error, refetch } = useQuery<RsListOut>({
-    // Every S&P 500 member is liquid; the filter stays on the API, not here.
-    queryKey: ["rs-list", view.sort, RS_LIMIT],
+    queryKey: ["rs-list", market, view.sort, liquid, RS_LIMIT],
     queryFn: ({ signal }) =>
-      apiGet(`/api/rs/list?sort=${view.sort}&liquid=false&limit=${RS_LIMIT}`, signal),
+      apiGet(
+        `/api/rs/list?market=${market}&sort=${view.sort}&liquid=${liquid}&limit=${RS_LIMIT}`,
+        signal
+      ),
     staleTime: 5 * 60_000,
     refetchInterval: 15 * 60_000,
   });
   const empty = !!data && data.session == null;
   const status = useQuery<RsStatusOut>({
-    queryKey: ["rs-status"],
-    queryFn: ({ signal }) => apiGet("/api/rs/status", signal),
+    queryKey: ["rs-status", market],
+    queryFn: ({ signal }) => apiGet(`/api/rs/status?market=${market}`, signal),
     enabled: empty,
     refetchInterval: (q) => (q.state.data?.running ? 5_000 : 60_000),
   });
@@ -412,32 +431,54 @@ export const RsRankList = memo(function RsRankList({
   const { quotes } = useWatchlistQuotes(symbols);
 
   const runNow = useCallback(() => {
-    apiSend("/api/rs/run", "POST")
+    apiSend(`/api/rs/run?market=${market}`, "POST")
       .then(() => status.refetch())
       .catch(() => {});
-  }, [status]);
+  }, [status, market]);
 
-  const controls = (
+  const toggle = (label: string, title: string, on: boolean, next: Partial<RsView>) => (
+    <button
+      key={label}
+      type="button"
+      title={title}
+      aria-pressed={on}
+      className={on ? "text-bb-accent font-bold" : "text-bb-text-sec hover:text-bb-text"}
+      onClick={() => setView((v) => ({ ...v, ...next }))}
+    >
+      {label}
+    </button>
+  );
+  // The market switch stays on screen whatever the list answers: a market with no file yet
+  // must not lock the user out of the other one.
+  const markets = (
     <div className={`px-1 flex items-center gap-2 ${TICK_NOTE}`}>
-      {RS_SORTS.map((s) => (
-        <button
-          key={s.key}
-          type="button"
-          title={s.title}
-          aria-pressed={view.sort === s.key}
-          className={
-            view.sort === s.key ? "text-bb-accent font-bold" : "text-bb-text-sec hover:text-bb-text"
-          }
-          onClick={() => setView({ sort: s.key })}
-        >
-          {s.label}
-        </button>
-      ))}
+      {RS_MARKETS.map((m) => toggle(m.key, m.title, market === m.key, { market: m.key }))}
+      {market === "TH" && (
+        <span className="ml-auto">
+          {toggle(
+            "LIQUID",
+            "Only shares with market cap ≥ ฿3bn and ≥ ฿10M traded a day (50 sessions). The percentile is among every ranked SET share either way",
+            view.liquid,
+            { liquid: !view.liquid }
+          )}
+        </span>
+      )}
     </div>
   );
+  const controls = (
+    <div className={`px-1 flex items-center gap-2 ${TICK_NOTE}`}>
+      {RS_SORTS.map((s) => toggle(s.label, s.title, view.sort === s.key, { sort: s.key }))}
+    </div>
+  );
+  const plain = (text: string, warn = false) => (
+    <>
+      {markets}
+      <Notice text={text} colors={colors} warn={warn} />
+    </>
+  );
 
-  if (!data && error) return <Notice text={errorText(error) ?? "error"} colors={colors} warn />;
-  if (isLoading) return <Notice text="loading…" colors={colors} />;
+  if (!data && error) return plain(errorText(error) ?? "error", true);
+  if (isLoading) return plain("loading…");
   if (empty) {
     const st = status.data;
     const text = st?.running
@@ -448,16 +489,20 @@ export const RsRankList = memo(function RsRankList({
         }${st.waiting ? ` · ${st.waiting}` : ""}`
       : st?.claim
         ? `${String(st.claim.device)} is computing ${st.expected_session}`
-        : (st?.last_error ?? data?.error ?? "no RS session yet");
+        : (st?.last_error ?? st?.waiting ?? data?.error ?? "no RS session yet");
     return (
       <>
+        {markets}
         <Notice text={text} colors={colors} warn={!st?.running && !!st?.last_error} />
         {!st?.running && st?.mode === "auto" && (
           <div className={`px-1 ${TICK_NOTE}`}>
             <button type="button" className="text-bb-accent hover:opacity-70" onClick={runNow}>
               RUN NOW
             </button>
-            <span className="text-bb-text-sec"> · ~505 Yahoo requests, about a minute</span>
+            <span className="text-bb-text-sec">
+              {" "}
+              · {RS_MARKETS.find((m) => m.key === market)?.runNote}
+            </span>
           </div>
         )}
       </>
@@ -466,14 +511,8 @@ export const RsRankList = memo(function RsRankList({
 
   return (
     <>
-      <Notice
-        text={`${data?.universe?.name ?? "US"} · RS vs SPY · close ${sessionLabel(data?.session)} · ${(
-          data?.total_matching ?? 0
-        ).toLocaleString(
-          "en-US"
-        )} ${view.sort === "fall" ? "kept" : "ranked"} · momentum, context only`}
-        colors={colors}
-      />
+      {markets}
+      <Notice text={data ? `${rsHeadline(data)} · momentum, context only` : ""} colors={colors} />
       {controls}
       {note && <Notice text={note} colors={colors} warn={!data?.price_fields} />}
       <table className={`${TICK_TABLE} border-collapse`}>
@@ -488,12 +527,15 @@ export const RsRankList = memo(function RsRankList({
               <FeedRow
                 key={it.symbol}
                 symbol={it.symbol}
+                label={displaySymbol(it)}
                 price={q?.regularMarketPrice ?? it.close}
                 pct={q?.regularMarketChangePercent}
                 dim={stale?.opacity}
                 extra={`${rsCell(it)}${fm?.mark ?? ""}`}
                 extraColor={trend === "up" ? UP : trend === "down" ? DOWN : undefined}
-                title={[rsTooltip(it), fm?.title, stale?.title].filter(Boolean).join("\n")}
+                title={[rsTooltip(it, data?.currency), fm?.title, stale?.title]
+                  .filter(Boolean)
+                  .join("\n")}
                 colors={colors}
                 onOpen={onSymbolClick}
                 ext={q}

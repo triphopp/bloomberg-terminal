@@ -407,7 +407,7 @@ const LEFT_FEEDS: { key: LeftFeed; label: string; desc: string }[] = [
   {
     key: "rs",
     label: "RS",
-    desc: "S&P 500 members ranked by relative strength vs SPY (IBD-style, 0–99), computed after each close — momentum, context only",
+    desc: "One market ranked by relative strength (IBD-style, 0–99), computed after each close: S&P 500 vs SPY, or SET vs TDEX — momentum, context only",
   },
 ];
 

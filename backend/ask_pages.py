@@ -102,10 +102,19 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                     "only when the price itself is falling too — 3-month return < 0 and below the 200-day average "
                     "(falling: null = under 200 sessions, kept unchecked); not_falling = how many were left out "
                     "because RS fell while the price did not. Weakness as context — never a put / sell call"),
+        "rs_th": ("/api/rs/list", {"market": "TH", "sort": "rs", "liquid": "true", "limit": 100},
+                  "MKT → RS → TH: SET shares ranked by the same relative strength rule against TDEX (the SET50 ETF); "
+                  "RS percentile 0–99 among all SET shares (no funds / REITs, no mai), listed: the liquid ones (market "
+                  "cap ≥ 3 billion baht and ≥ 10 million baht traded a day). Money in baht, sector = SET industry "
+                  "group, industry = SET sector. A Thai RS and a US RS are different rankings — never compare the "
+                  "two numbers. Momentum as context — never a buy / sell call"),
+        "rs_th_fall": ("/api/rs/list", {"market": "TH", "sort": "fall", "liquid": "true", "limit": 100},
+                       "MKT → RS → TH → FALL: the same Thai shares, RS dropping fastest first, only those whose price "
+                       "is falling too (as rs_fall)"),
         "rs_symbol": ("/api/rs/symbol/{symbol}", {"history": 20},
-                      "RS Rating of one S&P 500 member: its row (as in rs), its industry (median member "
+                      "RS Rating of one S&P 500 member or SET share (PTT.BK), in its own market: its row (as in rs), its industry (median member "
                       "percentile, rank among industries, top names) and the last 20 sessions of its RS "
-                      "percentile; ranked: false = not a member (or under 120 sessions)"),
+                      "percentile; ranked: false = not in that ranking (or under 120 sessions)"),
         "rs_industries": ("/api/rs/industries", {},
                           "RS by industry inside the S&P 500: Yahoo industries with ≥ 3 members — median RS "
                           "percentile, the same 3 months ago, rank among industries, strongest names"),

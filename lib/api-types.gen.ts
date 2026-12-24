@@ -907,7 +907,7 @@ export interface components {
         RsListItem: {
             /**
              * Adv50
-             * @description average $ volume, 50 sessions
+             * @description average traded value, 50 sessions, in the market's currency
              */
             adv50: number | null;
             /**
@@ -950,7 +950,7 @@ export interface components {
             name: string | null;
             /**
              * Ret3M
-             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @description price return over the last 63 sessions, %, NOT against the reference (absent in files computed before 2026-12-15)
              * @default null
              */
             ret3m: number | null;
@@ -970,14 +970,14 @@ export interface components {
             rs_6m: number | null;
             /**
              * Rs Raw
-             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             * @description (1+S_stock)/(1+S_reference)*100 over the same dates
              */
             rs_raw: number | null;
             /** Sector */
             sector: string | null;
             /**
              * Symbol
-             * @description Yahoo spelling (BRK-B)
+             * @description Yahoo spelling (BRK-B, PTT.BK)
              */
             symbol: string;
             /**
@@ -998,6 +998,11 @@ export interface components {
             computed_at: string | null;
             counts: components["schemas"]["RsCounts"] | null;
             /**
+             * Currency
+             * @description USD · THB — of close, mcap and adv50
+             */
+            currency: string;
+            /**
              * Error
              * @default null
              */
@@ -1006,6 +1011,11 @@ export interface components {
             items: components["schemas"]["RsListItem"][];
             /** Liquid */
             liquid: boolean;
+            /**
+             * Market
+             * @description US · TH — each market is ranked on its own
+             */
+            market: string;
             /**
              * Not Falling
              * @description sort=fall only: names left out because their price is not falling
@@ -1020,6 +1030,11 @@ export interface components {
              * @default null
              */
             price_fields: boolean | null;
+            /**
+             * Reference
+             * @description what every share is measured against: SPY · TDEX (SET50)
+             */
+            reference: string;
             /** Returned */
             returned: number;
             /** Session */
@@ -1033,12 +1048,12 @@ export interface components {
         };
         /**
          * RsRow
-         * @description One ranked US stock of a session. Percentiles are 0–99 over every ranked name.
+         * @description One ranked share of a session. Percentiles are 0–99 over the ranked names of its own market.
          */
         RsRow: {
             /**
              * Adv50
-             * @description average $ volume, 50 sessions
+             * @description average traded value, 50 sessions, in the market's currency
              */
             adv50: number | null;
             /**
@@ -1070,7 +1085,7 @@ export interface components {
             name: string | null;
             /**
              * Ret3M
-             * @description price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)
+             * @description price return over the last 63 sessions, %, NOT against the reference (absent in files computed before 2026-12-15)
              * @default null
              */
             ret3m: number | null;
@@ -1090,14 +1105,14 @@ export interface components {
             rs_6m: number | null;
             /**
              * Rs Raw
-             * @description (1+S_stock)/(1+S_SPY)*100 over the same dates
+             * @description (1+S_stock)/(1+S_reference)*100 over the same dates
              */
             rs_raw: number | null;
             /** Sector */
             sector: string | null;
             /**
              * Symbol
-             * @description Yahoo spelling (BRK-B)
+             * @description Yahoo spelling (BRK-B, PTT.BK)
              */
             symbol: string;
             /**
@@ -1124,13 +1139,18 @@ export interface components {
             /** Computed By */
             computed_by: string | null;
             counts: components["schemas"]["RsCounts"] | null;
+            /**
+             * Currency
+             * @description USD · THB — of close, mcap and adv50
+             */
+            currency: string;
             /** Device */
             device: string;
             /** Done */
             done: number;
             /**
              * Expected Session
-             * @description the latest US session whose data should be out
+             * @description the latest session whose data should be out (TH: a weekday, holiday or not)
              */
             expected_session: string;
             /** Last Check */
@@ -1144,15 +1164,25 @@ export interface components {
             /** Latest Session */
             latest_session: string | null;
             /**
+             * Market
+             * @description US · TH — each market is ranked on its own
+             */
+            market: string;
+            /**
              * Mode
              * @description auto · never · off (RS_RATING)
              */
             mode: string;
             /**
              * Phase
-             * @description universe · metadata · prices · compute
+             * @description session · universe · metadata · prices · compute
              */
             phase: string | null;
+            /**
+             * Reference
+             * @description what every share is measured against: SPY · TDEX (SET50)
+             */
+            reference: string;
             /**
              * Root
              * @description drive (shared folder) or local
@@ -1168,7 +1198,7 @@ export interface components {
             universe: components["schemas"]["RsUniverse"] | null;
             /**
              * Waiting
-             * @description why the run is paused (Yahoo cooldown)
+             * @description why the run is paused (Yahoo cooldown, or another market first)
              */
             waiting: string | null;
         };
@@ -1181,6 +1211,11 @@ export interface components {
             computed_at: string | null;
             counts: components["schemas"]["RsCounts"] | null;
             /**
+             * Currency
+             * @description USD · THB — of close, mcap and adv50
+             */
+            currency: string;
+            /**
              * Error
              * @default null
              */
@@ -1192,8 +1227,18 @@ export interface components {
             history: components["schemas"]["RsHistoryPoint"][] | null;
             /** @default null */
             industry: components["schemas"]["RsIndustry"] | null;
+            /**
+             * Market
+             * @description US · TH — each market is ranked on its own
+             */
+            market: string;
             /** Ranked */
             ranked: boolean;
+            /**
+             * Reference
+             * @description what every share is measured against: SPY · TDEX (SET50)
+             */
+            reference: string;
             /** @default null */
             row: components["schemas"]["RsRow"] | null;
             /** Session */
@@ -1212,7 +1257,7 @@ export interface components {
             as_of: string | null;
             /**
              * Id
-             * @description sp500
+             * @description sp500 · set
              */
             id: string;
             /** Name */

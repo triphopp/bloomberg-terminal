@@ -2414,7 +2414,7 @@
                 "type": "null"
               }
             ],
-            "description": "average $ volume, 50 sessions",
+            "description": "average traded value, 50 sessions, in the market's currency",
             "title": "Adv50"
           },
           "close": {
@@ -2547,7 +2547,7 @@
               }
             ],
             "default": null,
-            "description": "price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)",
+            "description": "price return over the last 63 sessions, %, NOT against the reference (absent in files computed before 2026-12-15)",
             "title": "Ret3M"
           },
           "rs": {
@@ -2605,7 +2605,7 @@
                 "type": "null"
               }
             ],
-            "description": "(1+S_stock)/(1+S_SPY)*100 over the same dates",
+            "description": "(1+S_stock)/(1+S_reference)*100 over the same dates",
             "title": "Rs Raw"
           },
           "sector": {
@@ -2620,7 +2620,7 @@
             "title": "Sector"
           },
           "symbol": {
-            "description": "Yahoo spelling (BRK-B)",
+            "description": "Yahoo spelling (BRK-B, PTT.BK)",
             "title": "Symbol",
             "type": "string"
           },
@@ -2690,6 +2690,11 @@
               }
             ]
           },
+          "currency": {
+            "description": "USD · THB — of close, mcap and adv50",
+            "title": "Currency",
+            "type": "string"
+          },
           "error": {
             "anyOf": [
               {
@@ -2712,6 +2717,11 @@
           "liquid": {
             "title": "Liquid",
             "type": "boolean"
+          },
+          "market": {
+            "description": "US · TH — each market is ranked on its own",
+            "title": "Market",
+            "type": "string"
           },
           "not_falling": {
             "anyOf": [
@@ -2742,6 +2752,11 @@
             "default": null,
             "description": "the session's rows carry ret3m / vs200 (false = computed before 2026-12-15)",
             "title": "Price Fields"
+          },
+          "reference": {
+            "description": "what every share is measured against: SPY · TDEX (SET50)",
+            "title": "Reference",
+            "type": "string"
           },
           "returned": {
             "title": "Returned",
@@ -2779,6 +2794,9 @@
           }
         },
         "required": [
+          "market",
+          "reference",
+          "currency",
           "session",
           "computed_at",
           "sort",
@@ -2795,7 +2813,7 @@
       },
       "RsRow": {
         "additionalProperties": false,
-        "description": "One ranked US stock of a session. Percentiles are 0–99 over every ranked name.",
+        "description": "One ranked share of a session. Percentiles are 0–99 over the ranked names of its own market.",
         "properties": {
           "adv50": {
             "anyOf": [
@@ -2806,7 +2824,7 @@
                 "type": "null"
               }
             ],
-            "description": "average $ volume, 50 sessions",
+            "description": "average traded value, 50 sessions, in the market's currency",
             "title": "Adv50"
           },
           "close": {
@@ -2914,7 +2932,7 @@
               }
             ],
             "default": null,
-            "description": "price return over the last 63 sessions, %, NOT against SPY (absent in files computed before 2026-12-15)",
+            "description": "price return over the last 63 sessions, %, NOT against the reference (absent in files computed before 2026-12-15)",
             "title": "Ret3M"
           },
           "rs": {
@@ -2972,7 +2990,7 @@
                 "type": "null"
               }
             ],
-            "description": "(1+S_stock)/(1+S_SPY)*100 over the same dates",
+            "description": "(1+S_stock)/(1+S_reference)*100 over the same dates",
             "title": "Rs Raw"
           },
           "sector": {
@@ -2987,7 +3005,7 @@
             "title": "Sector"
           },
           "symbol": {
-            "description": "Yahoo spelling (BRK-B)",
+            "description": "Yahoo spelling (BRK-B, PTT.BK)",
             "title": "Symbol",
             "type": "string"
           },
@@ -3076,6 +3094,11 @@
               }
             ]
           },
+          "currency": {
+            "description": "USD · THB — of close, mcap and adv50",
+            "title": "Currency",
+            "type": "string"
+          },
           "device": {
             "title": "Device",
             "type": "string"
@@ -3085,7 +3108,7 @@
             "type": "integer"
           },
           "expected_session": {
-            "description": "the latest US session whose data should be out",
+            "description": "the latest session whose data should be out (TH: a weekday, holiday or not)",
             "title": "Expected Session",
             "type": "string"
           },
@@ -3134,6 +3157,11 @@
             ],
             "title": "Latest Session"
           },
+          "market": {
+            "description": "US · TH — each market is ranked on its own",
+            "title": "Market",
+            "type": "string"
+          },
           "mode": {
             "description": "auto · never · off (RS_RATING)",
             "title": "Mode",
@@ -3148,8 +3176,13 @@
                 "type": "null"
               }
             ],
-            "description": "universe · metadata · prices · compute",
+            "description": "session · universe · metadata · prices · compute",
             "title": "Phase"
+          },
+          "reference": {
+            "description": "what every share is measured against: SPY · TDEX (SET50)",
+            "title": "Reference",
+            "type": "string"
           },
           "root": {
             "description": "drive (shared folder) or local",
@@ -3188,11 +3221,14 @@
                 "type": "null"
               }
             ],
-            "description": "why the run is paused (Yahoo cooldown)",
+            "description": "why the run is paused (Yahoo cooldown, or another market first)",
             "title": "Waiting"
           }
         },
         "required": [
+          "market",
+          "reference",
+          "currency",
           "mode",
           "root",
           "device",
@@ -3240,6 +3276,11 @@
               }
             ]
           },
+          "currency": {
+            "description": "USD · THB — of close, mcap and adv50",
+            "title": "Currency",
+            "type": "string"
+          },
           "error": {
             "anyOf": [
               {
@@ -3278,9 +3319,19 @@
             ],
             "default": null
           },
+          "market": {
+            "description": "US · TH — each market is ranked on its own",
+            "title": "Market",
+            "type": "string"
+          },
           "ranked": {
             "title": "Ranked",
             "type": "boolean"
+          },
+          "reference": {
+            "description": "what every share is measured against: SPY · TDEX (SET50)",
+            "title": "Reference",
+            "type": "string"
           },
           "row": {
             "anyOf": [
@@ -3321,6 +3372,9 @@
           }
         },
         "required": [
+          "market",
+          "reference",
+          "currency",
           "symbol",
           "session",
           "computed_at",
@@ -3346,7 +3400,7 @@
             "title": "As Of"
           },
           "id": {
-            "description": "sp500",
+            "description": "sp500 · set",
             "title": "Id",
             "type": "string"
           },

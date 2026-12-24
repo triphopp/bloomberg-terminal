@@ -63,16 +63,16 @@ class ProvidersOut(_Shape):
 
 
 class RsRow(_Shape):
-    """One ranked US stock of a session. Percentiles are 0–99 over every ranked name."""
+    """One ranked share of a session. Percentiles are 0–99 over the ranked names of its own market."""
 
-    symbol: str = Field(description="Yahoo spelling (BRK-B)")
+    symbol: str = Field(description="Yahoo spelling (BRK-B, PTT.BK)")
     name: str | None
     sector: str | None
     industry: str | None
     exch: str | None
     mcap: float | None
     close: float | None = Field(description="last adjusted close of the session")
-    rs_raw: float | None = Field(description="(1+S_stock)/(1+S_SPY)*100 over the same dates")
+    rs_raw: float | None = Field(description="(1+S_stock)/(1+S_reference)*100 over the same dates")
     rs: int | None = Field(description="RS percentile today")
     rs_1m: int | None = Field(description="RS percentile with data cut 20 sessions back")
     rs_3m: int | None
@@ -81,12 +81,12 @@ class RsRow(_Shape):
     mom_pct: int | None
     from_high: float | None = Field(description="% from the 52-week high (≤ 0)")
     ret3m: float | None = Field(
-        None, description="price return over the last 63 sessions, %, NOT against SPY "
+        None, description="price return over the last 63 sessions, %, NOT against the reference "
         "(absent in files computed before 2026-12-15)")
     vs200: float | None = Field(
         None, description="% the last close is above (+) / below (−) its 200-session average; "
         "null under 200 sessions of history")
-    adv50: float | None = Field(description="average $ volume, 50 sessions")
+    adv50: float | None = Field(description="average traded value, 50 sessions, in the market's currency")
     liquid: bool
 
 
@@ -97,8 +97,14 @@ class RsListItem(RsRow):
         "average; null when one of them is unknown")
 
 
+class _RsMarket(_Shape):
+    market: str = Field(description="US · TH — each market is ranked on its own")
+    reference: str = Field(description="what every share is measured against: SPY · TDEX (SET50)")
+    currency: str = Field(description="USD · THB — of close, mcap and adv50")
+
+
 class RsUniverse(_Shape):
-    id: str = Field(description="sp500")
+    id: str = Field(description="sp500 · set")
     name: str
     source: str
     as_of: str | None = Field(description="date of the member list used")
@@ -122,7 +128,7 @@ class RsIndustry(_Shape):
     rs: int | None = Field(description="percentile among industries")
 
 
-class RsListOut(_Shape):
+class RsListOut(_RsMarket):
     """GET /api/rs/list — one session's rows, filtered and sorted."""
 
     session: str | None
@@ -149,7 +155,7 @@ class RsHistoryPoint(_Shape):
     rs_raw: float | None
 
 
-class RsSymbolOut(_Shape):
+class RsSymbolOut(_RsMarket):
     """GET /api/rs/symbol/{symbol} — the latest row of one symbol (ranked: false when not)."""
 
     symbol: str
@@ -164,13 +170,13 @@ class RsSymbolOut(_Shape):
     error: str | None = None
 
 
-class RsStatusOut(_Shape):
+class RsStatusOut(_RsMarket):
     """GET /api/rs/status — the nightly job on this machine and the latest file."""
 
     mode: str = Field(description="auto · never · off (RS_RATING)")
     root: str = Field(description="drive (shared folder) or local")
     device: str
-    expected_session: str = Field(description="the latest US session whose data should be out")
+    expected_session: str = Field(description="the latest session whose data should be out (TH: a weekday, holiday or not)")
     latest_session: str | None
     sessions: int
     universe: RsUniverse | None = None
@@ -179,10 +185,10 @@ class RsStatusOut(_Shape):
     computed_by: str | None
     claim: dict | None = Field(description="who is computing expected_session (device, heartbeat)")
     running: bool
-    phase: str | None = Field(description="universe · metadata · prices · compute")
+    phase: str | None = Field(description="session · universe · metadata · prices · compute")
     done: int
     total: int
-    waiting: str | None = Field(description="why the run is paused (Yahoo cooldown)")
+    waiting: str | None = Field(description="why the run is paused (Yahoo cooldown, or another market first)")
     last_error: str | None
     last_run: dict | None
     last_check: str | None

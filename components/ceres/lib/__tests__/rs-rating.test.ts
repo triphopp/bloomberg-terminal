@@ -8,6 +8,7 @@ import {
   fmtMoney,
   priceLine,
   rsCell,
+  rsHeadline,
   rsPath,
   rsTooltip,
   rsTrend,
@@ -35,6 +36,7 @@ test("money sizes", () => {
   assert.equal(fmtMoney(8.9e9), "$8.9B");
   assert.equal(fmtMoney(300e6), "$300M");
   assert.equal(fmtMoney(null), "—");
+  assert.equal(fmtMoney(1.06e12, "THB"), "฿1.06T");
 });
 
 test("tooltip carries the path, 12-1, high and size", () => {
@@ -66,7 +68,7 @@ test("tooltip carries the path, 12-1, high and size", () => {
   assert.match(t, /RS 97 · 1M ago 95 · 3M ago 71 · 6M ago 40/);
   assert.match(t, /12-1 \+85\.3% \(pct 96\) · -2\.1% from 52W high/);
   assert.match(t, /3M \+12\.4% abs · \+20\.1% vs 200D/);
-  assert.match(t, /cap \$2\.0B · \$vol 50d \$50M$/);
+  assert.match(t, /cap \$2\.0B · traded\/day 50d \$50M$/);
   assert.equal(
     rsPath({ rs: 1, rs_1m: null, rs_3m: null, rs_6m: null }),
     "RS 1 · 1M ago — · 3M ago — · 6M ago —"
@@ -114,4 +116,26 @@ test("FALL mark only on a kept row whose 200D is unknown", () => {
 test("session label", () => {
   assert.equal(sessionLabel("2026-12-11"), "Dec 11");
   assert.equal(sessionLabel(null), "—");
+});
+
+test("headline names the ranking, and of how many when only the liquid are listed", () => {
+  const counts = { members: 636, universe: 636, downloaded: 632, ranked: 1615, liquid: 140 };
+  const th = {
+    universe: { id: "set", name: "SET", source: "x", as_of: null },
+    reference: "TDEX (SET50)",
+    session: "2026-12-18",
+    total_matching: 140,
+    sort: "rs",
+    liquid: true,
+    counts,
+  };
+  assert.equal(
+    rsHeadline(th),
+    "SET · RS vs TDEX (SET50) · close Dec 18 · 140 liquid of 1,615 ranked"
+  );
+  assert.equal(
+    rsHeadline({ ...th, liquid: false, total_matching: 1615 }),
+    "SET · RS vs TDEX (SET50) · close Dec 18 · 1,615 ranked"
+  );
+  assert.match(rsHeadline({ ...th, sort: "fall", total_matching: 30 }), /30 kept of 1,615 ranked$/);
 });
