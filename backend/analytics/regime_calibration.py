@@ -617,15 +617,7 @@ def _validate_in_background() -> None:
 # Singleton accessors (lazy init — avoids import-time file I/O)
 # ---------------------------------------------------------------------------
 
-_rmt: Optional[RMTCalibrator] = None
 _mrs: Optional[MRSCalibrator] = None
-
-
-def get_rmt() -> RMTCalibrator:
-    global _rmt
-    if _rmt is None:
-        _rmt = RMTCalibrator()
-    return _rmt
 
 
 def get_mrs() -> MRSCalibrator:

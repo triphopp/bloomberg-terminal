@@ -432,8 +432,6 @@ def _compute_aggregates(holdings: list[dict]) -> dict:
             "n":      len(v),
         }
 
-    pe_vals     = _pct("pe")
-    fpe_vals    = _pct("forwardPE")
     total_mc    = sum(v for v in _vals("marketCap") if v)
     count        = len(holdings)
 

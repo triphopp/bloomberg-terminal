@@ -13,6 +13,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+import book_analytics
+
 
 # id, account, symbol, resolved, ccy, entry, exit, avg cost, exit px, volume, pnl, flag, strategy, note
 _LOTS = [
@@ -250,13 +252,10 @@ def test_stats_with_nothing_to_report_reports_nothing(th):
 def test_stats_agree_with_port_analytics(th, monkeypatch):
     """The figure an agent reads is the figure PORT → ANALYTICS shows."""
     mod, _ = th
-    import routers.portfolio_v2 as pv2
-    importlib.reload(pv2)
-    monkeypatch.setattr(pv2, "_maybe_capture_nav", lambda *a, **k: None)
-    monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: None)
-    monkeypatch.setattr(pv2, "closed_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
-    ui = pv2.get_analytics(account_id=None, base_currency="THB")["trade_stats"]
+    import portfolio_options
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
+    ui = book_analytics.analytics(account_id=None, base_currency="THB")["trade_stats"]
     ours = mod.lot_stats(base_currency="THB", include_options=False)["combined"]
     assert (ours["closed_lots"], ours["wins"], ours["losses"]) == (ui["closed"], ui["wins"], ui["losses"])
     assert ours["realized_pnl"] == pytest.approx(ui["total_win"] + ui["total_loss"], abs=0.01)

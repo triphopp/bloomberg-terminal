@@ -24,9 +24,11 @@ def book(tmp_path, monkeypatch):
         conn.execute("INSERT INTO portfolio_accounts(id,name,currency) VALUES ('a','A','THB')")
         conn.execute("INSERT INTO cash_ledger(id,account_id,date,investment) VALUES ('dep','a','2026-01-01',1000)")
         conn.execute("INSERT INTO trades(id,account_id,symbol,date_entry,price_entry,volume,currency,win_loss) VALUES ('buy','a','PTT','2026-01-02',10,10,'THB','P')")
+    from routers.cash import router as cash_router
     from routers.portfolio_v2 import router
     app = FastAPI()
     app.include_router(router)
+    app.include_router(cash_router)
     return path, db, TestClient(app)
 
 

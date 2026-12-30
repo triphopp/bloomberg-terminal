@@ -1246,6 +1246,7 @@ def init_portfolio_v2() -> None:
             )
         """)
 
+        # What was recorded until 2026-12-30; nothing writes or reads it since.
         conn.execute("""
             CREATE TABLE IF NOT EXISTS risk_snapshots (
                 id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3166,7 +3167,7 @@ def init_guard_schema() -> None:
         # fires on the TRANSITION into a flag, not every scan it stays there.
         # Machine-local like alert_rule_state: a scan cursor, not user data.
         # One VaR forecast per day per book, written BEFORE the day it is judged
-        # on (guard_scheduler → routers.risk._record_var_forecast). The only
+        # on (guard_scheduler → var_forecasts.record). The only
         # honest test of the VaR numbers: a forecast cannot be re-made after the
         # fact. Machine-local (Windows is the sole writer until the Postgres
         # cutover); `holdings` = {yf_symbol: {"w": weight, "ccy": currency}}.
@@ -3288,8 +3289,7 @@ def init_sync_layer() -> None:
     All triggers are gated by `_sync_guard.active`; the restore path raises that
     flag so importing remote rows neither re-stamps `updated_at` nor fabricates
     tombstones. Safe to call on every startup (idempotent)."""
-    from sync.config import APPEND_ONLY_TABLES, SYNC_TABLES, TOMB_SEP
-    sep = TOMB_SEP  # char(31) unit separator, embedded literally below
+    from sync.config import APPEND_ONLY_TABLES, SYNC_TABLES
 
     with get_db() as conn:
         conn.execute("""
@@ -3597,78 +3597,3 @@ def get_heatmap_groups() -> list[str]:
             "WHERE list_id LIKE 'heatmap_%' AND enabled = 1"
         ).fetchall()
     return [r["list_id"].replace("heatmap_", "", 1) for r in rows]
-
-
-def add_symbol_to_list(list_id: str, symbol: str, label: str = "",
-                       region: str = "", meta: dict | None = None) -> int:
-    """Add a symbol to a list. Returns the new row id."""
-    with get_db() as conn:
-        cur = conn.execute(
-            "INSERT INTO symbol_lists (list_id, symbol, label, region, meta) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (list_id, symbol, label, region,
-             json.dumps(meta) if meta else None),
-        )
-        return cur.lastrowid
-
-
-def remove_symbol_from_list(symbol_id: int) -> bool:
-    """Soft-delete a symbol by setting enabled=0. Returns True if a row was updated."""
-    with get_db() as conn:
-        cur = conn.execute(
-            "UPDATE symbol_lists SET enabled = 0 WHERE id = ?",
-            (symbol_id,),
-        )
-        return cur.rowcount > 0
-
-
-def update_symbol_in_list(symbol_id: int, **fields) -> bool:
-    """Update fields on a symbol_lists row. Only allowed: label, region, meta, sort_order, enabled."""
-    allowed = {"label", "region", "meta", "sort_order", "enabled"}
-    updates = {k: v for k, v in fields.items() if k in allowed}
-    if not updates:
-        return False
-    if "meta" in updates and isinstance(updates["meta"], dict):
-        updates["meta"] = json.dumps(updates["meta"])
-
-    set_clause = ", ".join(f"{k} = ?" for k in updates)
-    values = list(updates.values()) + [symbol_id]
-    with get_db() as conn:
-        cur = conn.execute(
-            f"UPDATE symbol_lists SET {set_clause} WHERE id = ?",
-            values,
-        )
-        return cur.rowcount > 0
-
-
-def compute_holdings() -> list[dict]:
-    """Compute current holdings from transaction history using average-cost method."""
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT * FROM transactions ORDER BY date ASC, created_at ASC"
-        ).fetchall()
-    state: dict[str, dict] = {}
-    for r in rows:
-        sym = r["symbol"].upper()
-        if sym not in state:
-            state[sym] = {"symbol": sym, "shares": 0.0, "total_cost": 0.0,
-                          "first_date": r["date"], "last_date": r["date"]}
-        s = state[sym]
-        if r["type"] == "buy":
-            s["shares"]     += r["shares"]
-            s["total_cost"] += r["shares"] * r["price"] + r["commission"]
-            s["last_date"]   = r["date"]
-        else:
-            sold = min(r["shares"], s["shares"])
-            if s["shares"] > 0:
-                avg = s["total_cost"] / s["shares"]
-                s["total_cost"] -= sold * avg
-            s["shares"]   -= sold
-            s["last_date"] = r["date"]
-    result = []
-    for s in state.values():
-        if s["shares"] > 1e-6:
-            s["avg_cost"]      = round(s["total_cost"] / s["shares"], 4)
-            s["purchase_date"] = s["first_date"]
-            result.append(s)
-    return result

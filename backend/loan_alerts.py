@@ -25,6 +25,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 
+import book_summary
 import loans
 
 logger = logging.getLogger(__name__)
@@ -150,8 +151,7 @@ def apply(conn, rows: list[dict], now: Optional[datetime] = None, *, symbol: str
 
 def _cash_of(account: str) -> Optional[float]:
     """Baht in the account as PORT shows it — /summary is the one reader of cash."""
-    from routers.portfolio_v2 import get_summary
-    held = {a["account"]["id"]: a["cash_base"] for a in get_summary(base_currency="THB")["accounts"]}
+    held = {a["account"]["id"]: a["cash_base"] for a in book_summary.summary(base_currency="THB")["accounts"]}
     return held.get(account)
 
 

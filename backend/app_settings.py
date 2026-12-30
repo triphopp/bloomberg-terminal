@@ -34,6 +34,7 @@ from fastapi import HTTPException
 import config
 import dev_status
 import env_file
+import rebalance_rules
 
 logger = logging.getLogger(__name__)
 
@@ -301,7 +302,7 @@ _ORDER = (("GUARD_DD_HALF_PCT", "GUARD_DD_STOP_PCT"), ("GUARD_STOP_MIN_PCT", "GU
 
 
 # ── Settings that live elsewhere ─────────────────────────────────────────────
-# Imported when used: both modules import half the backend.
+# ask_sessions is imported when used: it brings half the backend with it.
 
 def _field(name: str) -> str:
     return name.removeprefix("REBALANCE_").lower()
@@ -310,22 +311,20 @@ def _field(name: str) -> str:
 def _stored() -> dict[str, str]:
     """What the settings with a `store` are now."""
     import ask_sessions
-    from routers import risk
 
-    rules = risk._rebalance_rules().as_dict()
+    rules = rebalance_rules.load().as_dict()
     out = {s.name: _plain(rules[_field(s.name)]) for s in _SETTINGS.values() if s.store == "rebalance"}
     return {**out, "ASK_SESSIONS_STORE": ask_sessions.resolve()["choice"]}
 
 
 def _store(s: Setting, value: str) -> None:
     import ask_sessions
-    from routers import risk
 
     try:
         if s.store == "ask":
             ask_sessions.configure(value, None)
         else:
-            risk.put_rebalance_rules(risk.RebalanceRulesIn(**{_field(s.name): value}))
+            rebalance_rules.save(rebalance_rules.RebalanceRulesIn(**{_field(s.name): value}))
     except HTTPException as exc:
         raise SettingError(422, f"{s.label}: {exc.detail}") from exc
 

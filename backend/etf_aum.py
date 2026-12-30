@@ -32,7 +32,6 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import datetime, timezone
-from typing import Optional
 
 from db import get_db
 
@@ -214,25 +213,3 @@ def coverage() -> dict:
         ).fetchone()
     d = dict(row) if row else {}
     return {"days": d.get("days") or 0, "first": d.get("first"), "last": d.get("last")}
-
-
-def latest_aum(symbols: tuple[str, ...] = SECTOR_ETFS) -> dict[str, float]:
-    """Most recent AUM per symbol, whatever day it was recorded."""
-    with get_db() as conn:
-        rows = conn.execute(
-            f"""
-            SELECT symbol, total_assets FROM etf_aum_snapshots
-            WHERE symbol IN ({','.join('?' * len(symbols))})
-              AND as_of = (SELECT MAX(as_of) FROM etf_aum_snapshots s2
-                           WHERE s2.symbol = etf_aum_snapshots.symbol)
-            """,
-            symbols,
-        ).fetchall()
-    return {r["symbol"]: r["total_assets"] for r in rows if r["total_assets"]}
-
-
-def optional_float(v: object) -> Optional[float]:
-    try:
-        return float(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None

@@ -279,18 +279,6 @@ def _fetch_av_raw(av_fn: str, av_interval: str, av_maturity: str | None = None) 
         return []
 
 
-def _fetch_indicator(cfg: dict) -> list[dict]:
-    """Try FRED first; fall back to Alpha Vantage if FRED is unreachable.
-    Some AV series need a different transform (av_xform) than FRED (fred_xform)."""
-    fred_raw = _fetch_fred_raw(cfg["fred_id"])
-    if fred_raw:
-        return _apply_transform(fred_raw, cfg["fred_xform"])
-    # AV fallback — use av_xform if provided, otherwise reuse fred_xform
-    av_raw   = _fetch_av_raw(cfg["av_fn"], cfg["av_interval"], cfg.get("av_maturity"))
-    av_xform = cfg.get("av_xform", cfg["fred_xform"])
-    return _apply_transform(av_raw, av_xform)
-
-
 # ── ISM proxy ─────────────────────────────────────────────────────────────────
 # ISM's own PMI is not obtainable for free: FRED dropped every NAPM* series in
 # 2022 over licensing (they 404 today) and the aggregator copies run months

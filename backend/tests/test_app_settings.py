@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import rebalance_rules
 import api_schemas
 import app_settings as st
 import config
@@ -216,10 +217,9 @@ def test_a_blank_number_only_where_the_code_decides(client, env):
 def test_rebalance_rules_go_to_their_own_row(client, env, monkeypatch):
     from fastapi import HTTPException
 
-    from routers import risk
     got = []
     before = env.read_text(encoding="utf-8")
-    monkeypatch.setattr(risk, "put_rebalance_rules", lambda body: got.append(body.model_dump(exclude_none=True)))
+    monkeypatch.setattr(rebalance_rules, "save", lambda body: got.append(body.model_dump(exclude_none=True)))
     assert post(client, "REBALANCE_MIN_GAIN_PCT", "35.5").status_code == 200
     assert post(client, "REBALANCE_MIN_HOLD_DAYS", "0").status_code == 200
     assert post(client, "REBALANCE_REBAL_TO", "target").status_code == 200
@@ -228,7 +228,7 @@ def test_rebalance_rules_go_to_their_own_row(client, env, monkeypatch):
 
     def refuse(_body):
         raise HTTPException(400, "no")
-    monkeypatch.setattr(risk, "put_rebalance_rules", refuse)
+    monkeypatch.setattr(rebalance_rules, "save", refuse)
     assert post(client, "REBALANCE_REBAL_TO", "half").status_code == 422
 
 

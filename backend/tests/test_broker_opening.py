@@ -8,6 +8,11 @@ from datetime import date
 
 import pytest
 
+import book_summary
+import nav_history
+import portfolio_options
+from routers import cash
+
 O = "2026-06-01"        # Monday: the opening day
 BEFORE = "2026-05-04"
 AFTER = "2026-06-02"
@@ -42,9 +47,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(portfolio_currency, "_ensure_history_once", lambda conn=None: None)
     monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: LIVE)
     monkeypatch.setattr(book_core, "live_usd_thb", lambda: LIVE)
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: LIVE)
-    monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as c:
         c.execute("DELETE FROM fx_rates")
         for d, r in RATES.items():
@@ -72,7 +76,7 @@ def _set(env, day=O, usd="9000", thb="5000", account="us"):
 
 
 def _account(pv2, base="THB", account="us"):
-    return next(a for a in pv2.get_summary(base_currency=base)["accounts"] if a["account"]["id"] == account)
+    return next(a for a in book_summary.summary(base_currency=base)["accounts"] if a["account"]["id"] == account)
 
 
 def _snapshots(db, rows, account="us", at=None):
@@ -109,14 +113,14 @@ def test_history_before_is_unchanged_and_the_gap_is_not_a_return(env):
     db, _, pv2, _, _ = env
     # Holdings flat in dollars, 10 shares at 100, so any return is FX.
     _snapshots(db, [(BEFORE, 33000, 33000, 0), (O, 32000, 33000, 0), (AFTER, 32500, 33000, 0)])
-    old = {r["snapshot_date"]: r["nav_with_cash"] for r in pv2.get_nav_history("us", 30, "observed")}
+    old = {r["snapshot_date"]: r["nav_with_cash"] for r in nav_history.history("us", 30, "observed")}
     _set(env)
-    rows = pv2.get_nav_history("us", 30, "observed")
+    rows = nav_history.history("us", 30, "observed")
     new = {r["snapshot_date"]: r for r in rows}
     assert new[BEFORE]["nav_with_cash"] == old[BEFORE]
     assert new[O]["cash_balance"] == 293000 and new[O]["cash_adjustment"] == -14000
     assert new[AFTER]["cash_balance"] == 9000 * 32.5 + 5000
-    pts = {p["date"]: p for p in pv2.get_nav_index("us", 30, "", "THB", "observed")["points"]}
+    pts = {p["date"]: p for p in nav_history.index("us", 30, "", "THB", "observed")["points"]}
     value, first = _index(pts[O]), _index(pts[BEFORE])
     # The day of the opening returns only what the shares did: -1,000 on 340,000.
     assert value / first == pytest.approx(1 - 1000 / 340000, abs=1e-4)
@@ -148,9 +152,9 @@ def test_a_later_buy_that_re_averages_an_old_lot_makes_no_return(env, monkeypatc
     else:
         cost = 4000 / 3 * 33
         _restated(db, [(BEFORE, 33000, cost, 0), (O, 32000, cost, 0), (AFTER, 48750, cost + 2000 / 3 * 32.5, 0)])
-    rows = pv2.get_nav_history("us", 30, basis)
+    rows = nav_history.history("us", 30, basis)
     assert [r["cash_balance"] for r in rows[1:]] == pytest.approx([293000, 8000 * 32.5 + 5000], abs=0.02)
-    pts = {p["date"]: p for p in pv2.get_nav_index("us", 30, "", "THB", basis)["points"]}
+    pts = {p["date"]: p for p in nav_history.index("us", 30, "", "THB", basis)["points"]}
     moved = _index(pts[O]) / _index(pts[BEFORE]) - 1
     assert moved == pytest.approx(-1000 / rows[0]["nav_with_cash"], abs=1e-5)
 
@@ -163,7 +167,7 @@ def test_a_trade_typed_after_the_days_nav_was_written_is_still_cash_in_it(env):
     with db.get_db() as c:                 # the journal has run since the opening day
         c.execute("UPDATE portfolio_accounts SET ledger_cutover_at = '2026-06-01 00:00:00' WHERE id='us'")
     _snapshots(db, [(O, 32000, 33000, 0), (AFTER, 32500, 33000, 0)], at=AFTER + " 17:05:00")
-    assert pv2.get_nav_history("us", 30, "observed")[-1]["cash_balance"] == 9000 * 32.5 + 5000
+    assert nav_history.history("us", 30, "observed")[-1]["cash_balance"] == 9000 * 32.5 + 5000
 
 
 def test_live_cash_equals_the_history_of_the_same_day(env):
@@ -174,10 +178,10 @@ def test_live_cash_equals_the_history_of_the_same_day(env):
     with db.get_db() as c:
         c.execute("INSERT INTO fx_rates (date, base, quote, rate, source) VALUES (?,'USD','THB',?,'t')", (today, LIVE))
     _snapshots(db, [(today, 0, 33000 + 32500, 0)])
-    assert pv2.get_nav_history("us", 5, "observed")[-1]["cash_balance"] == _account(pv2)["cash_base"]
+    assert nav_history.history("us", 5, "observed")[-1]["cash_balance"] == _account(pv2)["cash_base"]
     # Restated or observed, one account or the book: the same gain is added.
     _snapshots(db, [(today, 0, 33000 + 32500, 0)], account="all")
-    assert pv2.get_nav_history(None, 5, "observed")[-1]["cash_balance"] == _account(pv2)["cash_base"] + 50000
+    assert nav_history.history(None, 5, "observed")[-1]["cash_balance"] == _account(pv2)["cash_base"] + 50000
 
 
 def test_a_lot_held_over_the_opening_keeps_its_cost_and_its_sale_is_later(env):
@@ -321,9 +325,9 @@ def test_the_opening_is_not_undone_by_a_side_door(env):
             L.reverse(c, eid, "no")
         adj = c.execute("SELECT id FROM cash_adjustments").fetchone()[0]
     with pytest.raises(HTTPException):
-        pv2.delete_cash_adjustment(adj)
+        cash.delete_cash_adjustment(adj)
     with pytest.raises(HTTPException):
-        pv2.reconcile_cash(pv2.CashReconcileIn(account_id="us", actual_balance=1, currency="THB", note="x",
+        cash.reconcile_cash(cash.CashReconcileIn(account_id="us", actual_balance=1, currency="THB", note="x",
                                                category="BROKER_OPENING"))
 
 

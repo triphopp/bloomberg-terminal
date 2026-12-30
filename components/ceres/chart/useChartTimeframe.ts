@@ -41,19 +41,6 @@ export const INTERVAL_LABEL: Record<BarInterval, string> = {
   "1wk": "1W",
 };
 
-/** yfinance period string for each TimePeriod */
-export const PERIOD_TO_YF: Record<TimePeriod, string> = {
-  "1d": "1d",
-  "5d": "5d",
-  "1m": "1mo",
-  "3m": "3mo",
-  ytd: "ytd",
-  "1y": "1y",
-  "5y": "5y",
-  "10y": "10y",
-  max: "max",
-};
-
 /**
  * One step along an ordered list — the MKT arrow keys (↑/↓ bar interval,
  * ←/→ range). Clamped at both ends: holding ↑ stops at 1W instead of wrapping

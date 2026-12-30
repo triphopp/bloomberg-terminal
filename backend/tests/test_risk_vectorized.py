@@ -1,14 +1,14 @@
 """/risk/metrics helpers, vectorised 2026-12-02, held to the loops they replaced.
 
 The `legacy_*` functions below are the per-day / per-resample loops as they were
-in routers/risk.py. Every vectorised helper must give the same numbers (same
+in routers/risk.py (now analytics/var_stats.py and dcc_ewma.py). Every vectorised helper must give the same numbers (same
 RNG stream for the bootstrap, same percentile rows for the rolling VaR).
 """
 import numpy as np
 import pandas as pd
 import pytest
 
-from routers import risk
+from analytics import dcc_ewma, var_stats
 
 
 # ── the loops as they were ────────────────────────────────────────────────────
@@ -105,14 +105,14 @@ LENGTHS = [42, 63, 100, 189, 252, 253, 504]
 @pytest.mark.parametrize("confidence", [0.95, 0.99])
 def test_bootstrap_cvar_ci_is_the_loop(n, confidence):
     r = returns(n, n)
-    assert risk._bootstrap_cvar_ci(r, confidence) == pytest.approx(
+    assert var_stats.bootstrap_cvar_ci(r, confidence) == pytest.approx(
         legacy_bootstrap_cvar_ci(r, confidence), rel=1e-12, abs=1e-15)
 
 
 def test_bootstrap_with_too_few_points():
-    assert risk._bootstrap_cvar_ci(np.array([]), 0.95) == (0.0, 0.0)
+    assert var_stats.bootstrap_cvar_ci(np.array([]), 0.95) == (0.0, 0.0)
     r = np.array([0.01, -0.02, 0.0])
-    assert risk._bootstrap_cvar_ci(r, 0.95) == pytest.approx(legacy_bootstrap_cvar_ci(r, 0.95))
+    assert var_stats.bootstrap_cvar_ci(r, 0.95) == pytest.approx(legacy_bootstrap_cvar_ci(r, 0.95))
 
 
 @pytest.mark.parametrize("n", [10, 41] + LENGTHS)
@@ -121,7 +121,7 @@ def test_vol_regime_is_the_loop(n, seed):
     r = returns(n, seed)
     if seed % 2:
         r = r[::-1].copy()  # stressed stretch at the end: STRESSED / ELEVATED cases
-    assert risk._vol_regime(r) == legacy_vol_regime(r)
+    assert var_stats.vol_regime(r) == legacy_vol_regime(r)
 
 
 @pytest.mark.parametrize("n", [60, 89, 90, 125] + LENGTHS)
@@ -129,9 +129,9 @@ def test_vol_regime_is_the_loop(n, seed):
 @pytest.mark.parametrize("window", [None, 60])
 def test_var_backtest_is_the_loop(n, confidence, window):
     r = returns(n, n + 1)
-    assert risk._var_backtest_oos(r, confidence, window) == legacy_var_backtest_oos(r, confidence, window)
+    assert var_stats.var_backtest_oos(r, confidence, window) == legacy_var_backtest_oos(r, confidence, window)
     s = pd.Series(r, index=pd.bdate_range("2024-01-01", periods=n))
-    assert risk._var_backtest_series(s, confidence, window) == legacy_var_backtest_series(s, confidence, window)
+    assert var_stats.var_backtest_series(s, confidence, window) == legacy_var_backtest_series(s, confidence, window)
 
 
 @pytest.mark.parametrize("n_assets", [2, 3, 7, 15])
@@ -146,8 +146,8 @@ def test_dcc_average_correlation_is_the_loop(n_assets, monkeypatch):
         seen["tail"] = list(y)
         return real_polyfit(x, y, deg)
 
-    monkeypatch.setattr(risk.np, "polyfit", spy)
-    out = risk._dcc_ewma_correlation(R)
+    monkeypatch.setattr(dcc_ewma.np, "polyfit", spy)
+    out = dcc_ewma.correlation(R)
 
     lam = 0.94
     T, n = R.shape
@@ -162,4 +162,4 @@ def test_dcc_average_correlation_is_the_loop(n_assets, monkeypatch):
         Q[t] = lam * Q[t - 1] + (1 - lam) * np.outer(eps[t - 1], eps[t - 1])
     want = legacy_avg_corr(Q)
     np.testing.assert_allclose(seen["tail"], want[-10:], rtol=1e-13, atol=0)
-    assert out != risk._dcc_empty()
+    assert out != dcc_ewma.empty()

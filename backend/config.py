@@ -340,12 +340,8 @@ CENTRAL_BANK_URLS: dict[str, str] = {
     "oenb":       "https://www.oenb.at/isaweb",
 }
 POLYMARKET_GAMMA_BASE = "https://gamma-api.polymarket.com"
-BINANCE_BASE_URL = "https://api.binance.com"
-ALPHA_VANTAGE_URL = "https://www.alphavantage.co/query"
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 FRED_JSON_URL = "https://api.stlouisfed.org/fred/series/observations"
-WORLD_BANK_URL = "https://api.worldbank.org/v2/country"
-YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 
 # ── CORS ───────────────────────────────────────────────────────────────────────
 CORS_ORIGINS = os.getenv(

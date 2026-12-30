@@ -43,7 +43,7 @@ _ENTRY, _MARK, _EXIT = 0, 1, 2
 
 def key_of(open_trade_id: str) -> str:
     """The price-series key of one opening fill (upper case, like
-    `_trade_yf_symbol` returns a resolved symbol)."""
+    `trade_yf_symbol` returns a resolved symbol)."""
     return f"{KEY_PREFIX}{open_trade_id}".upper()
 
 

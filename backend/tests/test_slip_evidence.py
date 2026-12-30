@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
+import portfolio_currency
 from slip_ocr import parse_tokens
 from slip_ocr.layout import Token
 
@@ -27,7 +28,7 @@ def env(tmp_path, monkeypatch):
     importlib.reload(slip_evidence)
     import routers.portfolio_v2 as mod
     importlib.reload(mod)
-    monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 33.0)
+    monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 33.0)
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('dime','Dime','USD')")
     image = b"RIFF\x00\x00\x00\x00WEBPfake-slip"

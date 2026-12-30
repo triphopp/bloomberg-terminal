@@ -1,7 +1,7 @@
 """
 TRADE GUARD notifier — turns guard flags into alert-feed events.
 
-Every interval it evaluates the whole book (routers.risk._guard_snapshot, all
+Every interval it evaluates the whole book (guard_book.snapshot, all
 accounts, THB) and compares each holding's flags with the last scan
 (`guard_state`). A code that APPEARS (STOP_HIT, NEAR_STOP, TIME, or a book-level
 DAY_LOSS / DD_* / STREAK) is written to `alert_events` with
@@ -14,7 +14,7 @@ First run on an empty `guard_state` seeds silently: the card already shows
 what is flagged today, and a dozen toasts on first boot teach people to ignore
 toasts. `TRADE_GUARD_SCAN_INTERVAL=0` disables the thread (default 900 s).
 
-The same tick checks take-profit rebalance (routers.risk._rebalance_plan,
+The same tick checks take-profit rebalance (rebalance_book.plan,
 rules in `rebalance_rules`) and writes "guard:REBALANCE" once per holding per
 ISO week while it stays a TRIM.
 
@@ -98,7 +98,7 @@ def apply(conn, snapshot: dict, now: datetime | None = None) -> list[dict]:
 
 def run_once() -> dict:
     from db import get_db
-    from routers.risk import _guard_snapshot
+    import guard_book
 
     # The day's NAV row for every book. It used to be written only when
     # ANALYTICS was opened; a fund prices a back-dated deposit from it, so a
@@ -115,18 +115,18 @@ def run_once() -> dict:
         has_open = conn.execute("SELECT 1 FROM trades WHERE win_loss = 'P' LIMIT 1").fetchone()
     if not has_open:
         return {"skipped": "no open positions"}
-    snapshot = _guard_snapshot(None, "THB")
+    snapshot = guard_book.snapshot(None, "THB")
     with get_db() as conn:
         written = apply(conn, snapshot)
     if written:
         logger.info("trade guard: %d new flag(s): %s", len(written),
                     ", ".join(f"{e['symbol']}:{e['code']}" for e in written))
     # Once a day: log the VaR forecast the next trading day will be judged
-    # against (routers.risk GET /var-backtest). Never fails the guard tick.
+    # against (var_forecasts.py, GET /risk/var-backtest). Never fails the guard tick.
     forecast = None
     try:
-        from routers.risk import _record_var_forecast
-        forecast = _record_var_forecast("all")
+        import var_forecasts
+        forecast = var_forecasts.record("all")
         if forecast:
             logger.info("var forecast logged for %s: hist %.3f%%", forecast["forecast_date"],
                         forecast["var_hist_pct"] or 0)
@@ -158,10 +158,10 @@ def rebalance_events(plan: dict, now: datetime) -> list[dict]:
 
 def _rebalance_alerts(now: datetime | None = None) -> int:
     from db import get_db
-    from routers.risk import _rebalance_plan
+    import rebalance_book
 
     now = now or _now()
-    events = rebalance_events(_rebalance_plan(None), now)
+    events = rebalance_events(rebalance_book.plan(None), now)
     n = 0
     with get_db() as conn:
         for e in events:

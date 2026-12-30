@@ -15,9 +15,8 @@ sys.path.insert(0, ".")
 from routers.portfolio_v2 import (
     _account_markets,
     _classify_market,
-    _get_yf_symbol,
-    _trade_yf_symbol,
 )
+from trade_symbol import trade_yf_symbol, yf_symbol
 
 
 class TestClassifyMarket:
@@ -64,36 +63,36 @@ class TestAccountMarkets:
 class TestTradeYfSymbol:
     def test_prefers_persisted_resolved_symbol(self):
         row = {"resolved_symbol": "PTT.BK", "symbol": "PTT", "account_id": "any_new_account"}
-        assert _trade_yf_symbol(row) == "PTT.BK"
+        assert trade_yf_symbol(row) == "PTT.BK"
 
     def test_resolved_symbol_normalised_upper(self):
         row = {"resolved_symbol": " tu.bk ", "symbol": "TU", "account_id": "dime"}
-        assert _trade_yf_symbol(row) == "TU.BK"
+        assert trade_yf_symbol(row) == "TU.BK"
 
     def test_falls_back_to_legacy_heuristic(self):
         row = {"resolved_symbol": None, "symbol": "PTT", "account_id": "finansia"}
-        assert _trade_yf_symbol(row) == "PTT.BK"
+        assert trade_yf_symbol(row) == "PTT.BK"
 
     def test_f06_scenario_new_account_with_resolution(self):
         # The F06 bug: new custom account fell through to bare symbol.
         # With a persisted resolution the account id no longer matters.
         row = {"resolved_symbol": "PTT.BK", "symbol": "PTT", "account_id": "kasikorn"}
-        assert _trade_yf_symbol(row) == "PTT.BK"
+        assert trade_yf_symbol(row) == "PTT.BK"
 
 
 class TestLegacyGetYfSymbol:
     """Lock legacy behavior — backfill script depends on it staying stable."""
 
     def test_finansia_gets_bk(self):
-        assert _get_yf_symbol("PTT", "finansia") == "PTT.BK"
+        assert yf_symbol("PTT", "finansia") == "PTT.BK"
 
     def test_innovestx_crypto_translation(self):
-        assert _get_yf_symbol("BTCTHB", "innovestx") == "BTC-THB"
-        assert _get_yf_symbol("BTC-USD", "innovestx") == "BTC-USD"
+        assert yf_symbol("BTCTHB", "innovestx") == "BTC-THB"
+        assert yf_symbol("BTC-USD", "innovestx") == "BTC-USD"
 
     def test_dime_passthrough(self):
-        assert _get_yf_symbol("AAPL", "dime") == "AAPL"
+        assert yf_symbol("AAPL", "dime") == "AAPL"
 
     def test_options_skipped(self):
-        assert _get_yf_symbol("PUT_INTC", "dime") is None
-        assert _get_yf_symbol("CALL_NVDA", "dime") is None
+        assert yf_symbol("PUT_INTC", "dime") is None
+        assert yf_symbol("CALL_NVDA", "dime") is None

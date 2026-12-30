@@ -30,7 +30,7 @@ solved with the others held where they are — do them one at a time.
 `derisk_pct` is the fraction of every risky holding to move to cash.
 
 Nothing here trades and nothing sets a budget: only the user does
-(PUT /risk/budget). Pure: no I/O. routers/risk.py does the I/O. Same weights
+(PUT /risk/budget). Pure: no I/O. book_risk_budget.py does the I/O. Same weights
 and covariance as the RISK tab's risk contribution column.
 """
 from __future__ import annotations
@@ -43,8 +43,8 @@ import numpy as np
 
 SCOPES = ("symbol", "sector", "thesis")
 # Targets can also be kept per ACCOUNT (the book seen as its sub-portfolios).
-# Only the balance plan reads them (risk_balance.py / GET /risk/balance); the
-# budget table above is not built per account, so `plan` keeps to SCOPES.
+# The balance plan that read them is gone (2026-12-30); they are kept in the row
+# as saved. The budget table above is not built per account: `plan` keeps to SCOPES.
 TARGET_SCOPES = SCOPES + ("account",)
 NONE_KEY = "_none"
 SCALE_MAX = 20.0

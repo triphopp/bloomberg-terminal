@@ -73,19 +73,26 @@ def test_new_db_path_never_reuses_old_connection(book, tmp_path, monkeypatch):
 def test_recreated_file_at_same_path_gets_a_fresh_connection(book):
     with db.get_db() as c:
         c.execute("INSERT INTO t VALUES (1)")
+    [(old_key, _)] = db._pool
+    # Windows will not delete a file that is open: close the real connection, and
+    # leave one that still answers from the old book in the pool under its key.
     db.close_pool()
-    with db.get_db():
-        pass                                   # leaves one pooled connection
+    old = sqlite3.connect(":memory:")
+    old.execute("CREATE TABLE t (a INTEGER)")
+    old.execute("INSERT INTO t VALUES (1)")
+    old.commit()
     for suffix in ("", "-wal", "-shm"):
-        p = book.with_name(book.name + suffix)
-        if p.exists():
-            p.unlink()
+        book.with_name(book.name + suffix).unlink(missing_ok=True)
     c = db.connect()
     c.execute("CREATE TABLE t (a INTEGER)")
     c.commit()
     c.close()
+    db._pool.append((old_key, old))
     with db.get_db() as c:
+        assert c is not old
         assert c.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 0
+    with pytest.raises(sqlite3.ProgrammingError):      # and the old one was closed, not kept
+        old.execute("SELECT 1")
 
 
 def test_ledger_flush_only_when_this_block_wrote(book, monkeypatch):

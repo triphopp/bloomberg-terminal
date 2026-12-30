@@ -30,10 +30,12 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 import account_scope
+import book_summary
 import dividend_history
 import loans
 import native_ext
 import nav_core
+import open_positions
 from portfolio_currency import fx_rate, trade_currency
 
 #: Percent a broker keeps back from a dividend, by its currency (as dividend_check reads
@@ -122,11 +124,9 @@ def undo_use(conn, event_id: str) -> None:
 def book() -> dict:
     """{cash, shares: {yahoo symbol: {name, units, currency, value}}} of the personal book, in baht;
     value None = one of its lots has no price."""
-    from routers import portfolio_v2 as pv2
-
-    last = pv2.get_open_positions_last(None, "THB")
+    last = open_positions.last(None, "THB")
     fresh = last["as_of"] and time.time() - datetime.fromisoformat(last["as_of"]).timestamp() < BOOK_AGE_S
-    lots = (last["payload"] if fresh else pv2.get_open_positions(None, "THB"))["positions"]
+    lots = (last["payload"] if fresh else open_positions.live(None, "THB"))["positions"]
     shares: dict[str, dict] = {}
     for lot in lots:
         sym = lot.get("yf_symbol")
@@ -136,7 +136,7 @@ def book() -> dict:
         at["units"] += float(lot["volume"] or 0)
         worth = lot.get("market_value_base")
         at["value"] = None if worth is None or at["value"] is None else at["value"] + float(worth)
-    return {"cash": pv2.get_summary("THB", None)["total_cash_base"], "shares": shares}
+    return {"cash": book_summary.summary("THB", None)["total_cash_base"], "shares": shares}
 
 
 def profits(today: date) -> list[dict]:

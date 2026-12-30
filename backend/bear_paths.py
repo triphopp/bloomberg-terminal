@@ -33,7 +33,7 @@ are delta-equivalent exposure), a day worse than the window holds.
 
 The draws (which day, which are down days) are numpy; the path loop is
 port_mc.fhs_paths — the Rust kernel bt_native.paths when built, else its numpy
-twin. routers/risk.py GET /risk/bear-paths does the I/O.
+twin. book_monte_carlo.py (GET /risk/bear-paths) does the I/O.
 """
 from __future__ import annotations
 

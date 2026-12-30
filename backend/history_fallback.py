@@ -18,16 +18,21 @@ the exchange's official close (SET 2026-12-09: 1456.11 by the hour vs 1455.44
 official), and Yahoo keeps hourly bars for ~730 days only. The response says
 it was rebuilt (`resampled_from`) so the chart can say so.
 
-Pure functions — the fetch is the caller's (`routers/stock.py`; the benchmark
-line of PORT → ANALYTICS → INDEX goes through the same repair,
-`portfolio_v2._benchmark_closes`).
+Pure functions, but for `fill`, which does the repair with the caller's own fetch:
+the stock chart (`routers/stock.py`) and the benchmark line of PORT → ANALYTICS →
+INDEX (`nav_history._benchmark_closes`).
 """
 from __future__ import annotations
 
+import logging
 from datetime import date
-from typing import Optional
+from typing import Callable, Optional
 
 import pandas as pd
+
+import upstream_health
+
+logger = logging.getLogger("history_fallback")
 
 OHLCV = ["Open", "High", "Low", "Close", "Volume"]
 
@@ -126,3 +131,30 @@ def merge(upstream: pd.DataFrame, rebuilt: pd.DataFrame) -> pd.DataFrame:
         return rebuilt
     rest = rebuilt.drop(index=own.index, errors="ignore")
     return pd.concat([rest, own[OHLCV]]).sort_index()
+
+
+def fill(symbol: str, hist: pd.DataFrame, yf_period: str, yf_interval: str,
+         fetch: Callable[..., pd.DataFrame]) -> tuple[pd.DataFrame, Optional[str]]:
+    """Daily / weekly bars rebuilt from hourly ones when Yahoo sent far too few,
+    asked of `fetch` (`market_snapshots.get_history`). Returns (bars, "1h" when
+    rebuilt else None). Any failure keeps Yahoo's answer: this is a repair, never a
+    new way to fail."""
+    stale_key = f"history-short:{symbol.upper()}:{yf_interval}"
+    if not is_short(len(hist), yf_period, yf_interval):
+        upstream_health.clear_stale(stale_key)
+        return hist, None
+    try:
+        hourly = fetch(symbol, hourly_period(yf_period), "1h", ttl=300)
+        rebuilt = rebuild(hourly, yf_interval)
+    except Exception as exc:
+        logger.warning("short history not filled %s: %s", symbol, exc)
+        return hist, None
+    if len(rebuilt) <= len(hist):
+        return hist, None
+    upstream_health.mark_stale(
+        stale_key,
+        f"{symbol.upper()} {yf_interval}: Yahoo sent {len(hist)} bar(s) for {yf_period}; "
+        f"served {len(rebuilt)} rebuilt from 1h bars",
+        0, source="yfinance",
+    )
+    return merge(hist, rebuilt), "1h"

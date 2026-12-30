@@ -7,10 +7,18 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### "No caller in the code" is not "dead" (2026-12-30)
+
+A search for unused routes listed 13 routers. Nine of them are read by agents over plain REST on port 9317, or are kept on purpose:
+`central_banks`, `sec`, `sec_v2`, `sovereign`, `country_rotation`, `allocation`, `sector`, `sectors`, `etf` (also `bot`). No line of
+code names them. Before removing a route, look in this order: `data-sources.md` §2 · `data-catalog.md` · the "Backend … stays" lines of
+`CLAUDE.md` · `logs/backend.log*` for real calls. In Git Bash a pattern that starts with `/` (`git grep "/api/x"`) is rewritten to
+a Windows path and finds nothing: set `MSYS_NO_PATHCONV=1`.
+
 ### A screen says "none", or a figure looks normal, while the read behind it failed (audit 2026-12-28, all but one fixed the same day)
 
 Five shapes of one mistake:
-- **One empty value with two meanings.** `risk._fx_close` answered `None` for "same currency" and for "download failed", so a
+- **One empty value with two meanings.** `price_frames.fx_close` (then `risk._fx_close`) answered `None` for "same currency" and for "download failed", so a
   missing rate left the numbers unconverted without a word (now `FxHistoryMissing`). A failed read raises or carries a flag; it is never the value of "nothing to do".
 - **`fetch` without `r.ok`** (`OptionsTab`, `OptionTradeLog`, `TradeLogTab` did): the proxy's 503 body is read as data, the list is empty.
   Use `apiGet`, and show `errorText(error)` before any "No … yet". A hook that returns `query.data ?? []` returns `error` too.
@@ -93,7 +101,7 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| `/risk/risk-parity` "optimal" weights, re-measured, gave risk shares of 13–30% on five holdings instead of 20% each (25 / 35 / 18 / 21% on the 4-name DIME book) | `_risk_parity_weights` (cyclical coordinate descent) solved `w_i·(Σw)_i = budget_i` and then re-normalised `w` to sum 1 inside every sweep — the fixed point of that loop is not the ERC point | `risk_balance.erc_weights`: the convex form `min ½y'Σy − Σ b_i ln y_i` in volatility units (L-BFGS-B), exact and unique; `_risk_parity_weights` delegates to it. Test: `tests/test_risk_balance.py`. **When a solver claims a property, assert the property on its output** — nothing checked the shares |
+| `/risk/risk-parity` "optimal" weights, re-measured, gave risk shares of 13–30% on five holdings instead of 20% each (25 / 35 / 18 / 21% on the 4-name DIME book) | `_risk_parity_weights` (cyclical coordinate descent) solved `w_i·(Σw)_i = budget_i` and then re-normalised `w` to sum 1 inside every sweep — the fixed point of that loop is not the ERC point | `risk_balance.erc_weights`: the convex form `min ½y'Σy − Σ b_i ln y_i` in volatility units (L-BFGS-B), exact and unique (both routes and `risk_balance.py` were removed 2026-12-30: nothing read them; the code is in git before that day). **When a solver claims a property, assert the property on its output** — nothing checked the shares |
 
 ### RISK "วันนี้ −x%" on a day the book is up (fixed 2026-10-07)
 
@@ -142,7 +150,7 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| EQUITY CURVE vs SPY shows no SPY line for minutes at a time; `nav-index` returns `bench_index: null` though Yahoo is healthy | `yf.download()` resets yfinance's module-global result dicts on every call, so a concurrent download in another router (here the heatmap's failing `DX=F`) wiped SPY → a 64×0 frame that `_fetch_close_frame` cached for 5 min | `_fetch_close_frame` retries once and never caches a frame with none of the requested columns. 25 other `yf.download` call sites remain exposed — `memory/reports/yf-download-global-state-race-risk-report.md` |
+| EQUITY CURVE vs SPY shows no SPY line for minutes at a time; `nav-index` returns `bench_index: null` though Yahoo is healthy | `yf.download()` resets yfinance's module-global result dicts on every call, so a concurrent download in another router (here the heatmap's failing `DX=F`) wiped SPY → a 64×0 frame that `fetch_close_frame` cached for 5 min | `fetch_close_frame` retries once and never caches a frame with none of the requested columns. 25 other `yf.download` call sites remain exposed — `memory/reports/yf-download-global-state-race-risk-report.md` |
 | ENTRY: slip pasted over another account leaves SECTOR blank/wrong (Dime SNDK got `ETRON`) | `autoFillSector` closed over the render-time `sectorList`; `fillFromSlip` switches `account_id` and looks the sector up in the same tick → previous account's list | pass the account in: `sectorListFor(accountId)` (2026-10-01). Any helper called right after a `setForm` must take the new values as arguments, not read them from the render. Changing ACCOUNT now drops a sector the new list lacks and re-resolves the symbol. **Backend backstop:** `POST /trades` + `PATCH /trades/{id}` fit the sector into the account's list (`sector_map.fit_sector` / `sector_vocab`, provider classification → GICS fallback → blank); 19 legacy rows (ICT/TECH/Electronic Tech/INDU/BOND on Dime, INDU on Finansia) refit via PATCH, reason in `trade_audit_log` |
 
 ### Historical portfolio Excel import (2026-09-26)
@@ -468,8 +476,11 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | BOT API calls | `backend/routers/bot.py` | `_bot_get()` helper |
 | SEC old portal routes | `backend/routers/sec.py` | — |
 | SEC new portal routes | `backend/routers/sec_v2.py` | 52 routes |
-| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | — |
-| Risk metrics (VaR/CVaR) | `backend/routers/risk.py` | — |
+| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` · NAV, returns, analytics: `backend/nav_history.py`, `nav_capture.py`, `book_returns.py`, `book_analytics.py` (routes `routers/performance.py`) · open lots, summary, allocation: `backend/open_positions.py`, `book_summary.py`, `book_allocation.py` (routes `routers/positions.py`) · quotes of held lots: `backend/position_quotes.py`, `session_quotes.py` |
+| CAPM β / α | `backend/book_capm.py` | returns: `backend/book_returns.py` · rate: `backend/risk_free.py` · route: `backend/routers/risk.py` |
+| Monte Carlo, ขาลง, what-if simulator | `backend/book_monte_carlo.py`, `backend/book_stop_sim.py` | models: `backend/port_mc.py`, `bear_paths.py`, `stop_sim.py` · home market: `backend/home_market.py` |
+| Risk budget, factors | `backend/book_risk_budget.py`, `backend/book_factors.py` | models: `backend/risk_budget.py`, `factor_exposure.py` · the book by NAV: `backend/risk_inputs.py` `nav_book` |
+| Risk metrics (VaR/CVaR) | `backend/book_var.py` | statistics: `backend/analytics/var_stats.py`, `dcc_ewma.py` · daily forecast: `backend/var_forecasts.py` · inputs: `backend/risk_inputs.py` · routes: `backend/routers/risk.py` |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 
 ---
@@ -569,7 +580,7 @@ Related: `updated_at` stamps are now millisecond (`strftime('%Y-%m-%d %H:%M:%f')
 
 **Symptom:** PORT → RISK shows nothing (blank). `GET /api/v2/portfolio/risk/metrics` returns HTTP 500 `{"detail":"Internal server error"}`. RiskTab silently swallowed the error → blank.
 
-**Root cause:** `risk.py get_risk_metrics` set `pos["current_price"] = prices.get(pos_yf[i])`, but `_batch_fetch_prices` (portfolio_v2.py) returns `{sym: {"price":..., "prev_close":...}}` — a **dict**, not a number. `_compute_portfolio_risk` line ~315 then did `float(price) * vol` → `TypeError: float() argument must be a string or a real number, not 'dict'`.
+**Root cause:** `risk.py get_risk_metrics` set `pos["current_price"] = prices.get(pos_yf[i])`, but `_batch_fetch_prices` (now `position_quotes.batch_fetch_prices`) returns `{sym: {"price":..., "prev_close":...}}` — a **dict**, not a number. `_compute_portfolio_risk` line ~315 then did `float(price) * vol` → `TypeError: float() argument must be a string or a real number, not 'dict'`.
 
 **Fix:** extract `.get("price")` from the snapshot dict:
 ```python
@@ -654,7 +665,7 @@ Only reproduces with `uvicorn --reload`, and only reliably when `next dev` is ru
 
 **Fix:**
 - `backend/market_session.py` — `is_current_session()` compares the exchange-local date of `regularMarketTime` against the exchange-local today. Fails OPEN (probe error / unknown tz / crypto+FX ⇒ "current") so a data hiccup never blanks the book.
-- `_pick_prev_close()` in portfolio_v2 prefers `regular_market_previous_close`, falling back to `previous_close` (indices often report NaN — note `NaN != NaN` is the NaN check used).
+- `_pick_prev_close()` in `position_quotes.py` prefers `regular_market_previous_close`, falling back to `previous_close` (indices often report NaN — note `NaN != NaN` is the NaN check used).
 - `/open-positions` nulls `day_pnl*` when the session is not current and adds `day_stale` + `day_session_date`; the UI renders `· ·` with a tooltip and tags the Today total with "(N pending)".
 
 **Gotcha inside the gotcha:** cache the session probe by **exchange code** (NMS, SET, CMX), never by timezone. COMEX gold and Nasdaq equities are both `America/New_York`, but gold trades through the night the equities are shut — a timezone-keyed cache handed live gold the equities' "stale" verdict.
@@ -741,7 +752,7 @@ NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" be
 อาการที่มองเห็น: `n_days` น้อยผิดปกติ, α เป็นหลักร้อย %, β ติดลบทั้งที่ถือ risk asset
 ก่อนเชื่อเลข CAPM ให้ดู `n_days` และ `r_squared` เสมอ — R² < 0.1 แปลว่า benchmark ผิดตลาด (Finansia vs SPY = 0.010)
 
-**แก้แล้ว 2026-08-15** (`risk.py`): `_fetch_close_frame` คืน DataFrame มี DatetimeIndex, `_aligned_returns` reindex บนปฏิทินเดียว + คัดหุ้นประวัติ <60 แท่งออก (ไม่ตัดคนอื่น) + บวก FX log-return, `_regress_capm` join ตามวันที่และปฏิเสธ ndarray, เกณฑ์ขั้นต่ำ `max(20, lookback×0.6)`. UI แสดง `β` (สกุลรายงาน) + `β USD` (สกุลเดิม) + ⚠ เมื่อ R²<0.10 (หรี่ α ทิ้ง) + รายชื่อหุ้นที่ถูกคัด
+**แก้แล้ว 2026-08-15** (`risk.py`; สองตัวแรกอยู่ `price_frames.py` ตั้งแต่ 2026-12-30): `fetch_close_frame` คืน DataFrame มี DatetimeIndex, `aligned_returns` reindex บนปฏิทินเดียว + คัดหุ้นประวัติ <60 แท่งออก (ไม่ตัดคนอื่น) + บวก FX log-return, `_regress_capm` join ตามวันที่และปฏิเสธ ndarray, เกณฑ์ขั้นต่ำ `max(20, lookback×0.6)`. UI แสดง `β` (สกุลรายงาน) + `β USD` (สกุลเดิม) + ⚠ เมื่อ R²<0.10 (หรี่ α ทิ้ง) + รายชื่อหุ้นที่ถูกคัด
 **ยังค้าง:** benchmark ของขาไทย — `^SET.BK` บน Yahoo ค้างตั้งแต่ 2026-07-17 ต้องใช้ `THD` (หัก FX ก่อน) เป็น fallback
 
 **รอบที่ 2 (RET ANN / α)** — `port_returns = R @ w` ถ่วงน้ำหนัก **log return** ซึ่งผิด (log บวกข้ามเวลาได้ ไม่ใช่ข้ามสินทรัพย์) ทำให้ RET ANN ต่ำไป 53pp และ α ต่ำไป 16pp → แก้เป็น `log1p(expm1(R) @ w)`
@@ -758,12 +769,12 @@ NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" be
 ⚠️ ตาราง Damodaran ctryprem = **ERP + country default spread** สำหรับ cost-of-equity มองไปข้างหน้า **ไม่ใช่ rf** และอัปเดตปีละ 2 ครั้ง
 
 **รอบที่ 5 (2026-08-16) — ยุบเหลือ identity เดียว** `α = Rp − [rf + β(Rm − rf)]`
-`Rp` = CAGR/XIRR จาก `/returns` · `Rm` = benchmark ช่วงเดียวกันผ่าน `_index_return()` · `β` = Σwᵢβᵢ ของที่ถือวันนี้ · **ไม่มีตัวไหนใช้ `date_entry`/`date_exit` เลย**
+`Rp` = CAGR/XIRR จาก `/returns` · `Rm` = benchmark ช่วงเดียวกันผ่าน `price_frames.index_return()` · `β` = Σwᵢβᵢ ของที่ถือวันนี้ · **ไม่มีตัวไหนใช้ `date_entry`/`date_exit` เลย**
 ลบ `_realized_twr()` และ field realized/twr/t-stat ทั้งหมดออก (~4.5k อักขระ)
 ⚠️ **ต้นเหตุจริงคือข้อมูล**: 20/79 ล็อตมีวันที่ที่ราคาไม่ตรงตลาดวันนั้น (AJ.BK บันทึก 21.03 ตลาด 3.58 = ผิด 487%), closed lots 10/53 ราคาปิดไม่ตรงวันปิด → สถิติใดก็ตามที่พึ่งวันที่จะผิดเงียบ ๆ **ตรวจได้ด้วยการเทียบราคาที่บันทึกกับราคาตลาด ณ วันที่นั้น**
 ⚠️ สัมประสิทธิ์ของ rf ใน α คือ **(1−β)** — β>1 การขึ้น rf ทำให้ α **สูงขึ้น** ไม่ใช่ลดลง
 
-**CAGR ใน `/api/v2/portfolio/returns` มีตัวส่วนบวม (2026-08-16)** 🟡 open — `portfolio_v2.py:2411` `a.invested += cost` บวกทุกครั้งที่ซื้อ รวมเงินที่ขายแล้วหมุนกลับมาซื้อใหม่ → บัญชีที่เทรดบ่อยถูกกดต่ำตามจำนวนรอบ (Dime ซื้อรวม 4.70M บนเงินจริง 763K = บวม 6.2 เท่า → CAGR 3.33% ขณะที่ XIRR 13.06%)
+**CAGR ใน `/api/v2/portfolio/returns` มีตัวส่วนบวม (2026-08-16)** 🟡 open — `book_returns.returns` `a.invested += cost` บวกทุกครั้งที่ซื้อ รวมเงินที่ขายแล้วหมุนกลับมาซื้อใหม่ → บัญชีที่เทรดบ่อยถูกกดต่ำตามจำนวนรอบ (Dime ซื้อรวม 4.70M บนเงินจริง 763K = บวม 6.2 เท่า → CAGR 3.33% ขณะที่ XIRR 13.06%)
 อาการ: การ์ดบนโชว์ `Total Return +34.0%` (P&L ÷ เงินที่ใส่จริง, สะสม) แต่ CAGR โชว์ +3.3% — ตัวเลขคนละตัวส่วนคนละหน่วย
 CAPM `RET` เปลี่ยนไปใช้ **XIRR** แล้ว (กระแสเงินสดมีวันที่ เงินคืนไม่ถูกนับซ้ำ) แต่การ์ด RETURNS ยังใช้ CAGR ตัวเดิมอยู่
 
@@ -2594,7 +2605,7 @@ proxy: `TDEX.BK` (SET50 ETF, THB, Thai calendar, ~248 bars/yr) or `THD` (iShares
 simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-proxy lookups.
 **Benchmark line (fixed 2026-12-27):** `/nav-index` read that one bar: no SET line on ANALYTICS → INDEX, and where the curve ran past
 the bar's date (a weekend) it was carried forward → index "+0.0 %" and the whole portfolio return shown as EXCESS. Now
-`portfolio_v2._benchmark_closes` rebuilds it from hourly bars (`stock._fill_short_history`) and `history_fallback.covers` refuses any
+`nav_history._benchmark_closes` rebuilds it from hourly bars (`history_fallback.fill`) and `history_fallback.covers` refuses any
 series that does not reach both ends of the span: no benchmark, never 0 %. `pytest tests/test_nav_index_benchmark.py`.
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
@@ -2735,8 +2746,8 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - Cause: the UI computed `start × (do.final_p50 − hold.final_p50) / 100` from medians the backend had rounded to 2 dp of a percent → steps of 0.01 % of NAV (฿100 on a ฿1M book); 400 = 4 steps. A difference of medians is also not the median difference.
 - Fix: `stop_sim.simulate` returns `diff_value {p10,p50,p90}` from the per-path gap (same draws on both sides) + `p_do_better`. Rule: compute a DO−DON'T gap per path on the server, never from two rounded summary numbers.
 
-## ERC parity weighted by COST (`/risk/risk-parity`, fixed 2026-10-02)
-- `get_risk_parity_allocation` built current weights from `price_entry × volume`, so a holding that doubled showed its entry weight and the ERC BUY/TRIM sizes were off the cost book. Now live price (entry only when no quote). Any "current weight" must be market value; cost weight is a TARGET (see `/allocation-detail`, `/risk/rebalance`), never a current state.
+## ERC parity weighted by COST (`/risk/risk-parity`, fixed 2026-10-02, route removed 2026-12-30)
+- `get_risk_parity_allocation` built current weights from `price_entry × volume`, so a holding that doubled showed its entry weight and the ERC BUY/TRIM sizes were off the cost book. Fixed with the live price (entry only when no quote). Any "current weight" must be market value; cost weight is a TARGET (see `/allocation-detail`, `/risk/rebalance`), never a current state.
 
 ## Monte Carlo with free drift — mean outcome not 0 when "no view" was intended (fixed while building, 2026-10-02)
 - Symptom: `/risk/monte-carlo` with drift 0 returned `final.mean` +0.8% (ALL) / +3.6% (DIME) per quarter — 20× its sampling error.
@@ -2744,10 +2755,10 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - Fix: simulate SIMPLE returns `P·(1 + σz + drift)` with residuals standardized to mean 0 / sd 1 AFTER back-filling. Test: `test_zero_drift_is_a_martingale_even_with_fat_skewed_tails`. Rule: any simulator claiming "no drift" must assert its mean outcome is 0 within sampling error — a quantile test will not catch it.
 - Also measured: on this book FHS, a normal model and a plain bootstrap gave 95% / 99% breach rates within noise of each other (walk-forward, 1,010 days; FHS 5.0·4.0·3.6·5.3 / 1.3·1.2·1.5·1.6 at 1·10·21·63 d, normal weakest at 99%: 2.0–2.4 at 10–21 d). Past ~10 days the per-day distribution shape hardly matters; the vol level (today vs average ≈ 1 pp of NAV at 63 d) and the drift assumption (~4 pp on the median) do. Do not sell a model switch as "more accurate" without the backtest.
 
-## A joint `yf.download` can lose ONE symbol and the partial frame is cached 5 min (`_fetch_close_frame`, seen 2026-10-02)
+## A joint `yf.download` can lose ONE symbol and the partial frame is cached 5 min (`fetch_close_frame`, seen 2026-10-02)
 - Symptom: `/risk/monte-carlo` (ALL) listed COST — 11.8% of the book — as `no data` while the DIME scope, a different symbol set, had it. Nothing in `logs/upstream.jsonl` (no failure is recorded).
-- Cause: the existing whole-frame guard only retries a frame with NO columns; a frame missing one column is kept and cached under the joined-symbols key. `_compute_portfolio_risk` then drops that holding and re-spreads its weight — visible only in `excluded_symbols`.
-- Monte Carlo handles it itself (`_mc_inputs` asks for the lost symbols once more on their own and merges). `/risk/metrics`, CAPM and risk-parity do not — see `memory/reports/risk-close-frame-lost-symbol-risk-report.md`.
+- Cause: the existing whole-frame guard only retries a frame with NO columns; a frame missing one column is kept and cached under the joined-symbols key. `book_var.compute` then drops that holding and re-spreads its weight — visible only in `excluded_symbols`.
+- Monte Carlo handles it itself (`book_monte_carlo._closes` asks for the lost symbols once more on their own and merges). `/risk/metrics`, CAPM and risk-parity do not — see `memory/reports/risk-close-frame-lost-symbol-risk-report.md`.
 
 ## New thesis columns / `read_marks` and a peer on old code (2026-10-02)
 
@@ -2864,7 +2875,7 @@ deleted / inactive accounts still count as they did.
 - **Symptom of a miss:** a personal figure moves when a fund trade is entered. `pytest tests/test_fund_isolation.py`
   reads every figure before and after a fund is added; `tests/test_account_scope_rule.py` fails on a hand-written
   `account_id != "all"`.
-- **`get_summary(account_id=…)` always answers with a whole book** — one account gets the book it sits in, so callers
+- **`book_summary.summary(account_id=…)` always answers with a whole book** — one account gets the book it sits in, so callers
   that look an account up in `summary["accounts"]` keep working.
 - **Stored labels are not filters:** `risk_budgets`, `risk_snapshots`, `var_forecasts`, `portfolio_nav_snapshots`,
   `allocation_targets` key rows by `all` / `fund:<id>` / an account id (`account_scope.label`).
@@ -3326,7 +3337,7 @@ as a short — post the conversion to fix it. Dime restated TWR 16.86 → 17.84 
 one bar (2026-12-09), while the hourly series was whole and Thai stocks (PTT.BK 242/yr) were fine. Not our cache —
 yfinance called directly got the same row; at times Yahoo answered `Error occurred while retrieving timeseries, keys:
 [RedisKey … YF_HIST …]` instead (their store). Fix: `backend/history_fallback.py` — when a 1d/1wk answer has < 25% of
-the bars its range holds, `routers/stock.py` `_fill_short_history` rebuilds it from 1h bars (Yahoo keeps 730 days),
+the bars its range holds, `history_fallback.fill` rebuilds it from 1h bars (Yahoo keeps 730 days),
 keeps Yahoo's own bar for the dates it sent, adds `resampled_from: "1h"`, skips the 12 h history cache and writes a
 `stale` event `history-short:<SYM>:<interval>` to `logs/upstream.jsonl` (`fresh` when the series is whole again). The
 chart header shows `FROM 1H`. A rebuilt close is the last hourly trade, not the official close.
@@ -3453,7 +3464,7 @@ Chrome with `--disable-gpu --disable-software-rasterizer` (= remote desktop, VM,
 `yf.screen(query, offset=…)` serves the first ~10,000 rows of a query; a larger offset answers 200 with a page already seen, so a loop that counts rows believes it has them all. Read from both ends (`sortField="ticker"`, ascending then descending = 20,000), split a longer region by exchange, and compare the distinct symbols with `total` (`symbol_listing.fetch_part`); an incomplete answer must not replace the rows already held (`_checked`). Its region listing is not complete either: TH lacks FE and TR, which Yahoo quotes.
 
 ## pytest: `PermissionError … Temp\pytest-of-<user>` on every test (2026-12-17)
-The folder pytest keeps its temp files in can no longer be opened on this Windows machine; not a code fault. Run with `--basetemp=<a folder you can write>`. `test_db_pool.py::test_recreated_file_at_same_path…` fails there on its own (Windows will not delete an open SQLite file).
+The folder pytest keeps its temp files in can no longer be opened on this Windows machine; not a code fault. Run with `--basetemp=<a folder you can write>`. Windows will not delete an open SQLite file either: a test that swaps one closes every connection first, the pool's too (`db.close_pool()`), as `test_db_pool.py` does since 2026-12-30.
 
 ## SIP session files re-pulled after an upgrade; tests pulled real Alpaca (2026-12-18)
 `sip_prints.FORMAT` went 1 → 2 (minute bars gained `buy_quote` / `sell_quote` for TAPE on SIP) → 3 (`mid` = NBBO mid at each
@@ -3601,7 +3612,7 @@ report derives cash from dollars already). Only accounts with a cash ledger (SHA
 - `ledger check` L11 = the journal changed under an opening, or its period is open.
 - The journal is append-only, so the same day set on two machines before they sync leaves two live entries per wallet. `openings()` takes the
   later one; summed, the account's cash doubled (found and fixed 2026-12-23 by the two-machine tests). Setting the day again reverses both.
-`pytest tests/test_broker_opening.py`.
+`pytest tests/test_broker_opening.py`. `test_unlock_fix_and_set_again` fails 2–5% of the time (2000 instead of 2500): it depends on two rows being typed in the same second — `memory/reports/broker-opening-same-second-test-risk-report.md` (2026-12-30), not a regression of yours.
 
 ## Closing a form crashed PORT: `i is not a function` (2026-12-23)
 

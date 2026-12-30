@@ -40,6 +40,7 @@ def app(tmp_path, monkeypatch):
     importlib.reload(loans)
     import routers.portfolio_v2 as pv2
     importlib.reload(pv2)
+    import routers.cash as cash
     import routers.loans as mod
     importlib.reload(mod)
     monkeypatch.setattr(mod, "date", _Today)
@@ -50,7 +51,7 @@ def app(tmp_path, monkeypatch):
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency, fund_id) VALUES ('F1', 'Fund', 'THB', 'f')")
     api = FastAPI()
     api.include_router(mod.router)
-    api.include_router(pv2.router)
+    api.include_router(cash.router)
     client = TestClient(api)
     client.db, client.loans = db, loans
     return client

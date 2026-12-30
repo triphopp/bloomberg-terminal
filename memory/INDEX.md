@@ -4,7 +4,7 @@
 
 ## Start here
 
-1. [`project_summary.md`](project_summary.md) — **direction (Rust first)**, how to run, tests, stack, env vars, 92 routers, DB schema (124 tables), 7 views + ASK, **agent access** (85 MCP tools · 30 ASK tools · REST), known issues, plan list
+1. [`project_summary.md`](project_summary.md) — **direction (Rust first)**, how to run, tests, stack, env vars, 98 routers, DB schema (124 tables), 7 views + ASK, **agent access** (85 MCP tools · 30 ASK tools · REST), known issues, plan list
 2. [`AGENTS.md`](AGENTS.md) — writing rules for every file in `memory/` (read before writing)
 3. [`reference/gotchas.md`](reference/gotchas.md) — read before investigating a bug
 4. `sessions/INDEX.md` — what recent sessions changed (machine-local)
@@ -204,7 +204,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 |---------|------|
 | **Agent ตัวอื่นเรียกอะไรได้บ้าง** — MCP 85 tools (แบ่งกลุ่ม + เขียนได้/อ่านอย่างเดียว), ASK 30 tools, REST, คำสั่งนับซ้ำ | `project_summary.md` → "Agent access" · setup + guard rails `../docs/mcp-server.md` |
 | **จะเขียนของใหม่ด้วยภาษาอะไร วางที่ไหน** — Rust ก่อน, ข้อยกเว้นของ Python | `project_summary.md` → "Direction" · `../AGENTS.md` |
-| **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 92 routers, 124 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
+| **ระบบมีอะไรบ้าง (ภาพรวมเดียว)** — 7 views, 98 routers, 124 tables | `project_summary.md` → "Frontend Views" + "Backend Architecture" + "SQLite Database Schema" |
 | **CAL** — ปฏิทินรวม, ไม่มีตารางของตัวเอง, เพิ่มแหล่งวันที่ใหม่ที่ไหน | `../CLAUDE.md` → "Calendar" · `reference/architecture.md` → Calendar |
 | **MKT DEPTH / Webull** — token, stream, TIME & SALES, VOL BY PRICE, วันหมดอายุ | `../CLAUDE.md` → Views `1` · `reference/api-endpoints.md` → Webull · `project_summary.md` → `WEBULL_*` |
 | **Open questions · Tracked numbers · Anti-thesis** — วิธีทำ + กฎที่ server บังคับ | `reference/question-research.md` · `reference/thesis-tracking.md` · `reference/anti-thesis.md` |
@@ -219,6 +219,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **MCP — ให้ agent อ่าน/แก้ THESES + ดึง portfolio/ราคา/ข่าว** (setup Claude Code + Desktop, tools, guard rails) | `../docs/mcp-server.md` |
 | **Heatmap tile silent drop** — a throttled quote disappears instead of erroring | `reports/heatmap-tile-silent-drop-risk-report.md` |
 | **Windows NEWS API recovery** — stale backend caused DCF/REGIME 404 and SVI 405 ✅ done 2026-09-13 | `plans/completed/windows-news-api-reload.md` |
+| **Broker-opening test fails now and then** — two rows typed in the same second or not (2000 vs 2500) | `reports/broker-opening-same-second-test-risk-report.md` |
 | **Windows stale-backend risk** — restart Python after pulling backend changes | `reports/windows-news-stale-backend-risk-report.md` |
 | **Adaptive DCF Valuation Lab** — multi-model quant DCF ใน NEWS/stock-view ✅ done 2026-09-13 | `plans/completed/dcf-valuation-lab.md` |
 | **DCF valuation risks** — currency mismatch, WACC missingness, terminal guard and symbol identity | `reports/dcf-valuation-risk-report.md` |

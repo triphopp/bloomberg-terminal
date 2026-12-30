@@ -29,6 +29,7 @@ from portfolio_currency import (
     realized_economic_pnl_in_report,
     realized_pnl_in_report,
     report_currency,
+    to_float_or_zero,
     trade_value_in_report,
 )
 from sub_port import sub_port_of
@@ -37,13 +38,6 @@ logger = logging.getLogger(__name__)
 
 GROUP_KEYS = {"by_sector": "sector", "by_strategy": "strategy_name", "by_month": "month",
               "by_day": "date", "top_symbols": "symbol"}
-
-
-def _to_float_or_zero(v) -> float:
-    try:
-        return float(v or 0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _native():
@@ -253,7 +247,7 @@ def _analytics_twin(closed_rows: list[dict], open_rows: list[dict], base_currenc
         cost = lot_cost(row)
         if not cost:
             return None
-        return _to_float_or_zero(row.get("pnl_amount")) / abs(cost) * 100
+        return to_float_or_zero(row.get("pnl_amount")) / abs(cost) * 100
 
     def _trade_stats(rows: list[dict]) -> dict:
         win_pcts = [
@@ -353,10 +347,10 @@ def _analytics_twin(closed_rows: list[dict], open_rows: list[dict], base_currenc
 def _index_row(r: dict) -> dict:
     return {
         "snapshot_date": str(r.get("snapshot_date") or ""),
-        "nav_with_cash": _to_float_or_zero(r.get("nav_with_cash")),
-        "invested_capital": _to_float_or_zero(r.get("invested_capital")),
-        "cash_adjustment": _to_float_or_zero(r.get("cash_adjustment")),
-        "invested_before_day": _to_float_or_zero(r.get("invested_before_day")),
+        "nav_with_cash": to_float_or_zero(r.get("nav_with_cash")),
+        "invested_capital": to_float_or_zero(r.get("invested_capital")),
+        "cash_adjustment": to_float_or_zero(r.get("cash_adjustment")),
+        "invested_before_day": to_float_or_zero(r.get("invested_before_day")),
         "source": None if r.get("source") is None else str(r.get("source")),
         "observed": r.get("observed", r.get("source") == "live"),
         "restate_gap_pct": r.get("restate_gap_pct"),
@@ -390,17 +384,17 @@ def _nav_index_twin(rows: list[dict], base: str, gap_flag_pct: float) -> dict:
     suspect = 0
     for r in rows:
         day = str(r.get("snapshot_date") or "")[:10]
-        nav = convert_amount(_to_float_or_zero(r.get("nav_with_cash")), "THB", base, date=day)
+        nav = convert_amount(to_float_or_zero(r.get("nav_with_cash")), "THB", base, date=day)
         # Cumulative external capital in the same currency as the NAV above.
         cum_flow = convert_amount(
-            _to_float_or_zero(r.get("invested_capital")) + _to_float_or_zero(r.get("cash_adjustment")),
+            to_float_or_zero(r.get("invested_capital")) + to_float_or_zero(r.get("cash_adjustment")),
             "THB", base, date=day,
         )
         # Deposits/withdrawals alone — the reconciliation offsets inside
         # cum_flow are corrections to the cash figure, not money moved in or
         # out, and must not be drawn as a deposit.
         cum_capital = convert_amount(
-            _to_float_or_zero(r.get("invested_capital")), "THB", base, date=day,
+            to_float_or_zero(r.get("invested_capital")), "THB", base, date=day,
         )
         if nav <= 0:
             prev_nav, prev_flow_base, prev_capital_base = None, None, None
@@ -417,7 +411,7 @@ def _nav_index_twin(rows: list[dict], base: str, gap_flag_pct: float) -> dict:
             # from the start of this day, so it earns this day's move and
             # belongs in the base; same-day flows stay end-of-day.
             before = convert_amount(
-                _to_float_or_zero(r.get("invested_before_day")), "THB", base, date=day,
+                to_float_or_zero(r.get("invested_before_day")), "THB", base, date=day,
             ) - (prev_capital_base or 0.0)
             before = before if abs(before) > 0.005 and prev_nav + before > 0 else 0.0
             ret = (nav - flow - prev_nav) / (prev_nav + before)

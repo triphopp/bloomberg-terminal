@@ -10,9 +10,12 @@ import importlib
 
 import pytest
 
+import book_allocation
+import open_positions
+
 
 @pytest.fixture()
-def pv2(tmp_path, monkeypatch):
+def alloc(tmp_path, monkeypatch):
     monkeypatch.setenv("PORTFOLIO_DB", str(tmp_path / "alloc.db"))
     import config
     importlib.reload(config)
@@ -22,9 +25,8 @@ def pv2(tmp_path, monkeypatch):
     db.init_alerts_schema(); db.init_sync_layer()
     import portfolio_currency
     importlib.reload(portfolio_currency)
-    import routers.portfolio_v2 as mod
-    importlib.reload(mod)
-    return mod
+    monkeypatch.setattr(open_positions, "enriched", open_positions.enriched)   # _stub replaces it; put back after
+    return book_allocation
 
 
 def _pos(symbol, sector, vol, entry, price, **kw):
@@ -50,22 +52,22 @@ def _pos(symbol, sector, vol, entry, price, **kw):
     return row
 
 
-def _stub(pv2, positions):
-    pv2._open_positions_enriched = lambda account_id, base_currency: {
+def _stub(positions):
+    open_positions.enriched = lambda account_id, base_currency: {
         "positions": positions,
         "thb_per_usd": 35.0,
     }
 
 
-def _detail(pv2, positions, account_id=None, base="THB"):
-    _stub(pv2, positions)
-    return pv2.get_allocation_detail(account_id, base)
+def _detail(alloc, positions, account_id=None, base="THB"):
+    _stub(positions)
+    return alloc.detail(account_id, base)
 
 
 # ── Growth from basis ────────────────────────────────────────────────────────
 
-def test_growth_pct_is_market_value_over_cost(pv2):
-    out = _detail(pv2, [_pos("AOT", "Transport", 100, 50.0, 75.0)])
+def test_growth_pct_is_market_value_over_cost(alloc):
+    out = _detail(alloc, [_pos("AOT", "Transport", 100, 50.0, 75.0)])
     sym = out["symbols"][0]
     assert sym["cost_base"] == 5000.0
     assert sym["market_value"] == 7500.0
@@ -73,8 +75,8 @@ def test_growth_pct_is_market_value_over_cost(pv2):
     assert sym["unrealized"] == 2500.0
 
 
-def test_totals_and_portfolio_growth(pv2):
-    out = _detail(pv2, [
+def test_totals_and_portfolio_growth(alloc):
+    out = _detail(alloc, [
         _pos("AOT", "Transport", 100, 50.0, 75.0),    # +2500
         _pos("PTT", "Energy",    100, 30.0, 24.0),    # -600
     ])
@@ -85,10 +87,10 @@ def test_totals_and_portfolio_growth(pv2):
     assert t["growth_pct"] == 23.75
 
 
-def test_weight_drift_shows_the_winner_inflating_the_book(pv2):
+def test_weight_drift_shows_the_winner_inflating_the_book(alloc):
     """Equal cost, one doubles: cost weights stay 50/50 while value weights move
     to 67/33. `drift_pp` is exactly the number the old cost-only pie hid."""
-    out = _detail(pv2, [
+    out = _detail(alloc, [
         _pos("WIN",  "Tech",   100, 50.0, 100.0),
         _pos("FLAT", "Energy", 100, 50.0,  50.0),
     ])
@@ -100,8 +102,8 @@ def test_weight_drift_shows_the_winner_inflating_the_book(pv2):
     assert flat["drift_pp"] == -16.67
 
 
-def test_share_of_gain_attributes_the_profit(pv2):
-    out = _detail(pv2, [
+def test_share_of_gain_attributes_the_profit(alloc):
+    out = _detail(alloc, [
         _pos("A", "Tech",   100, 10.0, 40.0),   # +3000
         _pos("B", "Energy", 100, 10.0, 20.0),   # +1000
         _pos("C", "Bank",   100, 10.0,  5.0),   # -500, must not dilute the split
@@ -114,8 +116,8 @@ def test_share_of_gain_attributes_the_profit(pv2):
     assert out["totals"]["gain_concentration_pct"] == 75.0
 
 
-def test_lots_of_the_same_symbol_fold_into_one_row(pv2):
-    out = _detail(pv2, [
+def test_lots_of_the_same_symbol_fold_into_one_row(alloc):
+    out = _detail(alloc, [
         _pos("AOT", "Transport", 100, 40.0, 60.0, id="l1"),
         _pos("AOT", "Transport", 100, 50.0, 60.0, id="l2"),
     ])
@@ -128,9 +130,9 @@ def test_lots_of_the_same_symbol_fold_into_one_row(pv2):
     assert sym["market_value"] == 12000.0
 
 
-def test_unpriced_lot_marks_the_symbol_unpriced(pv2):
+def test_unpriced_lot_marks_the_symbol_unpriced(alloc):
     """A missing quote must be visible, not silently shrink the market value."""
-    out = _detail(pv2, [
+    out = _detail(alloc, [
         _pos("X", "Tech", 100, 10.0, 20.0, id="l1"),
         _pos("X", "Tech", 100, 10.0, None, id="l2"),
     ])
@@ -142,7 +144,7 @@ def test_unpriced_lot_marks_the_symbol_unpriced(pv2):
 
 # ── Cost overrides ───────────────────────────────────────────────────────────
 
-def test_manual_cost_override_drives_growth(pv2):
+def test_manual_cost_override_drives_growth(alloc):
     """Must agree with the positions table, which renders the override."""
     import db
     with db.get_db() as c:
@@ -150,7 +152,7 @@ def test_manual_cost_override_drives_growth(pv2):
             "INSERT INTO position_cost_overrides(account_id,symbol,avg_cost) VALUES(?,?,?)",
             ("acc", "AOT", 25.0),
         )
-    out = _detail(pv2, [_pos("AOT", "Transport", 100, 50.0, 75.0)])
+    out = _detail(alloc, [_pos("AOT", "Transport", 100, 50.0, 75.0)])
     sym = out["symbols"][0]
     assert sym["has_override"] is True
     assert sym["cost_base"] == 2500.0     # override 25, not the 50 lot price
@@ -159,14 +161,14 @@ def test_manual_cost_override_drives_growth(pv2):
 
 # ── FX: cost at entry rate, market value at live rate ───────────────────────
 
-def test_foreign_holding_growth_includes_the_currency_move(pv2):
+def test_foreign_holding_growth_includes_the_currency_move(alloc):
     """USD lot bought at 30 THB/USD and flat in USD is NOT flat in THB — the
     growth is the currency move. Using one rate on both sides would cancel it
     out entirely, which is the bug this endpoint exists to avoid."""
     import portfolio_currency
     live = portfolio_currency.convert_amount(1.0, "USD", "THB")   # live THB/USD
     pos = _pos("AAPL", "Tech", 10, 100.0, 100.0, currency="USD", market="US", exchange_rate=30.0)
-    out = _detail(pv2, [pos])
+    out = _detail(alloc, [pos])
     sym = out["symbols"][0]
     assert sym["cost_base"] == 30000.0                       # 10 × 100 × 30 (entry rate)
     assert sym["market_value"] == round(1000 * live, 2)      # 10 × 100 × live rate
@@ -175,10 +177,10 @@ def test_foreign_holding_growth_includes_the_currency_move(pv2):
 
 # ── Rebalance sizing ─────────────────────────────────────────────────────────
 
-def test_default_target_is_the_cost_weight(pv2):
+def test_default_target_is_the_cost_weight(alloc):
     """With no target set, the trade shown is 'trim back to the slice you chose
     to deploy' — the drift column made actionable."""
-    out = _detail(pv2, [
+    out = _detail(alloc, [
         _pos("WIN",  "Tech",   100, 50.0, 100.0),
         _pos("FLAT", "Energy", 100, 50.0,  50.0),
     ])
@@ -192,9 +194,9 @@ def test_default_target_is_the_cost_weight(pv2):
     assert win["lot_size"] == 100
 
 
-def test_rebalance_shares_and_realized_estimate(pv2):
+def test_rebalance_shares_and_realized_estimate(alloc):
     """US lot (lot size 1): the share count and the P&L it realises."""
-    out = _detail(pv2, [
+    out = _detail(alloc, [
         _pos("NVDA", "Tech",   100, 100.0, 200.0, market="US", currency="THB"),
         _pos("CASHY", "Bank",  100, 100.0, 100.0, market="US", currency="THB"),
     ])
@@ -206,14 +208,14 @@ def test_rebalance_shares_and_realized_estimate(pv2):
     assert nvda["est_realized"] == 2500.0
 
 
-def test_explicit_target_and_band(pv2):
+def test_explicit_target_and_band(alloc):
     import db
     with db.get_db() as c:
         c.execute(
             "INSERT INTO allocation_targets(id,account_id,scope,key,target_pct,band_pct) "
             "VALUES('t1','all','sector','Tech',40,5)",
         )
-    out = _detail(pv2, [
+    out = _detail(alloc, [
         _pos("A", "Tech",   100, 50.0, 100.0),   # MV 10000
         _pos("B", "Energy", 100, 50.0,  50.0),   # MV  5000
     ])
@@ -225,14 +227,14 @@ def test_explicit_target_and_band(pv2):
     assert tech["delta_value"] == -4000.0        # 40% of 15000 = 6000, holding 10000
 
 
-def test_position_inside_the_band_is_hold(pv2):
+def test_position_inside_the_band_is_hold(alloc):
     import db
     with db.get_db() as c:
         c.execute(
             "INSERT INTO allocation_targets(id,account_id,scope,key,target_pct,band_pct) "
             "VALUES('t1','all','sector','Tech',65,5)",
         )
-    out = _detail(pv2, [
+    out = _detail(alloc, [
         _pos("A", "Tech",   100, 50.0, 100.0),
         _pos("B", "Energy", 100, 50.0,  50.0),
     ])
@@ -241,48 +243,48 @@ def test_position_inside_the_band_is_hold(pv2):
     assert tech["action"] == "HOLD"
 
 
-def test_sell_never_exceeds_the_shares_held(pv2):
+def test_sell_never_exceeds_the_shares_held(alloc):
     import db
     with db.get_db() as c:
         c.execute(
             "INSERT INTO allocation_targets(id,account_id,scope,key,target_pct,band_pct) "
             "VALUES('t1','all','symbol','A',0.01,0)",
         )
-    out = _detail(pv2, [_pos("A", "Tech", 100, 50.0, 100.0, market="US")])
+    out = _detail(alloc, [_pos("A", "Tech", 100, 50.0, 100.0, market="US")])
     a = out["symbols"][0]
     assert a["delta_shares"] == -100      # the whole position, not more
     assert abs(a["est_realized"] - a["unrealized"]) < 0.01
 
 
-def test_targets_over_100_rejected(pv2):
+def test_targets_over_100_rejected(alloc):
     body = [
-        pv2.AllocationTargetIn(scope="sector", key="Tech", target_pct=70),
-        pv2.AllocationTargetIn(scope="sector", key="Energy", target_pct=45),
+        alloc.AllocationTargetIn(scope="sector", key="Tech", target_pct=70),
+        alloc.AllocationTargetIn(scope="sector", key="Energy", target_pct=45),
     ]
     with pytest.raises(Exception):
-        pv2.put_allocation_targets(body)
+        alloc.save_targets(body)
 
 
-def test_zero_target_clears_the_row(pv2):
-    pv2.put_allocation_targets([pv2.AllocationTargetIn(scope="sector", key="Tech", target_pct=30)])
-    assert len(pv2.list_allocation_targets(None)["targets"]) == 1
-    pv2.put_allocation_targets([pv2.AllocationTargetIn(scope="sector", key="Tech", target_pct=0)])
-    assert pv2.list_allocation_targets(None)["targets"] == []
+def test_zero_target_clears_the_row(alloc):
+    alloc.save_targets([alloc.AllocationTargetIn(scope="sector", key="Tech", target_pct=30)])
+    assert len(alloc.targets(None)["targets"]) == 1
+    alloc.save_targets([alloc.AllocationTargetIn(scope="sector", key="Tech", target_pct=0)])
+    assert alloc.targets(None)["targets"] == []
 
 
-def test_account_specific_target_beats_the_all_default(pv2):
+def test_account_specific_target_beats_the_all_default(alloc):
     import db
     with db.get_db() as c:
         c.execute("INSERT INTO allocation_targets(id,account_id,scope,key,target_pct,band_pct) "
                   "VALUES('t1','all','sector','Tech',40,0)")
         c.execute("INSERT INTO allocation_targets(id,account_id,scope,key,target_pct,band_pct) "
                   "VALUES('t2','acc','sector','Tech',20,0)")
-    out = _detail(pv2, [_pos("A", "Tech", 100, 50.0, 100.0)], account_id="acc")
+    out = _detail(alloc, [_pos("A", "Tech", 100, 50.0, 100.0)], account_id="acc")
     assert out["sectors"][0]["target_pct"] == 20.0
 
 
-def test_empty_book_does_not_divide_by_zero(pv2):
-    out = _detail(pv2, [])
+def test_empty_book_does_not_divide_by_zero(alloc):
+    out = _detail(alloc, [])
     assert out["totals"]["cost_base"] == 0
     assert out["totals"]["growth_pct"] is None
     assert out["sectors"] == []

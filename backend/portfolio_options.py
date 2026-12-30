@@ -409,10 +409,6 @@ def match_realized(direction: int, entry_price, exit_price, quantity: float,
     return gross - fees, fees
 
 
-def has_realized_price(row: Mapping[str, object]) -> bool:
-    return row.get("realized_pnl") is not None
-
-
 def option_cost_base(row: Mapping[str, object], base_currency: str = "THB") -> float:
     """Entry cost of a match or lot in report currency, at the entry-date rate.
 

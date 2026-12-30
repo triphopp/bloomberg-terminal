@@ -35,7 +35,6 @@ _QUOTE_TYPE_TO_CLASS = {
 # (BBL13C2512A — issuer digits, C/P, then the expiry).
 _TH_WARRANT = re.compile(r"-W\d*$", re.I)
 _TH_DW = re.compile(r"^[A-Z]{2,6}\d{2}[CP]\d{4}[A-Z]?$", re.I)
-_TH_NVDR = re.compile(r"-R$", re.I)
 
 
 def asset_class(symbol: str, quote_type: str | None, name: str = "") -> str:

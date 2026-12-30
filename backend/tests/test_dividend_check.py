@@ -31,7 +31,9 @@ def env(tmp_path, monkeypatch):
         "PTT.BK": [SimpleNamespace(ex_date="2026-03-01", amount=1.40)],
     }
     monkeypatch.setattr(dividend_check, "_market_dividends", lambda s: market.get(s, []))
-    import routers.portfolio_v2 as mod
+    import dividend_entries
+    import routers.dividends as mod
+    importlib.reload(dividend_entries)
     importlib.reload(mod)
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('dime','Dime','USD')")

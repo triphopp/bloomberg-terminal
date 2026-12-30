@@ -47,18 +47,12 @@ export {
   BAR_INTERVALS,
   PERIOD_LABEL,
   INTERVAL_LABEL,
-  PERIOD_TO_YF,
   applyPeriod,
   applyInterval,
 } from "./useChartTimeframe";
 
-// Timeframe bar component
-export { ChartTimeframeBar } from "./ChartTimeframeBar";
-export type { ChartTimeframeBarProps } from "./ChartTimeframeBar";
-
 // Timeframe row shared by the MKT panel and the chart windows
-export { IntervalPicker, TimeframeControls, TimeframeRow } from "./TimeframeRow";
-export type { TimeframeRowProps } from "./TimeframeRow";
+export { IntervalPicker, TimeframeControls } from "./TimeframeRow";
 export { useAnchoredPanel } from "./useAnchoredPanel";
 
 // Indicator engine — typed columns in, the chart builds the points
@@ -77,7 +71,6 @@ export type {
   ChartEventMarker,
   ChartEventType,
   EventPriceReaction,
-  ChartState,
   CanvasOverlay,
   IndicatorFactory,
   IndicatorRegistryEntry,

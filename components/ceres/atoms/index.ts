@@ -155,16 +155,7 @@ export const stockSearchSymbolAtom = atom<string>("");
 // which panel the user asked for — a rate-stress row in NEWS, say — and cleared
 // by stock-view once consumed, so a later plain navigation still lands on the default.
 export const stockAnalysisTabAtom = atom<string>("");
-
-// Filter state atoms
-export const showMoversAtom = atom(false);
-export const showVolatilityAtom = atom(false);
-export const showRatiosAtom = atom(false);
-export const showFuturesAtom = atom(false);
-export const showAvatAtom = atom(true);
-export const show10DAtom = atom(false);
 export const showYTDAtom = atom(true);
-export const showCADAtom = atom(false);
 
 // Live polling on by default (60s cadence, aligned with backend CACHE_TTL).
 // Persisted so a user who turns it off stays off across reloads.

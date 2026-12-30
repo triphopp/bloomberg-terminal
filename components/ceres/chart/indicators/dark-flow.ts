@@ -25,10 +25,6 @@ import type { CanvasOverlay, OhlcvBar } from "../types";
 
 // Generated from backend/api_schemas.py (DarkFlowOut) — change them there.
 type Schemas = components["schemas"];
-export type DarkLevel = Schemas["DarkLevel"];
-export type DarkPrint = Schemas["DarkPrint"];
-export type DarkSweep = Schemas["DarkSweep"];
-export type DarkDay = Schemas["DarkDay"];
 export type DarkFlowData = Schemas["DarkFlowOut"];
 
 // ── Pure helpers (chart/__tests__/dark-flow.test.ts) ─────────────────────────

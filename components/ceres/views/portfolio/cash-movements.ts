@@ -4,7 +4,7 @@
 // portfolio and only changed place: a transfer between two accounts on screen,
 // a dividend spent on shares). Pure, so it is tested without React.
 
-import type { CashEntry, CashFlowType, Dividend, Trade } from "./types";
+import type { CashEntry, Dividend, Trade } from "./types";
 
 export type MoveKind = "DEPOSIT" | "WITHDRAW" | "TRANSFER" | "DIVIDEND" | "REINVEST";
 export type MoveSide = "in" | "out" | "inside";
@@ -32,13 +32,6 @@ export interface Movement {
 }
 
 export type Money = Record<string, number>;
-
-export function flowOf(c: CashEntry): CashFlowType {
-  if (c.flow_type) return c.flow_type;
-  const out = c.investment < 0;
-  if (c.entry_type === "TRANSFER") return out ? "TRANSFER_OUT" : "TRANSFER_IN";
-  return out ? "WITHDRAW" : "DEPOSIT";
-}
 
 const isTransfer = (c: CashEntry) => c.entry_type === "TRANSFER";
 

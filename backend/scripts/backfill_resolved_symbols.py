@@ -2,7 +2,7 @@
 Backfill trades.resolved_symbol / trades.market for rows created before the
 symbol resolver existed (plans/port-redesign.md Step 4, closes F06).
 
-Uses the same deterministic mapping the legacy _get_yf_symbol applied at read
+Uses the same deterministic mapping the legacy trade_symbol.yf_symbol applied at read
 time for the three original accounts, so the persisted value matches what the
 price path has always fetched:
 
@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from db import get_db  # noqa: E402
-from routers.portfolio_v2 import _get_yf_symbol  # noqa: E402
+from trade_symbol import yf_symbol  # noqa: E402
 
 
 def _market_for(resolved: str) -> str:
@@ -39,7 +39,7 @@ def main() -> None:
         ).fetchall()
         updated = skipped = 0
         for r in rows:
-            resolved = _get_yf_symbol(r["symbol"], r["account_id"])
+            resolved = yf_symbol(r["symbol"], r["account_id"])
             if not resolved:
                 skipped += 1  # options / unmappable — legitimately no provider symbol
                 continue

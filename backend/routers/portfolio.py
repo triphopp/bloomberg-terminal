@@ -1,20 +1,14 @@
 """
-Portfolio research, transactions, backtest — extracted from main.py.
+Portfolio research notes (Obsidian) — extracted from main.py.
 """
 import json
 import logging
 import re
-import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from pathlib import Path
 
-import pandas as pd
 import requests
 import yaml
-import risk_free
-from fastapi import APIRouter, HTTPException, Query
-from sources import market_data
+from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -24,11 +18,10 @@ from config import (
     OBSIDIAN_WIKI_DIR,
     OLLAMA_URL,
     CLAUDE_API_KEY,
-    STOCK_CACHE_TTL,
     CLAUDE_MODEL,
     CLAUDE_MAX_TOKENS,
 )
-from db import get_db, compute_holdings
+from db import get_db
 
 logger = logging.getLogger("portfolio")
 
@@ -301,20 +294,6 @@ tags: [research, condition-killers, {symbol.lower()}]
 
 # ── Pydantic models ──────────────────────────────────────────────────────────
 
-class TransactionIn(BaseModel):
-    symbol: str
-    type: str            # 'buy' | 'sell'
-    shares: float
-    price: float
-    date: str            # YYYY-MM-DD
-    commission: float = 0.0
-    notes: str = ""
-
-
-class ImportHoldingsRequest(BaseModel):
-    holdings: list[dict]  # [{symbol, shares, avgCost, purchaseDate, notes?}]
-
-
 class ResearchRequest(BaseModel):
     symbol: str
     model: str = "llama3.2"
@@ -322,10 +301,6 @@ class ResearchRequest(BaseModel):
     claude_api_key: str = ""   # override ANTHROPIC_API_KEY if provided
     save_to_obsidian: bool = True
     use_sources: bool = True   # inject Obsidian source notes as context
-
-
-class PortfolioExportRequest(BaseModel):
-    holdings: list[dict]  # [{symbol, shares, avgCost, purchaseDate, notes?}]
 
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
@@ -480,318 +455,3 @@ def list_sources_for_symbol(symbol: str):
         ],
         "sources_dir": str(SOURCES_DIR),
     }
-
-
-@router.post("/api/portfolio/export")
-def export_portfolio_to_obsidian(req: PortfolioExportRequest):
-    """Write current portfolio holdings to Obsidian wiki/portfolio/holdings.md."""
-    try:
-        portfolio_dir = OBSIDIAN_WIKI_DIR / "portfolio"
-        portfolio_dir.mkdir(parents=True, exist_ok=True)
-
-        today = datetime.now().strftime("%Y-%m-%d")
-        lines = [
-            "---",
-            'title: "Portfolio Holdings"',
-            "type: portfolio",
-            f"last_updated: {today}",
-            "---",
-            "",
-            "# Portfolio Holdings",
-            f"*Last updated: {today}*",
-            "",
-            "| Symbol | Shares | Avg Cost | Purchase Date | Notes |",
-            "|--------|--------|----------|---------------|-------|",
-        ]
-        for h in req.holdings:
-            symbol = h.get("symbol", "")
-            shares = h.get("shares", 0)
-            avg_cost = h.get("avgCost", 0)
-            purchase_date = h.get("purchaseDate", "")
-            notes = h.get("notes", "").replace("|", "\\|") if h.get("notes") else ""
-            lines.append(f"| [[{symbol}]] | {shares} | ${avg_cost:.2f} | {purchase_date} | {notes} |")
-
-        filepath = portfolio_dir / "holdings.md"
-        filepath.write_text("\n".join(lines), encoding="utf-8")
-        return {"success": True, "path": str(filepath)}
-    except HTTPException:
-        # A 429 from the source layer is a vendor throttle, not our failure —
-        # re-raise it so it is not relabelled as an internal error below.
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-# ── Portfolio DB (SQLite) endpoints ──────────────────────────────────────────
-
-@router.get("/api/portfolio/db/transactions")
-def db_list_transactions():
-    """Return all transactions ordered by date desc."""
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT * FROM transactions ORDER BY date DESC, created_at DESC"
-        ).fetchall()
-    return {"transactions": [dict(r) for r in rows]}
-
-
-@router.post("/api/portfolio/db/transactions")
-def db_add_transaction(tx: TransactionIn):
-    """Record a buy or sell transaction."""
-    if tx.type not in ("buy", "sell"):
-        raise HTTPException(status_code=400, detail="type must be 'buy' or 'sell'")
-    if tx.shares <= 0:
-        raise HTTPException(status_code=400, detail="shares must be > 0")
-    if tx.price < 0:
-        raise HTTPException(status_code=400, detail="price must be >= 0")
-    tx_id = str(uuid.uuid4())
-    now = datetime.utcnow().isoformat()
-    with get_db() as conn:
-        conn.execute(
-            "INSERT INTO transactions (id,symbol,type,shares,price,date,commission,notes,created_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
-            (tx_id, tx.symbol.upper(), tx.type, tx.shares,
-             tx.price, tx.date, tx.commission, tx.notes, now),
-        )
-    return {"id": tx_id, "success": True}
-
-
-@router.delete("/api/portfolio/db/transactions/{tx_id}")
-def db_delete_transaction(tx_id: str):
-    """Delete a single transaction by id."""
-    with get_db() as conn:
-        cur = conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Transaction not found")
-    return {"success": True}
-
-
-@router.get("/api/portfolio/db/holdings")
-def db_get_holdings():
-    """Return current holdings computed from transaction history."""
-    return {"holdings": compute_holdings()}
-
-
-@router.post("/api/portfolio/db/import")
-def db_import_holdings(req: ImportHoldingsRequest):
-    """
-    One-time import: convert localStorage-style holdings
-    [{symbol, shares, avgCost, purchaseDate, notes?}] into 'buy' transactions.
-    Idempotent — uses the holding 'id' field to avoid duplicate imports.
-    """
-    now = datetime.utcnow().isoformat()
-    imported = 0
-    with get_db() as conn:
-        for h in req.holdings:
-            tx_id = h.get("id") or str(uuid.uuid4())
-            exists = conn.execute(
-                "SELECT 1 FROM transactions WHERE id = ?", (tx_id,)
-            ).fetchone()
-            if exists:
-                continue
-            conn.execute(
-                "INSERT INTO transactions (id,symbol,type,shares,price,date,commission,notes,created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                (
-                    tx_id,
-                    str(h.get("symbol", "")).upper(),
-                    "buy",
-                    float(h.get("shares", 0)),
-                    float(h.get("avgCost", 0)),
-                    str(h.get("purchaseDate", now[:10])),
-                    0.0,
-                    str(h.get("notes", "Imported from localStorage")),
-                    now,
-                ),
-            )
-            imported += 1
-    return {"imported": imported, "success": True}
-
-
-@router.get("/api/portfolio/db/backtest")
-def db_backtest(benchmark: str = Query(default="SPY")):
-    """
-    Reconstruct full daily portfolio value from transaction history.
-    Returns daily series (date, portfolio_value, portfolio_return, benchmark_return,
-    total_invested) + performance metrics (CAGR, Sharpe, max drawdown, alpha, beta).
-    """
-    with get_db() as conn:
-        all_tx = conn.execute(
-            "SELECT * FROM transactions ORDER BY date ASC, created_at ASC"
-        ).fetchall()
-
-    if not all_tx:
-        return {"error": "No transactions found", "daily": [], "metrics": {}}
-
-    start_date = all_tx[0]["date"]
-    symbols = list({r["symbol"] for r in all_tx})
-    fetch_syms = symbols + ([benchmark] if benchmark not in symbols else [])
-
-    # ── Fetch daily price history ─────────────────────────────────────────────
-    price_data: dict[str, dict[str, float]] = {}  # sym -> {date -> close}
-
-    def _fetch_hist(sym: str) -> tuple[str, dict[str, float]]:
-        try:
-            frame = market_data.get_history(sym, period="5y", interval="1d")
-            hist = frame.df if frame is not None else None
-            if hist is None or hist.empty:
-                return sym, {}
-            return sym, {str(d.date()): float(row["Close"])
-                         for d, row in hist.iterrows()}
-        except Exception as exc:
-            logger.warning("history %s: %s", sym, exc)
-            return sym, {}
-
-    with ThreadPoolExecutor(max_workers=8) as exe:
-        for sym, data in exe.map(_fetch_hist, fetch_syms):
-            price_data[sym] = data
-
-    bench_prices = price_data.get(benchmark, {})
-    all_dates = sorted(d for d in bench_prices if d >= start_date)
-    if not all_dates:
-        return {"error": "No benchmark price data", "daily": [], "metrics": {}}
-
-    # AF-1: pre-sort price history once per symbol → O(S·K log K) instead of O(D·S·K log K)
-    price_sorted: dict[str, list[tuple[str, float]]] = {
-        sym: sorted(pd.items())  # ascending (date_str, price)
-        for sym, pd in price_data.items()
-    }
-    price_ptr: dict[str, int] = {sym: -1 for sym in price_sorted}
-
-    # ── Group transactions by date ────────────────────────────────────────────
-    tx_by_date: dict[str, list] = {}
-    for r in all_tx:
-        tx_by_date.setdefault(r["date"], []).append(dict(r))
-
-    # ── Simulate day by day ───────────────────────────────────────────────────
-    port_state: dict[str, dict] = {}  # sym -> {shares, total_cost}
-    initial_bench: float | None = None
-    daily: list[dict] = []
-
-    for date in all_dates:
-        for tx in tx_by_date.get(date, []):
-            sym = tx["symbol"]
-            if sym not in port_state:
-                port_state[sym] = {"shares": 0.0, "total_cost": 0.0}
-            ps = port_state[sym]
-            if tx["type"] == "buy":
-                ps["shares"] += tx["shares"]
-                ps["total_cost"] += tx["shares"] * tx["price"] + tx["commission"]
-            else:
-                sold = min(tx["shares"], ps["shares"])
-                if ps["shares"] > 0:
-                    avg = ps["total_cost"] / ps["shares"]
-                    ps["total_cost"] -= sold * avg
-                ps["shares"] -= sold
-
-        if not port_state or all(ps["shares"] <= 0 for ps in port_state.values()):
-            continue
-
-        # Compute portfolio value — AF-1: O(1) amortized pointer advance replaces O(K log K) sort
-        port_value = 0.0
-        for sym, ps in port_state.items():
-            if ps["shares"] <= 1e-6:
-                continue
-            sorted_prices = price_sorted.get(sym)
-            if not sorted_prices:
-                price = ps["total_cost"] / ps["shares"] if ps["shares"] > 0 else 0
-            else:
-                ptr = price_ptr[sym]
-                while ptr + 1 < len(sorted_prices) and sorted_prices[ptr + 1][0] <= date:
-                    ptr += 1
-                price_ptr[sym] = ptr
-                if ptr >= 0:
-                    price = sorted_prices[ptr][1]
-                else:
-                    price = sorted_prices[0][1] if sorted_prices else 0
-                    if price == 0:
-                        price = ps["total_cost"] / ps["shares"] if ps["shares"] > 0 else 0
-            port_value += ps["shares"] * price
-
-        bench_close = bench_prices.get(date)
-        if bench_close is None:
-            continue
-        if initial_bench is None:
-            initial_bench = bench_close
-
-        total_invested = sum(s["total_cost"] for s in port_state.values())
-        port_ret = ((port_value - total_invested) / total_invested * 100) if total_invested > 0 else 0
-        bench_ret = ((bench_close - initial_bench) / initial_bench * 100) if initial_bench else 0
-
-        daily.append({
-            "date":             date,
-            "portfolio_value":  round(port_value, 2),
-            "portfolio_return": round(port_ret, 2),
-            "benchmark_return": round(bench_ret, 2),
-            "total_invested":   round(total_invested, 2),
-        })
-
-    if not daily:
-        return {"daily": [], "metrics": {}}
-
-    # ── Compute performance metrics ───────────────────────────────────────────
-    values = pd.Series([d["portfolio_value"] for d in daily])
-    p_rets = values.pct_change().dropna()
-    n_years = max(len(daily) / 252, 1e-6)
-
-    total_return = daily[-1]["portfolio_return"]
-    cagr = ((1 + total_return / 100) ** (1 / n_years) - 1) * 100
-
-    rf_daily = risk_free.short_rate("USD")["rate"] / 252
-    excess = p_rets - rf_daily
-    sharpe = float(excess.mean() / excess.std() * (252 ** 0.5)) if excess.std() > 0 else 0.0
-
-    cummax = values.cummax()
-    drawdown = (values - cummax) / cummax * 100
-    max_dd = float(drawdown.min())
-    vol = float(p_rets.std() * (252 ** 0.5) * 100)
-
-    # Beta / alpha vs benchmark
-    b_vals = pd.Series({d["date"]: bench_prices.get(d["date"], float("nan")) for d in daily}).dropna()
-    b_rets = b_vals.pct_change().dropna()
-    p_rets2 = pd.Series({daily[i]["date"]: p_rets.iloc[i] for i in range(len(p_rets)) if i < len(daily)})
-    aligned = p_rets2.reindex(b_rets.index).dropna()
-    b_aligned = b_rets.reindex(aligned.index).dropna()
-    aligned = aligned.reindex(b_aligned.index)
-
-    if len(aligned) > 5 and b_aligned.var() > 0:
-        beta = float(aligned.cov(b_aligned) / b_aligned.var())
-        b_cagr = ((1 + daily[-1]["benchmark_return"] / 100) ** (1 / n_years) - 1) * 100
-        alpha = cagr - (5.0 + beta * (b_cagr - 5.0))
-    else:
-        beta = 1.0
-        alpha = 0.0
-
-    # Per-symbol attribution
-    attribution = []
-    for s in compute_holdings():
-        sym = s["symbol"]
-        prices = price_data.get(sym, {})
-        cur_p = next((prices[d] for d in sorted(prices, reverse=True)), s["avg_cost"])
-        mkt_val = s["shares"] * cur_p
-        cost_val = s["shares"] * s["avg_cost"]
-        sym_ret = ((mkt_val - cost_val) / cost_val * 100) if cost_val > 0 else 0
-        attribution.append({
-            "symbol":        sym,
-            "shares":        round(s["shares"], 4),
-            "avg_cost":      round(s["avg_cost"], 4),
-            "current_price": round(cur_p, 4),
-            "market_value":  round(mkt_val, 2),
-            "cost_basis":    round(cost_val, 2),
-            "return_pct":    round(sym_ret, 2),
-            "pnl":           round(mkt_val - cost_val, 2),
-        })
-
-    metrics = {
-        "total_return":           round(total_return, 2),
-        "benchmark_total_return": round(daily[-1]["benchmark_return"], 2),
-        "cagr":                   round(cagr, 2),
-        "sharpe_ratio":           round(sharpe, 2),
-        "max_drawdown":           round(max_dd, 2),
-        "volatility":             round(vol, 2),
-        "beta":                   round(beta, 2),
-        "alpha":                  round(alpha, 2),
-        "n_days":                 len(daily),
-        "benchmark":              benchmark,
-    }
-
-    return {"daily": daily, "metrics": metrics, "attribution": attribution}

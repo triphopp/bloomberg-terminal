@@ -12,6 +12,9 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+import book_summary
+import position_quotes
+
 TODAY = date.today().isoformat()
 
 
@@ -37,8 +40,7 @@ def fx(tmp_path, monkeypatch):
     import routers.fund as api
     importlib.reload(api)
     prices: dict[str, float] = {}
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices",
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices",
                         lambda syms: {s: {"price": prices[s]} for s in syms if s in prices})
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('mine', 'MINE', 'THB')")
@@ -96,9 +98,9 @@ def test_the_first_deposit_buys_units_at_par_and_reaches_the_cash_book_once(fx):
 
 
 def test_a_deposit_never_touches_the_personal_book(fx):
-    before = fx.pv2.get_summary(base_currency="THB")
+    before = book_summary.summary(base_currency="THB")
     _two_members(fx)
-    after = fx.pv2.get_summary(base_currency="THB")
+    after = book_summary.summary(base_currency="THB")
     assert after == before
     assert [a["account"]["id"] for a in after["accounts"]] == ["mine"]
 
@@ -297,10 +299,12 @@ def test_an_agent_reads_but_does_not_record_money(fx):
 
 def _client(fx):
     import book_guard
+    from routers import cash
     importlib.reload(book_guard)
     importlib.reload(fx.pv2)
     app = FastAPI()
     app.include_router(fx.pv2.router)
+    app.include_router(cash.router)
     return TestClient(app)
 
 

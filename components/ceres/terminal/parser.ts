@@ -85,20 +85,3 @@ export function parse(raw: string): ParseResult {
     };
   }
 }
-
-/**
- * Returns true when the input looks like it will enter command / function mode
- * (first IDENT matches a registered function, nav or setting command).
- * Used by autocomplete and mode detection without a full parse.
- */
-export function isCommandLike(raw: string): boolean {
-  const upper = raw.trim().toUpperCase();
-  if (!upper) return false;
-  return (
-    NAV_NAMES.has(upper) ||
-    SETTING_NAMES.has(upper) ||
-    [...SETTING_NAMES].some((n) => n.startsWith(upper)) ||
-    [...NAV_NAMES].some((n) => n.startsWith(upper)) ||
-    upper.includes("(") // function call in progress
-  );
-}

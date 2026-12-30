@@ -3,6 +3,8 @@ by the sub-account's own trades, tagged deposits and transfers, and dividends.""
 import pytest
 from fastapi import HTTPException
 
+import book_summary
+from routers import cash
 from tests.test_cash_reconcile import pv2  # noqa: F401 — the fixture
 
 A, B = "1000001", "1000002"
@@ -34,11 +36,11 @@ def book(pv2):  # noqa: F811
 
 
 def _sub(mod, ccy="THB"):
-    return mod.get_summary(base_currency=ccy)["accounts"][0]["sub_cash"]
+    return book_summary.summary(base_currency=ccy)["accounts"][0]["sub_cash"]
 
 
 def _state(mod, a, b, ccy="THB"):
-    mod.reconcile_cash(mod.CashReconcileIn(account_id="acc", actual_balance=a + b, currency=ccy, date="2026-02-01",
+    cash.reconcile_cash(cash.CashReconcileIn(account_id="acc", actual_balance=a + b, currency=ccy, date="2026-02-01",
                                            category="DATA_FIX", sub_balances={A: a, B: b}))
 
 
@@ -71,14 +73,14 @@ def test_an_entry_dated_before_the_edit_moves_it_as_it_moves_the_account(book):
 def test_deposits_and_transfers_carry_the_tag(book):
     mod, db = book
     _state(mod, 60000, 1000)
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=500, note=TB))
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=70))
-    mod.transfer_cash(mod.CashTransferIn(from_account_id="acc", to_account_id="acc", date="2026-02-03", amount=2000,
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=500, note=TB))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=70))
+    cash.transfer_cash(cash.CashTransferIn(from_account_id="acc", to_account_id="acc", date="2026-02-03", amount=2000,
                                          from_sub_port=TA, to_sub_port=TB))
-    s = mod.get_summary(base_currency="THB")["accounts"][0]
+    s = book_summary.summary(base_currency="THB")["accounts"][0]
     assert s["sub_cash"]["balances"] == {A: 58000, B: 3500} and s["sub_cash"]["unassigned"] == 70
     assert s["cash_base"] == 61570 and s["total_invested_base"] == 100570
-    legs = [r for r in mod.list_cash(account_id="acc") if r["linked_id"]]
+    legs = [r for r in cash.list_cash(account_id="acc") if r["linked_id"]]
     assert sorted(r["note"] for r in legs) == [f"{TA} | Transfer -> {TB}", f"{TB} | Transfer <- {TA}"]
 
 
@@ -89,17 +91,17 @@ def test_deposits_and_transfers_carry_the_tag(book):
 def test_a_transfer_inside_one_account_needs_two_of_its_sub_accounts(book, subs, code):
     mod, _ = book
     with pytest.raises(HTTPException) as e:
-        mod.transfer_cash(mod.CashTransferIn(from_account_id="acc", to_account_id="acc", date="2026-02-03",
+        cash.transfer_cash(cash.CashTransferIn(from_account_id="acc", to_account_id="acc", date="2026-02-03",
                                              amount=1, **subs))
     assert e.value.status_code == code
-    assert not [r for r in mod.list_cash(account_id="acc") if r["linked_id"]]
+    assert not [r for r in cash.list_cash(account_id="acc") if r["linked_id"]]
 
 
 def test_a_sub_account_that_holds_only_cash_is_known_by_its_deposit(book):
     import sub_port
     mod, db = book
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=5, note="ACC (1000003)"))
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=5, note="sent (two parts)"))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=5, note="ACC (1000003)"))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=5, note="sent (two parts)"))
     with db.get_db() as conn:
         assert sub_port.account_sub_ports(conn, "acc") == [A, B, "1000003"]
 
@@ -126,8 +128,8 @@ def test_the_latest_edit_counts_and_undo_goes_back_to_the_one_before(book):
         _lot(conn, "t3", TA, "AOT", 50, 100, entry="2026-02-05")
     _state(mod, 10000, 2000)
     assert _sub(mod)["balances"] == {A: 10000, B: 2000}
-    last = next(r for r in mod.list_cash_adjustments(account_id="acc") if r["target_balance"] == 12000)
-    mod.delete_cash_adjustment(last["id"])
+    last = next(r for r in cash.list_cash_adjustments(account_id="acc") if r["target_balance"] == 12000)
+    cash.delete_cash_adjustment(last["id"])
     assert _sub(mod) == {"day": "2026-02-01", "balances": {A: 55000, B: 1000}, "unassigned": 0}
 
 

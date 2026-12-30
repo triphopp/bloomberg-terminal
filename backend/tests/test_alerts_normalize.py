@@ -1,7 +1,6 @@
 """
-Unit tests for the normalize pipeline in backend/alerts/ast.py — ports
-lib/alerts/normalize.ts's test cases 1:1 so both languages stay provably in
-sync (memory/plans/alert-rule-engine.md §4).
+Unit tests for the normalize pipeline in backend/alerts/ast.py
+(memory/plans/alert-rule-engine.md §4).
 Run: cd backend && python -m pytest tests/test_alerts_normalize.py -v
 """
 from alerts.ast import (

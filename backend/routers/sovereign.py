@@ -12,7 +12,6 @@ from typing import Any
 import requests
 from fastapi import APIRouter, HTTPException, Query
 
-from config import MEM_CACHE_TTL
 
 logger = logging.getLogger("sovereign")
 
@@ -98,7 +97,6 @@ _WB_INDICATORS: dict[str, dict] = {
 _WB_BASE = "https://api.worldbank.org/v2/country"
 _SOVEREIGN_CACHE_FILE = Path(__file__).parent.parent / "sovereign_cache.json"
 _sovereign_mem: dict[str, Any] = {}
-_SOVEREIGN_MEM_TTL = MEM_CACHE_TTL
 _SOVEREIGN_TTL     = 7 * 86400   # WB data is annual — 7-day cache is plenty
 
 

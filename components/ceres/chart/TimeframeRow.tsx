@@ -1,17 +1,13 @@
 "use client";
 
 /**
- * TimeframeRow — the MKT chart's period + bar-interval control, shared.
- *
- * Period and interval share one row. An optional middle slot can carry chart
- * tools on wide panels and moves below the timeframe on narrow panels.
+ * TimeframeControls — the MKT chart's period + bar-interval control, shared.
  *
  * This is the control the MKT panel uses, extracted so a popped-out chart gets
  * the identical one instead of a second, differently-shaped timeframe bar.
  */
 
 import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import type { ceresColors } from "../lib/theme-config";
 import type { BarInterval, TimePeriod } from "./types";
 import { INTERVAL_DEFAULT_RANGE, INTERVAL_VALID_RANGES } from "./types";
@@ -105,7 +101,7 @@ export function IntervalPicker({
   );
 }
 
-export interface TimeframeRowProps {
+interface TimeframeControlsProps {
   colors: Colors;
   timePeriod: TimePeriod;
   barInterval: BarInterval;
@@ -115,10 +111,6 @@ export interface TimeframeRowProps {
   onIntervalChange: (iv: BarInterval) => void;
   /** Set when zooming out loaded more history than the picked period shows. */
   extendedTo?: TimePeriod | null;
-  /** Controls sharing the spare width between timeframe and chart actions. */
-  middle?: React.ReactNode;
-  /** Rendered at the right end of the row (chart-type toggle, window buttons…). */
-  trailing?: React.ReactNode;
 }
 
 /**
@@ -133,7 +125,7 @@ export function TimeframeControls({
   onPeriodChange,
   onIntervalChange,
   extendedTo,
-}: Omit<TimeframeRowProps, "middle" | "trailing">) {
+}: TimeframeControlsProps) {
   return (
     <div className="flex items-center shrink-0">
       {TIME_PERIODS.map((p) => {
@@ -180,65 +172,6 @@ export function TimeframeControls({
         >
           {PERIOD_LABEL[extendedTo]}·AUTO
         </span>
-      )}
-    </div>
-  );
-}
-
-export function TimeframeRow({
-  colors,
-  timePeriod,
-  barInterval,
-  chartType = "candle",
-  onPeriodChange,
-  onIntervalChange,
-  middle,
-  trailing,
-}: TimeframeRowProps) {
-  const rowRef = useRef<HTMLDivElement>(null);
-  const [stacked, setStacked] = useState(false);
-  // Only whether a middle slot exists matters here, not its element identity
-  // (a new node every render would re-attach the observer each time).
-  const hasMiddle = middle != null && middle !== false;
-
-  useEffect(() => {
-    if (!hasMiddle || !rowRef.current) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setStacked(entry.contentRect.width < 950);
-    });
-    observer.observe(rowRef.current);
-    return () => observer.disconnect();
-  }, [hasMiddle]);
-
-  return (
-    // Hide horizontal scrollbars: a classic scrollbar would waste chart height.
-    <div
-      ref={rowRef}
-      className={`flex items-center gap-0 px-1 py-0.5 shrink-0 ${middle ? "min-w-0 flex-wrap" : "flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}`}
-      style={{ background: "#050505", borderBottom: `1px solid ${colors.border}` }}
-    >
-      <TimeframeControls
-        colors={colors}
-        timePeriod={timePeriod}
-        barInterval={barInterval}
-        chartType={chartType}
-        onPeriodChange={onPeriodChange}
-        onIntervalChange={onIntervalChange}
-      />
-      {middle && (
-        <div
-          className={`${stacked ? "order-last basis-full mt-0.5 pt-0.5 border-t" : "ml-2 pl-2 flex-1 border-l"} min-w-0 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
-          style={{ borderColor: colors.border }}
-        >
-          {middle}
-        </div>
-      )}
-      {trailing && (
-        <div
-          className={`shrink-0 flex items-center gap-1 ${stacked ? "ml-auto" : middle ? "" : "ml-auto"}`}
-        >
-          {trailing}
-        </div>
       )}
     </div>
   );

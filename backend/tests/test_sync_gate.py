@@ -14,7 +14,7 @@ from sync.gate import SYNC_GATED_PREFIXES, is_synced_write, should_gate
     [
         "/api/v2/portfolio/accounts",
         "/api/v2/portfolio/summary?ignored",  # startswith, query never reaches it
-        "/api/portfolio/db/holdings",
+        "/api/v2/portfolio/trades",
         "/api/paper/accounts/1/summary",
         "/api/pins/assets",
         "/api/options/positions/list",

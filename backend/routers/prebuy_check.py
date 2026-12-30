@@ -10,7 +10,7 @@ already fetch and cache — nothing is pulled here that a page does not pull:
     calendar   calendar_feed.build (macro + the symbol's thesis dates) and
                calendar_feed.symbol_events (its earnings / dividends — any
                symbol, pulled behind the request)
-    book       TRADE GUARD snapshot of the personal book (routers/risk.py)
+    book       TRADE GUARD snapshot of the personal book (guard_book.py)
     thesis     theses / track_metrics / thesis_notes rows for the symbol
 
 A source that is slow is reported PENDING (the client polls while `pending` is
@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Query
 
+import guard_book
 import prebuy_check
 from cache import TTLCache
 from db import get_db
@@ -213,11 +214,10 @@ def _calendar_facts(symbol: str, thesis_ids: set[str]) -> tuple[dict, list[dict]
 def _book_fact(symbol: str, sector_key: Optional[str]) -> tuple[Optional[dict], Optional[dict]]:
     """(book fact, guard summary) from TRADE GUARD on the personal book."""
     import trade_guard
-    from routers.risk import _guard_snapshot
     from sector_map import to_gics
 
     try:
-        snap = _guard_snapshot(None, "THB")
+        snap = guard_book.snapshot(None, "THB")
     except Exception as exc:  # noqa: BLE001 — reported, never PASS
         logger.warning("prebuy-check guard snapshot failed: %s", exc)
         return {"unknown": f"TRADE GUARD unavailable ({type(exc).__name__})"}, None

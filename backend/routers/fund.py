@@ -33,7 +33,11 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+import book_summary
 import fund as fund_core
+import nav_history
+import open_positions
+import portfolio_currency
 from actor import capture_actor, current_actor
 from db import get_db
 from portfolio_currency import convert_amount
@@ -61,10 +65,8 @@ def value_now(fund: dict) -> dict:
     cash. `nav` is None when a holding has no price — a value that leaves a
     position out is not a value, and the positions that could not be priced
     are named."""
-    from routers.portfolio_v2 import _get_thb_per_usd, _open_positions_enriched, get_summary
-
     scope, base = fund_core.scope_of(fund["id"]), fund["base_currency"]
-    data = _open_positions_enriched(scope, base)
+    data = open_positions.enriched(scope, base)
     holdings, unpriced = Decimal(0), []
     for p in data.get("positions") or []:
         mv = p.get("market_value_base")
@@ -79,7 +81,7 @@ def value_now(fund: dict) -> dict:
             unpriced.append(str(o.get("occ_symbol") or o.get("underlying") or "option"))
         else:
             options += Decimal(str(mv))
-    summary = get_summary(base_currency=base, account_id=scope)
+    summary = book_summary.summary(base_currency=base, account_id=scope)
     cash = Decimal(str(summary.get("total_cash_base") or 0))
     nav = None if unpriced else holdings + options + cash
     return {"base_currency": base, "holdings": str(holdings), "options": str(options), "cash": str(cash),
@@ -88,15 +90,13 @@ def value_now(fund: dict) -> dict:
             # Today's rate, for a screen that shows the fund in the other
             # currency. A display aid only: units, shares and every stored
             # figure stay in the base currency.
-            "thb_per_usd": data.get("thb_per_usd") or _get_thb_per_usd()}
+            "thb_per_usd": data.get("thb_per_usd") or portfolio_currency.live_usd_thb()}
 
 
 def value_on(fund: dict, day: str) -> Optional[Decimal]:
     """The fund's stored value on a past day (holdings + cash, the daily
     snapshot), in its base currency — None when that day was not captured."""
-    from routers.portfolio_v2 import get_nav_history
-
-    for row in get_nav_history(fund_core.scope_of(fund["id"]), 100000):
+    for row in nav_history.history(fund_core.scope_of(fund["id"]), 100000):
         if str(row.get("snapshot_date") or row.get("date") or "")[:10] == day:
             nav = row.get("nav_with_cash")
             if nav is None:

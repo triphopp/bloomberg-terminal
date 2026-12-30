@@ -4,6 +4,7 @@ import importlib
 import numpy as np
 import pytest
 
+import book_risk_budget
 import risk_budget as rb
 
 
@@ -127,26 +128,57 @@ def risk(tmp_path, monkeypatch):
 
 
 def test_put_replaces_one_scope_and_keeps_the_rest(risk):
-    risk.put_risk_budget(risk.RiskBudgetIn(scope="sector", budgets={"Tech": 40, "Bank": 30}, vol_cap_pct=20))
-    risk.put_risk_budget(risk.RiskBudgetIn(scope="symbol", budgets={"AOT.BK": 15}))
-    saved = risk.put_risk_budget(risk.RiskBudgetIn(scope="sector", budgets={"Tech": 35}))["budget"]
+    risk.put_risk_budget(book_risk_budget.RiskBudgetIn(scope="sector", budgets={"Tech": 40, "Bank": 30}, vol_cap_pct=20))
+    risk.put_risk_budget(book_risk_budget.RiskBudgetIn(scope="symbol", budgets={"AOT.BK": 15}))
+    saved = risk.put_risk_budget(book_risk_budget.RiskBudgetIn(scope="sector", budgets={"Tech": 35}))["budget"]
     assert saved["sector"] == {"Tech": 35.0} and saved["symbol"] == {"AOT.BK": 15.0}
     assert saved["vol_cap_pct"] == 20.0                   # not sent → kept
-    assert risk.put_risk_budget(risk.RiskBudgetIn(vol_cap_pct=None))["budget"]["vol_cap_pct"] is None
-    assert risk._risk_budget_saved("dime").as_dict()["sector"] == {}    # per book view
+    assert risk.put_risk_budget(book_risk_budget.RiskBudgetIn(vol_cap_pct=None))["budget"]["vol_cap_pct"] is None
+    assert book_risk_budget.saved("dime").as_dict()["sector"] == {}    # per book view
     assert risk.delete_risk_budget(None)["budget"]["sector"] == {}
-    assert risk._risk_budget_saved(None).as_dict()["symbol"] == {}
+    assert book_risk_budget.saved(None).as_dict()["symbol"] == {}
 
 
 def test_put_refuses_a_budget_over_100(risk):
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as e:
-        risk.put_risk_budget(risk.RiskBudgetIn(scope="symbol", budgets={"A": 70, "B": 40}))
+        risk.put_risk_budget(book_risk_budget.RiskBudgetIn(scope="symbol", budgets={"A": 70, "B": 40}))
     assert e.value.status_code == 400 and "more than 100%" in e.value.detail
     with pytest.raises(HTTPException):
-        risk.put_risk_budget(risk.RiskBudgetIn(scope="factor", budgets={"A": 10}))
+        risk.put_risk_budget(book_risk_budget.RiskBudgetIn(scope="factor", budgets={"A": 10}))
 
 
 def test_risk_budgets_table_is_machine_local(risk):
     from sync.config import SYNC_TABLES
     assert "risk_budgets" not in {t[0] if isinstance(t, tuple) else t for t in SYNC_TABLES}
+
+
+# ── which thesis a holding's risk is counted in ──────────────────────────────
+
+def test_a_holding_goes_with_its_linked_thesis_then_the_live_one_on_its_symbol(monkeypatch):
+    a = {"id": "a", "symbol": "NVDA", "title": "AI", "conviction": 4}
+    b = {"id": "b", "symbol": "PTT", "title": "", "conviction": None}
+    monkeypatch.setattr(book_risk_budget, "_live_theses",
+                        lambda: ({"a": a, "b": b}, {"NVDA": a, "PTT": b}, {"t2": "b", "t3": "a"}))
+    lots = {"NVDA": [("t1", "NVDA", 10.0), ("t2", "NVDA", -30.0)],   # the larger part is linked to b
+            "PTT.BK": [("t9", "ptt", 5.0)], "KO": [("t3", "KO", 1.0)], "XOM": [("t8", "XOM", 1.0)]}
+    out = book_risk_budget.theses_of([*lots, "AMD"], lots, {"AMD": "NVDA (options Δ)"})
+    assert out["NVDA"] == ("b", "PTT", None) and out["PTT.BK"] == ("b", "PTT", None)
+    assert out["KO"] == ("a", "AI", 4) and out["XOM"][0] == rb.NONE_KEY
+    assert out["AMD"] == ("a", "AI", 4)          # options alone: matched on the underlying in the label
+
+
+def test_nav_weights_keep_cash_as_cash():
+    import risk_inputs
+
+    book = {"nav": 200.0, "value": {"A": 60.0, "B": 20.0, "NEW": 20.0}}
+    assert risk_inputs.nav_weights(book, ["A", "B"]) == pytest.approx([0.375, 0.125])   # half stays cash
+
+
+def test_account_targets_are_kept_beside_the_three_budget_scopes():
+    b = rb.Budget.from_dict({"account": {"dime": 40, "finansia": 50}, "symbol": {"AAA": 10}})
+    assert b.of("account") == {"dime": 40.0, "finansia": 50.0}
+    assert b.as_dict()["account"] == {"dime": 40.0, "finansia": 50.0}
+    assert "account" not in rb.SCOPES                 # the budget table is not per account
+    with pytest.raises(ValueError):
+        rb.Budget.from_dict({"account": {"a": 70, "b": 40}})

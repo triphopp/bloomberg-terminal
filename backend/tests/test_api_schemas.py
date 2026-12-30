@@ -128,7 +128,7 @@ def test_the_book_totals_match_their_model(monkeypatch):
     # `book` of GET /api/v2/portfolio/open-positions: what the engine answers, offline.
     import book_core
     import portfolio_currency
-    from routers import portfolio_v2
+    from routers import positions
 
     monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 33.0)
     monkeypatch.setattr(book_core, "live_usd_thb", lambda: 33.0)
@@ -142,7 +142,7 @@ def test_the_book_totals_match_their_model(monkeypatch):
         totals = book_core.value_book([stock], [option], 100.0, "USD", force_twin=twin)["totals"]
         out = api_schemas.BookTotalsOut.model_validate(totals)
         assert out.nav == 1600 and out.leverage and out.option_totals.net_delta
-    route = next(r for r in portfolio_v2.router.routes if r.path.endswith("/open-positions"))
+    route = next(r for r in positions.router.routes if r.path.endswith("/open-positions"))
     assert route.responses[200]["model"] is api_schemas.OpenPositionsOut
 
 

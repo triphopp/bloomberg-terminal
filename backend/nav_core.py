@@ -8,7 +8,7 @@ in native/bt_core/tests and tests/test_nav_store.py):
                of scripts/backfill_nav.py (`build`, `trading_days`).
   mark(...)    today's mark-to-market of every account and book — what the
                OBSERVED snapshot records. Twin: `_mark_twin` below, the code
-               that was inline in `_maybe_capture_nav`.
+               that was inline in `nav_capture.capture_today`.
 
 Nothing here fetches: quotes, closes, FX rows and the live USD/THB rate are
 inputs. `ENGINE` says which ran ("rust" or why the twin did).
@@ -19,7 +19,7 @@ import json
 import logging
 import math
 from collections import defaultdict
-from typing import Any, Iterable, Optional
+from typing import Iterable, Optional
 
 from native_ext import load_logged
 
@@ -233,7 +233,7 @@ def _f0(v) -> float:
 
 def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, options_closed,
                dividend_rows, invested, today) -> dict:
-    """The capture's arithmetic as it was inline in `_maybe_capture_nav`."""
+    """The capture's arithmetic as it was inline in `nav_capture.capture_today`."""
     import account_scope
     import dividend_core
     from portfolio_currency import (entry_fee_in_report, lot_cost, realized_pnl_in_report,
@@ -299,7 +299,3 @@ def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, opti
                      "invested_capital": g["inv"], "dividends": g["div"]})
     return {"rows": rows, "positions": positions,
             "engine": f"python ({ENGINE})" if _native is None else "python (forced)"}
-
-
-def as_dicts(rows: Any) -> list[dict]:
-    return [dict(r) for r in rows]

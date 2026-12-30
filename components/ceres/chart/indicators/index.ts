@@ -119,7 +119,6 @@ export {
   createSdZones,
   createSdZonesOverlay,
   createSdTrapsOverlay,
-  calcSdZones,
   scanSdZones,
 } from "./sd-zones.ts";
 export type { SdZone, SdZoneKind, SdPattern, SdTrap, SdScan } from "./sd-zones";

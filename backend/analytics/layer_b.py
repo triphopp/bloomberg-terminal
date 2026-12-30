@@ -18,13 +18,6 @@ EQUITY_ETFS = ["SPY", "QQQ", "VT", "EFA", "EEM"]
 BOND_ETFS   = ["AGG", "BND", "TLT", "IEF"]
 
 
-def _compute_aum(prices: np.ndarray, shares: float | None) -> np.ndarray | None:
-    """Estimate AUM time series = price × shares_outstanding."""
-    if shares is None:
-        return None
-    return prices * shares
-
-
 def compute_layer_b(
     etf_data: dict[str, dict],
     lookback_days: int = 20,

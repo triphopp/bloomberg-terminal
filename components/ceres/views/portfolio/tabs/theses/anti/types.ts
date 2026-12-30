@@ -183,12 +183,6 @@ export const A_SUMMARY: Record<ASummary, { text: string; color: string }> = {
   SETTLED: { text: "ไม่เหลือข้อโต้แย้ง — ทุกข้อยืน และถูกท้าครบทุกมุม", color: "#4ade80" },
 };
 
-export const A_GAP: Record<string, string> = {
-  negation: "ด้านกลับ",
-  angles: "มุมที่ยังไม่ท้า",
-  would_see: "ถ้าจริงจะเห็นอะไร",
-};
-
 /** Objections as a thread: each one followed by the objections that continue it. */
 export function threaded(objections: AObjection[]): { o: AObjection; depth: number }[] {
   const ids = new Set(objections.map((o) => o.id));

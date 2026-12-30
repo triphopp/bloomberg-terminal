@@ -75,7 +75,7 @@ Not modelled: trades and stops (WHAT-IF does that), interest on cash, and any
 single day worse than the window holds after it is re-scaled to today's
 volatility.
 
-numpy (+ the optional Rust path loop); routers/risk.py GET /risk/monte-carlo does the I/O.
+numpy (+ the optional Rust path loop); book_monte_carlo.py (GET /risk/monte-carlo) does the I/O.
 """
 from __future__ import annotations
 

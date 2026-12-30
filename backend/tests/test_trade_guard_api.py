@@ -2,6 +2,16 @@
 import importlib
 
 import pytest
+from fastapi import HTTPException
+
+import book_summary
+import book_var
+import guard_book
+import position_quotes
+import price_frames
+import risk_inputs
+import var_forecasts
+from analytics import var_stats
 
 
 @pytest.fixture()
@@ -19,7 +29,7 @@ def risk(tmp_path, monkeypatch):
 
 
 def _hold(mod, codes=("STOP_HIT",), reason="earnings next week"):
-    return mod.create_guard_override(mod.GuardOverrideIn(
+    return guard_book.hold(guard_book.GuardOverrideIn(
         account_id="dime", yf_symbol="goog", first_entry="2026-05-06T00:00:00",
         symbol="GOOG", codes=list(codes), reason=reason,
     ))
@@ -28,15 +38,15 @@ def _hold(mod, codes=("STOP_HIT",), reason="earnings next week"):
 def test_create_replaces_previous_hold_and_delete_undoes(risk):
     first = _hold(risk)
     second = _hold(risk, codes=("STOP_HIT", "TIME"), reason="thesis intact")
-    active = risk._guard_overrides(None)
+    active = guard_book.overrides(None)
     assert [o["id"] for o in active] == [second["id"]]
     assert active[0]["codes"] == ["STOP_HIT", "TIME"]
     assert active[0]["yf_symbol"] == "GOOG" and active[0]["first_entry"] == "2026-05-06"
-    history = risk._guard_overrides(None, active_only=False)
+    history = guard_book.overrides(None, active_only=False)
     assert {o["id"] for o in history} == {first["id"], second["id"]}
 
-    assert risk.delete_guard_override(second["id"])["deleted"] == 1
-    assert risk._guard_overrides(None) == []
+    assert guard_book.undo_hold(second["id"])["deleted"] == 1
+    assert guard_book.overrides(None) == []
 
 
 def test_create_requires_codes(risk):
@@ -45,16 +55,16 @@ def test_create_requires_codes(risk):
 
 def test_create_requires_reason_and_stores_review_date(risk):
     assert _hold(risk, reason="  ")["error"] == "reason required"
-    out = risk.create_guard_override(risk.GuardOverrideIn(
+    out = guard_book.hold(guard_book.GuardOverrideIn(
         account_id="a", yf_symbol="goog", first_entry="2026-09-01", symbol="GOOG",
         codes=["STOP_HIT"], reason="earnings", review_days=7, floor_price=150.0))
     from datetime import date, timedelta
     assert out["review_on"] == (date.today() + timedelta(days=7)).isoformat()
-    row = risk._guard_overrides(None)[0]
+    row = guard_book.overrides(None)[0]
     assert row["review_on"] == out["review_on"] and row["floor_price"] == 150.0
-    bad = risk.GuardOverrideIn(account_id="a", yf_symbol="g", first_entry="2026-09-01",
+    bad = guard_book.GuardOverrideIn(account_id="a", yf_symbol="g", first_entry="2026-09-01",
                                codes=["STOP_HIT"], reason="x", review_days=0)
-    assert risk.create_guard_override(bad)["ok"] is False
+    assert guard_book.hold(bad)["ok"] is False
 
 
 def test_a_hold_can_run_five_years_and_no_longer(risk):
@@ -63,7 +73,7 @@ def test_a_hold_can_run_five_years_and_no_longer(risk):
     import risk_journal
 
     def hold(days):
-        return risk.create_guard_override(risk.GuardOverrideIn(
+        return guard_book.hold(guard_book.GuardOverrideIn(
             account_id="a", yf_symbol="goog", first_entry="2026-09-01",
             codes=["STOP_HIT"], reason="long-term", review_days=days))
 
@@ -71,7 +81,7 @@ def test_a_hold_can_run_five_years_and_no_longer(risk):
     assert hold(top)["review_on"] == (date.today() + timedelta(days=top)).isoformat()
     assert hold(top + 1)["ok"] is False
     # The refused one did not end the hold that is live.
-    assert len(risk._guard_overrides(None)) == 1
+    assert len(guard_book.overrides(None)) == 1
 
 
 def _lot(conn, tid, sl=None, acct="finansia", sym="AOT", wl="P"):
@@ -97,14 +107,14 @@ def test_apply_stops_writes_only_missing_atr_stops(risk, monkeypatch, tmp_path):
         {"symbol": "DMT", "account_id": "finansia", "yf_symbol": "DMT.BK", "stop_source": "DEFAULT",
          "stop": 10.0, "stop_distance_pct": 8.0, "price": 12.1, "flags": []},
     ]}
-    monkeypatch.setattr(risk, "_guard_snapshot", lambda a, b: snap)
-    monkeypatch.setattr(risk, "_backup_db", lambda tag: str(tmp_path / "bak"))
+    monkeypatch.setattr(guard_book, "snapshot", lambda a, b: snap)
+    monkeypatch.setattr(guard_book, "_backup_db", lambda tag: str(tmp_path / "bak"))
 
-    dry = risk.apply_guard_stops(risk.GuardApplyStopsIn())
+    dry = guard_book.apply_stops(guard_book.GuardApplyStopsIn())
     assert dry["dry_run"] and dry["lots"] == 1 and dry["plan"][0]["lot_ids"] == ["a1"]
     assert dry["skipped"][0]["symbol"] == "DMT"
 
-    real = risk.apply_guard_stops(risk.GuardApplyStopsIn(dry_run=False))
+    real = guard_book.apply_stops(guard_book.GuardApplyStopsIn(dry_run=False))
     assert real["lots"] == 1 and real["backup"]
     with db.get_db() as conn:
         got = dict(conn.execute("SELECT id, price_stoploss FROM trades").fetchall())
@@ -123,7 +133,7 @@ def test_evaluate_var_forecasts_scores_next_day_only(risk):
     f = lambda d, var: {"forecast_date": d, "confidence": 0.95, "var_hist_pct": var,
                         "cvar_pct": 3.0, "var_cf_pct": var, "ensemble_pct": 3.0,
                         "holdings": json.dumps({"A.BK": {"w": 0.5}, "B": {"w": 0.5}})}
-    out = risk._evaluate_var_forecasts([f("2026-09-01", 0.5), f("2026-09-02", 0.5), f("2026-09-03", 0.5)], rets)
+    out = var_forecasts.evaluate([f("2026-09-01", 0.5), f("2026-09-02", 0.5), f("2026-09-03", 0.5)], rets)
     rows = {r["forecast_date"]: r for r in out["rows"]}
     # 09-01 is judged on 09-02: 0.5×−3% + 0.5×+1% = −1% → exception vs 0.5%, not vs cvar 3%
     assert rows["2026-09-01"]["return_date"] == "2026-09-02"
@@ -141,10 +151,10 @@ def test_rolling_oos_backtest_is_not_tautological(risk):
 
     rng = np.random.default_rng(1)
     calm_then_wild = np.r_[rng.normal(0, 0.005, 150), rng.normal(0, 0.03, 100)]
-    exc, n, rate, signal = risk._var_backtest_oos(calm_then_wild, 0.95, window=100)
+    exc, n, rate, signal = var_stats.var_backtest_oos(calm_then_wild, 0.95, window=100)
     assert n == 150 and signal == "RED"          # a vol jump must be caught
     steady = rng.normal(0, 0.01, 400)
-    assert risk._var_backtest_oos(steady, 0.95, window=126)[3] in ("GREEN", "YELLOW")
+    assert var_stats.var_backtest_oos(steady, 0.95, window=126)[3] in ("GREEN", "YELLOW")
 
 
 def _opt(underlying, delta_notional, worth):
@@ -162,18 +172,18 @@ def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
     idx = pd.bdate_range("2025-09-01", periods=252)
     m = rng.normal(0, 0.01, 252)
     df = pd.DataFrame({"AAA": m + rng.normal(0, 0.002, 252), "BBB": m + rng.normal(0, 0.002, 252)}, index=idx)
-    monkeypatch.setattr(risk, "_aligned_returns", lambda syms, *a, **k: (df[[s for s in syms if s in df]], []))
+    monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, *a, **k: (df[[s for s in syms if s in df]], []))
 
     def pos(sym, vol):
         return {"symbol": sym, "resolved_symbol": sym, "account_id": "x", "currency": "THB",
                 "current_price": 100.0, "price_entry": 100.0, "volume": vol}
 
-    base = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB")
-    diluted = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
-    hedged = risk._compute_portfolio_risk([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
+    base = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB")
+    diluted = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
+    hedged = book_var.compute([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
     # An option worth 100 that moves like 1,000 of BBB
-    with_opt = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
-                                           option_lots=[_opt("BBB", 1000.0, 100.0)])
+    with_opt = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
+                                option_lots=[_opt("BBB", 1000.0, 100.0)])
 
     assert diluted["nav_value"] == 2000 and diluted["cash_value"] == 1000
     assert diluted["var_historical_pct"] == pytest.approx(base["var_historical_pct"] / 2, rel=0.02)
@@ -203,11 +213,11 @@ def test_a_leveraged_option_book_survives_a_day_worse_than_minus_100pct(risk, mo
     r = np.random.default_rng(4).normal(0, 0.01, 252)
     r[100] = np.log(0.8)
     df = pd.DataFrame({"AAA": r}, index=pd.bdate_range("2025-09-01", periods=252))
-    monkeypatch.setattr(risk, "_aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
+    monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
     lot = {"symbol": "AAA", "resolved_symbol": "AAA", "account_id": "x", "currency": "THB",
            "current_price": 100.0, "price_entry": 100.0, "volume": 1}
-    m = risk._compute_portfolio_risk([lot], 252, 0.95, "THB", cash_base=800.0,
-                                     option_lots=[_opt("AAA", 9900.0, 100.0)])
+    m = book_var.compute([lot], 252, 0.95, "THB", cash_base=800.0,
+                         option_lots=[_opt("AAA", 9900.0, 100.0)])
     assert m["nav_value"] == 1000 and m["gross_exposure_pct"] == 1000
     bad = [k for k, v in m.items() if isinstance(v, float) and not math.isfinite(v)]
     assert not bad
@@ -216,32 +226,30 @@ def test_a_leveraged_option_book_survives_a_day_worse_than_minus_100pct(risk, mo
 def test_option_worth_and_exposure_come_from_the_same_lots(risk):
     lots = [_opt("msft", 5000.0, 120.0), _opt("MSFT", -1000.0, -30.0),
             {**_opt("INTC", None, 10.0), "delta": None}]             # no quote, still worth 10
-    _, totals, held = risk._book_of([], lots, 0.0, "THB")
+    _, totals, held = risk_inputs.book_of([], lots, 0.0, "THB")
     assert totals["options"] == totals["nav"] == 100.0
     assert {e["key"]: e["net"] for e in held} == {"MSFT": 4000.0}
 
 
 def test_guard_sizes_on_the_premium_of_the_scope_it_is_asked_about(risk, monkeypatch):
-    import routers.portfolio_v2 as pv2
-
     lot = {"account_id": "dime", "symbol": "AAA", "yf_symbol": "AAA", "currency": "THB", "volume": 10,
            "price_entry": 100.0, "date_entry": "2026-12-01", "sector": "Tech"}
-    monkeypatch.setattr(risk, "_guard_lots", lambda acc, open_only: ([dict(lot)] if open_only else [], []))
-    monkeypatch.setattr(risk, "_guard_atr", lambda *a, **k: ({}, []))
-    monkeypatch.setattr(risk, "_guard_overrides", lambda *a, **k: [])
-    monkeypatch.setattr(risk, "_guard_nav_drawdown", lambda *a: 0.0)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda s: {x: {"price": 100.0, "prev_close": 100.0} for x in s})
-    monkeypatch.setattr(pv2, "get_summary", lambda base_currency="THB", account_id=None: {
+    monkeypatch.setattr(guard_book, "lots", lambda acc, open_only: ([dict(lot)] if open_only else [], []))
+    monkeypatch.setattr(guard_book, "atr", lambda *a, **k: ({}, []))
+    monkeypatch.setattr(guard_book, "overrides", lambda *a, **k: [])
+    monkeypatch.setattr(guard_book, "nav_drawdown", lambda *a: 0.0)
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda s: {x: {"price": 100.0, "prev_close": 100.0} for x in s})
+    monkeypatch.setattr(book_summary, "summary", lambda base_currency="THB", account_id=None: {
         "total_cash_base": 500.0, "total_options_mv_base": 200.0,
         "accounts": [{"account": {"id": "dime"}, "cash_base": 300.0, "options_mv_base": 150.0}]})
 
-    monkeypatch.setattr(risk, "_open_positions_priced", lambda acc: [{**lot, "id": "1", "current_price": 100.0}])
-    real = risk._option_lots
-    monkeypatch.setattr(risk, "_option_lots", lambda acc, base: [_opt("AAA", 900.0, 150.0 if acc else 200.0)])
+    monkeypatch.setattr(risk_inputs, "open_positions_priced", lambda acc: [{**lot, "id": "1", "current_price": 100.0}])
+    real = risk_inputs.option_lots
+    monkeypatch.setattr(risk_inputs, "option_lots", lambda acc, base: [_opt("AAA", 900.0, 150.0 if acc else 200.0)])
 
-    assert risk._guard_snapshot(None, "THB")["nav_value"] == 1700        # 1,000 + 500 + 200, never the delta
-    assert risk._guard_snapshot("dime", "THB")["nav_value"] == 1450      # its own cash and premium
-    size = risk.get_guard_size(symbol="AAA", price=1.0, currency="THB", account_id=None, base_currency="THB",
+    assert guard_book.snapshot(None, "THB")["nav_value"] == 1700        # 1,000 + 500 + 200, never the delta
+    assert guard_book.snapshot("dime", "THB")["nav_value"] == 1450      # its own cash and premium
+    size = guard_book.size(symbol="AAA", price=1.0, currency="THB", account_id=None, base_currency="THB",
                                stop=None, risk=None, notional=None, risk_stop=None)
     assert size["buckets"]["M"]["notional_base"] == pytest.approx(1700 * 0.06)
 
@@ -251,21 +259,21 @@ def test_guard_sizes_on_the_premium_of_the_scope_it_is_asked_about(risk, monkeyp
     def unread(*_):
         raise RuntimeError("database is locked")
     monkeypatch.setattr(portfolio_options, "open_option_positions", unread)
-    lots_now = risk._option_lots
-    monkeypatch.setattr(risk, "_option_lots", real)
-    snap = risk._guard_snapshot(None, "THB")
+    lots_now = risk_inputs.option_lots
+    monkeypatch.setattr(risk_inputs, "option_lots", real)
+    snap = guard_book.snapshot(None, "THB")
     assert [p["symbol"] for p in snap["positions"]] == ["AAA"] and snap["nav_value"] is None
     assert [s["symbol"] for s in snap["skipped"]] == ["OPTIONS"]
-    with pytest.raises(risk.HTTPException) as err:
-        risk._risk_extras(None, "THB")
+    with pytest.raises(HTTPException) as err:
+        risk_inputs.extras(None, "THB")
     assert err.value.status_code == 503
-    monkeypatch.setattr(risk, "_option_lots", lots_now)
+    monkeypatch.setattr(risk_inputs, "option_lots", lots_now)
 
     def broken(**_):
         raise RuntimeError("no summary")
 
-    monkeypatch.setattr(pv2, "get_summary", broken)
-    assert risk._guard_snapshot(None, "THB")["nav_value"] is None        # unknown is not zero
+    monkeypatch.setattr(book_summary, "summary", broken)
+    assert guard_book.snapshot(None, "THB")["nav_value"] is None        # unknown is not zero
 
 
 def test_backtest_series_is_the_same_days_the_count_is_made_of(risk):
@@ -275,43 +283,10 @@ def test_backtest_series_is_the_same_days_the_count_is_made_of(risk):
     rng = np.random.default_rng(5)
     vals = np.concatenate([rng.normal(0, 0.01, 200), rng.normal(0, 0.03, 60)])
     dated = pd.Series(vals, index=pd.bdate_range("2025-10-01", periods=len(vals)))
-    exc, n, _, _ = risk._var_backtest_oos(vals, 0.95)
-    rows = risk._var_backtest_series(dated, 0.95)
+    exc, n, _, _ = var_stats.var_backtest_oos(vals, 0.95)
+    rows = var_stats.var_backtest_series(dated, 0.95)
     assert len(rows) == n and sum(r["x"] for r in rows) == exc
     assert rows[-1]["d"] == dated.index[-1].strftime("%Y-%m-%d")
     assert all(r["v"] < 0 for r in rows)                      # the line is a loss
     assert all((r["r"] < r["v"]) == r["x"] for r in rows if abs(r["r"] - r["v"]) > 0.002)
-    assert risk._var_backtest_series(dated.iloc[:50], 0.95) == []   # too short to judge
-
-
-def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
-    from contextlib import contextmanager
-
-    import numpy as np
-    import pandas as pd
-    import routers.portfolio_v2 as pv2
-
-    rows = [{"symbol": s, "resolved_symbol": s, "market": "TH", "currency": "THB", "account_id": "a",
-             "price_entry": 50.0, "volume": v, "acc_currency": "THB"} for s, v in (("CALM.BK", 10), ("WILD.BK", 90))]
-
-    class _Conn:
-        def execute(self, *a, **k):
-            return self
-
-        def fetchall(self):
-            return rows
-
-    @contextmanager
-    def fake_db():
-        yield _Conn()
-
-    rng = np.random.default_rng(1)
-    returns = pd.DataFrame({"CALM.BK": rng.normal(0, 0.005, 300), "WILD.BK": rng.normal(0, 0.03, 300)})
-    monkeypatch.setattr(risk, "get_db", fake_db)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
-    monkeypatch.setattr(risk, "_aligned_returns", lambda symbols, lookback: (returns[symbols], None))
-    acts = {a["symbol"]: a for a in risk.get_risk_parity_allocation(account_id=None, lookback=252)["rebalance_actions"]}
-    assert acts["CALM.BK"]["action"] == "BUY" and acts["WILD.BK"]["action"] == "TRIM"
-    for a in acts.values():
-        assert a["current_price"] == 100.0
-        assert a["shares_change"] == pytest.approx(a["trade_value"] / 100.0, abs=0.01)
+    assert var_stats.var_backtest_series(dated.iloc[:50], 0.95) == []   # too short to judge

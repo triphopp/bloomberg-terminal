@@ -303,9 +303,9 @@ def node_key(node: RuleNode) -> str:
 
 # ── Normalize: NNF -> flatten -> dedup, + interval-analysis warnings ───────
 #
-# Mirrors lib/alerts/normalize.ts exactly — the backend is authoritative
-# (it re-validates on every save regardless of what the client already
-# checked), so both sides must agree bit-for-bit. See plan §4.
+# The only copy: it runs on every save. The client-side mirror
+# (lib/alerts/normalize.ts) was never wired in and was removed 2026-12-30.
+# See plan §4.
 
 _NEGATED_COMPARATOR: dict[Comparator, Comparator] = {
     "lt": "gte", "gte": "lt",

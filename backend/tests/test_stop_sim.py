@@ -1,8 +1,12 @@
 """Stop-discipline simulator (no network)."""
 import numpy as np
+import pandas as pd
 import pytest
 
+import book_stop_sim
+import price_frames
 import stop_sim as ss
+import trade_guard
 
 COV = np.array([[0.01 ** 2]])          # one factor, 1% daily
 
@@ -109,3 +113,25 @@ def test_key_separates_same_symbol_in_two_accounts():
     probs = out["scenarios"][0]["stop_prob"]
     assert set(probs) == {"acc1|A", "acc2|A"}
     assert probs["acc2|A"] == 100
+
+
+# ── What the simulator is fed from the book (book_stop_sim.py) ───────────────
+
+def test_suggestions_sell_a_broken_stop_and_cut_the_overweight_to_the_cap():
+    def row(sym, value, flags):
+        return {"account_id": "x", "yf_symbol": sym, "symbol": sym, "volume": 10.0, "stop": 9.5,
+                "market_value": value, "weight_pct": value / 10, "flags": flags, "override": None}
+    got = book_stop_sim._suggestions([row("A", 100.0, ["STOP_HIT"]), row("B", 500.0, ["OVERWEIGHT"]),
+                                      row("C", 400.0, [])])
+    assert [(s["key"], s["code"]) for s in got] == [("x|A", "STOP_HIT"), ("x|B", "OVERWEIGHT")]
+    assert got[0]["target_volume"] == 0
+    assert got[1]["target_volume"] == pytest.approx(10 * trade_guard.MAX_WEIGHT * 1000 / 500)
+
+
+def test_a_market_without_history_is_independent_at_one_and_a_half_percent(monkeypatch):
+    idx = pd.bdate_range(end="2026-09-30", periods=200)
+    r = pd.Series(np.random.default_rng(1).normal(0, 0.01, 200), idx)
+    monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, days: (pd.DataFrame({"^GSPC": r}), []))
+    cov, missing = book_stop_sim._factor_cov(pd.DataFrame({"^GSPC": r}), ["GC=F", "^GSPC"])
+    assert missing == ["GC=F"] and cov[0].tolist() == [0.015 ** 2, 0.0]
+    assert cov[1, 1] == pytest.approx(np.var(r, ddof=1))

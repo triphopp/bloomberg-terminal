@@ -13,6 +13,10 @@ from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
+import nav_capture
+import nav_history
+import position_quotes
+
 LIVE = 35.0
 
 
@@ -30,10 +34,9 @@ def env(tmp_path, monkeypatch):
     importlib.reload(pc)
     monkeypatch.setattr(pc, "live_usd_thb", lambda: LIVE)
     monkeypatch.setattr(pc, "_ensure_history_once", lambda conn=None: None)
-    import routers.portfolio_v2 as pv2
-    importlib.reload(pv2)
-    monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "closed_option_positions", lambda *a, **k: [])
+    import portfolio_options
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     import nav_core, nav_pipeline, price_bars
     importlib.reload(nav_pipeline)
     importlib.reload(price_bars)
@@ -72,13 +75,12 @@ def env(tmp_path, monkeypatch):
             for d, v in zip(days, vals):
                 if v is not None:
                     conn.execute("INSERT INTO price_bars_daily (symbol, date, close) VALUES (?,?,?)", (sym, d, v))
-    return {"db": db, "pv2": pv2, "pc": pc, "nav_core": nav_core, "pipe": nav_pipeline, "bars": price_bars}
+    return {"db": db, "pc": pc, "nav_core": nav_core, "pipe": nav_pipeline, "bars": price_bars}
 
 
 def _capture(env, monkeypatch, prices: dict):
-    pv2 = env["pv2"]
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {s: {"price": prices.get(s)} for s in syms})
-    pv2._maybe_capture_nav()
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {s: {"price": prices.get(s)} for s in syms})
+    nav_capture.capture_today()
 
 
 # ── Rust ≡ Python twin ────────────────────────────────────────────────────────
@@ -91,10 +93,10 @@ def _need_rust(env):
 def test_replay_rust_equals_python_twin(env):
     _need_rust(env)
     nc, pipe = env["nav_core"], env["pipe"]
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
     with env["db"].get_db() as conn:
         books, lots = pipe._books(conn), pipe._lots(conn)
-        ysym = {str(t["id"]): _trade_yf_symbol(t) for t in lots}
+        ysym = {str(t["id"]): trade_yf_symbol(t) for t in lots}
         closes = env["bars"].closes_for(conn, [s for s in ysym.values() if s], "2025-12-20")
         usd = [(r[0], r[1]) for r in conn.execute(
             "SELECT date, rate FROM fx_rates WHERE base='USD' AND quote='THB' ORDER BY date")]
@@ -185,7 +187,7 @@ def test_existing_live_snapshots_migrate_into_observed(env):
 # ── RESTATED ──────────────────────────────────────────────────────────────────
 
 def test_restate_rebuilds_when_trades_change_and_logs_it(env, monkeypatch):
-    db, pipe, pv2 = env["db"], env["pipe"], env["pv2"]
+    db, pipe = env["db"], env["pipe"]
     first = pipe.restate_if_stale("test")
     assert first and first["rows"] > 0
     assert pipe.restate_if_stale("test") is None  # nothing changed → no rebuild
@@ -204,21 +206,20 @@ def test_restate_rebuilds_when_trades_change_and_logs_it(env, monkeypatch):
     assert after == pytest.approx(before + 500 * 35.0)
     assert n_logs == 2
 
-    rows = pv2.get_nav_history(None, 365, "restated")
+    rows = nav_history.history(None, 365, "restated")
     assert rows and all(r["basis"] == "restated" for r in rows)
     assert [r["snapshot_date"] for r in rows][0] == "2026-01-05"
     assert all(r["observed"] is False for r in rows)  # nothing was captured on those days
     # The default stays the observed layer (funds and other readers).
-    assert all(r.get("basis") == "observed" for r in pv2.get_nav_history(None, 365))
+    assert all(r.get("basis") == "observed" for r in nav_history.history(None, 365))
 
 
 def test_restated_falls_back_to_observed_when_empty(env):
-    pv2 = env["pv2"]
     with env["db"].get_db() as conn:
         conn.execute("DELETE FROM price_bars_daily")
         conn.execute("""INSERT INTO portfolio_nav_snapshots (account_id, snapshot_date, total_value,
                         open_cost_basis, unrealized_pnl, realized_pnl) VALUES ('all','2026-01-02',10,9,1,0)""")
-    rows = pv2.get_nav_history(None, 365, "restated")
+    rows = nav_history.history(None, 365, "restated")
     assert [r["basis"] for r in rows] == ["observed"]
 
 

@@ -959,10 +959,6 @@ export function scanSdZones(data: OhlcvBar[], s: SdSettings): SdScan {
     : scanPivotZones(data, { ...s, flip: s.flip === "on" });
 }
 
-export function calcSdZones(data: OhlcvBar[], s: SdSettings): SdZone[] {
-  return scanSdZones(data, s).zones;
-}
-
 /**
  * The zone overlay and the trap overlay read the same scan: one pass per bar
  * array, shared by whoever asks with the same settings. Keyed on the array's

@@ -14,6 +14,8 @@ from datetime import date
 from typing import Optional
 
 import account_scope
+import book_analytics
+import nav_history
 from db import get_db
 
 logger = logging.getLogger(__name__)
@@ -35,10 +37,8 @@ def scope_name(conn, account_id: Optional[str]) -> str:
 
 def nav_points(account_id: Optional[str], as_of: date, benchmark: str) -> dict:
     """/nav-index for the scope, cut at `as_of`."""
-    from routers.portfolio_v2 import get_nav_index
-
     days = max((date.today() - date(2015, 1, 1)).days, 365)
-    out = get_nav_index(account_id=account_id, days=days, benchmark=benchmark,
+    out = nav_history.index(account_id=account_id, days=days, benchmark=benchmark,
                         base_currency="THB", basis="observed")
     pts = [p for p in out.get("points", []) if str(p["date"])[:10] <= as_of.isoformat()]
     out["points"] = pts
@@ -76,7 +76,7 @@ def holdings_at(conn, account_id: Optional[str], as_of: date) -> dict:
     import nav_core
     import price_bars
     from portfolio_currency import trade_currency
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
 
     day = as_of.isoformat()
     scope_sql, scope_params = account_scope.where(account_id, "t.account_id")
@@ -86,7 +86,7 @@ def holdings_at(conn, account_id: Optional[str], as_of: date) -> dict:
               AND (t.date_exit IS NULL OR t.date_exit = '' OR t.date_exit > ?)""",
         [*scope_params, day, day])]
     lots = [t for t in lots if not str(t["symbol"]).upper().startswith(("PUT_", "CALL_"))]
-    ysym = {t["id"]: _trade_yf_symbol(t) for t in lots}
+    ysym = {t["id"]: trade_yf_symbol(t) for t in lots}
     splits = price_bars.splits_for(conn, {s for s in ysym.values() if s})
     usd_thb = _usd_thb(conn, day)
     rows, missing, stale = [], [], []
@@ -113,9 +113,8 @@ def holdings_at(conn, account_id: Optional[str], as_of: date) -> dict:
 def realized(account_id: Optional[str], as_of: date) -> dict:
     """PORT → ANALYTICS by_month / trade stats, limited to closes on or before `as_of`."""
     import perf_core
-    from routers.portfolio_v2 import analytics_rows
 
-    closed, _open = analytics_rows(account_id, "THB")
+    closed, _open = book_analytics.analytics_rows(account_id, "THB")
     day = as_of.isoformat()
     closed = [r for r in closed if str(r.get("date_exit") or r.get("date_entry") or "")[:10] <= day]
     a = perf_core.analytics(closed, [], "THB")

@@ -13,6 +13,9 @@ import math
 
 import pytest
 
+import book_analytics
+import nav_history
+
 LIVE = 35.0
 
 
@@ -108,15 +111,13 @@ def test_a_value_json_cannot_carry_falls_back_to_the_twin(env):
 def test_endpoints_answer_the_same_on_either_engine(env, monkeypatch):
     perf = env["perf"]
     _rust(perf)
-    import routers.portfolio_v2 as pv2
-    importlib.reload(pv2)
-    monkeypatch.setattr(pv2, "_maybe_capture_nav", lambda: None)
-    monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: 0)
-    monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "closed_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "perf_core", perf)
+    import portfolio_options
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(book_analytics, "perf_core", perf)
+    monkeypatch.setattr(nav_history, "perf_core", perf)
     rows = env["nav_rows"]
-    monkeypatch.setattr(pv2, "get_nav_history", lambda *a, **k: rows)
+    monkeypatch.setattr(nav_history, "history", lambda *a, **k: rows)
 
     with env["db"].get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('th', 'TH', 'THB')")
@@ -127,12 +128,12 @@ def test_endpoints_answer_the_same_on_either_engine(env, monkeypatch):
              ("b", "th", "SCB", "THB", "2026-01-06", "2026-02-02", "L", 120.0, 10, -80.0, "Banks", None),
              ("c", "th", "AOT", "THB", "2026-01-07", None, "P", 60.0, 50, None, "Transport", None)])
 
-    a_rust = pv2.get_analytics(None, "THB")
-    ix_rust = pv2.get_nav_index(None, 365, "", "USD", "observed")
+    a_rust = book_analytics.analytics(None, "THB")
+    ix_rust = nav_history.index(None, 365, "", "USD", "observed")
     monkeypatch.setattr(perf.nav_core, "_native", None)
     assert perf.engine() == "python"
-    assert pv2.get_analytics(None, "THB") == a_rust
-    assert pv2.get_nav_index(None, 365, "", "USD", "observed") == ix_rust
+    assert book_analytics.analytics(None, "THB") == a_rust
+    assert nav_history.index(None, 365, "", "USD", "observed") == ix_rust
     assert a_rust["trade_stats"]["wins"] == 1 and a_rust["open_by_sector"][0]["sector"] == "Transport"
     assert ix_rust["n_days"] == 79 and not math.isnan(ix_rust["port_twr_pct"])
 

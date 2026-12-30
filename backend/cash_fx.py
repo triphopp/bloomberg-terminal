@@ -1,6 +1,6 @@
 """FX revaluation of foreign-currency cash in the THB NAV — the dated series and the live book.
 
-`get_nav_history` derives cash in THB from dated amounts, each converted on its
+`nav_history.history` derives cash in THB from dated amounts, each converted on its
 own day: deposits (THB), realized P&L at the exit rate, open cost at the entry
 rate, dividends at the pay date. That is the right THB figure on the day each
 amount moved, but USD that then sits in a wallet is never revalued: the THB

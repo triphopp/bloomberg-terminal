@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 import pytest
 from fastapi import HTTPException
 
+import book_analytics
+
 # (id, account, symbol, ccy, entry, exit, px_in, px_out, vol, pnl, flag)
 _LOTS = [
     ("t-aaa-w", "fin", "AAA", "THB", "2026-03-02", "2026-03-05", 10.0, 12.0, 100, 200.0, "W"),
@@ -77,7 +79,7 @@ def _day(tj, d, account_id=None, **kw):
 def test_each_day_sums_to_the_heatmap_cell(tj, scope):
     mod, pv2, _ = tj
     import perf_core
-    closed, open_ = pv2.analytics_rows(scope, "THB")
+    closed, open_ = book_analytics.analytics_rows(scope, "THB")
     cells = {c["date"]: c for c in perf_core._analytics_twin(closed, open_, "THB")["by_day"]}
     assert cells, "fixture has closed rows in every scope"
     for d, cell in cells.items():

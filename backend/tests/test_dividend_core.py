@@ -17,7 +17,11 @@ from fastapi.testclient import TestClient
 
 import api_schemas
 import book_core
+import book_returns
+import book_summary
 import dividend_core
+import nav_history
+from routers import dividends
 
 BACKEND = Path(__file__).resolve().parents[1]
 RATES = [("2026-06-01", 32.0), ("2026-12-04", 33.814), ("2026-12-23", 34.04)]
@@ -77,16 +81,16 @@ def test_every_page_has_the_same_total_and_the_unpaid_one_apart(pv2):
                      "VALUES ('t','th','PTT','THB','2026-01-05',1,1,'P'), ('u','us','SGOV','USD','2026-01-05',1,1,'P')")
     want = round((40.25 + 61.2345) * 32.0 + 5500.0, 2)
 
-    totals = pv2.get_dividend_totals(account_id=None, base_currency="THB")
+    totals = dividends.get_dividend_totals(account_id=None, base_currency="THB")
     assert (totals["total"]["received"], totals["total"]["pending"]) == (want, 1620.0)
     assert totals["total"]["next_day"] == FUTURE
-    summary = pv2.get_summary(base_currency="THB", account_id=None)
+    summary = book_summary.summary(base_currency="THB", account_id=None)
     assert round(sum(a["total_dividends_base"] for a in summary["accounts"]), 2) == want
     assert sum(a["pending_dividends_base"] for a in summary["accounts"]) == 1620.0
-    history = pv2.get_nav_history(account_id=None, days=5, basis="observed")
+    history = nav_history.history(account_id=None, days=5, basis="observed")
     assert history[-1]["dividends"] == want
     assert history[-1]["cash_balance"] == round(1000 + want, 2)
-    returns = pv2.get_portfolio_returns(account_id=None, base_currency="THB")
+    returns = book_returns.returns(account_id=None, base_currency="THB")
     assert returns["total"]["dividends"] == want
     for key in ("months", "quarters", "years"):
         assert round(sum(p["received"] for p in totals[key]), 2) == want
@@ -95,17 +99,17 @@ def test_every_page_has_the_same_total_and_the_unpaid_one_apart(pv2):
 
 def test_the_rows_say_which_are_money(pv2):
     _book()
-    rows = {r["id"]: r for r in pv2.list_dividends(account_id=None, base_currency="THB")}
+    rows = {r["id"]: r for r in dividends.list_dividends(account_id=None, base_currency="THB")}
     assert {k: r["received"] for k, r in rows.items()} == {"d1": True, "d2": True, "d3": True, "d4": False}
     assert rows["d2"]["total_received_base"] == round(61.2345 * 32.0, 2)
     assert "acc_currency" not in rows["d1"]
-    assert "total_received_base" not in pv2.list_dividends(account_id="us", base_currency=None)[0]
+    assert "total_received_base" not in dividends.list_dividends(account_id="us", base_currency=None)[0]
 
 
 def test_the_totals_route_answers_its_model(pv2):
     _book()
     app = FastAPI()
-    app.include_router(pv2.router)
+    app.include_router(dividends.router)
     body = TestClient(app).get("/api/v2/portfolio/dividends/totals", params={"base_currency": "USD"}).json()
     assert api_schemas.DividendTotalsOut.model_validate(body).months
 

@@ -255,13 +255,6 @@ class DividendRecord:
 # ── Financials ─────────────────────────────────────────────────────────────────
 
 @dataclass
-class FinancialStatementLine:
-    """One line item in a financial statement (typed row)."""
-    label: str
-    values: list[dict[str, object]]  # [{"year": "2024", "value": 123.4}, ...]
-
-
-@dataclass
 class FinancialStatements:
     """Structured financial statements."""
     symbol:        str

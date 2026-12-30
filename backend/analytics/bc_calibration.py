@@ -208,7 +208,6 @@ def calibrate() -> dict:
 
     # Compute z-scores
     # T10Y2Y: daily window 252
-    t10y2y_vals = [v for v in t10y2y_ff if v is not None]
     # Build parallel series handling None
     slope_z: list[float | None] = []
     pmi_z:   list[float | None] = []
@@ -241,9 +240,7 @@ def calibrate() -> dict:
 
     # Momentum: 3-lag difference for CFNAI
     dpmi_z: list[float | None] = []
-    cfnai_clean = [v for v in cfnai_ff if v is not None]
     cfnai_full: list[float | None] = []
-    c_ptr = 0
     for v in cfnai_ff:
         cfnai_full.append(v)
 

@@ -91,13 +91,13 @@ def _lots(conn) -> list[dict]:
 
 def held_symbols(conn) -> list[str]:
     """Provider symbols of every non-option lot of an active account."""
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
 
     out = set()
     for t in _lots(conn):
         if str(t["symbol"]).upper().startswith(("PUT_", "CALL_")):
             continue
-        s = _trade_yf_symbol(t)
+        s = trade_yf_symbol(t)
         if s:
             out.add(s)
     return sorted(out)
@@ -139,13 +139,13 @@ def restate(conn, trigger: str = "manual", *, today: Optional[date] = None) -> d
     import nav_core
     import price_bars
     import portfolio_currency as pc
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
 
     t0 = time.perf_counter()
     key = inputs_fingerprint(conn)
     books = _books(conn)
     lots = _lots(conn)
-    ysym = {str(t["id"]): _trade_yf_symbol(t) for t in lots}
+    ysym = {str(t["id"]): trade_yf_symbol(t) for t in lots}
     symbols = sorted({s for t in lots if (s := ysym[str(t["id"])])
                       and not str(t["symbol"]).upper().startswith(("PUT_", "CALL_"))})
     fetch_from = (date.fromisoformat(RESTATE_START) - timedelta(days=10)).isoformat()
@@ -278,8 +278,8 @@ def daily(who: str = "scheduled") -> dict:
         logger.exception("NAV pipeline: market data step failed")
         report["market_data_error"] = type(exc).__name__
     try:
-        from routers.portfolio_v2 import _maybe_capture_nav
-        _maybe_capture_nav()
+        import nav_capture
+        nav_capture.capture_today()
         with get_db() as conn:
             today = datetime.now().strftime("%Y-%m-%d")
             report["observed_books"] = conn.execute(

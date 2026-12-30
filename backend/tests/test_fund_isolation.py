@@ -14,6 +14,10 @@ import json
 
 import pytest
 
+import position_quotes
+import risk_inputs
+from routers import positions
+
 
 def _call(fn, **override):
     """Call a route function the way FastAPI would with no query string:
@@ -51,15 +55,15 @@ def book(tmp_path, monkeypatch):
     importlib.reload(portfolio_options)
     import routers.portfolio_v2 as pv2
     importlib.reload(pv2)
+    from routers import cash, dividends, performance
     import routers.trade_history as th
     importlib.reload(th)
     import routers.risk as risk
     importlib.reload(risk)
     import trade_journal
     importlib.reload(trade_journal)
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {})
-    monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {})
+    monkeypatch.setattr(portfolio_options, "capture_daily_greeks", lambda *a, **k: None)
     with db.get_db() as conn:
         _account(conn, "finansia", "THB")
         _account(conn, "dime", "USD")
@@ -70,7 +74,7 @@ def book(tmp_path, monkeypatch):
     import routers.ledger as ledger_router
     importlib.reload(ledger_router)
     return {"db": db, "pv2": pv2, "th": th, "risk": risk, "ledger": ledger, "ledger_router": ledger_router,
-            "journal": trade_journal}
+            "journal": trade_journal, "dividends": dividends, "cash": cash, "performance": performance}
 
 
 def _account(conn, account_id, currency, fund_id=None):
@@ -121,27 +125,28 @@ def _with_conn(mods, fn):
 
 
 def _probes(mods):
-    pv2, th, risk = mods["pv2"], mods["th"], mods["risk"]
+    pv2, th, risk, dividends, cash = (mods[k] for k in ("pv2", "th", "risk", "dividends", "cash"))
+    performance = mods["performance"]
     return {
         "accounts": lambda s: _call(pv2.list_accounts, account_id=s),
-        "summary": lambda s: _call(pv2.get_summary, account_id=s),
+        "summary": lambda s: _call(positions.get_summary, account_id=s),
         "trades": lambda s: _call(pv2.list_trades, account_id=s),
-        "cash": lambda s: _call(pv2.list_cash, account_id=s),
-        "cash_adjustments": lambda s: _call(pv2.list_cash_adjustments, account_id=s),
-        "dividends": lambda s: _call(pv2.list_dividends, account_id=s),
-        "dividend_totals": lambda s: _call(pv2.get_dividend_totals, account_id=s),
-        "dividend_reinvest": lambda s: _call(pv2.get_dividend_reinvest, account_id=s),
+        "cash": lambda s: _call(cash.list_cash, account_id=s),
+        "cash_adjustments": lambda s: _call(cash.list_cash_adjustments, account_id=s),
+        "dividends": lambda s: _call(dividends.list_dividends, account_id=s),
+        "dividend_totals": lambda s: _call(dividends.get_dividend_totals, account_id=s),
+        "dividend_reinvest": lambda s: _call(dividends.get_dividend_reinvest, account_id=s),
         "takeover": lambda s: _call(pv2.get_takeover, account_id=s),
         "cost_overrides": lambda s: _call(pv2.get_cost_overrides, account_id=s),
         "audit_log": lambda s: _call(pv2.get_recent_audit_log, account_id=s),
         "audit_events": lambda s: _call(pv2.list_audit_events, account_id=s),
-        "open_positions": lambda s: _call(pv2.get_open_positions, account_id=s),
-        "open_positions_last": lambda s: (_call(pv2.get_open_positions, account_id=s),
-                                          _call(pv2.get_open_positions_last, account_id=s)["payload"])[1],
-        "returns": lambda s: _call(pv2.get_portfolio_returns, account_id=s),
-        "nav_history": lambda s: _call(pv2.get_nav_history, account_id=s),
-        "analytics": lambda s: _call(pv2.get_analytics, account_id=s),
-        "allocation_history": lambda s: _call(pv2.get_allocation_history, account_id=s),
+        "open_positions": lambda s: _call(positions.get_open_positions, account_id=s),
+        "open_positions_last": lambda s: (_call(positions.get_open_positions, account_id=s),
+                                          _call(positions.get_open_positions_last, account_id=s)["payload"])[1],
+        "returns": lambda s: _call(performance.get_portfolio_returns, account_id=s),
+        "nav_history": lambda s: _call(performance.get_nav_history, account_id=s),
+        "analytics": lambda s: _call(performance.get_analytics, account_id=s),
+        "allocation_history": lambda s: _call(performance.get_allocation_history, account_id=s),
         "ledger_check": lambda s: _call(pv2.get_ledger_check, account_id=s),
         "ledger_statements": lambda s: _call(pv2.get_ledger_statements, account_id=s),
         "ledger_evidence": lambda s: _call(pv2.get_ledger_evidence, account_id=s),
@@ -162,7 +167,7 @@ def _probes(mods):
         "risk_line": lambda s: _with_conn(mods, lambda c: __import__("risk_line").build(c, s, 365, fetch=False)),
         "risk_positions": lambda s: [
             {k: p.get(k) for k in ("account_id", "symbol", "volume")}
-            for p in risk._open_positions_priced(s)],
+            for p in risk_inputs.open_positions_priced(s)],
     }
 
 
@@ -224,9 +229,9 @@ def test_the_fund_scope_holds_the_fund_and_only_the_fund(book):
     trades = _call(pv2.list_trades, account_id=scope)
     rows = trades["trades"] if isinstance(trades, dict) else trades
     assert sorted(r["id"] for r in rows) == ["closed-f1", "closed-f2", "open-f1", "open-f2"]
-    assert sorted(r["id"] for r in _call(pv2.list_cash, account_id=scope)) == ["cash-f1", "cash-f2"]
-    assert sorted(r["id"] for r in _call(pv2.list_cash_adjustments, account_id=scope)) == ["adj-f1", "adj-f2"]
-    divs = _call(pv2.list_dividends, account_id=scope)
+    assert sorted(r["id"] for r in _call(book["cash"].list_cash, account_id=scope)) == ["cash-f1", "cash-f2"]
+    assert sorted(r["id"] for r in _call(book["cash"].list_cash_adjustments, account_id=scope)) == ["adj-f1", "adj-f2"]
+    divs = _call(book["dividends"].list_dividends, account_id=scope)
     divs = divs["dividends"] if isinstance(divs, dict) else divs
     assert sorted(r["id"] for r in divs) == ["div-f1", "div-f2"]
     for name, value in _read(book, scope).items():
@@ -236,13 +241,13 @@ def test_the_fund_scope_holds_the_fund_and_only_the_fund(book):
 
 def test_one_account_is_still_one_account(book):
     _add_fund(book["db"])
-    pv2 = book["pv2"]
-    rows = _call(pv2.list_cash, account_id="kongsi-th")
+    cash = book["cash"]
+    rows = _call(cash.list_cash, account_id="kongsi-th")
     assert [r["id"] for r in rows] == ["cash-f1"]
-    rows = _call(pv2.list_cash, account_id="finansia")
+    rows = _call(cash.list_cash, account_id="finansia")
     assert [r["id"] for r in rows] == ["cash-p1"]
 
 
 def test_a_fund_that_does_not_exist_is_empty_not_everything(book):
     _add_fund(book["db"])
-    assert _call(book["pv2"].list_cash, account_id="fund:nope") == []
+    assert _call(book["cash"].list_cash, account_id="fund:nope") == []
