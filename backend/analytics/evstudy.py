@@ -3,9 +3,10 @@ feature): the calls into the Rust kernel `bt_native.evstudy` (src/evstudy.rs) an
 their Python twins — same rules, same order of summation, held equal by
 tests/test_evstudy_native.py.
 
-Used by the notebook in `research-empirical-analysis/` (orderflow_reversals.py
-fetches SIP sessions through sip_prints.py and hands the bars here). No route,
-no UI reads it.
+Used by a research notebook that is not in this repository: it was
+`research-empirical-analysis/` until 2026-12-30 and is kept on the author's Google
+Drive (orderflow_reversals.py fetches SIP sessions through sip_prints.py and hands
+the bars here). No route, no UI reads it.
 
 Patterns (direction = the way price is expected to turn: −1 after a top):
   PIVOT   swing high / low, k bars each side, known k bars later
