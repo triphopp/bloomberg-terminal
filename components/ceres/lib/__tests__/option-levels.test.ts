@@ -4,6 +4,7 @@ import {
   type OpenOptionLot,
   buildOptionLevels,
   fmtDistance,
+  openLotsOn,
   shortExpiry,
 } from "../option-levels.ts";
 
@@ -21,6 +22,20 @@ const lot = (o: Partial<OpenOptionLot>): OpenOptionLot => ({
 });
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
+
+test("open lots of a symbol: any case, closed ones out, an expired one still in the book", () => {
+  const lots = [
+    lot({}),
+    lot({ expiry: "2026-01-16" }),
+    lot({ quantity: 0 }),
+    lot({ underlying: "MSFT" }),
+  ];
+  assert.deepEqual(
+    openLotsOn(lots, " nvda ").map((l) => l.expiry),
+    ["2026-12-18", "2026-01-16"]
+  );
+  assert.equal(openLotsOn(lots, "GLD").length, 0);
+});
 
 test("long call: BE = K + premium, distance from spot", () => {
   const lv = buildOptionLevels([lot({})], "nvda", 190, "2026-12-10");

@@ -6020,6 +6020,202 @@
         "title": "ProvidersOut",
         "type": "object"
       },
+      "ProxyLevel": {
+        "additionalProperties": false,
+        "properties": {
+          "callOi": {
+            "title": "Calloi",
+            "type": "number"
+          },
+          "callWall": {
+            "title": "Callwall",
+            "type": "boolean"
+          },
+          "price": {
+            "description": "on the future",
+            "title": "Price",
+            "type": "number"
+          },
+          "proxyPrice": {
+            "description": "on the fund: the strike, or the zero-gamma price",
+            "title": "Proxyprice",
+            "type": "number"
+          },
+          "putOi": {
+            "title": "Putoi",
+            "type": "number"
+          },
+          "putWall": {
+            "title": "Putwall",
+            "type": "boolean"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1 = most open interest in the band; null = not ranked",
+            "title": "Rank"
+          },
+          "zeroGamma": {
+            "title": "Zerogamma",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "price",
+          "proxyPrice",
+          "callOi",
+          "putOi",
+          "rank",
+          "callWall",
+          "putWall",
+          "zeroGamma"
+        ],
+        "title": "ProxyLevel",
+        "type": "object"
+      },
+      "ProxyLevelsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/options/{symbol}/proxy-levels (GC=F ← GLD), ascending by price.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bandPct": {
+            "title": "Bandpct",
+            "type": "number"
+          },
+          "capturedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC, YYYY-MM-DD HH:MM:SS",
+            "title": "Capturedat"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/ProxyLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "maxDte": {
+            "title": "Maxdte",
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "oiAsOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US session the open interest is of",
+            "title": "Oiasof"
+          },
+          "proxy": {
+            "title": "Proxy",
+            "type": "string"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProxyRatio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "proxy",
+          "available",
+          "reason",
+          "ratio",
+          "oiAsOf",
+          "capturedAt",
+          "live",
+          "maxDte",
+          "bandPct",
+          "levels",
+          "notes"
+        ],
+        "title": "ProxyLevelsOut",
+        "type": "object"
+      },
+      "ProxyRatio": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "description": "UTC start of the latest bar both traded",
+            "title": "Asof",
+            "type": "string"
+          },
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "ratio": {
+            "description": "future ÷ fund, median of the last bars both traded",
+            "title": "Ratio",
+            "type": "number"
+          },
+          "spread": {
+            "description": "(highest − lowest) ÷ median of those bars",
+            "title": "Spread",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ratio",
+          "bars",
+          "spread",
+          "asOf"
+        ],
+        "title": "ProxyRatio",
+        "type": "object"
+      },
       "RateRow": {
         "additionalProperties": false,
         "description": "One tenor of a government bond curve on the MARKET MONITOR board.",

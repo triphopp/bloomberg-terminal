@@ -92,6 +92,7 @@ import { FearGreedPane } from "../chart/FearGreedPane";
 import { FitRow } from "../chart/FitRow";
 import { FooterGauges } from "../chart/FooterGauges";
 import { useOptionLevels } from "../chart/OptionLevels";
+import { useJoinedLines, useProxyLevels } from "../chart/ProxyLevels";
 import { ValuationStrip } from "../chart/ValuationStrip";
 import { VolumeEventPanel } from "../chart/VolumeEventPanel";
 import { oiStripRoom } from "../chart/oi-profile-overlay";
@@ -114,19 +115,18 @@ import {
   sessionStateOf,
   staleMoveStyle,
 } from "../core/market-session";
+import { SymbolSearchDropdown } from "../core/symbol-search-dropdown";
 import { UsMarketClock } from "../core/us-market-clock";
 import { type CotFlag, cotKeyFor, useCotSnapshot } from "../hooks/useCot";
 import { type FxPair, useFxTicks } from "../hooks/useFxTicks";
 import { useMarketDataQuery } from "../hooks/useMarketDataQuery";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "../hooks/useQuoteStream";
 import { type RateRowData, useRatesCurve } from "../hooks/useRatesCurve";
-import {
-  usePrefetchStockHistory,
-  useStockHistory,
-  useStockQuote,
-  useStockSearch,
-} from "../hooks/useStockData";
+import { usePrefetchStockHistory, useStockHistory, useStockQuote } from "../hooks/useStockData";
+import { useStockDividends } from "../hooks/useStockEvents";
+import { useSymbolSearchBox } from "../hooks/useSymbolSearchBox";
 import { apiGet, errorText } from "../lib/api";
+import { dividendRate } from "../lib/dividend-rate";
 import { patchRowGroups } from "../lib/live-quotes";
 import { calcHurst } from "../lib/market-utils";
 import { fmtPriceStd } from "../lib/number-format";
@@ -134,7 +134,7 @@ import { resolveSymbol } from "../lib/resolve-symbol";
 import { recordSearchHit } from "../lib/search-stats";
 import { openSymbolsOf } from "../lib/stream-cadence";
 import { SCROLLBAR_THIN_LIGHTER } from "../lib/style-constants";
-import { type SymbolSearchItem, displayName, displaySymbol } from "../lib/symbol-display";
+import { displayName, displaySymbol } from "../lib/symbol-display";
 import { ceresColors } from "../lib/theme-config";
 import {
   BUILTIN_TICK_SECTIONS,
@@ -166,6 +166,7 @@ import { CheckChip } from "./check-panel";
 import { FrequentSearchList, MostActiveList, RsRankList } from "./discover-lists";
 import { PinnedAssets } from "./pinned-assets";
 import { SectorRegimeHeatmap } from "./sector-regime-heatmap";
+import { fmtPerShare, wholeUnit } from "./stock/format";
 
 type MarketViewProps = { isDarkMode: boolean };
 
@@ -354,11 +355,15 @@ function fmtFxPrice(id: string, n: number | null | undefined): string {
 /** Chart-panel quote formatting. Rates and FX now reach this panel from the
  *  MARKET MONITOR board, and neither is denominated in dollars: a 10Y yield is
  *  `4.745%`, EUR/USD is `1.15274`, and only equities/indices get a "$". */
-function fmtQuote(symbol: string, n: number | null | undefined): string {
+function fmtQuote(
+  symbol: string,
+  n: number | null | undefined,
+  currency: string | null | undefined
+): string {
   if (n == null) return "—";
   if (isYieldSymbol(symbol)) return `${n.toFixed(3)}%`;
   if (symbol.toUpperCase().endsWith("=X")) return fmtFxPrice(symbol, n);
-  return `$${fmtPrice(n)}`;
+  return fmtPerShare(n, currency);
 }
 
 function fmtBp(bp: number | null | undefined): string {
@@ -985,6 +990,10 @@ interface QuoteField {
   color?: string;
 }
 
+/** An index is quoted in points, though Yahoo names a currency for it. */
+const priceCurrency = (quote: Record<string, unknown>) =>
+  quote.quoteType === "INDEX" ? null : (quote.currency as string | null | undefined);
+
 /**
  * Split the quote into the handful of numbers that move during the session and
  * the reference data that is fixed for the day.
@@ -999,7 +1008,7 @@ function splitQuoteFields(
   hurst?: number | null
 ): { live: QuoteField[]; stat: QuoteField[] } {
   const q = quote as Record<string, number | string | null | undefined>;
-  const price = q.regularMarketPrice as number | undefined;
+  const currency = priceCurrency(quote);
   const chg = q.regularMarketChange as number | undefined;
   const pct = q.regularMarketChangePercent as number | undefined;
   const isUp = (pct ?? 0) >= 0;
@@ -1026,9 +1035,12 @@ function splitQuoteFields(
     session.push({ label: "VOL", value: fmtCompact(q.regularMarketVolume as number) });
 
   if (q.regularMarketOpen != null)
-    stat.push({ label: "OPEN", value: `$${fmtPrice(q.regularMarketOpen as number)}` });
+    stat.push({ label: "OPEN", value: fmtPerShare(q.regularMarketOpen as number, currency) });
   if (q.regularMarketPreviousClose != null)
-    stat.push({ label: "PREV", value: `$${fmtPrice(q.regularMarketPreviousClose as number)}` });
+    stat.push({
+      label: "PREV",
+      value: fmtPerShare(q.regularMarketPreviousClose as number, currency),
+    });
   if (q.fiftyTwoWeekLow != null && q.fiftyTwoWeekHigh != null)
     stat.push({
       label: "52W",
@@ -1042,16 +1054,10 @@ function splitQuoteFields(
     stat.push({ label: "FWD P/E", value: (q.forwardPE as number).toFixed(1) });
   if (q.beta != null) stat.push({ label: "BETA", value: (q.beta as number).toFixed(2) });
   if (q.epsTrailingTwelveMonths != null)
-    stat.push({ label: "EPS", value: `$${(q.epsTrailingTwelveMonths as number).toFixed(2)}` });
-  if (q.dividendYield != null && (q.dividendYield as number) > 0) {
-    const yieldPct = (q.dividendYield as number) * 100;
-    const eps = q.epsTrailingTwelveMonths as number | undefined;
-    const divRate = (yieldPct / 100) * (price ?? 0);
-    // Sanity check: hide if yield > 30% or payout ratio > 200% (bad/stale Yahoo data)
-    const payoutOk = !eps || eps <= 0 || divRate / eps < 2.0;
-    if (yieldPct < 30 && payoutOk)
-      stat.push({ label: "DIV", value: `${yieldPct.toFixed(2)}%`, color: "#4ade80" });
-  }
+    stat.push({
+      label: "EPS",
+      value: fmtPerShare(q.epsTrailingTwelveMonths as number, wholeUnit(currency)),
+    });
   if (hurst != null) {
     const hColor = hurst < 0.45 ? colors.positive : hurst > 0.55 ? colors.negative : colors.text;
     const hLabel = hurst < 0.45 ? "mean-reverting" : hurst > 0.55 ? "trending" : "random walk";
@@ -1073,6 +1079,41 @@ function FieldChip({ field, colors }: { field: QuoteField; colors: typeof ceresC
 }
 
 /**
+ * What a share pays, a year and a month. Its own component inside the box, so the payments are
+ * asked for only when the box opens (the chart's event chips have usually fetched them already).
+ */
+function DividendLines({ symbol, quote }: { symbol: string; quote: Record<string, unknown> }) {
+  const { data, error } = useStockDividends(symbol);
+  const currency = priceCurrency(quote);
+  const line = (label: string, value: string, note = "") => (
+    <span className="col-span-2 whitespace-nowrap">
+      <span className="text-bb-text-sec">{label}:</span>
+      <span className="ml-0.5 font-bold">{value}</span>
+      {note && <span className="text-bb-text-sec"> {note}</span>}
+    </span>
+  );
+  if (!data) return line("DIV", errorText(error) ?? "…");
+  const div = dividendRate(quote, data.dividends ?? [], new Date());
+  if (!div) return line("DIV", "none in the last 12 months");
+  const amount = (n: number, percent: number | null) =>
+    `${fmtPerShare(n, currency)}${percent != null ? ` (${percent.toFixed(2)}%)` : ""}`;
+  return (
+    <>
+      {line("DIV/YEAR", amount(div.year, div.yearPct))}
+      {line("DIV/MONTH", amount(div.month, div.monthPct), "average, year ÷ 12")}
+      {line(
+        "PAID IN 12M",
+        fmtPerShare(div.paid, currency),
+        `in ${div.payments} payment${div.payments === 1 ? "" : "s"}`
+      )}
+    </>
+  );
+}
+
+/** What can pay a dividend at all: no request for an index, a rate, a currency or a future. */
+const PAYS = new Set(["EQUITY", "ETF", "MUTUALFUND"]);
+
+/**
  * Static fundamentals, revealed on demand so they cost no vertical space —
  * behind the header price itself (2026-12-21; was a DETAILS button beside it).
  * Hover opens after a beat (a pointer crossing the header must not flash it),
@@ -1084,9 +1125,17 @@ const STATS_CLOSE_MS = 250;
 
 function QuotePriceDetails({
   fields,
+  symbol,
+  quote,
   colors,
   children,
-}: { fields: QuoteField[]; colors: typeof ceresColors.dark; children: React.ReactNode }) {
+}: {
+  fields: QuoteField[];
+  symbol: string;
+  quote: Record<string, unknown>;
+  colors: typeof ceresColors.dark;
+  children: React.ReactNode;
+}) {
   const { open, setOpen, toggle, pos, wrapRef, triggerRef } = useAnchoredPanel();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clear = () => {
@@ -1135,6 +1184,7 @@ function QuotePriceDetails({
             top: pos.top,
             bottom: pos.bottom,
             background: colors.surface,
+            color: colors.text,
             borderColor: colors.border,
             gridTemplateColumns: "repeat(2, max-content)",
           }}
@@ -1142,6 +1192,7 @@ function QuotePriceDetails({
           {fields.map((f) => (
             <FieldChip key={f.label} field={f} colors={colors} />
           ))}
+          {PAYS.has(String(quote.quoteType)) && <DividendLines symbol={symbol} quote={quote} />}
         </div>
       )}
     </span>
@@ -1652,10 +1703,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     defaultInterval: "1d",
     storageKey: "bloomberg_mkt_chart_timeframe",
   });
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showDropdown, setShowDropdown] = useState(false);
-  const [dropdownIdx, setDropdownIdx] = useState(-1);
+  // SYMBOL <GO>: text, list and RECENT — shared with OPT's symbol box.
+  const search = useSymbolSearchBox();
+  const { input: searchInput, reset: resetSearch, addRecent: addToRecent } = search;
   const [pendingMarketSymbol, setPendingMarketSymbol] = useAtom(marketSearchSymbolAtom);
   const [showVolume, setShowVolume] = useState(true);
   const [showMACD, setShowMACD] = useState(false);
@@ -1673,25 +1723,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const [compareError, setCompareError] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const [focusSignal] = useAtom(focusHeatmapSearchAtom);
-
-  // Recent searches — stored in localStorage
-  const LS_RECENT = "bloomberg_chart_recent";
-  const [recentSymbols, setRecentSymbols] = useState<{ symbol: string; name: string }[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(LS_RECENT) ?? "[]");
-    } catch {
-      return [];
-    }
-  });
-  const addToRecent = useCallback((symbol: string, name: string) => {
-    setRecentSymbols((prev) => {
-      const next = [{ symbol, name }, ...prev.filter((r) => r.symbol !== symbol)].slice(0, 8);
-      try {
-        localStorage.setItem(LS_RECENT, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  }, []);
 
   useEffect(() => {
     const sym = pendingMarketSymbol.trim().toUpperCase();
@@ -1859,17 +1890,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const chartWindows = useAtomValue(chartWindowsAtom);
   const [pins] = useAtom(pinnedAssetsAtom);
 
-  useEffect(() => {
-    setDropdownIdx(-1);
-    if (searchInput.length >= 1) {
-      const t = setTimeout(() => setSearchQuery(searchInput), 300);
-      return () => clearTimeout(t);
-    }
-    setSearchQuery("");
-  }, [searchInput]);
-
-  const searchResult = useStockSearch(searchQuery, searchInput);
-
   const quoteQuery = useStockQuote(selectedSymbol);
   // Zoom out past the oldest bar and the chart loads more history by itself:
   // the candle query follows `effectivePeriod`, which climbs the period ladder
@@ -1911,6 +1931,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const quote = quoteQuery.data;
   // K/BE — strikes + expiry breakevens of the options held on the chart symbol.
   const optionLevels = useOptionLevels(selectedSymbol, quote?.regularMarketPrice ?? null);
+  // GLD OI — on GC=F, the strikes where GLD's open interest is piled.
+  const proxyLevels = useProxyLevels(selectedSymbol, quote?.regularMarketPrice ?? null);
+  const levelLines = useJoinedLines(optionLevels.lines, proxyLevels.lines);
   const sourceCurrency = String(quote?.currency ?? "USD").toUpperCase();
   const sourceFxSymbol = scalingUnit === "NATIVE" ? null : usdPriceSymbol(sourceCurrency);
   const targetFxSymbol = scalingUnit === "NATIVE" ? null : usdPriceSymbol(scalingUnit);
@@ -1957,6 +1980,8 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   );
 
   const headerMove = quoteMove(selectedSymbol, quote);
+  const fmtShown = (n: number | null | undefined) =>
+    fmtQuote(selectedSymbol ?? "", n, quote && priceCurrency(quote));
   const quoteFields = useMemo(
     () =>
       quote
@@ -2231,9 +2256,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     async (split = false) => {
       const typed = searchInput.trim().toUpperCase();
       if (!typed) return;
-      setSearchInput("");
-      setShowDropdown(false);
-      setDropdownIdx(-1);
+      resetSearch();
       searchRef.current?.blur();
       // Typed, not picked — CPALL has to become CPALL.BK before any data fetch
       const sym = await resolveSymbol(typed);
@@ -2249,7 +2272,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       setSelectedLabel(label);
       setSelectedTickId(null);
     },
-    [searchInput, addToRecent, setCompareSymbols, openBeside]
+    [searchInput, resetSearch, addToRecent, setCompareSymbols, openBeside]
   );
 
   const handleSelectSuggestion = useCallback(
@@ -2270,13 +2293,10 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       }
       addToRecent(symbol, dispName || dispSym);
       recordSearchHit(symbol);
-      setSearchInput("");
-      setSearchQuery("");
-      setShowDropdown(false);
-      setDropdownIdx(-1);
+      resetSearch();
       searchRef.current?.blur();
     },
-    [addToRecent, openBeside, setCompareSymbols]
+    [resetSearch, addToRecent, openBeside, setCompareSymbols]
   );
 
   /** A symbol left the comparison: one alone is a normal chart again. */
@@ -3078,16 +3098,10 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         <span style={{ color: colors.text }}>{value}</span>
       </span>
     );
-    const o = fmtQuote(selectedSymbol, chartData[0]?.price);
-    const h = fmtQuote(
-      selectedSymbol,
-      Math.max(...chartData.map((d: { price: number }) => d.price))
-    );
-    const l = fmtQuote(
-      selectedSymbol,
-      Math.min(...chartData.map((d: { price: number }) => d.price))
-    );
-    const c = fmtQuote(selectedSymbol, chartData[chartData.length - 1]?.price);
+    const o = fmtShown(chartData[0]?.price);
+    const h = fmtShown(Math.max(...chartData.map((d: { price: number }) => d.price)));
+    const l = fmtShown(Math.min(...chartData.map((d: { price: number }) => d.price)));
+    const c = fmtShown(chartData[chartData.length - 1]?.price);
     const showAvgVol = heatmapChartType === "area" && showVolume && avgVolume > 0;
     const pct = `${chartTrend ? "▲" : "▼"}${Math.abs(
       ((chartData[chartData.length - 1].price - chartData[0].price) / chartData[0].price) * 100
@@ -3141,44 +3155,24 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
         style={{
           background: "#000",
           color: colors.accent,
-          borderColor: showDropdown ? colors.accent : colors.border,
+          borderColor: search.open ? colors.accent : colors.border,
         }}
         placeholder={chartIsSplit ? "SYMBOL" : "SYMBOL <GO>"}
         value={searchInput}
         onChange={(e) => {
-          setSearchInput(e.target.value.toUpperCase());
-          setShowDropdown(true);
+          search.setInput(e.target.value.toUpperCase());
+          search.setOpen(true);
         }}
-        onFocus={() => setShowDropdown(true)}
-        onBlur={() =>
-          setTimeout(() => {
-            setShowDropdown(false);
-            setDropdownIdx(-1);
-          }, 150)
-        }
+        onFocus={() => search.setOpen(true)}
+        onBlur={() => setTimeout(search.close, 150)}
         onKeyDown={(e) => {
-          const apiItems: SymbolSearchItem[] =
-            (searchResult.data as SymbolSearchItem[] | undefined) ?? [];
-          const items =
-            searchInput.length > 0
-              ? apiItems
-              : recentSymbols.map((r) => ({ symbol: r.symbol, shortname: r.name }));
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setDropdownIdx((i) => Math.min(i + 1, items.length - 1));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setDropdownIdx((i) => Math.max(i - 1, -1));
-          } else if (e.key === "Enter") {
-            if (dropdownIdx >= 0 && items[dropdownIdx]) {
-              const it = items[dropdownIdx];
-              handleSelectSuggestion(it.symbol, it.shortname, isSplitGesture(e));
-            } else {
-              handleSearchSubmit(isSplitGesture(e));
-            }
+          if (search.onArrow(e)) return;
+          if (e.key === "Enter") {
+            const row = search.picked();
+            if (row) handleSelectSuggestion(row.symbol, displayName(row), isSplitGesture(e));
+            else handleSearchSubmit(isSplitGesture(e));
           } else if (e.key === "Escape") {
-            setShowDropdown(false);
-            setDropdownIdx(-1);
+            search.close();
           }
         }}
       />
@@ -3220,12 +3214,17 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
               {selectedLabel || displaySymbol({ symbol: selectedSymbol })}
             </button>
             {quote && (
-              <QuotePriceDetails fields={quoteFields.stat} colors={colors}>
+              <QuotePriceDetails
+                fields={quoteFields.stat}
+                symbol={selectedSymbol}
+                quote={quote}
+                colors={colors}
+              >
                 <span
                   className="text-sm font-bold font-mono whitespace-nowrap shrink-0"
                   style={{ color: colors.text }}
                 >
-                  {fmtQuote(selectedSymbol, quote.regularMarketPrice)}
+                  {fmtShown(quote.regularMarketPrice)}
                 </span>
               </QuotePriceDetails>
             )}
@@ -3448,6 +3447,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                   darkFlowError,
                 }}
                 levels={optionLevels}
+                proxyLevels={proxyLevels}
                 oi={
                   mktOIEligible
                     ? {
@@ -3595,167 +3595,13 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
           {chartRestoreChips}
         </div>
 
-        {/* Dropdown */}
-        {showDropdown &&
-          (() => {
-            const apiItems: SymbolSearchItem[] =
-              (searchResult.data as SymbolSearchItem[] | undefined) ?? [];
-            const isTyping = searchInput.length > 0;
-            const showRecent = !isTyping && recentSymbols.length > 0;
-            const showResults = isTyping && apiItems.length > 0;
-            const showLoading = isTyping && searchResult.isLoading;
-            const showEmpty =
-              isTyping &&
-              !searchResult.isLoading &&
-              apiItems.length === 0 &&
-              searchQuery.length > 0;
-            if (!showRecent && !showResults && !showLoading && !showEmpty) return null;
-            return (
-              <div
-                className="absolute top-full left-0 z-50 w-80 max-w-full border border-t-0 shadow-xl"
-                style={{ backgroundColor: "#050505", borderColor: `${colors.accent}66` }}
-              >
-                {/* Recent searches */}
-                {showRecent && (
-                  <>
-                    <div
-                      className="flex items-center justify-between px-2 py-0.5"
-                      style={{ borderBottom: `1px solid ${colors.border}`, background: "#0a0a0a" }}
-                    >
-                      <span
-                        className="text-[8px] font-bold tracking-widest"
-                        style={{ color: colors.textSecondary }}
-                      >
-                        RECENT
-                      </span>
-                      <button
-                        type="button"
-                        className="text-[8px] hover:opacity-70"
-                        style={{ color: colors.textSecondary }}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setRecentSymbols([]);
-                          try {
-                            localStorage.removeItem(LS_RECENT);
-                          } catch {}
-                        }}
-                      >
-                        CLR
-                      </button>
-                    </div>
-                    {recentSymbols.map((r, idx) => (
-                      <button
-                        key={r.symbol}
-                        type="button"
-                        className="w-full text-left px-2 py-1 text-[10px] flex items-center gap-2 border-b"
-                        style={{
-                          borderColor: colors.border,
-                          color: colors.text,
-                          background: dropdownIdx === idx ? "#0a1628" : "transparent",
-                        }}
-                        onMouseEnter={() => setDropdownIdx(idx)}
-                        onMouseDown={(e) =>
-                          handleSelectSuggestion(r.symbol, r.name, isSplitGesture(e))
-                        }
-                      >
-                        <span
-                          className="font-bold font-mono min-w-16 max-w-[50%] truncate shrink-0"
-                          style={{ color: colors.accent }}
-                          title={r.symbol}
-                        >
-                          {displaySymbol({ symbol: r.symbol })}
-                        </span>
-                        <span
-                          className="truncate flex-1 text-[9px]"
-                          style={{ color: colors.textSecondary }}
-                        >
-                          {r.name !== r.symbol ? r.name : ""}
-                        </span>
-                        <span
-                          className="text-[8px] ml-auto"
-                          style={{ color: `${colors.textSecondary}66` }}
-                        >
-                          ↩
-                        </span>
-                      </button>
-                    ))}
-                  </>
-                )}
-
-                {/* Loading */}
-                {showLoading && (
-                  <div
-                    className="px-2 py-2 flex items-center gap-1.5 text-[10px]"
-                    style={{ color: colors.textSecondary }}
-                  >
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    SEARCHING...
-                  </div>
-                )}
-
-                {/* No results */}
-                {showEmpty && (
-                  <div className="px-2 py-2 text-[10px]" style={{ color: colors.textSecondary }}>
-                    NO RESULTS FOR "{searchQuery}"
-                  </div>
-                )}
-
-                {/* API results */}
-                {showResults && (
-                  <>
-                    <div
-                      className="px-2 py-0.5"
-                      style={{ borderBottom: `1px solid ${colors.border}`, background: "#0a0a0a" }}
-                    >
-                      <span
-                        className="text-[8px] font-bold tracking-widest"
-                        style={{ color: colors.textSecondary }}
-                      >
-                        RESULTS ({apiItems.length})
-                      </span>
-                    </div>
-                    <div className="max-h-48 overflow-y-auto">
-                      {apiItems.map((item, idx: number) => (
-                        <button
-                          key={item.symbol}
-                          type="button"
-                          className="w-full text-left px-2 py-1 text-[10px] flex items-center gap-2 border-b"
-                          style={{
-                            borderColor: colors.border,
-                            color: colors.text,
-                            background: dropdownIdx === idx ? "#0a1628" : "transparent",
-                          }}
-                          onMouseEnter={() => setDropdownIdx(idx)}
-                          onMouseDown={(e) =>
-                            handleSelectSuggestion(
-                              item.symbol,
-                              displayName(item),
-                              isSplitGesture(e)
-                            )
-                          }
-                        >
-                          <span
-                            className="font-bold font-mono min-w-16 max-w-[50%] truncate shrink-0"
-                            style={{ color: colors.accent }}
-                            title={item.symbol}
-                          >
-                            {displaySymbol(item)}
-                          </span>
-                          <span className="truncate flex-1">{displayName(item)}</span>
-                          <span
-                            className="ml-auto shrink-0 text-[9px]"
-                            style={{ color: colors.textSecondary }}
-                          >
-                            {item.exchDisp}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })()}
+        <SymbolSearchDropdown
+          search={search}
+          onPick={(item, e) =>
+            handleSelectSuggestion(item.symbol, displayName(item), isSplitGesture(e))
+          }
+          onClearRecent={search.clearRecent}
+        />
       </div>
 
       {/* Chart tools — one row, analysis tools left, view toggles right. The
@@ -3848,7 +3694,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 drawingOverlay={scalingUnit === "NATIVE" ? heatmapDrawingOverlay : null}
                 eventMarkers={scalingUnit === "NATIVE" ? heatmapEventMarkers : NO_EVENT_MARKERS}
                 referencePriceLine={scalingUnit === "NATIVE" ? extendedHoursPriceLine(quote) : null}
-                priceLines={scalingUnit === "NATIVE" ? optionLevels.lines : undefined}
+                priceLines={scalingUnit === "NATIVE" ? levelLines : undefined}
                 pricePrecision={
                   scalingUnit === "NATIVE"
                     ? undefined
@@ -3978,7 +3824,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                       }}
                       formatter={(v: number, name: string) => {
                         if (name === "volume") return [fmtVolShort(v), "Vol"];
-                        return [fmtQuote(selectedSymbol, v), "Price"];
+                        return [fmtShown(v), "Price"];
                       }}
                       labelStyle={{ color: colors.textSecondary }}
                     />

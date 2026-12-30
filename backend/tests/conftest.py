@@ -120,6 +120,14 @@ def _no_real_rotation_themes(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_proxy_levels(tmp_path, monkeypatch):
+    """No test files levels in this machine's cache or on the Drive (proxy_levels.py)."""
+    import proxy_levels
+    monkeypatch.setattr(proxy_levels, "CACHE_DIR", tmp_path / "proxy-levels")
+    monkeypatch.setattr(proxy_levels, "drive_root", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_gex_log(tmp_path, monkeypatch):
     """No test reads or files a GEX reading in this machine's cache (gex_log.py)."""
     import gex_log

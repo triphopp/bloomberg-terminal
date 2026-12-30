@@ -1573,6 +1573,41 @@ class DividendTotalsOut(_Shape):
 
 
 
+class ProxyRatio(_Shape):
+    ratio: float = Field(description="future ÷ fund, median of the last bars both traded")
+    bars: int
+    spread: float = Field(description="(highest − lowest) ÷ median of those bars")
+    asOf: str = Field(description="UTC start of the latest bar both traded")
+
+
+class ProxyLevel(_Shape):
+    price: float = Field(description="on the future")
+    proxyPrice: float = Field(description="on the fund: the strike, or the zero-gamma price")
+    callOi: float
+    putOi: float
+    rank: int | None = Field(description="1 = most open interest in the band; null = not ranked")
+    callWall: bool
+    putWall: bool
+    zeroGamma: bool
+
+
+class ProxyLevelsOut(_Shape):
+    """GET /api/options/{symbol}/proxy-levels (GC=F ← GLD), ascending by price."""
+
+    symbol: str
+    proxy: str
+    available: bool
+    reason: str | None
+    ratio: ProxyRatio | None
+    oiAsOf: str | None = Field(description="US session the open interest is of")
+    capturedAt: str | None = Field(description="UTC, YYYY-MM-DD HH:MM:SS")
+    live: bool
+    maxDte: int
+    bandPct: float
+    levels: list[ProxyLevel]
+    notes: list[str]
+
+
 # ── /api/v2/portfolio/nav-index (routers/portfolio_v2.py, bt_core::perf) ─────
 
 
@@ -1647,6 +1682,6 @@ SCHEMAS: list[type[BaseModel]] = [
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, ReserveOut, RotationOut, RotationThemesOut,
-    DividendTotalsOut, CashAdjustmentOut, NavIndexOut,
+    DividendTotalsOut, CashAdjustmentOut, ProxyLevelsOut, NavIndexOut,
     AppErrorsOut,
 ]

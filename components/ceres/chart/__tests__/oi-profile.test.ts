@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   MIN_ROW_PX,
   OI_ALL_DTE,
+  isHighOi,
   oiLevelTags,
   oiProfileEligible,
   oiStripLayout,
@@ -110,11 +111,37 @@ test("labels go on the largest rows of a side, never two within the gap", () => 
 });
 
 test("MAX / C / P tags: one per strike, names joined when they share one", () => {
-  assert.deepEqual(oiLevelTags({ maxOiStrike: 100, callMaxStrike: 100, putMaxStrike: 75 }), [
-    { strike: 100, label: "MAX·C", kind: "max" },
-    { strike: 75, label: "P", kind: "put" },
-  ]);
-  assert.deepEqual(oiLevelTags({ maxOiStrike: null, callMaxStrike: null, putMaxStrike: null }), []);
+  const strikes = [
+    { strike: 75, callOi: 0, putOi: 500 },
+    { strike: 100, callOi: 900, putOi: 100 },
+  ];
+  assert.deepEqual(
+    oiLevelTags({ strikes, maxOiStrike: 100, callMaxStrike: 100, putMaxStrike: 75 }),
+    [
+      { strike: 100, label: "MAX·C", kind: "max", high: true },
+      { strike: 75, label: "P", kind: "put", high: false },
+    ]
+  );
+  assert.deepEqual(
+    oiLevelTags({ strikes: [], maxOiStrike: null, callMaxStrike: null, putMaxStrike: null }),
+    []
+  );
+});
+
+test("a strike is high (solid line) from two thirds of the MAX strike's calls + puts", () => {
+  const profile = {
+    maxOiStrike: 60,
+    strikes: [
+      { strike: 20, callOi: 100, putOi: 499 },
+      { strike: 50, callOi: 200, putOi: 400 },
+      { strike: 60, callOi: 500, putOi: 400 },
+    ],
+  };
+  assert.ok(isHighOi(profile, 60)); // MAX itself
+  assert.ok(isHighOi(profile, 50)); // 600 of 900
+  assert.ok(!isHighOi(profile, 20)); // 599 of 900
+  assert.ok(!isHighOi(profile, 55)); // not in the profile
+  assert.ok(!isHighOi({ strikes: [], maxOiStrike: null }, 60));
 });
 
 test("strip width follows the pane, held to 112–160 px; window labels", () => {

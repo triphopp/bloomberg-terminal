@@ -10,8 +10,9 @@
  * Grid logic is `lib/iv-minimum.ts` `sviHeatmap` (pure, tested).
  *
  * Used twice: OPT → the IV SMILE panel's SURFACE view (`IvSmilePanel`, SMILE | SURFACE;
- * a row click shows that expiry's smile), and the stock page's options workbench → VOL
- * SURFACE (`OptionsTab`; OPT hides that tab — it would be the same picture twice).
+ * a row click shows that expiry's smile), and the options workbench → VOL SURFACE
+ * (`OptionsTab`; OPT hides that tab — it would be the same picture twice — and the stock page,
+ * which showed it, has had no options tab since 2026-12-29).
  *
  * Finding a strike (2026-12-17): columns are listed strikes, not bare percentages
  * (`lib/surface-columns.ts`); FIND K gives a typed strike its own column; SIDE says whether a

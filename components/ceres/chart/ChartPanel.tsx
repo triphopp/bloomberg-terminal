@@ -29,6 +29,7 @@ import { IndicatorLegend } from "./IndicatorLegend";
 import { IndicatorPicker } from "./IndicatorPicker";
 import { type ChartPriceLine, ModularChart } from "./ModularChart";
 import { useOptionLevels } from "./OptionLevels";
+import { useJoinedLines, useProxyLevels } from "./ProxyLevels";
 import { TimeframeControls } from "./TimeframeRow";
 import { ValuationStrip } from "./ValuationStrip";
 import { VolumeEventPanel } from "./VolumeEventPanel";
@@ -271,8 +272,10 @@ export function ChartPanel({
   // K/BE — the options held on this symbol. A parent that draws its own lines
   // (PORT's payoff calculator: the legs being typed) keeps the chart to those.
   const optionLevels = useOptionLevels(symbol, price);
+  const proxyLevels = useProxyLevels(symbol, price);
+  const levelLines = useJoinedLines(optionLevels.lines, proxyLevels.lines);
   const ownLines = !!priceLines?.length;
-  const chartPriceLines = ownLines ? priceLines : optionLevels.lines;
+  const chartPriceLines = ownLines ? priceLines : levelLines;
 
   // Bars left of this are indicator warm-up: on the chart (scroll left to see
   // them) but not part of the window the user picked, so not in its stats.
@@ -419,6 +422,7 @@ export function ChartPanel({
                 darkFlowError,
               }}
               levels={ownLines ? null : optionLevels}
+              proxyLevels={ownLines ? null : proxyLevels}
               oi={
                 oiEligible
                   ? {

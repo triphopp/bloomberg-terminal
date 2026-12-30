@@ -8,6 +8,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   cashRequestAtom,
   isDarkModeAtom,
+  portfolioOptionsRequestAtom,
   portfolioTabRequestAtom,
   toolsRequestAtom,
 } from "../../atoms";
@@ -136,9 +137,15 @@ export function PortfolioView() {
   const [toolsRequest, setToolsRequest] = useAtom(toolsRequestAtom);
   // A loan another screen asked for lives on CASH; LoansPanel there picks it and clears the request.
   const cashRequest = useAtomValue(cashRequestAtom);
+  const [optionsRequest, setOptionsRequest] = useAtom(portfolioOptionsRequestAtom);
   const [portfolioSub, setPortfolioSub] = useState<PortfolioSub>(
-    cashRequest ? "cash" : "positions"
+    cashRequest ? "cash" : optionsRequest ? "options" : "positions"
   );
+  useEffect(() => {
+    if (!optionsRequest) return;
+    setPortfolioSub("options");
+    setOptionsRequest(false);
+  }, [optionsRequest, setOptionsRequest]);
   useEffect(() => {
     if (cashRequest) setPortfolioSub("cash");
   }, [cashRequest]);

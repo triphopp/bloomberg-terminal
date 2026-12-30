@@ -394,11 +394,7 @@ export const CheckPanel = memo(function CheckPanel({
                 <span className={`block ${fsSmall} text-bb-text-sec`}>{riskMeaning(c)}</span>
               )}
               {c.detail && (
-                <span
-                  className={`block truncate ${fsSmall}`}
-                  style={{ color: colors.textDimmed }}
-                  title={c.detail}
-                >
+                <span className={`block ${fsSmall}`} style={{ color: colors.textDimmed }}>
                   <ImpactDetail text={c.detail} impact={c.impact} daysUntil={c.days_until} />
                 </span>
               )}

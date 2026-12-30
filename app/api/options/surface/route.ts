@@ -12,8 +12,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const url = `${PYTHON_API}/api/options/${encodeURIComponent(symbol.toUpperCase())}/surface`;
-    const saved = searchParams.get("saved");
-    const res = await fetch(saved ? `${url}?saved=${encodeURIComponent(saved)}` : url, {
+    const params = new URLSearchParams();
+    for (const key of ["saved", "reach"]) {
+      const value = searchParams.get(key);
+      if (value) params.set(key, value);
+    }
+    const res = await fetch(`${url}?${params}`, {
       signal: AbortSignal.timeout(60_000), // surface is slower (multiple fetches)
       cache: "no-store",
     });

@@ -203,6 +203,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
         "term": ("/api/options/{symbol}/surface", {"saved": "auto"},
                  "OPT term structure: per expiry (first 10) the ATM IV, 90% put and 110% call IV, skew (put − call, "
                  "vol points) and the ±1 sigma expected move — Yahoo's IV per contract, not the smile panel's CRR/B-76 IV"),
+        "cone": ("/api/options/{symbol}/surface", {"saved": "auto", "reach": "47"},
+                 "OPT CONE · 45D: the same rows as `term`, read on past the first 10 expiries to the first one 45+ days "
+                 "out. The page's ±1 sigma at exactly 45 days lies between the two expiries around it: variance "
+                 "(the move in percent, squared) linear in days. How wide the options price the move, never a direction"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
                      "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
         "gex": ("/api/options/{symbol}/gex", {},
@@ -755,6 +759,7 @@ _SHAPES: dict[tuple[str, str], Shape] = {
     ("stock", "options"): _options,
     ("options", "chain"): _options,
     ("options", "term"): _surface,
+    ("options", "cone"): _surface,
     ("options", "gex"): _gex,
     ("options", "gex-flow"): _gex,
     ("options", "dte"): _dte,

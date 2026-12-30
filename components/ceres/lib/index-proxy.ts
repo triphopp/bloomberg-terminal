@@ -136,6 +136,11 @@ export const INDEX_PROXY: Readonly<Record<string, string>> = {
 /** Indices Yahoo lists options for — OPT keeps their own chain. */
 const OPTIONABLE_INDEX = new Set(["^SPX", "^NDX", "^RUT", "^VIX", "^XSP", "^OEX", "^DJX"]);
 
+/** An index whose own option chain Yahoo lists (^SPX, ^VIX …). */
+export function hasOwnIndexChain(symbol: string): boolean {
+  return OPTIONABLE_INDEX.has(symbol.toUpperCase());
+}
+
 /** The fund that stands in for `symbol`, or null when it needs none / has none. */
 export function proxyFor(symbol: string | null | undefined): string | null {
   if (!symbol) return null;

@@ -340,6 +340,16 @@ def record_gex(now: datetime | None = None) -> int:
     return done
 
 
+def record_proxy_levels(now: datetime | None = None) -> int:
+    """GLD's levels on GC=F, the first good reading of the session (proxy_levels.py)."""
+    import proxy_levels
+    try:
+        return proxy_levels.record(now)
+    except Exception as exc:  # noqa: BLE001 — must not stop the pass
+        logger.warning("proxy levels: %s", exc)
+        return 0
+
+
 def backfill_gex(now: datetime | None = None) -> int:
     import option_oi
     import tape_store
@@ -357,6 +367,8 @@ def run_pass() -> None:
         logger.info("oi snapshot: first one of %s", ", ".join(new))
     if n := record_gex(now):
         logger.info("gex log: %d readings filed", n)
+    if n := record_proxy_levels(now):
+        logger.info("proxy levels: %d sessions kept", n)
     if chain_store.is_open(now):
         _set("market_open")
         return

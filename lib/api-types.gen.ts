@@ -2471,6 +2471,89 @@ export interface components {
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
         };
+        /** ProxyLevel */
+        ProxyLevel: {
+            /** Calloi */
+            callOi: number;
+            /** Callwall */
+            callWall: boolean;
+            /**
+             * Price
+             * @description on the future
+             */
+            price: number;
+            /**
+             * Proxyprice
+             * @description on the fund: the strike, or the zero-gamma price
+             */
+            proxyPrice: number;
+            /** Putoi */
+            putOi: number;
+            /** Putwall */
+            putWall: boolean;
+            /**
+             * Rank
+             * @description 1 = most open interest in the band; null = not ranked
+             */
+            rank: number | null;
+            /** Zerogamma */
+            zeroGamma: boolean;
+        };
+        /**
+         * ProxyLevelsOut
+         * @description GET /api/options/{symbol}/proxy-levels (GC=F ← GLD), ascending by price.
+         */
+        ProxyLevelsOut: {
+            /** Available */
+            available: boolean;
+            /** Bandpct */
+            bandPct: number;
+            /**
+             * Capturedat
+             * @description UTC, YYYY-MM-DD HH:MM:SS
+             */
+            capturedAt: string | null;
+            /** Levels */
+            levels: components["schemas"]["ProxyLevel"][];
+            /** Live */
+            live: boolean;
+            /** Maxdte */
+            maxDte: number;
+            /** Notes */
+            notes: string[];
+            /**
+             * Oiasof
+             * @description US session the open interest is of
+             */
+            oiAsOf: string | null;
+            /** Proxy */
+            proxy: string;
+            ratio: components["schemas"]["ProxyRatio"] | null;
+            /** Reason */
+            reason: string | null;
+            /** Symbol */
+            symbol: string;
+        };
+        /** ProxyRatio */
+        ProxyRatio: {
+            /**
+             * Asof
+             * @description UTC start of the latest bar both traded
+             */
+            asOf: string;
+            /** Bars */
+            bars: number;
+            /**
+             * Ratio
+             * @description future ÷ fund, median of the last bars both traded
+             */
+            ratio: number;
+            /**
+             * Spread
+             * @description (highest − lowest) ÷ median of those bars
+             */
+            spread: number;
+        };
         /**
          * RateRow
          * @description One tenor of a government bond curve on the MARKET MONITOR board.

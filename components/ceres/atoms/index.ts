@@ -131,6 +131,10 @@ export const toolsRequestAtom = atom<ToolsRequest | null>(null);
 // (ReservePanel: comes into sight) and resets it to null.
 export const cashRequestAtom = atom<{ loanId: string } | null>(null);
 
+// PORT → OPTIONS (it hangs under POSITIONS, so it has no tab to request) — OPT's
+// title when the book holds options on its symbol. PortfolioView consumes it.
+export const portfolioOptionsRequestAtom = atom(false);
+
 // A day (and category) the CAL view is asked to open on — an alert no thesis
 // claims, TAIL's event strip. CalendarView consumes it and resets it to null.
 export const calendarRequestAtom = atom<{ date?: string; category?: string } | null>(null);
@@ -240,6 +244,14 @@ export const chartRegressionOptsAtom = atomWithStorage<{
 }>(
   "chart:regression-opts",
   { mode: "stddev", stdDevMult: 2, tauPct: 10, extend: true },
+  undefined,
+  { getOnInit: true }
+);
+
+/** Chart → GLD OI: GLD's open-interest strikes on the GC=F chart (`chart/ProxyLevels.tsx`). */
+export const chartShowProxyLevelsAtom = atomWithStorage<boolean>(
+  "chart:proxy-levels",
+  true,
   undefined,
   { getOnInit: true }
 );
