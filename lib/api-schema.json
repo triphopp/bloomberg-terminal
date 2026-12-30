@@ -1084,6 +1084,45 @@
         "title": "ChainQuotes",
         "type": "object"
       },
+      "CompareOut": {
+        "additionalProperties": false,
+        "description": "GET /api/peers?symbols= — named companies, any market.",
+        "properties": {
+          "companies": {
+            "items": {
+              "$ref": "#/components/schemas/PeerCompany"
+            },
+            "title": "Companies",
+            "type": "array"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/PeerMeasure"
+            },
+            "title": "Measures",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "measures",
+          "companies",
+          "missing",
+          "read_at"
+        ],
+        "title": "CompareOut",
+        "type": "object"
+      },
       "DarkDay": {
         "additionalProperties": false,
         "properties": {
@@ -1594,6 +1633,373 @@
           "years"
         ],
         "title": "DividendTotalsOut",
+        "type": "object"
+      },
+      "EpsQuarter": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = reported, but no filing on record belongs to it",
+            "title": "End"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "filed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filed"
+          },
+          "gaap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "diluted, as last filed",
+            "title": "Gaap"
+          },
+          "gaap_first": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "as first filed: what was known on `filed`",
+            "title": "Gaap First"
+          },
+          "reported": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "day of the report",
+            "title": "Reported"
+          },
+          "same": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`street` is the GAAP figure; null = one of them is missing",
+            "title": "Same"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the figure estimates are measured against; what it is = `basis`",
+            "title": "Street"
+          },
+          "worked": {
+            "description": "not filed as a quarter: the year less nine months, mostly within 3 cents, further off when the share count moved a lot",
+            "title": "Worked",
+            "type": "boolean"
+          },
+          "year_gaap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "twelve months to this quarter: the sum of four quarters",
+            "title": "Year Gaap"
+          },
+          "year_street": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year Street"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "gaap",
+          "gaap_first",
+          "filed",
+          "worked",
+          "reported",
+          "street",
+          "expected",
+          "same",
+          "year_gaap",
+          "year_street"
+        ],
+        "title": "EpsQuarter",
+        "type": "object"
+      },
+      "EpsSeriesOut": {
+        "additionalProperties": false,
+        "description": "GET /api/company/eps/{symbol} — EPS by quarter, in today's shares, oldest first.",
+        "properties": {
+          "agreed": {
+            "description": "… in which they are the same",
+            "title": "Agreed",
+            "type": "integer"
+          },
+          "basis": {
+            "description": "what `street` is, read from the last 8 quarters",
+            "enum": [
+              "GAAP",
+              "non-GAAP",
+              "unknown"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "compared": {
+            "description": "quarters of those that have both figures",
+            "title": "Compared",
+            "type": "integer"
+          },
+          "gaap": {
+            "description": "where GAAP comes from; none = no EPS on file at the SEC",
+            "enum": [
+              "SEC",
+              "none",
+              "failed"
+            ],
+            "title": "Gaap",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "quarters": {
+            "items": {
+              "$ref": "#/components/schemas/EpsQuarter"
+            },
+            "title": "Quarters",
+            "type": "array"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/EpsSplit"
+            },
+            "title": "Splits",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "year_gaap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpsTwelveMonths"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "year_street": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpsTwelveMonths"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/EpsYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "basis",
+          "compared",
+          "agreed",
+          "gaap",
+          "note",
+          "year_gaap",
+          "year_street",
+          "quarters",
+          "years",
+          "splits"
+        ],
+        "title": "EpsSeriesOut",
+        "type": "object"
+      },
+      "EpsSplit": {
+        "additionalProperties": false,
+        "properties": {
+          "counted": {
+            "description": "false = a spin-off Yahoo lists as a split: the share count did not move",
+            "title": "Counted",
+            "type": "boolean"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "ratio": {
+            "title": "Ratio",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "ratio",
+          "counted"
+        ],
+        "title": "EpsSplit",
+        "type": "object"
+      },
+      "EpsTwelveMonths": {
+        "additionalProperties": false,
+        "properties": {
+          "to": {
+            "description": "GAAP: end of the last quarter in it; street: day of the last report in it",
+            "title": "To",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "to"
+        ],
+        "title": "EpsTwelveMonths",
+        "type": "object"
+      },
+      "EpsYear": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "filed": {
+            "title": "Filed",
+            "type": "string"
+          },
+          "gaap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gaap"
+          },
+          "gaap_first": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gaap First"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sum of its four quarters",
+            "title": "Street"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "filed",
+          "gaap",
+          "gaap_first",
+          "street"
+        ],
+        "title": "EpsYear",
         "type": "object"
       },
       "FootprintCandle": {
@@ -5472,6 +5878,533 @@
           "prints"
         ],
         "title": "OrderflowProgress",
+        "type": "object"
+      },
+      "PeerCompany": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how its own description begins; null = not read yet",
+            "title": "About"
+          },
+          "alike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "0-100, how much its description shares with the company's; business scope only",
+            "title": "Alike"
+          },
+          "books": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "currency of its statements: that of `revenue`",
+            "title": "Books"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Yahoo's label",
+            "title": "Industry"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ratings": {
+            "description": "in the order of `factors`, 0-100; empty for a company of no group",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Ratings",
+            "type": "array"
+          },
+          "shared": {
+            "description": "the words they share, the most telling first",
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "values": {
+            "description": "in the order of `measures`; null = none, or one without meaning",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "currency",
+          "books",
+          "industry",
+          "about",
+          "alike",
+          "shared",
+          "ratings",
+          "values"
+        ],
+        "title": "PeerCompany",
+        "type": "object"
+      },
+      "PeerFactor": {
+        "additionalProperties": false,
+        "description": "What is rated (`peers.FACTORS`), overall first.",
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the `group` of the measures it is made of; null = overall",
+            "title": "Group"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "says": {
+            "title": "Says",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "label",
+          "says"
+        ],
+        "title": "PeerFactor",
+        "type": "object"
+      },
+      "PeerGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "by": {
+            "description": "whose classification; words = by what each company says it does",
+            "enum": [
+              "SET",
+              "Yahoo",
+              "words"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "companies": {
+            "title": "Companies",
+            "type": "integer"
+          },
+          "counted": {
+            "description": "lines the source lists, before share classes are merged",
+            "title": "Counted",
+            "type": "integer"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the least market value of a company in it",
+            "title": "Floor"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "resting": {
+            "description": "Yahoo refused more of them for now",
+            "title": "Resting",
+            "type": "boolean"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "unread": {
+            "description": "descriptions still to be read: the group can change until 0",
+            "title": "Unread",
+            "type": "integer"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "by",
+          "where",
+          "floor",
+          "as_of",
+          "companies",
+          "counted",
+          "stale",
+          "unread",
+          "resting"
+        ],
+        "title": "PeerGroup",
+        "type": "object"
+      },
+      "PeerMeasure": {
+        "additionalProperties": false,
+        "description": "What is compared (`peers.MEASURES`): the page writes labels, groups and directions from it.",
+        "properties": {
+          "better": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "low"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "which end is the good one; null = neither",
+            "title": "Better"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "says": {
+            "title": "Says",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "times",
+              "percent",
+              "years",
+              "money",
+              "number"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "label",
+          "unit",
+          "better",
+          "says"
+        ],
+        "title": "PeerMeasure",
+        "type": "object"
+      },
+      "PeerScopes": {
+        "additionalProperties": false,
+        "properties": {
+          "business": {
+            "title": "Business",
+            "type": "string"
+          },
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when it holds the same companies",
+            "title": "Sector"
+          }
+        },
+        "required": [
+          "business",
+          "industry",
+          "sector"
+        ],
+        "title": "PeerScopes",
+        "type": "object"
+      },
+      "PeerStanding": {
+        "additionalProperties": false,
+        "properties": {
+          "below": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percent of the other companies that are lower",
+            "title": "Below"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a quarter of them are above this",
+            "title": "High"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a quarter of them are below this",
+            "title": "Low"
+          },
+          "middle": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Middle"
+          },
+          "n": {
+            "description": "companies that have the figure",
+            "title": "N",
+            "type": "integer"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1 = the highest",
+            "title": "Place"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "n",
+          "low",
+          "middle",
+          "high",
+          "below",
+          "place"
+        ],
+        "title": "PeerStanding",
+        "type": "object"
+      },
+      "PeersOut": {
+        "additionalProperties": false,
+        "description": "GET /api/peers/{symbol} — a company against those of its business, industry or sector.",
+        "properties": {
+          "companies": {
+            "items": {
+              "$ref": "#/components/schemas/PeerCompany"
+            },
+            "title": "Companies",
+            "type": "array"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/PeerFactor"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PeerGroup"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/PeerMeasure"
+            },
+            "title": "Measures",
+            "type": "array"
+          },
+          "nearest": {
+            "description": "the closest in market value; in the business scope the likest",
+            "items": {
+              "type": "string"
+            },
+            "title": "Nearest",
+            "type": "array"
+          },
+          "ratings": {
+            "description": "0-100: its place in the group per factor; null = too few figures",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Ratings",
+            "type": "array"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "business",
+              "industry",
+              "sector"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scopes": {
+            "$ref": "#/components/schemas/PeerScopes"
+          },
+          "standing": {
+            "items": {
+              "$ref": "#/components/schemas/PeerStanding"
+            },
+            "title": "Standing",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "scope",
+          "group",
+          "scopes",
+          "measures",
+          "factors",
+          "ratings",
+          "standing",
+          "nearest",
+          "companies",
+          "read_at"
+        ],
+        "title": "PeersOut",
         "type": "object"
       },
       "PortfolioAccount": {

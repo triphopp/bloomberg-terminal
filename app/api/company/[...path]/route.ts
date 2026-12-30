@@ -2,9 +2,10 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { PYTHON_API } from "@/lib/constants";
 
-const ALLOWED = new Set(["outlook", "filings", "xbrl", "debt"]);
+const ALLOWED = new Set(["outlook", "filings", "xbrl", "debt", "eps"]);
 
 // GET /api/company/outlook/MU · /api/company/filings/MU · /api/company/xbrl/MU?period=annual
+// · /api/company/eps/MU (any market: GAAP is there for US companies only)
 // · /api/company/debt/MU (first read of a symbol: annual report + prospectuses + OpenFIGI, up to ~60 s)
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;

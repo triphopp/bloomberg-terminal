@@ -1377,7 +1377,7 @@ def stock_estimates(symbol: str):
             eh_list = []
             for period, row in eh.iterrows():
                 eh_list.append({
-                    "period":       str(period),
+                    "period":       str(period)[:10],  # a day; pandas adds 00:00:00
                     "epsEstimate":  _safe_float(row.get("epsEstimate")),
                     "epsActual":    _safe_float(row.get("epsActual")),
                     "epsDifference": _safe_float(row.get("epsDifference")),

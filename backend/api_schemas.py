@@ -1694,7 +1694,155 @@ class AppErrorsOut(_Shape):
 
     hours: float
     errors: list[AppError]
+
+
+# ── /api/peers ──────────────────────────────────────────────────────────────
+
+
+class PeerMeasure(_Shape):
+    """What is compared (`peers.MEASURES`): the page writes labels, groups and directions from it."""
+
+    key: str
+    group: str
+    label: str
+    unit: Literal["times", "percent", "years", "money", "number"]
+    better: Literal["high", "low"] | None = Field(description="which end is the good one; null = neither")
+    says: str
+
+
+class PeerCompany(_Shape):
+    symbol: str
+    name: str
+    currency: str | None
+    books: str | None = Field(description="currency of its statements: that of `revenue`")
+    industry: str | None = Field(description="Yahoo's label")
+    about: str | None = Field(description="how its own description begins; null = not read yet")
+    alike: float | None = Field(description="0-100, how much its description shares with the company's; business scope only")
+    shared: list[str] = Field(description="the words they share, the most telling first")
+    ratings: list[float | None] = Field(description="in the order of `factors`, 0-100; empty for a company of no group")
+    values: list[float | None] = Field(description="in the order of `measures`; null = none, or one without meaning")
+
+
+class PeerGroup(_Shape):
+    name: str
+    by: Literal["SET", "Yahoo", "words"] = Field(description="whose classification; words = by what each company says it does")
+    where: str
+    floor: float | None = Field(description="the least market value of a company in it")
+    as_of: str | None
+    companies: int
+    counted: int = Field(description="lines the source lists, before share classes are merged")
+    stale: bool
+    unread: int = Field(description="descriptions still to be read: the group can change until 0")
+    resting: bool = Field(description="Yahoo refused more of them for now")
+
+
+class PeerFactor(_Shape):
+    """What is rated (`peers.FACTORS`), overall first."""
+
+    key: str
+    group: str | None = Field(description="the `group` of the measures it is made of; null = overall")
+    label: str
+    says: str
+
+
+class PeerStanding(_Shape):
+    key: str
+    value: float | None
+    n: int = Field(description="companies that have the figure")
+    low: float | None = Field(description="a quarter of them are below this")
+    middle: float | None
+    high: float | None = Field(description="a quarter of them are above this")
+    below: float | None = Field(description="percent of the other companies that are lower")
+    place: int | None = Field(description="1 = the highest")
+
+
+class PeerScopes(_Shape):
+    business: str
+    industry: str
+    sector: str | None = Field(description="null when it holds the same companies")
+
+
+class PeersOut(_Shape):
+    """GET /api/peers/{symbol} — a company against those of its business, industry or sector."""
+
+    symbol: str
+    scope: Literal["business", "industry", "sector"]
+    group: PeerGroup
+    scopes: PeerScopes
+    measures: list[PeerMeasure]
+    factors: list[PeerFactor]
+    ratings: list[float | None] = Field(description="0-100: its place in the group per factor; null = too few figures")
+    standing: list[PeerStanding]
+    nearest: list[str] = Field(description="the closest in market value; in the business scope the likest")
+    companies: list[PeerCompany]
+    read_at: str
+
+
+class CompareOut(_Shape):
+    """GET /api/peers?symbols= — named companies, any market."""
+
+    measures: list[PeerMeasure]
+    companies: list[PeerCompany]
+    missing: list[str]
+    read_at: str
+
+
+# ── /api/company/eps ────────────────────────────────────────────────────────
+
+class EpsQuarter(_Shape):
+    start: str | None
+    end: str | None = Field(description="null = reported, but no filing on record belongs to it")
+    gaap: float | None = Field(description="diluted, as last filed")
+    gaap_first: float | None = Field(description="as first filed: what was known on `filed`")
+    filed: str | None
+    worked: bool = Field(description="not filed as a quarter: the year less nine months, mostly within 3 cents, further off when the share count moved a lot")
+    reported: str | None = Field(description="day of the report")
+    street: float | None = Field(description="the figure estimates are measured against; what it is = `basis`")
+    expected: float | None
+    same: bool | None = Field(description="`street` is the GAAP figure; null = one of them is missing")
+    year_gaap: float | None = Field(description="twelve months to this quarter: the sum of four quarters")
+    year_street: float | None
+
+
+class EpsYear(_Shape):
+    start: str
+    end: str
+    filed: str
+    gaap: float | None
+    gaap_first: float | None
+    street: float | None = Field(description="sum of its four quarters")
+
+
+class EpsTwelveMonths(_Shape):
+    value: float
+    to: str = Field(description="GAAP: end of the last quarter in it; street: day of the last report in it")
+
+
+class EpsSplit(_Shape):
+    date: str
+    ratio: float
+    counted: bool = Field(description="false = a spin-off Yahoo lists as a split: the share count did not move")
+
+
+class EpsSeriesOut(_Shape):
+    """GET /api/company/eps/{symbol} — EPS by quarter, in today's shares, oldest first."""
+
+    symbol: str
+    basis: Literal["GAAP", "non-GAAP", "unknown"] = Field(description="what `street` is, read from the last 8 quarters")
+    compared: int = Field(description="quarters of those that have both figures")
+    agreed: int = Field(description="… in which they are the same")
+    gaap: Literal["SEC", "none", "failed"] = Field(description="where GAAP comes from; none = no EPS on file at the SEC")
+    note: str | None
+    year_gaap: EpsTwelveMonths | None
+    year_street: EpsTwelveMonths | None
+    quarters: list[EpsQuarter]
+    years: list[EpsYear]
+    splits: list[EpsSplit]
+
+
 SCHEMAS: list[type[BaseModel]] = [
+    EpsSeriesOut,
+    PeersOut, CompareOut,
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
     ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,

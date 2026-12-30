@@ -86,7 +86,7 @@ export function DiagnosticsSubTab({ data, colors }: { data: StressResponse; colo
         detail={
           e.ladder_completeness == null
             ? "no maturity tags filed"
-            : `filed buckets = ${fmtPct(e.ladder_completeness, 0)} of total debt${e.ladder_as_of ? ` · as of ${e.ladder_as_of}` : ""}${e.ladder_stale ? " · STALE" : ""}`
+            : `${e.ladder_source === "bonds" ? "bonds by due date" : "filed buckets"} = ${fmtPct(e.ladder_completeness, 0)} of total debt${e.ladder_as_of ? ` · as of ${e.ladder_as_of}` : ""}${e.ladder_stale ? " · STALE" : ""}`
         }
         colors={colors}
       />

@@ -2,8 +2,8 @@
 
 /**
  * Company panels that more than one view shows, each loaded through this one `import()`:
- * DCF, MARKET STATE and RATE STRESS (the stock page and NEWS → WATCHLIST) and the company
- * outlook (the stock page and NEWS → POLYMARKET).
+ * DCF and RATE STRESS (the stock page and NEWS → WATCHLIST) and the company outlook (the stock
+ * page and NEWS → POLYMARKET). MARKET STATE is here for WATCHLIST alone since 2026-12-29.
  *
  * Turbopack copies a module into every lazy view that imports it statically. Before
  * 2026-12-11 the stock page imported these panels and WATCHLIST loaded them lazily, so DCF and
@@ -11,9 +11,7 @@
  * other downloaded them again. Through here DCF and RATE STRESS are one chunk each; the outlook
  * is two small ones (~6 KB, the views differ in what they have loaded already).
  *
- * Measure before moving a panel here (`next build`, then count the chunk files that hold the
- * panel): MARKET STATE was emitted twice when lazy on both sides and once when the stock page
- * imports it statically, so the stock page keeps that static import.
+ * Measure before moving a panel here (`next build`, then count the chunk files that hold it).
  */
 
 import dynamic from "next/dynamic";

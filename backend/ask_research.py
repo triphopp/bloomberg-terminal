@@ -29,6 +29,9 @@ COMPANY_KINDS: dict[str, str] = {
     "balance-sheet": "balance sheet, annual and quarterly",
     "ratios": "profitability, leverage, valuation, growth, per-share",
     "xbrl": "quarterly line items as filed with the SEC (US issuers): revenue, margins, capex, buybacks …",
+    "eps": "EPS by quarter and year in today's shares, GAAP (as filed with the SEC, US companies) beside the figure "
+           "analysts count (`street`; `basis` says whether it is the company's non-GAAP figure). Compare a forward EPS "
+           "or forward P/E with `year_street`, never with the GAAP one",
     "estimates": "consensus EPS and revenue estimates, revisions, surprise history",
     "analyst": "price targets, recommendation counts, upgrades and downgrades",
     "earnings-calendar": "past and next earnings dates with estimate and actual EPS",
@@ -66,7 +69,7 @@ def company_data(get: Get, symbol: str, kind: str, points: int, max_chars: int) 
         raise RuntimeError(f"no kind '{kind}' — one of {', '.join(COMPANY_KINDS)}")
     if not symbol:
         raise RuntimeError("symbol is required")
-    path = f"/api/company/xbrl/{symbol}" if kind == "xbrl" else f"/api/stock/{kind}/{symbol}"
+    path = f"/api/company/{kind}/{symbol}" if kind in ("xbrl", "eps") else f"/api/stock/{kind}/{symbol}"
     return ask_pages.fit(get(path, timeout=90), points, max_chars)
 
 

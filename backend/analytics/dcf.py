@@ -36,6 +36,14 @@ def _clamp(value: float, lo: float, hi: float) -> float:
     return min(hi, max(lo, value))
 
 
+def _off_cycle(margin: float | None, usual: float | None) -> bool:
+    """The margin of the last twelve months is half as much again as the company's usual one, or
+    less than two thirds of it: a price year, not a level to carry seven years ahead."""
+    if margin is None or usual is None or margin <= 0 or usual <= 0:
+        return False
+    return not usual / 1.5 <= margin <= usual * 1.5
+
+
 def choose_model(inputs: dict[str, Any]) -> dict[str, Any]:
     """Recommend a model without preventing an analyst override."""
     sector = str(inputs.get("sector") or "").lower()
@@ -56,6 +64,11 @@ def choose_model(inputs: dict[str, Any]) -> dict[str, Any]:
     elif sector in {"energy", "basic materials"} and revenue_volatility >= 0.18:
         model = "normalized_cycle"
         reason = "Cyclical revenue is volatile; the model normalizes revenue and margin instead of extending the latest year."
+    elif sector in {"energy", "basic materials"} and _off_cycle(margin, _number(inputs.get("normalized_margin"))):
+        # The inputs are the last four quarters (2026-12-29): PTT's margin of 12.6% in an oil-price
+        # year against 6.6% in its own years turned -29% into +352% when it was carried forward.
+        model = "normalized_cycle"
+        reason = "The margin of the last 12 months is far from the company's usual one; a commodity year is not extended, the model uses the middle of its own years."
     elif (fcff is not None and fcff <= 0) or (margin is not None and margin <= 0) or (growth or 0) >= 0.20:
         model = "growth"
         reason = "High growth or non-positive cash flow needs a longer revenue-to-margin transition before steady state."

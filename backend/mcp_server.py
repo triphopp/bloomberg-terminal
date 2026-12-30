@@ -600,7 +600,7 @@ def get_option_trades(
 StockData = Literal[
     "quote", "financials", "balance-sheet", "ratios", "estimates", "analyst",
     "earnings-calendar", "ownership", "management", "dividends", "pe-history",
-    "quality", "sector", "sec-filings",
+    "quality", "sector", "sec-filings", "eps",
 ]
 
 
@@ -608,7 +608,14 @@ StockData = Literal[
 def get_stock_data(symbol: str, kind: StockData = "quote") -> str:
     """Company data from the terminal backend: quote, financials, balance-sheet,
     ratios, estimates, analyst (targets/ratings), earnings-calendar, ownership,
-    management, dividends, pe-history, quality, sector, sec-filings."""
+    management, dividends, pe-history, quality, sector, sec-filings, eps.
+
+    eps = the last 24 quarters and every fiscal year in today's shares: `gaap` as filed with the SEC
+    (US companies; `gaap_first` = as first filed, for a study of the past) beside `street`, the figure
+    analysts count; `basis` says whether that is the company's non-GAAP one. Forward EPS and forward
+    P/E stand on `street`: compare them with `year_street`, never with GAAP."""
+    if kind == "eps":
+        return _out(_call("GET", f"{API}/api/company/eps/{symbol.upper()}", params={"last": 24}, timeout=60))
     return _out(_call("GET", f"{API}/api/stock/{kind}/{symbol.upper()}", timeout=60))
 
 

@@ -494,6 +494,20 @@ export interface components {
              */
             thin: boolean;
         };
+        /**
+         * CompareOut
+         * @description GET /api/peers?symbols= — named companies, any market.
+         */
+        CompareOut: {
+            /** Companies */
+            companies: components["schemas"]["PeerCompany"][];
+            /** Measures */
+            measures: components["schemas"]["PeerMeasure"][];
+            /** Missing */
+            missing: string[];
+            /** Read At */
+            read_at: string;
+        };
         /** DarkDay */
         DarkDay: {
             /** Complete */
@@ -707,6 +721,137 @@ export interface components {
             total: components["schemas"]["DividendAmounts"];
             /** Years */
             years: components["schemas"]["DividendPeriod"][];
+        };
+        /** EpsQuarter */
+        EpsQuarter: {
+            /**
+             * End
+             * @description null = reported, but no filing on record belongs to it
+             */
+            end: string | null;
+            /** Expected */
+            expected: number | null;
+            /** Filed */
+            filed: string | null;
+            /**
+             * Gaap
+             * @description diluted, as last filed
+             */
+            gaap: number | null;
+            /**
+             * Gaap First
+             * @description as first filed: what was known on `filed`
+             */
+            gaap_first: number | null;
+            /**
+             * Reported
+             * @description day of the report
+             */
+            reported: string | null;
+            /**
+             * Same
+             * @description `street` is the GAAP figure; null = one of them is missing
+             */
+            same: boolean | null;
+            /** Start */
+            start: string | null;
+            /**
+             * Street
+             * @description the figure estimates are measured against; what it is = `basis`
+             */
+            street: number | null;
+            /**
+             * Worked
+             * @description not filed as a quarter: the year less nine months, mostly within 3 cents, further off when the share count moved a lot
+             */
+            worked: boolean;
+            /**
+             * Year Gaap
+             * @description twelve months to this quarter: the sum of four quarters
+             */
+            year_gaap: number | null;
+            /** Year Street */
+            year_street: number | null;
+        };
+        /**
+         * EpsSeriesOut
+         * @description GET /api/company/eps/{symbol} — EPS by quarter, in today's shares, oldest first.
+         */
+        EpsSeriesOut: {
+            /**
+             * Agreed
+             * @description … in which they are the same
+             */
+            agreed: number;
+            /**
+             * Basis
+             * @description what `street` is, read from the last 8 quarters
+             * @enum {string}
+             */
+            basis: "GAAP" | "non-GAAP" | "unknown";
+            /**
+             * Compared
+             * @description quarters of those that have both figures
+             */
+            compared: number;
+            /**
+             * Gaap
+             * @description where GAAP comes from; none = no EPS on file at the SEC
+             * @enum {string}
+             */
+            gaap: "SEC" | "none" | "failed";
+            /** Note */
+            note: string | null;
+            /** Quarters */
+            quarters: components["schemas"]["EpsQuarter"][];
+            /** Splits */
+            splits: components["schemas"]["EpsSplit"][];
+            /** Symbol */
+            symbol: string;
+            year_gaap: components["schemas"]["EpsTwelveMonths"] | null;
+            year_street: components["schemas"]["EpsTwelveMonths"] | null;
+            /** Years */
+            years: components["schemas"]["EpsYear"][];
+        };
+        /** EpsSplit */
+        EpsSplit: {
+            /**
+             * Counted
+             * @description false = a spin-off Yahoo lists as a split: the share count did not move
+             */
+            counted: boolean;
+            /** Date */
+            date: string;
+            /** Ratio */
+            ratio: number;
+        };
+        /** EpsTwelveMonths */
+        EpsTwelveMonths: {
+            /**
+             * To
+             * @description GAAP: end of the last quarter in it; street: day of the last report in it
+             */
+            to: string;
+            /** Value */
+            value: number;
+        };
+        /** EpsYear */
+        EpsYear: {
+            /** End */
+            end: string;
+            /** Filed */
+            filed: string;
+            /** Gaap */
+            gaap: number | null;
+            /** Gaap First */
+            gaap_first: number | null;
+            /** Start */
+            start: string;
+            /**
+             * Street
+             * @description sum of its four quarters
+             */
+            street: number | null;
         };
         /** FootprintCandle */
         FootprintCandle: {
@@ -2239,6 +2384,211 @@ export interface components {
             pages: number;
             /** Prints */
             prints: number;
+        };
+        /** PeerCompany */
+        PeerCompany: {
+            /**
+             * About
+             * @description how its own description begins; null = not read yet
+             */
+            about: string | null;
+            /**
+             * Alike
+             * @description 0-100, how much its description shares with the company's; business scope only
+             */
+            alike: number | null;
+            /**
+             * Books
+             * @description currency of its statements: that of `revenue`
+             */
+            books: string | null;
+            /** Currency */
+            currency: string | null;
+            /**
+             * Industry
+             * @description Yahoo's label
+             */
+            industry: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Ratings
+             * @description in the order of `factors`, 0-100; empty for a company of no group
+             */
+            ratings: (number | null)[];
+            /**
+             * Shared
+             * @description the words they share, the most telling first
+             */
+            shared: string[];
+            /** Symbol */
+            symbol: string;
+            /**
+             * Values
+             * @description in the order of `measures`; null = none, or one without meaning
+             */
+            values: (number | null)[];
+        };
+        /**
+         * PeerFactor
+         * @description What is rated (`peers.FACTORS`), overall first.
+         */
+        PeerFactor: {
+            /**
+             * Group
+             * @description the `group` of the measures it is made of; null = overall
+             */
+            group: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Says */
+            says: string;
+        };
+        /** PeerGroup */
+        PeerGroup: {
+            /** As Of */
+            as_of: string | null;
+            /**
+             * By
+             * @description whose classification; words = by what each company says it does
+             * @enum {string}
+             */
+            by: "SET" | "Yahoo" | "words";
+            /** Companies */
+            companies: number;
+            /**
+             * Counted
+             * @description lines the source lists, before share classes are merged
+             */
+            counted: number;
+            /**
+             * Floor
+             * @description the least market value of a company in it
+             */
+            floor: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Resting
+             * @description Yahoo refused more of them for now
+             */
+            resting: boolean;
+            /** Stale */
+            stale: boolean;
+            /**
+             * Unread
+             * @description descriptions still to be read: the group can change until 0
+             */
+            unread: number;
+            /** Where */
+            where: string;
+        };
+        /**
+         * PeerMeasure
+         * @description What is compared (`peers.MEASURES`): the page writes labels, groups and directions from it.
+         */
+        PeerMeasure: {
+            /**
+             * Better
+             * @description which end is the good one; null = neither
+             */
+            better: ("high" | "low") | null;
+            /** Group */
+            group: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Says */
+            says: string;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "times" | "percent" | "years" | "money" | "number";
+        };
+        /** PeerScopes */
+        PeerScopes: {
+            /** Business */
+            business: string;
+            /** Industry */
+            industry: string;
+            /**
+             * Sector
+             * @description null when it holds the same companies
+             */
+            sector: string | null;
+        };
+        /** PeerStanding */
+        PeerStanding: {
+            /**
+             * Below
+             * @description percent of the other companies that are lower
+             */
+            below: number | null;
+            /**
+             * High
+             * @description a quarter of them are above this
+             */
+            high: number | null;
+            /** Key */
+            key: string;
+            /**
+             * Low
+             * @description a quarter of them are below this
+             */
+            low: number | null;
+            /** Middle */
+            middle: number | null;
+            /**
+             * N
+             * @description companies that have the figure
+             */
+            n: number;
+            /**
+             * Place
+             * @description 1 = the highest
+             */
+            place: number | null;
+            /** Value */
+            value: number | null;
+        };
+        /**
+         * PeersOut
+         * @description GET /api/peers/{symbol} — a company against those of its business, industry or sector.
+         */
+        PeersOut: {
+            /** Companies */
+            companies: components["schemas"]["PeerCompany"][];
+            /** Factors */
+            factors: components["schemas"]["PeerFactor"][];
+            group: components["schemas"]["PeerGroup"];
+            /** Measures */
+            measures: components["schemas"]["PeerMeasure"][];
+            /**
+             * Nearest
+             * @description the closest in market value; in the business scope the likest
+             */
+            nearest: string[];
+            /**
+             * Ratings
+             * @description 0-100: its place in the group per factor; null = too few figures
+             */
+            ratings: (number | null)[];
+            /** Read At */
+            read_at: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "business" | "industry" | "sector";
+            scopes: components["schemas"]["PeerScopes"];
+            /** Standing */
+            standing: components["schemas"]["PeerStanding"][];
+            /** Symbol */
+            symbol: string;
         };
         /**
          * PortfolioAccount

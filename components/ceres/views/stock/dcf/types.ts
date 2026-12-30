@@ -31,6 +31,8 @@ export interface DcfLineageRow {
   source: string;
   tag?: string | null;
   period?: string | null;
+  /** Span a statement figure covers: "TTM" | "4Q" | "FY" | "BALANCE". */
+  basis?: string | null;
   status: "STATEMENT" | "MARKET" | "DERIVED" | "MISSING" | string;
 }
 

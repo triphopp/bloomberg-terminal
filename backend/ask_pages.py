@@ -177,24 +177,40 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
     "stock": {
         "overview": ("/api/stock/{symbol}", {},
                      "the header: price, change, market cap, 52-week range, P/E — and the daily price series of the chart"),
+        "compare": ("/api/peers/{symbol}", {"companies": "false", "scope": "business"},
+                    "COMPARE: the company against those of the same business (matched by what each says it does; `nearest` "
+                    "= the most alike) — `ratings` in the order of `factors` (overall, valuation, growth, profitability, "
+                    "balance sheet, momentum; 0-100 = percent of the group it is better than, A from 80, B 60, C 40, D 20, "
+                    "F below; a place in this group today, not tested against later returns, never a call to buy or "
+                    "sell), and for ~30 measures its figure, the group's middle and quarter marks, the percent of the "
+                    "others that are lower, its place (1 = highest); `better` says which end is the good one. A group the "
+                    "user changed, and the companies set side by side, are in the screen text only"),
+        "compare-who": ("/api/peers/{symbol}", {"scope": "business"},
+                        "COMPARE → WHO IS COMPARED: the same with every company of the group — what it does (`about`), the "
+                        "words it shares with this one, Yahoo's label, its ratings and figures (`values` in the order of "
+                        "`measures`)"),
+        "compare-industry": ("/api/peers/{symbol}", {"companies": "false", "scope": "industry"},
+                             "COMPARE → the company against its industry by label (Yahoo's; the SET's for a Thai share)"),
+        "compare-sector": ("/api/peers/{symbol}", {"companies": "false", "scope": "sector"},
+                           "COMPARE → the same against its whole sector"),
         "capital-flow": ("/api/webull/flow", {"symbol": "{symbol}"},
                          "STRUCTURE → FLOW: traded value in and out of the ticker per day for the last 5 sessions, split by "
                          "order size (large / medium / small) — Webull's own split, its size lines are not published; "
                          "US stocks and ETFs only"),
         "options": ("/api/options/{symbol}", {"saved": "auto"},
-                    "OPTIONS tab: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
+                    "options of this ticker (shown on the OPT view, not on this page): the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
                      "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
         "market-state": ("/api/market-state/{symbol}", {},
-                         "MARKET STATE tab: the regime (probability, expected duration), trend / momentum / volatility scores, what it rests on"),
+                         "market state (shown under NEWS → WATCHLIST → REGIME, not on this page): the regime (probability, expected duration), trend / momentum / volatility scores, what it rests on"),
         "rate-stress": ("/api/ir-stress/{symbol}", {},
-                        "RATE STRESS tab: debt ladder and interest cost, equity duration, measured sensitivity to 2Y and 10Y yields"),
+                        "DEBT → RATE STRESS: debt ladder and interest cost, equity duration, measured sensitivity to 2Y and 10Y yields"),
         "debt": ("/api/company/debt/{symbol}", {},
-                 "DEBT tab (US SEC filers): each bond with coupon, maturity, amount and where it was seen (annual "
+                 "DEBT → BONDS (US SEC filers): each bond with coupon, maturity, amount and where it was seen (annual "
                  "report XBRL, a prospectus since, OpenFIGI only — FIGI-only rows have no amount and are not counted), "
                  "the maturity ladder, the counted total against Yahoo's total debt, cash, interest expense"),
         "dcf": ("/api/dcf/{symbol}", {},
-                "DCF tab: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
+                "VALUATION → DCF: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
     },
     "options": {
         "chain": ("/api/options/{symbol}", {"saved": "auto"},

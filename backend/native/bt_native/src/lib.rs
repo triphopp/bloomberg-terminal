@@ -33,6 +33,8 @@
 //!               shared bars, the heaviest strikes, walls, zero gamma (proxy_levels.py; no twin)
 //!   errlog — logs/errors.jsonl: one group per problem, repeats counted, rotation, and the
 //!            report over it (error_log.py, scripts/error_report.py; no twin)
+//!   peers — a company's place among others per measure, the middle and quarter marks, the
+//!           companies nearest in size (peers.py; no twin)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -41,6 +43,7 @@ use pyo3::prelude::*;
 
 mod acct;
 mod book;
+mod eps;
 mod errlog;
 mod evstudy;
 mod gex;
@@ -48,6 +51,7 @@ mod hedgesim;
 mod hmm;
 mod iv;
 mod paths;
+mod peers;
 mod rolling;
 mod riskline;
 mod rotation;
@@ -124,5 +128,11 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let errlog_mod = PyModule::new(py, "errlog")?;
     errlog::register(&errlog_mod)?;
     m.add_submodule(&errlog_mod)?;
+    let peers_mod = PyModule::new(py, "peers")?;
+    peers::register(&peers_mod)?;
+    m.add_submodule(&peers_mod)?;
+    let eps_mod = PyModule::new(py, "eps")?;
+    eps::register(&eps_mod)?;
+    m.add_submodule(&eps_mod)?;
     Ok(())
 }

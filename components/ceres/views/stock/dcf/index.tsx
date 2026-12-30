@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ceresColors } from "../../../lib/theme-config";
+import { fmtBig, fmtPerShare } from "../format";
 import type { DcfModel, DcfResponse, DcfScenario } from "./types";
 
 type Colors = typeof ceresColors.dark;
@@ -75,21 +76,8 @@ function fmtRate(value: number | null | undefined, digits = 1) {
   return value == null ? "—" : `${(value * 100).toFixed(digits)}%`;
 }
 
-function fmtValue(value: number | null | undefined, currency?: string | null, digits = 2) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const prefix = currency === "USD" ? "$" : currency ? `${currency} ` : "";
-  return `${prefix}${value.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })}`;
-}
-
-function fmtLarge(value: number | null | undefined, currency?: string | null) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const prefix = currency === "USD" ? "$" : currency ? `${currency} ` : "";
-  const abs = Math.abs(value);
-  if (abs >= 1e12) return `${prefix}${(value / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `${prefix}${(value / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${prefix}${(value / 1e6).toFixed(1)}M`;
-  return `${prefix}${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
-}
+const fmtValue = fmtPerShare;
+const fmtLarge = fmtBig;
 
 async function fetchDcf(
   symbol: string,
@@ -194,7 +182,7 @@ function ForecastBars({ data, colors }: { data: DcfResponse; colors: Colors }) {
             <div
               className="w-3/5 min-w-[8px] max-w-[34px]"
               style={{ height, backgroundColor: positive ? colors.accent : colors.negative }}
-              title={`Year ${row.year}: ${fmtLarge(row.cash_flow, data.currency)}`}
+              title={`Year ${row.year}: ${fmtLarge(row.cash_flow, data.currency)} · worth ${fmtLarge(row.present_value, data.currency)} today`}
             />
             <span className="text-[8px]" style={{ color: colors.textDimmed }}>
               Y{row.year}
@@ -203,6 +191,35 @@ function ForecastBars({ data, colors }: { data: DcfResponse; colors: Colors }) {
         );
       })}
     </div>
+  );
+}
+
+/** The assumptions the headline stands on, beside it: the figure is theirs more than the company's. */
+function RestsOn({ data, colors }: { data: DcfResponse; colors: Colors }) {
+  const a = data.assumptions;
+  const growthYears = a.high_growth_years ?? a.forecast_years;
+  // The margin is the last twelve months'; the company's own years say how usual that is.
+  const usual = Number(a.normalized_margin);
+  const ends = Number(a.target_margin);
+  const against =
+    Number.isFinite(usual) && Math.abs(usual - ends) >= 0.02
+      ? ` (the middle of its own years: ${fmtRate(usual)})`
+      : "";
+  const parts = a.equity_model
+    ? [
+        `ROE ${fmtRate(Number(a.roe))} fading to ${fmtRate(Number(a.stable_roe))}`,
+        `cost of equity ${fmtRate(Number(a.cost_of_equity))}`,
+      ]
+    : [
+        `revenue ${fmtPct(Number(a.revenue_growth))} a year for ${growthYears} years`,
+        `EBIT margin ending at ${fmtRate(ends)}${against}`,
+        `WACC ${fmtRate(Number(a.wacc))}`,
+      ];
+  return (
+    <p className="text-[10px] font-mono" style={{ color: colors.textSecondary }}>
+      Rests on: {parts.join(" · ")} · growth after that {fmtRate(Number(a.terminal_growth))}. Change
+      them under ASSUMPTIONS; SENSITIVITY shows how far the figure moves.
+    </p>
   );
 }
 
@@ -240,13 +257,15 @@ function Overview({ data, colors }: { data: DcfResponse; colors: Colors }) {
         />
       </div>
 
+      <RestsOn data={data} colors={colors} />
+
       <div>
         <div className="flex items-center justify-between gap-2 mb-1">
           <span
             className="text-[10px] font-bold tracking-widest"
             style={{ color: colors.textSecondary }}
           >
-            DISCOUNTED CASH FLOW · EXPLICIT PERIOD
+            CASH FLOW EACH FORECAST YEAR · BEFORE DISCOUNTING
           </span>
           <span className="text-[9px]" style={{ color: colors.textDimmed }}>
             orange = positive · red = negative
@@ -278,6 +297,23 @@ function Overview({ data, colors }: { data: DcfResponse; colors: Colors }) {
             <span className="text-right">{fmtLarge(data.bridge.cash, data.currency)}</span>
             <span style={{ color: colors.textSecondary }}>− Debt</span>
             <span className="text-right">{fmtLarge(data.bridge.debt, data.currency)}</span>
+            {/* The part of the subsidiaries other people own: without it the sum does not add up. */}
+            {data.bridge.minority_interest > 0 && (
+              <>
+                <span style={{ color: colors.textSecondary }}>− Minority interest</span>
+                <span className="text-right">
+                  {fmtLarge(data.bridge.minority_interest, data.currency)}
+                </span>
+              </>
+            )}
+            {data.bridge.preferred_stock > 0 && (
+              <>
+                <span style={{ color: colors.textSecondary }}>− Preferred stock</span>
+                <span className="text-right">
+                  {fmtLarge(data.bridge.preferred_stock, data.currency)}
+                </span>
+              </>
+            )}
             <span style={{ color: colors.textSecondary }}>Equity value</span>
             <span className="text-right" style={{ color: colors.accent }}>
               {fmtLarge(summary.equity_value, data.currency)}
@@ -502,6 +538,21 @@ function SensitivityTable({ data, colors }: { data: DcfResponse; colors: Colors 
   );
 }
 
+/** What span a statement figure covers (backend/latest_statements.py). */
+const BASIS: Record<string, string> = {
+  TTM: "12 months to ",
+  "4Q": "4 quarters to ",
+  FY: "year to ",
+  BALANCE: "at ",
+};
+
+/** The list mixes billions with rates and a beta: 0.0504 is not "$0". */
+function auditValue(value: number | null, currency?: string | null) {
+  return value != null && Math.abs(value) < 1000
+    ? String(+value.toFixed(4))
+    : fmtLarge(value, currency);
+}
+
 function Audit({ data, colors }: { data: DcfResponse; colors: Colors }) {
   const statusColor = (status: string) =>
     status === "MISSING" ? colors.negative : status === "DERIVED" ? colors.accent : colors.positive;
@@ -558,7 +609,7 @@ function Audit({ data, colors }: { data: DcfResponse; colors: Colors }) {
                 style={{ borderColor: colors.border }}
               >
                 <td className="p-1">{row.key}</td>
-                <td className="p-1">{fmtLarge(row.value, data.currency)}</td>
+                <td className="p-1">{auditValue(row.value, data.currency)}</td>
                 <td className="p-1" style={{ color: statusColor(row.status) }}>
                   {row.status}
                 </td>
@@ -567,7 +618,7 @@ function Audit({ data, colors }: { data: DcfResponse; colors: Colors }) {
                   {row.tag ? ` · ${row.tag}` : ""}
                 </td>
                 <td className="p-1" style={{ color: colors.textSecondary }}>
-                  {row.period ?? "—"}
+                  {row.period ? `${BASIS[row.basis ?? ""] ?? ""}${row.period}` : "—"}
                 </td>
               </tr>
             ))}

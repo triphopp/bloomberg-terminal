@@ -42,6 +42,7 @@ export interface InstitutionalHolder {
   value?: number | null;
   pctHeld?: number | null;
   pctChange?: number | null;
+  dateReported?: string;
 }
 
 export interface InsiderTransaction {
@@ -85,4 +86,88 @@ export interface BalanceRow {
   stockholdersEquity?: number | null;
   /** Every other line of the sheet, read by key from the field list. */
   [field: string]: string | number | null | undefined;
+}
+
+type Figures<K extends string> = Partial<Record<K, number | null>>;
+
+/** `/api/stock?type=ratios`. Margins, returns, growth and payout are fractions; the two dividend
+ *  yields and debtToEquity are percents already (see format.ts). */
+export interface RatiosPayload {
+  profitability?: Figures<
+    | "returnOnEquity"
+    | "returnOnAssets"
+    | "grossMargins"
+    | "operatingMargins"
+    | "profitMargins"
+    | "ebitdaMargins"
+  >;
+  leverage?: Figures<
+    "debtToEquity" | "currentRatio" | "quickRatio" | "totalDebt" | "totalCash" | "totalCashPerShare"
+  >;
+  valuation?: Figures<
+    | "trailingPE"
+    | "forwardPE"
+    | "priceToBook"
+    | "priceToSalesTrailing12Months"
+    | "enterpriseToRevenue"
+    | "enterpriseToEbitda"
+    | "pegRatio"
+  >;
+  growth?: Figures<"revenueGrowth" | "earningsGrowth" | "earningsQuarterlyGrowth">;
+  perShare?: Figures<"bookValue" | "trailingEps" | "forwardEps" | "revenuePerShare">;
+  dividends?: Figures<
+    "dividendRate" | "dividendYield" | "payoutRatio" | "fiveYearAvgDividendYield"
+  >;
+}
+
+export interface DividendsPayload {
+  dividends?: { date: string; dividend: number }[];
+  splits?: { date: string; ratio: number }[];
+}
+
+export interface EstimatesPayload {
+  earningsEstimate?: EstimateRow[];
+  revenueEstimate?: EstimateRow[];
+  epsTrend?: EstimateRow[];
+  epsRevisions?: EstimateRow[];
+  growthEstimates?: EstimateRow[];
+  earningsHistory?: EarningsQuarter[];
+}
+
+/** One month's count of recommendations; the first row is the current month. */
+export interface RecommendationRow {
+  period?: string;
+  strongBuy: number;
+  buy: number;
+  hold: number;
+  sell: number;
+  strongSell: number;
+}
+
+export interface AnalystPayload {
+  priceTargets?: Figures<"current" | "low" | "mean" | "median" | "high"> | null;
+  recommendations?: RecommendationRow[];
+  upgradesDowngrades?: UpgradeDowngrade[];
+}
+
+export interface OwnershipPayload {
+  insiderTransactions?: InsiderTransaction[];
+  institutionalHolders?: InstitutionalHolder[];
+  mutualFundHolders?: InstitutionalHolder[];
+  majorHolders?: Figures<"insidersPercentHeld" | "institutionsPercentHeld" | "institutionsCount">;
+}
+
+export interface ManagementPayload {
+  sector?: string;
+  industry?: string;
+  fullTimeEmployees?: number | null;
+  website?: string;
+  officers?: Officer[];
+}
+
+export interface FilingRow {
+  date: string;
+  type: string;
+  title?: string;
+  url?: string;
 }

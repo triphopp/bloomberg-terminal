@@ -61,7 +61,7 @@
     "components/ceres/chart/volume-event-overlay.ts": 8,
     "components/ceres/core/backend-status-banner.tsx": 5,
     "components/ceres/core/boot-screen.tsx": 7,
-    "components/ceres/core/company-outlook-panel.tsx": 4,
+    "components/ceres/core/company-outlook-panel.tsx": 1,
     "components/ceres/core/cot-chip.tsx": 2,
     "components/ceres/core/global-search.tsx": 30,
     "components/ceres/core/market-session.tsx": 18,
@@ -204,7 +204,7 @@
     "components/ceres/views/rotation-members.tsx": 12,
     "components/ceres/views/rotation-table.tsx": 21,
     "components/ceres/views/sector-regime-heatmap.tsx": 52,
-    "components/ceres/views/stock-view.tsx": 200,
+    "components/ceres/views/stock-view.tsx": 30,
     "components/ceres/views/stock/cot/index.tsx": 17,
     "components/ceres/views/stock/dcf/index.tsx": 3,
     "components/ceres/views/stock/market-state/StrategySubTab.tsx": 2,
@@ -221,5 +221,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4853
+  "styleTotal": 4538
 }
