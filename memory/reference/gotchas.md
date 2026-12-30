@@ -3464,7 +3464,7 @@ Chrome with `--disable-gpu --disable-software-rasterizer` (= remote desktop, VM,
 `yf.screen(query, offset=…)` serves the first ~10,000 rows of a query; a larger offset answers 200 with a page already seen, so a loop that counts rows believes it has them all. Read from both ends (`sortField="ticker"`, ascending then descending = 20,000), split a longer region by exchange, and compare the distinct symbols with `total` (`symbol_listing.fetch_part`); an incomplete answer must not replace the rows already held (`_checked`). Its region listing is not complete either: TH lacks FE and TR, which Yahoo quotes.
 
 ## pytest: `PermissionError … Temp\pytest-of-<user>` on every test (2026-12-17)
-The folder pytest keeps its temp files in can no longer be opened on this Windows machine; not a code fault. Run with `--basetemp=<a folder you can write>`. `test_db_pool.py::test_recreated_file_at_same_path…` fails there on its own (Windows will not delete an open SQLite file).
+The folder pytest keeps its temp files in can no longer be opened on this Windows machine; not a code fault. Run with `--basetemp=<a folder you can write>`. Windows will not delete an open SQLite file either: a test that swaps one closes every connection first, the pool's too (`db.close_pool()`), as `test_db_pool.py` does since 2026-12-30.
 
 ## SIP session files re-pulled after an upgrade; tests pulled real Alpaca (2026-12-18)
 `sip_prints.FORMAT` went 1 → 2 (minute bars gained `buy_quote` / `sell_quote` for TAPE on SIP) → 3 (`mid` = NBBO mid at each

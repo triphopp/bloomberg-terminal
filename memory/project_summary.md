@@ -74,7 +74,7 @@ node --test components/ceres/core/__tests__/*.test.ts   # 3 pass (navigation + T
 npm run lint           # biome
 ```
 
-Backend on 2026-10-06: everything passes except known issue 17 (`test_db_pool`, Windows only). CI (`.github/workflows/tests.yml`) runs the backend suite and `tsc` on every PR and every push to main.
+Backend on 2026-12-30: 4,535 pass, and the one that failed, `test_db_pool` (Windows only), was fixed the same day (known issue 17). CI (`.github/workflows/tests.yml`) runs the backend suite and `tsc` on every PR and every push to main.
 
 This Windows box denies the system temp dir to pytest — pass `--basetemp` to a writable folder. `.husky/pre-commit` runs Biome `check --write` + `tsc` on staged TS/JS and then **re-adds the whole file** (partial staging of a TS file is not possible).
 
@@ -719,7 +719,7 @@ Cadence: startup `sync.sync_startup()` = pull→merge→push, then one worker (`
 14. **Heatmap/GMOV leftovers**: `/api/heatmap*` endpoints and `app/api/heatmap/*` proxies have no UI consumer; `clippings.py` has no UI.
 15. **Doc drift fixed 2026-09-26**: `CLAUDE.md` Views table had `3` = HMAP and `4` = BOND; code is `3` BOND · `4` PORT · `5` TAIL · `h` HMAP.
 16. **DB latency (2026-09-30)**: "DB slow" was per-call connection opens (schema re-parse, 396 triggers) + 40-thread pool queueing during bursts, not disk I/O. Fixed with a `get_db` pool (`DB_POOL_SIZE`) and a local thread lane for DB-only routers; check `/api/health/latency` or `logs/latency.jsonl`. Still open: routes in the shared thread queue (portfolio, alerts, margin) can wait seconds during large uncached Yahoo bursts. Schema has no `user_id`; multi-user needs `user_id` + indexes, then Postgres via `DB_MODE` (`reports/db-latency-risk-report.md`).
-17. **`test_db_pool::test_recreated_file_at_same_path_gets_a_fresh_connection`** fails on Windows (`PermissionError [WinError 32]` unlinking a DB file a pooled connection still holds) — also when run alone; seen 2026-10-05, untouched by the NEWS work (`reports/db-pool-test-windows-unlink-risk-report.md`). Rest of the suite passes.
+17. ~~**`test_db_pool::test_recreated_file_at_same_path_gets_a_fresh_connection`** fails on Windows~~ — fixed 2026-12-30 in the test alone: it deleted a DB file a pooled connection still held, which Windows refuses. It now closes the file before the swap and leaves a stand-in in the pool under the old key (`reports/db-pool-test-windows-unlink-risk-report.md`).
 18. ~~**`--reload` + open browser tab = backend down after every `.py` save**~~ — fixed 2026-10-06: `--timeout-graceful-shutdown 3` ended the hang, then `backend/dev_server.py` replaced `uvicorn --reload` on Windows (the worker's Ctrl-C arrived 10–20 s late). A save is live in ~6 s, measured 4 times with a stream held open.
 19. **IV snapshots were filed under the machine's date** — fixed 2026-10-06 (`us_session.py`, PR #93). The 61 `iv_snapshots` sync conflicts with alvis were resolved to alvis's in-session values; the peer is no longer DIVERGED. Still open: re-dating the 1,787 older rows (needs a rule for key collisions) and the snapshot-mode merge (`sync/merge.py`), unchanged (`reports/iv-snapshot-sync-conflicts-risk-report.md`).
 20. **`test_tracking::test_a_revised_forecast_stands_and_the_old_one_is_kept`** fails occasionally inside the full backend run only (the file alone passed 3/3) — likely order/timestamp dependent. Cause: `questions._now_sync` wrote no seconds — **fixed 2026-12-04** (`%H:%M:%S.%f`, `tests/test_now_sync_stamp.py`).
