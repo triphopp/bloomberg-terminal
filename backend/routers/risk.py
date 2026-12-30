@@ -6,16 +6,12 @@ Complexity target: O(n*T) where n=positions, T=lookback days.
 All covariance uses Ledoit-Wolf shrinkage (O(n^2*T)) — no matrix inversion needed for basic metrics.
 """
 import logging
-import math
-import threading
-import time
 from datetime import datetime
 from typing import Literal, Optional
 
 import numpy as np
-import pandas as pd
-import yfinance as yf
 from fastapi import APIRouter, Query
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 import account_scope
 import api_schemas
@@ -29,8 +25,9 @@ import book_var
 import price_frames
 import rebalance_book
 import rebalance_rules
-import risk_inputs
 import risk_free
+import risk_inputs
+import risk_snapshots
 import var_forecasts
 from pydantic import BaseModel
 
@@ -46,53 +43,6 @@ from trade_symbol import yf_symbol
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/portfolio/risk")
-
-# ── Sector Regime Signal (5-min cache) ───────────────────────────────────────
-
-_SECTOR_ETFS = ["XLK", "XLF", "XLV", "XLE", "XLI", "XLY", "XLP", "XLRE", "XLU", "XLB", "XLC"]
-_regime_cache: dict = {}
-_regime_cache_ts: float = 0.0
-_regime_cache_lock = threading.Lock()
-
-
-def _get_market_regime() -> dict:
-    """Sector correlation regime signal. Cached 5 min.
-    Returns: {label, avg_corr, avg_wedge}
-    avg_wedge = mean |sin θ| = mean √(1−ρ²):
-      → 0 = sectors fully co-moving (fat tail risk max)
-      → 1 = sectors fully independent (orthogonal, low tail risk)
-    """
-    global _regime_cache, _regime_cache_ts
-    now = time.time()
-    with _regime_cache_lock:
-        if now - _regime_cache_ts < 300 and _regime_cache:
-            return _regime_cache.copy()
-    try:
-        raw = yf.download(
-            _SECTOR_ETFS, period="3mo", interval="1d",
-            auto_adjust=True, progress=False, threads=True,
-        )
-        closes = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw
-        ret = closes.pct_change().dropna()
-        if len(ret) < 20:
-            raise ValueError("insufficient data")
-        corr = ret.corr().values.astype(float)
-        n = corr.shape[0]
-        off_corr  = [abs(corr[i][j]) for i in range(n) for j in range(i + 1, n)]
-        off_wedge = [math.sqrt(max(0.0, 1.0 - corr[i][j] ** 2))
-                     for i in range(n) for j in range(i + 1, n)]
-        avg_corr  = float(np.mean(off_corr))
-        avg_wedge = float(np.mean(off_wedge))
-        label = "CONVERGENT" if avg_corr >= 0.65 else ("NEUTRAL" if avg_corr >= 0.45 else "DIVERGENT")
-        result = {"label": label, "avg_corr": round(avg_corr, 4), "avg_wedge": round(avg_wedge, 4)}
-    except Exception as exc:
-        logger.warning("market regime UNKNOWN: %s", exc)
-        result = {"label": "UNKNOWN", "avg_corr": 0.0, "avg_wedge": 0.5}
-    with _regime_cache_lock:
-        _regime_cache = result
-        _regime_cache_ts = now
-    return result.copy()
-
 
 # ── Position Sizing (Kelly) ──────────────────────────────────────────────────
 
@@ -146,334 +96,7 @@ def _kelly_size(symbol: str, account_id: str, portfolio_value: float,
     }
 
 
-# ── Early Warning Score ──────────────────────────────────────────────────────
-
-def _compute_ews(m: dict) -> int:
-    """Early Warning Score 0–21 (includes sector regime + wedge product + DCC-EWMA).
-    ≥5 = WARNING · ≥8 = ALERT · ≥12 = CRITICAL (pre-fat-tail zone)
-
-    Signal breakdown:
-      Vol regime      0/1/3  — portfolio rolling vol percentile
-      Ensemble signal 0/2    — CF or MC divergence from Hist CVaR
-      CF/Hist ratio   0/1/2  — Cornish-Fisher fat-tail divergence
-      CI width        0/1/2  — bootstrap uncertainty on CVaR estimate
-      Backtest rate   0/1/2  — exception rate vs expected 5%
-      Breach count    0-3    — VaR methods exceeded today
-      Regime label    0/1/2  — sector correlation regime (DIVERGENT→CONVERGENT)
-      Avg wedge       0/1/2  — |sin θ| sector spread: low = co-moving = risk up
-      DCC-EWMA        0/1/2/3 — time-varying correlation spike detection
-    """
-    score = 0
-    # Portfolio signals
-    score += {"CALM": 0, "ELEVATED": 1, "STRESSED": 3, "UNKNOWN": 0}.get(m.get("vol_regime", "UNKNOWN"), 0)
-    score += {"STABLE": 0, "FAT_TAIL_RISK": 2, "CORRELATION_RISK": 2}.get(m.get("ensemble_signal", "STABLE"), 0)
-    hist_pct = m.get("var_historical_pct", 0)
-    cf_pct   = m.get("var_cf_pct", 0)
-    cf_ratio = cf_pct / hist_pct if hist_pct > 0.001 else 1.0
-    score += 0 if cf_ratio < 1.1 else (1 if cf_ratio < 1.2 else 2)
-    ci_w = m.get("cvar_ci_width_ratio", 1.0)
-    score += 0 if ci_w < 1.5 else (1 if ci_w < 2.0 else 2)
-    expected_rate = (1.0 - m.get("confidence", 0.95)) * 100
-    bt_rate = m.get("var_backtest_rate", 0)
-    rate_ratio = bt_rate / expected_rate if expected_rate > 0 else 1.0
-    score += 0 if rate_ratio < 1.0 else (1 if rate_ratio < 1.6 else 2)
-    score += int(m.get("breach_count", 0))
-    # Market regime signals (sector ETF correlation)
-    score += {"DIVERGENT": 0, "NEUTRAL": 1, "CONVERGENT": 2, "UNKNOWN": 0}.get(m.get("regime_label", "UNKNOWN"), 0)
-    avg_wedge = float(m.get("avg_wedge", 0.5))
-    score += 0 if avg_wedge >= 0.45 else (1 if avg_wedge >= 0.30 else 2)
-    # DCC-EWMA correlation spike signal
-    dcc = m.get("dcc", {})
-    score += int(dcc.get("ews_contrib", 0))
-    return score
-
-
-def _save_risk_snapshot(metrics: dict, account_id: str, regime: dict | None = None) -> None:
-    """Persist one daily risk snapshot (INSERT OR IGNORE — once per day per account)."""
-    from datetime import date as _date
-    today = _date.today().isoformat()
-
-    symbols = metrics.get("correlation_matrix", {}).get("symbols", [])
-    matrix  = metrics.get("correlation_matrix", {}).get("matrix", [])
-    n = len(symbols)
-    avg_corr = 0.0
-    if n > 1:
-        off = [matrix[i][j] for i in range(n) for j in range(i + 1, n)]
-        avg_corr = sum(off) / len(off) if off else 0.0
-
-    breach_count = sum([
-        bool(metrics.get("breach_hist")),
-        bool(metrics.get("breach_cf")),
-        bool(metrics.get("breach_mc")),
-    ])
-    hist_pct = metrics.get("var_historical_pct", 0)
-    cf_pct   = metrics.get("var_cf_pct", 0)
-    cvar_pct = metrics.get("cvar_pct", 0)
-    mc_pct   = metrics.get("cvar_mc_pct", 0)
-    cf_hist_ratio = cf_pct / hist_pct if hist_pct > 0.001 else 1.0
-    mc_hist_ratio = mc_pct / cvar_pct if cvar_pct > 0.001 else 1.0
-
-    regime_label = (regime or {}).get("label", "UNKNOWN")
-    avg_wedge    = (regime or {}).get("avg_wedge", 0.5)
-
-    ews = _compute_ews({
-        **metrics,
-        "breach_count": breach_count,
-        "regime_label": regime_label,
-        "avg_wedge": avg_wedge,
-    })
-
-    try:
-        with get_db() as conn:
-            conn.execute("""
-                INSERT OR IGNORE INTO risk_snapshots (
-                    account_id, snapshot_date,
-                    portfolio_value, today_return_pct, breach_count,
-                    ensemble_signal, vol_regime,
-                    cf_hist_ratio, mc_hist_ratio, ci_width_ratio,
-                    avg_correlation, current_drawdown_pct, var_backtest_rate,
-                    risk_score, ews, is_fat_tail_event,
-                    regime_label, avg_wedge
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            """, (
-                account_id, today,
-                metrics.get("portfolio_value", 0),
-                metrics.get("today_return_pct", 0),
-                breach_count,
-                metrics.get("ensemble_signal", "STABLE"),
-                metrics.get("vol_regime", "UNKNOWN"),
-                round(cf_hist_ratio, 4),
-                round(mc_hist_ratio, 4),
-                round(metrics.get("cvar_ci_width_ratio", 1.0), 4),
-                round(avg_corr, 4),
-                metrics.get("current_drawdown_pct", 0),
-                metrics.get("var_backtest_rate", 0),
-                metrics.get("risk_score", 0),
-                ews,
-                1 if breach_count == 3 else 0,
-                regime_label,
-                round(avg_wedge, 4),
-            ))
-    except Exception as exc:
-        # never block the metrics response
-        logger.warning("risk snapshot not saved: %s", exc)
-
-
-# ── EWS Backfill (historical rolling computation) ────────────────────────────
-
-_backfill_done: set = set()
-
-
-def _build_sector_regime_history() -> dict:
-    """Download 1yr sector ETF history, compute rolling 21-day correlation+wedge per calendar day.
-    Returns {date_str: {"label": str, "avg_corr": float, "avg_wedge": float}}.
-    Uses same logic as _get_market_regime() but applied per-day over full history.
-    """
-    try:
-        raw = yf.download(
-            _SECTOR_ETFS, period="1y", interval="1d",
-            auto_adjust=True, progress=False, threads=True,
-        )
-        closes = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw
-        ret = closes.pct_change().dropna()
-        if len(ret) < 22:
-            return {}
-
-        ret_arr = ret.values.astype(float)
-        dates = ret.index.normalize()
-        n_etf = ret_arr.shape[1]
-        result: dict = {}
-
-        for i in range(21, len(ret_arr)):
-            window = ret_arr[i - 21: i]
-            try:
-                corr = np.corrcoef(window.T)
-                off_corr  = [abs(corr[a][b]) for a in range(n_etf) for b in range(a + 1, n_etf)]
-                off_wedge = [math.sqrt(max(0.0, 1.0 - corr[a][b] ** 2))
-                             for a in range(n_etf) for b in range(a + 1, n_etf)]
-                ac  = float(np.mean(off_corr))
-                aw  = float(np.mean(off_wedge))
-                lbl = "CONVERGENT" if ac >= 0.65 else ("NEUTRAL" if ac >= 0.45 else "DIVERGENT")
-                result[dates[i].strftime("%Y-%m-%d")] = {
-                    "label": lbl, "avg_corr": round(ac, 4), "avg_wedge": round(aw, 4),
-                }
-            except Exception:
-                continue
-        return result
-    except Exception as exc:
-        logger.warning("sector regime history: %s", exc)
-        return {}
-
-
-def _backfill_ews_history(port_returns: np.ndarray, account_id: str, confidence: float) -> None:
-    """Compute rolling per-day EWS + sector regime for all historical days.
-    Runs once per account per server session in a background thread.
-    Uses UPSERT to also patch existing rows that were stored with regime_label='UNKNOWN'.
-    """
-    global _backfill_done
-    if account_id in _backfill_done:
-        return
-    _backfill_done.add(account_id)
-
-    try:
-        from scipy.stats import norm as _norm
-
-        T = len(port_returns)
-        if T < 42:
-            return
-
-        end_date = pd.Timestamp.utcnow().normalize() - pd.Timedelta(days=1)
-        dates = pd.bdate_range(end=end_date, periods=T)
-        if len(dates) != T:
-            return
-
-        # Build per-day sector regime from historical ETF data (same window as live signal)
-        sector_regime: dict = _build_sector_regime_history()
-
-        z_base = float(_norm.ppf(1 - confidence))
-        rows = []
-
-        for i in range(42, T):
-            day_returns = port_returns[: i + 1]
-            day_ret = float(port_returns[i])
-            d_str = dates[i].strftime("%Y-%m-%d")
-
-            # Vol regime
-            vols = [float(day_returns[j - 21:j].std(ddof=1)) for j in range(21, len(day_returns))]
-            if len(vols) < 2:
-                vol_regime = "UNKNOWN"
-            else:
-                cur = vols[-1]
-                p75 = float(np.percentile(vols, 75))
-                p90 = float(np.percentile(vols, 90))
-                vol_regime = "STRESSED" if cur >= p90 else ("ELEVATED" if cur >= p75 else "CALM")
-
-            # Historical VaR + CVaR
-            var_hist = float(-np.percentile(day_returns, (1 - confidence) * 100))
-            thresh = np.percentile(day_returns, (1 - confidence) * 100)
-            tail = day_returns[day_returns <= thresh]
-            hist_cvar = float(-tail.mean()) if len(tail) > 0 else var_hist
-
-            # Cornish-Fisher VaR
-            s = float(pd.Series(day_returns).skew())
-            k = float(pd.Series(day_returns).kurtosis())
-            z_cf = (z_base + (z_base ** 2 - 1) * s / 6
-                    + (z_base ** 3 - 3 * z_base) * k / 24
-                    - (2 * z_base ** 3 - 5 * z_base) * s ** 2 / 36)
-            cf_var = float(-(day_returns.mean() + z_cf * day_returns.std(ddof=1)))
-
-            ref = hist_cvar if hist_cvar > 0.001 else (var_hist if var_hist > 0.001 else 0.001)
-            cf_hist_ratio = cf_var / ref
-            ensemble_signal = "FAT_TAIL_RISK" if cf_hist_ratio > 1.2 else "STABLE"
-
-            # Backtest exception rate
-            exceptions = int(np.sum(day_returns < -var_hist))
-            bt_rate = exceptions / len(day_returns) * 100
-
-            # Breach count
-            breach_hist_b = day_ret < -var_hist
-            breach_cf_b   = day_ret < -cf_var
-            breach_count  = int(breach_hist_b) + int(breach_cf_b)
-            is_fat        = 1 if (breach_count == 2 and vol_regime == "STRESSED") else 0
-
-            # Per-day sector regime (real historical data, or UNKNOWN if ETF data missing)
-            day_regime   = sector_regime.get(d_str, {})
-            regime_label = day_regime.get("label", "UNKNOWN")
-            avg_wedge    = day_regime.get("avg_wedge", 0.5)
-
-            m_approx = {
-                "vol_regime": vol_regime,
-                "ensemble_signal": ensemble_signal,
-                "var_historical_pct": var_hist * 100,
-                "var_cf_pct": cf_var * 100,
-                "cvar_ci_width_ratio": 1.0,
-                "confidence": confidence,
-                "var_backtest_rate": bt_rate,
-                "breach_count": breach_count,
-                "regime_label": regime_label,
-                "avg_wedge": avg_wedge,
-            }
-            ews = _compute_ews(m_approx)
-
-            rows.append((
-                account_id, d_str,
-                0.0, round(day_ret * 100, 3), breach_count,
-                ensemble_signal, vol_regime,
-                round(cf_hist_ratio, 4), 1.0, 1.0,
-                0.0, 0.0, round(bt_rate, 2),
-                0.0, ews, is_fat,
-                regime_label, round(avg_wedge, 4),
-            ))
-
-        if not rows:
-            return
-
-        with get_db() as conn:
-            # UPSERT: insert new rows; for existing rows with UNKNOWN regime, patch them.
-            # Rows from live snapshots (regime ≠ UNKNOWN) are never touched.
-            conn.executemany("""
-                INSERT INTO risk_snapshots (
-                    account_id, snapshot_date,
-                    portfolio_value, today_return_pct, breach_count,
-                    ensemble_signal, vol_regime,
-                    cf_hist_ratio, mc_hist_ratio, ci_width_ratio,
-                    avg_correlation, current_drawdown_pct, var_backtest_rate,
-                    risk_score, ews, is_fat_tail_event,
-                    regime_label, avg_wedge
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(account_id, snapshot_date) DO UPDATE SET
-                    regime_label = CASE
-                        WHEN risk_snapshots.regime_label IS NULL
-                          OR risk_snapshots.regime_label = 'UNKNOWN'
-                        THEN excluded.regime_label
-                        ELSE risk_snapshots.regime_label END,
-                    avg_wedge = CASE
-                        WHEN risk_snapshots.regime_label IS NULL
-                          OR risk_snapshots.regime_label = 'UNKNOWN'
-                        THEN excluded.avg_wedge
-                        ELSE risk_snapshots.avg_wedge END,
-                    ews = CASE
-                        WHEN risk_snapshots.regime_label IS NULL
-                          OR risk_snapshots.regime_label = 'UNKNOWN'
-                        THEN excluded.ews
-                        ELSE risk_snapshots.ews END
-            """, rows)
-    except Exception as exc:
-        logger.warning("EWS history not filled: %s", exc)
-
-
 # ── API Endpoints ────────────────────────────────────────────────────────────
-
-def _keep_history(metrics: dict, returns: Optional[pd.Series], account_id: Optional[str],
-                  confidence: float, base_currency: str) -> None:
-    """File today's figures for /history, and the first time a scope is asked about, its past days."""
-    # Fetch market regime (cached 5min, thread-safe)
-    regime = _get_market_regime()
-
-    # Auto-save daily snapshot for EWS history (fire-and-forget, errors suppressed)
-    # Snapshot values have historically been THB. Keep that invariant even
-    # when the caller asks the UI response to be reported in USD.
-    snapshot_metrics = metrics
-    if base_currency != "THB":
-        snapshot_metrics = {
-            **metrics,
-            "portfolio_value": convert_amount(
-                metrics.get("portfolio_value", 0), base_currency, "THB"
-            ),
-        }
-    # One row a day, first one kept: an empty result (no prices, no exchange rate)
-    # would file a day of zeros and lock the real reading out.
-    if metrics.get("return_days"):
-        _save_risk_snapshot(snapshot_metrics, account_id or "all", regime=regime)
-
-    # One-time backfill of historical EWS from existing return series (background thread)
-    if returns is not None and len(returns) > 42:
-        threading.Thread(
-            target=_backfill_ews_history,
-            args=(returns.values, account_id or "all", confidence),
-            daemon=True,
-        ).start()
-
 
 @router.get("/metrics")
 def get_risk_metrics(
@@ -485,7 +108,7 @@ def get_risk_metrics(
     """Full risk analysis for portfolio. Supports per-account or all."""
     base_currency = report_currency(base_currency)
     metrics, returns = book_var.of_scope(account_id, lookback, confidence, base_currency)
-    _keep_history(metrics, returns, account_id, confidence, base_currency)
+    risk_snapshots.keep(metrics, returns, account_id, confidence, base_currency)
     return metrics
 
 
@@ -648,22 +271,7 @@ def get_risk_history(
     days: int = Query(30),
 ):
     """30-day EWS signal history for heatmap visualization."""
-    acc = account_scope.label(account_id)
-    with get_db() as conn:
-        rows = conn.execute("""
-            SELECT snapshot_date, today_return_pct, breach_count,
-                   ensemble_signal, vol_regime, cf_hist_ratio, mc_hist_ratio,
-                   ci_width_ratio, avg_correlation, current_drawdown_pct,
-                   var_backtest_rate, risk_score, ews, is_fat_tail_event,
-                   COALESCE(regime_label, 'UNKNOWN') AS regime_label,
-                   COALESCE(avg_wedge, 0.5)          AS avg_wedge
-            FROM risk_snapshots
-            WHERE account_id = ?
-              AND snapshot_date >= date('now', ?)
-            ORDER BY snapshot_date ASC
-        """, (acc, f"-{days} days")).fetchall()
-
-    snapshots = [dict(r) for r in rows]
+    snapshots = risk_snapshots.rows(account_id, days)
     fat_tail_dates = [s["snapshot_date"] for s in snapshots if s["is_fat_tail_event"]]
     return {"snapshots": snapshots, "fat_tail_dates": fat_tail_dates, "days": days}
 
@@ -675,38 +283,13 @@ def export_risk_history(
     fmt: str = Query("csv"),
 ):
     """Export full EWS history as CSV or JSON for offline analysis."""
-    from fastapi.responses import PlainTextResponse
-    acc = account_scope.label(account_id)
-    with get_db() as conn:
-        rows = conn.execute("""
-            SELECT snapshot_date, today_return_pct, breach_count,
-                   ensemble_signal, vol_regime, cf_hist_ratio, mc_hist_ratio,
-                   ci_width_ratio, avg_correlation, current_drawdown_pct,
-                   var_backtest_rate, risk_score, ews, is_fat_tail_event,
-                   COALESCE(regime_label, 'UNKNOWN') AS regime_label,
-                   COALESCE(avg_wedge, 0.5)          AS avg_wedge
-            FROM risk_snapshots
-            WHERE account_id = ?
-              AND snapshot_date >= date('now', ?)
-            ORDER BY snapshot_date ASC
-        """, (acc, f"-{days} days")).fetchall()
-
-    data = [dict(r) for r in rows]
+    data = risk_snapshots.rows(account_id, days)
     if fmt == "json":
-        from fastapi.responses import JSONResponse
         return JSONResponse(content=data)
-
-    # CSV
-    if not data:
-        return PlainTextResponse("snapshot_date\n", media_type="text/csv")
-    cols = list(data[0].keys())
-    lines = [",".join(cols)]
-    for r in data:
-        lines.append(",".join(str(r[c]) for c in cols))
-    content = "\n".join(lines) + "\n"
+    name = f"ews_history_{account_scope.label(account_id)}_{days}d.csv"
     return PlainTextResponse(
-        content, media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="ews_history_{acc}_{days}d.csv"'},
+        risk_snapshots.as_csv(data), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'} if data else None,
     )
 
 

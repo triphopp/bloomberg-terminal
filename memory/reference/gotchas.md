@@ -480,6 +480,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | CAPM β / α | `backend/book_capm.py` | returns: `backend/book_returns.py` · rate: `backend/risk_free.py` · route: `backend/routers/risk.py` |
 | Monte Carlo, ขาลง, stop / what-if simulator | `backend/book_monte_carlo.py`, `backend/book_stop_sim.py` | models: `backend/port_mc.py`, `bear_paths.py`, `stop_sim.py` · home market: `backend/home_market.py` |
 | Risk balance, parity, budget, factors | `backend/book_risk_balance.py`, `book_risk_budget.py`, `book_factors.py` | models: `backend/risk_balance.py`, `risk_budget.py`, `factor_exposure.py` · the book by NAV: `backend/risk_inputs.py` `nav_book` |
+| Daily risk snapshot, Early Warning Score, `/risk/history` | `backend/risk_snapshots.py` | tests: `backend/tests/test_risk_snapshots.py` |
 | Risk metrics (VaR/CVaR) | `backend/book_var.py` | statistics: `backend/analytics/var_stats.py`, `dcc_ewma.py` · daily forecast: `backend/var_forecasts.py` · inputs: `backend/risk_inputs.py` · routes: `backend/routers/risk.py` |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 

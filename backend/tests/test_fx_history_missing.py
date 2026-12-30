@@ -15,6 +15,7 @@ import book_summary
 import risk_inputs
 import nav_history
 import price_frames
+import risk_snapshots
 from routers import risk
 
 
@@ -117,8 +118,8 @@ def test_an_empty_risk_result_carries_why_and_is_not_filed(world, monkeypatch):
     monkeypatch.setattr(risk_inputs, "open_positions_priced", lambda acc: [pos])
     monkeypatch.setattr(risk_inputs, "extras", lambda *a: (0.0, []))
     monkeypatch.setattr(book_summary, "summary", lambda **k: {})
-    monkeypatch.setattr(risk, "_get_market_regime", lambda: {})
-    monkeypatch.setattr(risk, "_save_risk_snapshot", lambda *a, **k: filed.append(a))
+    monkeypatch.setattr(risk_snapshots, "market_regime", lambda: {})
+    monkeypatch.setattr(risk_snapshots, "save", lambda *a, **k: filed.append(a))
     out = risk.get_risk_metrics("a", 0.95, 252, "THB")
     assert out["assets"] == [] and filed == []
     assert out["excluded_symbols"][0]["reason"] == "no USD/THB rate"
