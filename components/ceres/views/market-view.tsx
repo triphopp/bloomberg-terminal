@@ -1930,11 +1930,9 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   }, [heatmapOhlcv.length, candleHistQuery.isFetching]);
 
   // Fallback only — the API now returns each row's real ticker as `item.symbol`
-  // (see routers/market.py fetch_one). This map exists purely for the static
-  // dataset (lib/marketData.ts, shown before the first API response lands) and
-  // for any stale cached MarketItem from before that field existed. It MUST
-  // mirror the `id` labels in lib/marketData.ts / the `indices` symbol_lists
-  // rows exactly, or a click on that row silently resolves to the label text
+  // (see routers/market.py fetch_one). This map exists purely for any stale
+  // cached MarketItem from before that field existed. It MUST mirror the `id`
+  // labels of the `indices` symbol_lists rows exactly, or a click on that row silently resolves to the label text
   // itself — an invalid ticker with no data. (That mismatch is what made
   // several rows in MARKET MONITOR look "broken": labels here had drifted from the
   // DB's actual labels after a rename.)

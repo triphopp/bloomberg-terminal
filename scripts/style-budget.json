@@ -126,7 +126,6 @@
     "components/ceres/views/portfolio/constants.ts": 15,
     "components/ceres/views/portfolio/helpers.ts": 4,
     "components/ceres/views/portfolio/index.tsx": 15,
-    "components/ceres/views/portfolio/modals/AvgCostModal.tsx": 17,
     "components/ceres/views/portfolio/modals/CashReconcileModal.tsx": 7,
     "components/ceres/views/portfolio/modals/ConfirmDeleteModal.tsx": 6,
     "components/ceres/views/portfolio/modals/OptionTradeEditModal.tsx": 10,
@@ -214,5 +213,5 @@
     "components/ceres/views/tail/market-events.tsx": 3,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4187
+  "styleTotal": 4167
 }

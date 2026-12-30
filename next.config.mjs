@@ -50,7 +50,6 @@ const nextConfig = {
       "@radix-ui/react-checkbox",
       "@radix-ui/react-context-menu",
       "@radix-ui/react-dialog",
-      "@radix-ui/react-dropdown-menu",
       "@radix-ui/react-select",
       "@radix-ui/react-slot",
       "lucide-react",
