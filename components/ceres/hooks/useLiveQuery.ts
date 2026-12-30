@@ -3,6 +3,7 @@
 import { type UseQueryOptions, useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { isRealTimeEnabledAtom } from "../atoms";
+import { restPollInterval } from "../lib/live-cache";
 
 /**
  * Single source of truth for the live-data polling cadence.
@@ -35,7 +36,7 @@ export function useLiveQuery<TData>(
 
   return useQuery<TData>({
     ...queryOptions,
-    refetchInterval: interval,
+    refetchInterval: restPollInterval(interval),
     staleTime: 55_000, // buffer 5s before backend cache expires at 60s
     refetchOnWindowFocus: true, // refresh instantly when the user returns to the tab
   });

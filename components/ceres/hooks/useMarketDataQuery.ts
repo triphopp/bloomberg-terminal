@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useMemo } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
+import { restPollInterval, writeLive } from "../lib/live-cache";
 import { patchRowGroups } from "../lib/live-quotes";
 import { openSymbolsOf } from "../lib/stream-cadence";
 import type { MarketData } from "../types";
@@ -44,7 +45,7 @@ export function useMarketDataQuery() {
     // remount them, which read as a random 20s–3min lag on the MARKET MONITOR board.
     // Same cadence as every other live panel now; the stream below fills in
     // between polls.
-    refetchInterval: pollMs,
+    refetchInterval: restPollInterval(pollMs),
     refetchOnWindowFocus: true,
     gcTime: 5 * 60_000,
     retry: QUERY_RETRY_ONCE,
@@ -59,7 +60,7 @@ export function useMarketDataQuery() {
   );
   const onTicks = useCallback(
     (ticks: Record<string, QuoteTick>) => {
-      qc.setQueryData<Record<string, unknown>>([MARKET_DATA_KEY], (prev) =>
+      writeLive<Record<string, unknown>>(qc, [MARKET_DATA_KEY], (prev) =>
         patchRowGroups(prev, REGIONS, ticks)
       );
     },

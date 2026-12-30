@@ -50,13 +50,34 @@ export interface QuoteLike {
   regularMarketPreviousClose?: number | null;
   regularMarketTime?: number;
   isCurrentSession?: boolean | null;
+  marketState?: string | null;
+}
+
+/** A regular tick older than this may be the last one of the session before. */
+const SESSION_TICK_MS = 30 * 60_000;
+
+/**
+ * The market has opened when a regular-session trade prints while the quote
+ * still says PRE / PREPRE: `marketState` comes with REST only, up to minutes
+ * later. The hub also replays its last tick to a new listener, which before the
+ * open is yesterday's close, hence the age limit. Closing is left to REST.
+ */
+function hasOpened(q: QuoteLike, t: Tick, now: number): boolean {
+  return (
+    (q.marketState === "PRE" || q.marketState === "PREPRE") &&
+    t.ts != null &&
+    Math.abs(now - t.ts) < SESSION_TICK_MS
+  );
 }
 
 export function patchQuote<Q extends QuoteLike>(
   q: Q | undefined,
-  t: Tick | undefined
+  t: Tick | undefined,
+  now: number = Date.now()
 ): Q | undefined {
-  if (!q || !ok(t) || q.regularMarketPrice === t.price) return q;
+  if (!q || !ok(t)) return q;
+  const opened = hasOpened(q, t, now);
+  if (q.regularMarketPrice === t.price && !opened) return q;
   const m = moves(t, q.regularMarketPreviousClose);
   return {
     ...q,
@@ -64,6 +85,7 @@ export function patchQuote<Q extends QuoteLike>(
     ...(m ? { regularMarketChange: m.change, regularMarketChangePercent: m.pct } : {}),
     ...(t.ts ? { regularMarketTime: Math.floor(t.ts / 1000) } : {}),
     isCurrentSession: true,
+    ...(opened ? { marketState: "REGULAR" } : {}),
   };
 }
 

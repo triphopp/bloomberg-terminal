@@ -7,6 +7,13 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### Header still says PRE after the open; a live row's volume stands still (fixed 2026-12-30)
+- **Symptom:** the price ticks, but what only REST carries (`marketState`, volume, YTD) is frozen, for as long as the symbol trades.
+- **Cause:** every tick was a plain `setQueryData`. React Query then stamps the data as just fetched (`prefetchQuery` skips it) and restarts `refetchInterval` from zero, so a symbol ticking every second was never polled again. Measured: 8 polls without ticks, 1 with.
+- **Fix:** ticks go through `writeLive` and the query polls with `restPollInterval` (`components/ceres/lib/live-cache.ts`); `patchQuote` also turns PRE into REGULAR on the first fresh regular trade.
+- **Rule:** a query that takes stream ticks uses both, never a bare `setQueryData`; `lib/__tests__/live-cache.test.ts` fails on one.
+- **Testing timers:** node's `mock.timers` keeps an interval running after its own callback clears it, so test polls with real timers.
+
 ### "No caller in the code" is not "dead" (2026-12-30)
 
 A search for unused routes listed 13 routers. Nine of them are read by agents over plain REST on port 9317, or are kept on purpose:

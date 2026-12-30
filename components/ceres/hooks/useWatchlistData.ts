@@ -7,6 +7,7 @@ import { type QueryObserverResult, useQueryClient } from "@tanstack/react-query"
 import { useAtomValue } from "jotai";
 import { useCallback, useMemo } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
+import { writeLive } from "../lib/live-cache";
 import { patchQuote } from "../lib/live-quotes";
 import { isOpenMarketState } from "../lib/stream-cadence";
 import { reviveQuote } from "../lib/watchlist-snapshot";
@@ -98,7 +99,7 @@ export function useWatchlistQuotes(
   const onTicks = useCallback(
     (ticks: Record<string, QuoteTick>) => {
       for (const [sym, t] of Object.entries(ticks)) {
-        client.setQueryData<StockQuote>(quoteQueryOptions(sym).queryKey, (prev) =>
+        writeLive<StockQuote>(client, quoteQueryOptions(sym).queryKey, (prev) =>
           patchQuote(prev, t)
         );
       }
