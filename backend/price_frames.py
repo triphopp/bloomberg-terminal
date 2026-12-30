@@ -4,7 +4,7 @@ is worked out from.
 
 `fetch_close_frame` is the one download (kept 5 minutes), `fx_close` a dated rate or
 FxHistoryMissing, `aligned_returns` one trading calendar for every symbol, translated to
-the report currency. Used by routers/risk.py and nav_history.py; import it from here,
+the report currency. Used by the risk modules (book_*.py) and nav_history.py; import it from here,
 never from a router. Python: a fetch through yfinance; the alignment is moved as it was
 from routers/risk.py (2026-12-30) and goes to a kernel when it is next changed.
 """

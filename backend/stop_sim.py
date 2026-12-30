@@ -36,7 +36,7 @@ FX held constant (currency moves are not simulated).
 
 This is an illustration of the rule's effect under stated assumptions, not a
 forecast: β and vols come from the last year, and the SD path is imposed.
-Pure numpy; routers/risk.py GET /risk/stop-sim does the I/O.
+Pure numpy; book_stop_sim.py (GET /risk/stop-sim) does the I/O.
 """
 from __future__ import annotations
 

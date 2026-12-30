@@ -4,6 +4,7 @@ import importlib
 import pytest
 from fastapi import HTTPException
 
+import book_risk_balance
 import book_summary
 import book_var
 import guard_book
@@ -314,10 +315,10 @@ def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
 
     rng = np.random.default_rng(1)
     returns = pd.DataFrame({"CALM.BK": rng.normal(0, 0.005, 300), "WILD.BK": rng.normal(0, 0.03, 300)})
-    monkeypatch.setattr(risk, "get_db", fake_db)
+    monkeypatch.setattr(book_risk_balance, "get_db", fake_db)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
     monkeypatch.setattr(price_frames, "aligned_returns", lambda symbols, lookback: (returns[symbols], None))
-    acts = {a["symbol"]: a for a in risk.get_risk_parity_allocation(account_id=None, lookback=252)["rebalance_actions"]}
+    acts = {a["symbol"]: a for a in book_risk_balance.parity(None, 252)["rebalance_actions"]}
     assert acts["CALM.BK"]["action"] == "BUY" and acts["WILD.BK"]["action"] == "TRIM"
     for a in acts.values():
         assert a["current_price"] == 100.0

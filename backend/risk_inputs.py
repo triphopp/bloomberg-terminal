@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+import numpy as np
 from fastapi import HTTPException
 
 import account_scope
@@ -64,26 +65,22 @@ def open_positions_priced(account_id: Optional[str]) -> list[dict]:
         ).fetchall()
 
     positions = [dict(r) for r in rows]
+    add_prices(positions)
+    return positions
 
-    # Enrich with current prices (position_quotes)
+
+def add_prices(positions: list[dict]) -> None:
+    """`current_price` on each lot, from the batch quote; a lot nobody quotes goes without."""
+    symbols = [position_yf_symbol(p) for p in positions]
     try:
-        yf_syms = []
-        pos_yf = {}
-        for i, pos in enumerate(positions):
-            yf_sym = position_yf_symbol(pos)
-            if yf_sym:
-                yf_syms.append(yf_sym)
-                pos_yf[i] = yf_sym
-
-        prices = position_quotes.batch_fetch_prices(list(set(yf_syms)))
-        for i, pos in enumerate(positions):
-            if i in pos_yf:
+        prices = position_quotes.batch_fetch_prices(list({s for s in symbols if s}))
+        for pos, sym in zip(positions, symbols):
+            if sym:
                 # batch_fetch_prices returns {"price": ..., "prev_close": ...}
-                snap = prices.get(pos_yf[i])
+                snap = prices.get(sym)
                 pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
     except Exception as exc:
         logger.warning("positions left without a live price: %s", exc)
-    return positions
 
 
 def option_lots(account_id: Optional[str], base: str) -> list[dict]:
@@ -127,3 +124,41 @@ def summary_value(account_id: Optional[str], base: str, field: str,
 def cash(account_id: Optional[str], base: str, summ: Optional[dict] = None) -> Optional[float]:
     """Cash in `base` from the same summary the header shows (None = unknown)."""
     return summary_value(account_id, base, "cash_base", summ)
+
+
+def nav_book(account_id: Optional[str], base: str) -> dict:
+    """The open book on the NAV basis `book_var.compute` uses: value per
+    yf symbol in `base` (lots summed, shorts negative, options as
+    delta-equivalent underlying) over the engine's NAV (`book_of`)."""
+    positions = open_positions_priced(account_id)
+    try:
+        summ = book_summary.summary(base_currency=base, account_id=account_id)
+    except Exception as exc:
+        logger.warning("book summary missing from the risk book: %s", exc)
+        summ = None
+    cash_base, options = extras(account_id, base, summ)
+    lot_values, totals, held = book_of(positions, options, cash_base, base)
+
+    sector: dict[str, str] = {}
+    lots: dict[str, list[tuple[str, str, float]]] = {}   # yf → (trade id, symbol, value)
+    for pos, val in zip(positions, lot_values):
+        yf_sym = position_yf_symbol(pos)
+        if not yf_sym or val == 0:
+            continue
+        if str(pos.get("sector") or "").strip():
+            sector.setdefault(yf_sym, str(pos["sector"]).strip())
+        lots.setdefault(yf_sym, []).append((str(pos.get("id") or ""), str(pos["symbol"]), val))
+    return {"symbols": [e["key"] for e in held], "value": {e["key"]: e["net"] for e in held},
+            "ccy": {e["key"]: e["currency"] for e in held}, "name": {e["key"]: e["label"] for e in held},
+            "sector": sector, "lots": lots, "nav": totals["risk_nav"]}
+
+
+def nav_weights(book: dict, valid: list[str]) -> np.ndarray:
+    """NAV weights of `valid`; symbols without history lend theirs to the rest
+    (as `book_var.compute` does), so cash stays cash."""
+    nav = book["nav"] or 1.0
+    w = np.array([book["value"][s] / nav for s in valid], dtype=float)
+    total = sum(book["value"].values()) / nav
+    if abs(w.sum()) > 1e-12:
+        w = w * (total / w.sum())
+    return w

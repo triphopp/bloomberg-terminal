@@ -1,7 +1,7 @@
 """
 Factor exposure — "what is this book actually betting on".
 
-The covariance in routers/risk.py says HOW MUCH the book moves. This says WITH
+The covariance in book_var.py says HOW MUCH the book moves. This says WITH
 WHAT: the book's returns are regressed on a short list of market-wide drivers,
 each one a liquid ETF (or a spread of two), so a 12-name portfolio reads as
 "0.9 of the S&P, short the dollar, long momentum" instead of twelve tickers.
@@ -32,7 +32,7 @@ Asset returns arrive in the report currency (FX inside), factor returns in the
 factor's own currency — the currency bet then shows up on the USDTHB line
 instead of being smeared over every USD factor.
 
-Pure: no I/O. routers/risk.py GET /risk/factors does the I/O.
+Pure: no I/O. book_factors.py (GET /risk/factors) does the I/O.
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ import pandas as pd
 
 HORIZON = 5
 MIN_OBS = 60            # h-day observations a regression needs
-MIN_HISTORY = 120       # bars a holding needs to enter (routers/risk.py passes it on)
+MIN_HISTORY = 120       # bars a holding needs to enter (book_factors.py passes it on)
 T_SIGNIFICANT = 2.0
 VIF_HIGH = 5.0
 DAYS_1M = 21

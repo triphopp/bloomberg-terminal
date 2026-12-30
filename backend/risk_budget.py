@@ -30,7 +30,7 @@ solved with the others held where they are — do them one at a time.
 `derisk_pct` is the fraction of every risky holding to move to cash.
 
 Nothing here trades and nothing sets a budget: only the user does
-(PUT /risk/budget). Pure: no I/O. routers/risk.py does the I/O. Same weights
+(PUT /risk/budget). Pure: no I/O. book_risk_budget.py does the I/O. Same weights
 and covariance as the RISK tab's risk contribution column.
 """
 from __future__ import annotations

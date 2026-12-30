@@ -5,12 +5,11 @@ Supports per-account and combined (all accounts) risk metrics.
 Complexity target: O(n*T) where n=positions, T=lookback days.
 All covariance uses Ledoit-Wolf shrinkage (O(n^2*T)) — no matrix inversion needed for basic metrics.
 """
-import json
 import logging
 import math
 import threading
 import time
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal, Optional
 
 import numpy as np
@@ -21,18 +20,18 @@ from fastapi import APIRouter, Query
 import account_scope
 import api_schemas
 import book_capm
+import book_factors
 import book_monte_carlo
+import book_risk_balance
+import book_risk_budget
 import book_stop_sim
-import book_summary
 import book_var
-import position_quotes
 import price_frames
 import rebalance_book
 import rebalance_rules
 import risk_inputs
 import risk_free
 import var_forecasts
-from analytics import var_stats
 from pydantic import BaseModel
 
 from cache import TTLCache
@@ -43,7 +42,6 @@ from portfolio_currency import (
     trade_currency,
     live_usd_thb,
 )
-from absent import warn_unless_absent
 from trade_symbol import yf_symbol
 
 logger = logging.getLogger(__name__)
@@ -146,21 +144,6 @@ def _kelly_size(symbol: str, account_id: str, portfolio_value: float,
         "max_loss_2pct": round(max_risk_value, 0),
         "stop_distance_pct": round(stop_distance_pct * 100, 2),
     }
-
-
-# ── Risk Parity Weights ──────────────────────────────────────────────────────
-
-def _risk_parity_weights(cov: np.ndarray, budget: Optional[np.ndarray] = None) -> np.ndarray:
-    """Equal Risk Contribution weights (or risk shares = `budget`).
-
-    Was a coordinate descent that re-normalised w inside the loop — that moves
-    the fixed point, so the result was NOT equal risk (five holdings came out
-    13–30% each instead of 20%). Now the convex formulation in
-    risk_balance.erc_weights, which is exact and unique.
-    """
-    import risk_balance
-
-    return risk_balance.erc_weights(cov, budget)
 
 
 # ── Early Warning Score ──────────────────────────────────────────────────────
@@ -710,7 +693,6 @@ def export_risk_history(
 
     data = [dict(r) for r in rows]
     if fmt == "json":
-        import json
         from fastapi.responses import JSONResponse
         return JSONResponse(content=data)
 
@@ -764,116 +746,7 @@ def get_risk_parity_allocation(
     lookback: int = Query(252),
 ):
     """Compute Risk Parity (ERC) optimal weights vs current weights."""
-    where = ["win_loss = 'P'"]
-    params = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT t.symbol, t.resolved_symbol, t.market, t.currency, t.account_id, "
-            "t.price_entry, t.volume, a.currency acc_currency "
-            "FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(where)}",
-            params,
-        ).fetchall()
-
-    positions = [dict(r) for r in rows]
-    if not positions:
-        return {"current_weights": [], "optimal_weights": [], "rebalance_actions": []}
-
-    # Current prices: weights are MARKET value. Cost (price_entry) weights froze
-    # each holding at its entry size, so a winner that doubled looked unchanged
-    # and the ERC trades were sized off the wrong book (fixed 2026-10-02).
-    try:
-        price_map = position_quotes.batch_fetch_prices(
-            sorted({y for y in (risk_inputs.position_yf_symbol(p) for p in positions) if y}))
-    except Exception as exc:
-        logger.warning("risk parity without live prices: %s", exc)
-        price_map = {}
-
-    for pos in positions:
-        snap = price_map.get(risk_inputs.position_yf_symbol(pos))
-        pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    # Shares only: a rebalance trades the holdings, not what the options stand for.
-    held = [e for e in risk_inputs.book_of(positions, [], None, "THB")[2] if e["stock"] > 0]
-    sym_value_map = {e["key"]: e["stock"] for e in held}
-    sym_name_map = {e["key"]: e["label"] for e in held}
-    sym_currency_map = {e["key"]: e["currency"] for e in held}
-    sym_price_map = {e["key"]: e["price"] for e in held}
-
-    symbols = list(sym_value_map)
-    values = list(sym_value_map.values())
-    sym_names = [sym_name_map[s] for s in symbols]
-
-    if len(symbols) < 2:
-        return {"current_weights": [], "optimal_weights": [], "rebalance_actions": []}
-
-    total = sum(values)
-    current_w = np.array(values) / total
-
-    # Date-aligned covariance — same reason as the risk path: pairing two
-    # markets' returns by row position mixes different dates, and one short
-    # history must not truncate every other holding's.
-    returns_df, _ = price_frames.aligned_returns(symbols, lookback)
-    valid_syms = list(returns_df.columns) if not returns_df.empty else []
-    valid_idx = [i for i, s in enumerate(symbols) if s in valid_syms]
-    if len(valid_idx) < 2:
-        return {"current_weights": [], "optimal_weights": [], "rebalance_actions": []}
-
-    valid_syms = [symbols[i] for i in valid_idx]
-    R = returns_df[valid_syms].values
-
-    cov = var_stats.ledoit_wolf(R)
-    optimal_w = _risk_parity_weights(cov)
-
-    current_valid = np.array([current_w[i] for i in valid_idx])
-    current_valid = current_valid / current_valid.sum()
-
-    # Rebalance actions
-    actions = []
-    for i, idx in enumerate(valid_idx):
-        drift = float(optimal_w[i] - current_valid[i])
-        if abs(drift) > 0.03:  # >3% drift
-            action = "BUY" if drift > 0 else "TRIM"
-            trade_val = drift * total
-            yf_sym = valid_syms[i]
-            cur_price = sym_price_map.get(yf_sym)
-            price_base = convert_amount(
-                float(cur_price or 0), sym_currency_map.get(yf_sym, "THB"), "THB"
-            )
-            shares_change = round(trade_val / price_base, 2) if price_base > 0 else None
-            actions.append({
-                "symbol": sym_names[idx],
-                "action": action,
-                "current_weight_pct": round(float(current_valid[i]) * 100, 2),
-                "optimal_weight_pct": round(float(optimal_w[i]) * 100, 2),
-                "drift_pct": round(drift * 100, 2),
-                "trade_value": round(trade_val, 0),
-                "current_price": round(cur_price, 4) if cur_price else None,
-                "shares_change": shares_change,
-            })
-
-    return {
-        "current_weights": [
-            {"symbol": sym_names[i], "weight_pct": round(float(current_valid[j]) * 100, 2)}
-            for j, i in enumerate(valid_idx)
-        ],
-        "optimal_weights": [
-            {"symbol": sym_names[valid_idx[i]], "weight_pct": round(float(optimal_w[i]) * 100, 2)}
-            for i in range(len(valid_idx))
-        ],
-        "rebalance_actions": sorted(actions, key=lambda x: -abs(x["drift_pct"])),
-        "method": "ERC_CCD_LedoitWolf",
-        "portfolio_value": round(total, 2),
-    }
-
-
-_balance_cache: TTLCache = TTLCache(ttl=300, maxsize=64)
-
-
-BALANCE_LEVELS = ("symbol", "sector", "thesis", "account")
+    return book_risk_balance.parity(account_id, lookback)
 
 
 @router.get("/balance")
@@ -905,153 +778,7 @@ def get_risk_balance(
     At level=account a symbol held in two accounts is two rows — the trade says
     in which account. Stock positions only (no options, no cash).
     """
-    import risk_balance
-    from fastapi import HTTPException
-
-    if level not in BALANCE_LEVELS:
-        raise HTTPException(status_code=400, detail=f"level must be one of {BALANCE_LEVELS}")
-    base = report_currency(base_currency)
-    scope = None if account_scope.is_all(account_id) else account_id
-    budget = _risk_budget_saved(scope)
-    saved = budget.of(level)
-    key = (f"{scope or 'all'}:{base}:{lookback}:{cash}:{book_monte_carlo.book_stamp(scope)}:{level}:{target}:"
-           f"{json.dumps(saved, sort_keys=True)}")
-    hit = _balance_cache.get(key)
-    if hit is not None:
-        return hit
-
-    # One unit per holding — per (account, holding) when the targets are per account.
-    per_account = level == "account"
-    value: dict[tuple, float] = {}
-    label: dict[str, str] = {}
-    ccy: dict[str, str] = {}
-    price: dict[str, float] = {}
-    sector: dict[str, str] = {}
-    acc_name: dict[str, str] = {}
-    lots: dict[str, list[tuple[str, str, float]]] = {}
-    for pos in risk_inputs.open_positions_priced(scope):
-        sym = risk_inputs.position_yf_symbol(pos)
-        px = pos.get("current_price") or pos.get("price_entry")
-        if not sym or not px:
-            continue
-        v = convert_amount(float(px) * float(pos.get("volume", 0)), trade_currency(pos), base)
-        if not v or v <= 0:
-            continue
-        acct = str(pos["account_id"])
-        unit = (acct, sym) if per_account else ("", sym)
-        value[unit] = value.get(unit, 0.0) + v
-        label[sym] = pos["symbol"]
-        ccy.setdefault(sym, trade_currency(pos))
-        price[sym] = float(px)
-        acc_name.setdefault(acct, str(pos.get("acc_name") or acct))
-        if str(pos.get("sector") or "").strip():
-            sector.setdefault(sym, str(pos["sector"]).strip())
-        lots.setdefault(sym, []).append((str(pos.get("id") or ""), str(pos["symbol"]), v))
-    empty = {"rows": [], "base_currency": base, "level": level,
-             "note": "need at least 2 holdings with price history"}
-    held = list(dict.fromkeys(u[1] for u in value))
-    if len(value) < 2:
-        return empty
-
-    returns_df, excluded = price_frames.aligned_returns(held, lookback, ccy_map=ccy, base_currency=base)
-    ok = set(returns_df.columns) if not returns_df.empty else set()
-    units = [u for u in value if u[1] in ok]
-    if len(units) < 2:
-        why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
-        return {**empty, "note": ", ".join(why)} if why else empty
-    # Two units of one symbol share its return series: perfectly correlated, as they are.
-    cov = var_stats.ledoit_wolf(returns_df[[u[1] for u in units]].values)
-    v0 = np.array([value[u] for u in units])
-    total = float(v0.sum())
-
-    # ── which group each unit belongs to, and what the group is called ──
-    if level == "symbol":
-        group = [u[1] for u in units]
-        g_label = {u[1]: label[u[1]] for u in units}
-    elif level == "sector":
-        group = [sector.get(u[1]) or "Other" for u in units]
-        g_label = {g: g for g in group}
-    elif level == "thesis":
-        theses = _budget_theses({"symbols": [u[1] for u in units], "lots": lots, "name": label})
-        group = [theses[u[1]][0] for u in units]
-        g_label = {theses[u[1]][0]: theses[u[1]][1] for u in units}
-    else:
-        group = [u[0] for u in units]
-        g_label = {u[0]: acc_name.get(u[0], u[0]) for u in units}
-    if level == "account" and len(set(group)) < 2:
-        return {**empty, "note": "targets per account need the all-accounts view with at least 2 accounts"}
-
-    shares, g_share, g_source = risk_balance.group_target_shares(group, saved if target != "equal" else {})
-    target_w = risk_balance.erc_weights(cov, shares)
-    g_keys = list(g_share)
-
-    def plan(delta: np.ndarray) -> dict:
-        v1 = v0 + delta
-        sh0, sh1 = risk_balance.risk_shares(v0, cov), risk_balance.risk_shares(v1, cov)
-        rows = []
-        for i, u in enumerate(units):
-            s_ = u[1]
-            px_base = convert_amount(price[s_], ccy[s_], base) or 0.0
-            rows.append({
-                "key": f"{u[0]}|{s_}", "symbol": label[s_], "yf_symbol": s_, "currency": ccy[s_],
-                "account_id": u[0] or None, "account": acc_name.get(u[0]) if u[0] else None,
-                "group": group[i], "group_label": g_label[group[i]],
-                "price": round(price[s_], 4),
-                "weight_now_pct": round(float(v0[i] / total) * 100, 2),
-                "weight_after_pct": round(float(v1[i] / v1.sum()) * 100, 2),
-                "risk_now_pct": round(float(sh0[i]) * 100, 2),
-                "risk_after_pct": round(float(sh1[i]) * 100, 2),
-                "target_risk_pct": round(float(shares[i]) * 100, 2),
-                "target_source": g_source[group[i]],
-                "trade_value": round(float(delta[i]), 2),
-                "shares": round(float(delta[i]) / px_base, 4) if px_base > 0 else None,
-            })
-        rows.sort(key=lambda r: -r["risk_now_pct"])
-        groups = []
-        for g in g_keys:
-            idx = [i for i, x in enumerate(group) if x == g]
-            groups.append({
-                "key": g, "label": g_label[g], "n": len(idx),
-                "target_pct": round(g_share[g] * 100, 2), "source": g_source[g],
-                "budget_pct": saved.get(g),
-                "weight_now_pct": round(float(v0[idx].sum() / total) * 100, 2),
-                "weight_after_pct": round(float(v1[idx].sum() / v1.sum()) * 100, 2),
-                "risk_now_pct": round(float(sh0[idx].sum()) * 100, 2),
-                "risk_after_pct": round(float(sh1[idx].sum()) * 100, 2),
-                "trade_value": round(float(delta[idx].sum()), 2),
-            })
-        groups.sort(key=lambda r: -r["risk_now_pct"])
-        top2 = sorted(range(len(groups)), key=lambda i: -groups[i]["risk_now_pct"])[:2]
-        return {
-            "rows": rows, "groups": groups,
-            "buy_value": round(float(delta[delta > 0].sum()), 2),
-            "sell_value": round(float(-delta[delta < 0].sum()), 2),
-            "vol_now_pct": round(risk_balance.book_vol_annual(v0, cov) * 100, 2),
-            "vol_after_pct": round(risk_balance.book_vol_annual(v1, cov) * 100, 2),
-            "top2": [groups[i]["label"] for i in top2],
-            "top2_risk_now_pct": round(sum(groups[i]["risk_now_pct"] for i in top2), 1),
-            "top2_risk_after_pct": round(sum(groups[i]["risk_after_pct"] for i in top2), 1),
-            "max_risk_after_pct": round(float(sh1.max()) * 100, 1),
-        }
-
-    full = risk_balance.add_to_balance(v0, target_w)
-    need = float(full.sum())
-    frac = 1.0 if cash is None or need <= 0 else min(1.0, cash / need)
-    out = {
-        "base_currency": base, "account_id": scope or "all", "lookback_days": int(len(returns_df)),
-        "level": level, "invested_value": round(total, 2),
-        "equal_share_pct": round(100 / len(g_keys), 2), "n_groups": len(g_keys),
-        "target_mode": "budget" if "budget" in g_source.values() else "equal",
-        "budgets": {k: v for k, v in saved.items() if k in g_share},
-        "budgets_all": dict(saved),
-        "budget_total_pct": round(sum(v for k, v in saved.items() if k in g_share), 2),
-        "rebalance": plan(risk_balance.rebalance(v0, target_w)),
-        "add": {**plan(full * frac), "cash": round(float(full.sum() * frac), 2),
-                "cash_to_balance": round(need, 2), "fraction_pct": round(frac * 100, 1)},
-        "excluded": [{"symbol": label.get(e["symbol"], e["symbol"])} for e in excluded if e["symbol"] in held],
-    }
-    _balance_cache.set(key, out)
-    return out
+    return book_risk_balance.balance(account_id, cash, lookback, base_currency, level, target)
 
 
 @router.get("/stress-test")
@@ -1327,49 +1054,6 @@ def get_bear_paths(
 
 # ── Factor exposure + risk budget ────────────────────────────────────────────
 
-_factor_cache: TTLCache = TTLCache(ttl=300, maxsize=32)
-_FACTOR_COL = "F:"       # factor legs ride in the close frame under this prefix
-
-
-def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
-    """The open book on the NAV basis `book_var.compute` uses: value per
-    yf symbol in `base_currency` (lots summed, shorts negative, options as
-    delta-equivalent underlying) over the engine's NAV (`risk_inputs.book_of`)."""
-    base = report_currency(base_currency)
-    positions = risk_inputs.open_positions_priced(account_id)
-    try:
-        summ = book_summary.summary(base_currency=base, account_id=account_id)
-    except Exception as exc:
-        logger.warning("book summary missing from the risk book: %s", exc)
-        summ = None
-    cash, opt = risk_inputs.extras(account_id, base, summ)
-    lot_values, totals, held = risk_inputs.book_of(positions, opt, cash, base)
-
-    sector: dict[str, str] = {}
-    lots: dict[str, list[tuple[str, str, float]]] = {}   # yf → (trade id, symbol, value)
-    for pos, val in zip(positions, lot_values):
-        yf_sym = risk_inputs.position_yf_symbol(pos)
-        if not yf_sym or val == 0:
-            continue
-        if str(pos.get("sector") or "").strip():
-            sector.setdefault(yf_sym, str(pos["sector"]).strip())
-        lots.setdefault(yf_sym, []).append((str(pos.get("id") or ""), str(pos["symbol"]), val))
-    return {"base": base, "symbols": [e["key"] for e in held], "value": {e["key"]: e["net"] for e in held},
-            "ccy": {e["key"]: e["currency"] for e in held}, "name": {e["key"]: e["label"] for e in held},
-            "sector": sector, "lots": lots, "nav": totals["risk_nav"], "cash": cash or 0.0}
-
-
-def _book_weights(book: dict, valid: list[str]) -> np.ndarray:
-    """NAV weights of `valid`; symbols without history lend theirs to the rest
-    (as `book_var.compute` does), so cash stays cash."""
-    nav = book["nav"] or 1.0
-    w = np.array([book["value"][s] / nav for s in valid], dtype=float)
-    total = sum(book["value"].values()) / nav
-    if abs(w.sum()) > 1e-12:
-        w = w * (total / w.sum())
-    return w
-
-
 @router.get("/factors")
 def get_factor_exposure(
     account_id: Optional[str] = Query(None),
@@ -1380,107 +1064,7 @@ def get_factor_exposure(
     """What the book is betting on: betas to market-wide factors (ETF proxies),
     each one's share of the book's risk, and which holdings bring it.
     Model and factor list: backend/factor_exposure.py."""
-    import factor_exposure as fx
-
-    base = report_currency(base_currency)
-    key = f"{account_id or 'all'}:{lookback}:{base}"
-    hit = None if fresh else _factor_cache.get(key)
-    if hit is not None:
-        return hit
-
-    book = _risk_book(account_id, base)
-    out = {"account_id": account_id or "all", "base_currency": base,
-           "as_of": date.today().isoformat(), "lookback_days": lookback,
-           "nav": round(book["nav"], 2), "excluded": [], "missing_factors": []}
-    if not book["symbols"]:
-        out.update(fx.analyze(pd.DataFrame(), {}, pd.DataFrame()))
-        _factor_cache.set(key, out)
-        return out
-
-    fset = fx.factor_set(book["symbols"])
-    legs = fx.tickers(fset)
-    close = price_frames.fetch_close_frame(list(dict.fromkeys(book["symbols"] + legs)), lookback)
-    # A factor leg the book also holds (SPY, GLD, BTC-USD) must stay in its own
-    # currency while the holding is translated — so the legs get their own columns.
-    for t in legs:
-        if not close.empty and t in close.columns:
-            close = close.assign(**{_FACTOR_COL + t: close[t]})
-    leg_cols = [_FACTOR_COL + t for t in legs]
-    rets, excluded = price_frames.aligned_returns(
-        book["symbols"] + leg_cols, lookback, ccy_map=book["ccy"], base_currency=base,
-        min_history=fx.MIN_HISTORY, close=close,
-    )
-    out["excluded"] = [e for e in excluded if not e["symbol"].startswith(_FACTOR_COL)]
-    valid = [s for s in book["symbols"] if not rets.empty and s in rets.columns]
-    if not valid:
-        out.update(fx.analyze(pd.DataFrame(), {}, pd.DataFrame()))
-        _factor_cache.set(key, out)
-        return out
-
-    simple = np.expm1(rets)
-    leg_rets = simple[[c for c in leg_cols if c in simple.columns]].rename(
-        columns=lambda c: c[len(_FACTOR_COL):])
-    factors, missing = fx.factor_returns(leg_rets, fset)
-    out["missing_factors"] = missing
-    weights = dict(zip(valid, _book_weights(book, valid)))
-    out.update(fx.analyze(simple[valid], weights, factors, nav=book["nav"],
-                          names=book["name"], factor_defs=fset))
-    _factor_cache.set(key, out)
-    return out
-
-
-def _risk_budget_saved(account_id: Optional[str]):
-    import risk_budget
-
-    with get_db() as conn:
-        row = conn.execute("SELECT budget_json FROM risk_budgets WHERE account_id = ?",
-                           (account_id or "all",)).fetchone()
-    try:
-        return risk_budget.Budget.from_dict(json.loads(row["budget_json"]) if row else None)
-    except (ValueError, TypeError):
-        logger.warning("risk_budgets row for %s is invalid — treating as unset", account_id or "all")
-        return risk_budget.Budget()
-
-
-def _budget_theses(book: dict) -> dict[str, tuple[str, str, Optional[int]]]:
-    """yf symbol → (thesis id, title, conviction). An explicit thesis_links row
-    wins; else the newest live thesis on the same symbol; else NONE_KEY. A
-    symbol whose lots point at different theses goes with the larger value."""
-    import sqlite3
-
-    from risk_budget import NONE_KEY
-
-    try:
-        with get_db() as conn:
-            theses = [dict(r) for r in conn.execute(
-                "SELECT id, symbol, title, conviction, status FROM theses "
-                "WHERE deleted_at IS NULL ORDER BY COALESCE(updated_at, created_at) DESC").fetchall()]
-            links = conn.execute("SELECT thesis_id, trade_id FROM thesis_links").fetchall()
-    except sqlite3.OperationalError as exc:
-        warn_unless_absent(logger, exc, "theses for the risk budget")
-        theses, links = [], []
-    by_id = {t["id"]: t for t in theses}
-    by_symbol: dict[str, dict] = {}
-    for t in theses:
-        if t["status"] not in ("invalidated", "closed"):
-            by_symbol.setdefault(str(t["symbol"] or "").upper(), t)
-    linked = {r["trade_id"]: r["thesis_id"] for r in links if r["thesis_id"] in by_id}
-
-    out: dict[str, tuple[str, str, Optional[int]]] = {}
-    for yf_sym in book["symbols"]:
-        tally: dict[str, float] = {}
-        # Option exposure on a symbol with no stock lot: match on the underlying
-        # (its label reads "NVDA (options Δ)").
-        lots = book["lots"].get(yf_sym) or [("", book["name"].get(yf_sym, yf_sym).split(" ")[0], 1.0)]
-        for trade_id, symbol, val in lots:
-            t = by_id.get(linked.get(trade_id, "")) or by_symbol.get(symbol.upper())
-            tid = t["id"] if t else NONE_KEY
-            tally[tid] = tally.get(tid, 0.0) + abs(val)
-        tid = max(tally, key=tally.get)
-        t = by_id.get(tid)
-        out[yf_sym] = (tid, (t["title"] or t["symbol"]) if t else "ไม่มี thesis",
-                       t["conviction"] if t else None)
-    return out
+    return book_factors.exposure(account_id, lookback, base_currency, fresh)
 
 
 @router.get("/budget")
@@ -1493,96 +1077,20 @@ def get_risk_budget(
     """Risk in use against the budget, per bucket (`scope` = symbol | sector |
     thesis) and for the whole book (volatility cap). Same weights and
     covariance as /metrics. Model: backend/risk_budget.py."""
-    import risk_budget
-    from fastapi import HTTPException
-
-    if scope not in risk_budget.SCOPES:
-        raise HTTPException(status_code=400, detail=f"scope must be one of {risk_budget.SCOPES}")
-    base = report_currency(base_currency)
-    budget = _risk_budget_saved(account_id)
-    book = _risk_book(account_id, base)
-    out = {"account_id": account_id or "all", "base_currency": base,
-           "as_of": date.today().isoformat(), "budget": budget.as_dict(),
-           "lookback_days": 0, "excluded": []}
-
-    rets, excluded = (pd.DataFrame(), [])
-    if book["symbols"]:
-        rets, excluded = price_frames.aligned_returns(book["symbols"], lookback, ccy_map=book["ccy"],
-                                          base_currency=base)
-    valid = list(rets.columns) if not rets.empty else []
-    out["excluded"] = excluded
-    if not valid:
-        return {**out, **risk_budget.plan([], np.zeros((0, 0)), budget, scope, book["nav"])}
-
-    cov = var_stats.ledoit_wolf(rets.values)
-    w = _book_weights(book, valid)
-    theses = _budget_theses(book) if scope == "thesis" else {}
-    items = []
-    for s, wi in zip(valid, w):
-        item = {"symbol": book["name"].get(s, s), "weight": float(wi), "value": book["value"][s]}
-        if scope == "symbol":
-            item.update(key=s, label=book["name"].get(s, s))
-        elif scope == "sector":
-            sec = book["sector"].get(s) or ("Options" if not book["lots"].get(s) else "Other")
-            item.update(key=sec, label=sec)
-        else:
-            tid, title, conviction = theses[s]
-            item.update(key=tid, label=title, meta={"conviction": conviction})
-        items.append(item)
-    out["lookback_days"] = int(len(rets))
-    return {**out, **risk_budget.plan(items, cov, budget, scope, book["nav"])}
-
-
-class RiskBudgetIn(BaseModel):
-    account_id: Optional[str] = None
-    scope: Optional[str] = None                 # with `budgets`: the scope they replace
-    budgets: Optional[dict[str, float]] = None  # key → % of total risk; replaces the scope's set
-    vol_cap_pct: Optional[float] = None         # sent as null = clear the cap
-    band_pp: Optional[float] = None
+    return book_risk_budget.usage(account_id, scope, lookback, base_currency)
 
 
 @router.put("/budget")
-def put_risk_budget(body: RiskBudgetIn):
+def put_risk_budget(body: book_risk_budget.RiskBudgetIn):
     """Save budgets. `budgets` replaces the whole set of `scope`; the cap and
     the band change only when sent."""
-    import risk_budget
-    from fastapi import HTTPException
-
-    cur = _risk_budget_saved(body.account_id).as_dict()
-    if body.budgets is not None:
-        if body.scope not in risk_budget.TARGET_SCOPES:
-            raise HTTPException(status_code=400,
-                                detail=f"scope must be one of {risk_budget.TARGET_SCOPES}")
-        cur[body.scope] = {k: v for k, v in body.budgets.items() if v is not None}
-    if "vol_cap_pct" in body.model_fields_set:
-        cur["vol_cap_pct"] = body.vol_cap_pct
-    if body.band_pp is not None:
-        cur["band_pp"] = body.band_pp
-    try:
-        budget = risk_budget.Budget.from_dict(cur)
-    except (ValueError, TypeError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    with get_db() as conn:
-        conn.execute(
-            "INSERT INTO risk_budgets (account_id, budget_json, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(account_id) DO UPDATE SET budget_json = excluded.budget_json, "
-            "updated_at = excluded.updated_at",
-            (body.account_id or "all", json.dumps(budget.as_dict(), ensure_ascii=False),
-             datetime.now().isoformat(timespec="seconds")),
-        )
-        conn.commit()
-    return {"budget": budget.as_dict()}
+    return book_risk_budget.save(body)
 
 
 @router.delete("/budget")
 def delete_risk_budget(account_id: Optional[str] = Query(None)):
     """Forget every budget of this book view (all scopes, cap, band)."""
-    import risk_budget
-
-    with get_db() as conn:
-        conn.execute("DELETE FROM risk_budgets WHERE account_id = ?", (account_id or "all",))
-        conn.commit()
-    return {"budget": risk_budget.Budget().as_dict()}
+    return book_risk_budget.forget(account_id)
 
 
 # ── VaR forecast log (live out-of-sample test) ───────────────────────────────

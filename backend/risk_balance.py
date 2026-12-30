@@ -33,7 +33,7 @@ Limits, said on screen too: the covariance is ~1y of daily returns and will not
 hold exactly; lot sizes, fees and taxes are not in it; "equal risk" is a
 definition of balance, not a claim that it earns more.
 
-Pure numpy + scipy; routers/risk.py GET /risk/balance does the I/O.
+Pure numpy + scipy; book_risk_balance.py (GET /risk/balance) does the I/O.
 """
 from __future__ import annotations
 

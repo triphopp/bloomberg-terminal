@@ -1,7 +1,9 @@
 """Risk balance — backend/risk_balance.py (no network)."""
 import numpy as np
+import pandas as pd
 import pytest
 
+import book_risk_balance
 import risk_balance as rb
 
 
@@ -18,14 +20,6 @@ def test_balanced_weights_give_every_holding_the_same_share_of_risk():
     w = rb.erc_weights(cov)
     assert w.sum() == pytest.approx(1) and (w > 0).all()
     assert rb.risk_shares(w, cov) == pytest.approx(np.full(5, 0.2), abs=1e-5)
-
-
-def test_the_old_solver_path_is_exact_too():
-    # routers.risk._risk_parity_weights used to stop 13–30% apart on this book.
-    from routers.risk import _risk_parity_weights
-
-    cov = _cov()
-    assert rb.risk_shares(_risk_parity_weights(cov), cov) == pytest.approx(np.full(5, 0.2), abs=1e-5)
 
 
 def test_a_risk_budget_is_met():
@@ -159,3 +153,63 @@ def test_budget_keeps_account_targets_beside_the_three_budget_scopes():
     assert "account" not in risk_budget.SCOPES                 # the budget table is not per account
     with pytest.raises(ValueError):
         risk_budget.Budget.from_dict({"account": {"a": 70, "b": 40}})
+
+
+# ── the open book (backend/book_risk_balance.py), on made-up lots ────────────
+
+@pytest.fixture()
+def book(monkeypatch):
+    lots = [("a1", "A", "Tech", 100, 9.0), ("a2", "A", "Tech", 300, 9.0), ("a1", "B", "Bank", 50, 20.0),
+            ("a2", "C", "", 10, 40.0), ("a1", "SHORT", "Tech", -5, 10.0)]
+    rows = [{"id": str(i), "symbol": s, "resolved_symbol": s, "market": "US", "currency": "USD", "account_id": acc,
+             "acc_name": acc.upper(), "sector": sec, "volume": n, "price_entry": 1.0, "current_price": px}
+            for i, (acc, s, sec, n, px) in enumerate(lots)]
+    moves = pd.DataFrame(np.random.default_rng(5).normal(size=(300, 3)) * [0.01, 0.02, 0.04], columns=["A", "B", "C"])
+    book_risk_balance._cache.clear()
+    monkeypatch.setattr(book_risk_balance.risk_inputs, "open_positions_priced", lambda scope: rows)
+    monkeypatch.setattr(book_risk_balance.price_frames, "aligned_returns", lambda syms, *a, **k: (moves[syms], []))
+    monkeypatch.setattr(book_risk_balance.book_monte_carlo, "book_stamp", lambda scope: "made up")
+    targets = {}
+    monkeypatch.setattr(book_risk_balance.book_risk_budget, "saved", lambda scope: rb_budget(targets))
+    yield targets
+    book_risk_balance._cache.clear()
+
+
+def rb_budget(targets):
+    import risk_budget
+
+    return risk_budget.Budget(**targets)
+
+
+def _balance(level="symbol", cash=None, target="auto"):
+    return book_risk_balance.balance(None, cash, 252, "USD", level, target)
+
+
+def test_the_full_plan_lands_every_holding_on_the_same_risk(book):
+    out = _balance()
+    assert out["invested_value"] == 3600 + 1000 + 400 and out["target_mode"] == "equal"      # the short is no holding
+    for plan in (out["rebalance"], out["add"]):
+        assert [r["risk_after_pct"] for r in plan["rows"]] == pytest.approx([33.33] * 3, abs=0.02)
+    assert out["rebalance"]["buy_value"] == pytest.approx(out["rebalance"]["sell_value"], abs=0.02)
+    assert out["add"]["sell_value"] == 0 and out["add"]["cash"] == out["add"]["cash_to_balance"]
+
+
+def test_less_cash_scales_the_same_buys_down(book):
+    full = _balance()["add"]
+    half = _balance(cash=full["cash_to_balance"] / 2)["add"]
+    assert half["fraction_pct"] == 50 and half["buy_value"] == pytest.approx(full["buy_value"] / 2, abs=0.02)
+
+
+def test_a_saved_sector_target_is_met_and_equal_ignores_it(book):
+    book["sector"] = {"Tech": 50.0}
+    out = _balance("sector")
+    after = {g["key"]: g["risk_after_pct"] for g in out["rebalance"]["groups"]}
+    assert after == pytest.approx({"Tech": 50, "Bank": 25, "Other": 25}, abs=0.02) and out["target_mode"] == "budget"
+    assert _balance("sector", target="equal")["target_mode"] == "equal"
+
+
+def test_per_account_a_symbol_in_two_accounts_is_two_rows(book):
+    out = _balance("account")
+    rows = {r["key"]: r for r in out["rebalance"]["rows"]}
+    assert set(rows) == {"a1|A", "a2|A", "a1|B", "a2|C"} and rows["a2|A"]["account"] == "A2"
+    assert [g["risk_after_pct"] for g in out["rebalance"]["groups"]] == pytest.approx([50, 50], abs=0.02)
