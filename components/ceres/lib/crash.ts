@@ -20,7 +20,7 @@ export function describeCrash(error: unknown): CrashText {
   const name = err?.name ?? "";
   const staleBuild =
     name === "ChunkLoadError" ||
-    /Loading (CSS )?chunk [\w-]+ failed|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(
+    /Loading (CSS )?chunk [\w-]+ failed|Failed to load chunk|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(
       raw
     );
   const oneLine = raw.replace(/\s+/g, " ").trim();
