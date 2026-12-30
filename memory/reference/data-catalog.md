@@ -375,12 +375,12 @@ sources: filename, title, content (research articles)
 
 ## หมวดที่ 17 — News
 
-**Source:** Facebook pages via RSSHub / Graph API
+**Source:** Yahoo search + RSS
 **Cache:** 5min
-**Endpoint:** `GET /api/news/facebook`
+**Endpoint:** `GET /api/news/feed`
 
 ```
-page_name, post_text, post_url, published_at, likes, comments
+title, url, source, published_at, topic, tickers, theme
 ```
 
 ---

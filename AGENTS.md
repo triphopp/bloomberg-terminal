@@ -72,8 +72,8 @@ for a piece only where Rust cannot take its place — above all a library Rust h
 
 | New piece | Write it in | What stays in Python |
 |-----------|-------------|----------------------|
-| Compute: signing, reducing, bars, statistics, simulation, fitting, search, any loop over prints, bars, days, paths or contracts | **Rust** kernel `backend/native/bt_native/src/<name>.rs` | the call through `native_ext`, a twin, shaping the answer |
-| Money arithmetic: NAV, P&L, FX, performance | **Rust** `backend/native/bt_core` (no I/O), reached as `bt_native.acct`, and `bt_native.book` for the open book (`backend/book_core.py`) | reading the rows, handing them over, a twin |
+| Compute: signing, reducing, bars, statistics, simulation, fitting, search, any loop over prints, bars, days, paths or contracts | **Rust** kernel `backend/native/bt_native/src/<name>.rs` | the call through `native_ext`, shaping the answer |
+| Money arithmetic: NAV, P&L, FX, performance | **Rust** `backend/native/bt_core` (no I/O), reached as `bt_native.acct`, and `bt_native.book` for the open book (`backend/book_core.py`) | reading the rows, handing them over |
 | A long-running network job: live stream, socket, feed, shared request budget | **Rust** `backend/native/ceres_stream` (sidecar, port 9319) | a thin client, the fallback, `upstream_health.record` |
 | A route under `/api/**` | Python (FastAPI), thin: check input → fetch or read → call Rust → shape the answer | all of it; no arithmetic in the route |
 | UI | TypeScript (Next.js), unchanged by this rule | — |
@@ -101,8 +101,10 @@ user first.
 
 ### What does not change
 
-- **Every kernel keeps a Python twin** and a test holding the two equal; change both together. No code path may fail when
-  a Rust build is missing on a machine.
+- **No new Python twins (the user's call, 2026-12-24).** A new kernel is Rust alone, held by a test with fixed answers.
+  Without a current build its route says so and names the build command; it never falls back to another calculation.
+  Existing twins are removed in the order of `memory/plans/rust-migration.md` → ถอด twin; until then a twin still runs on a
+  machine without the build, so change it together with its kernel.
 - **One kernel crate, one loader.** Python loads a kernel only with `native_ext.load_logged("<name>", VERSION)`; never
   `import bt_native` elsewhere.
 
@@ -110,11 +112,11 @@ user first.
 
 1. `backend/native/bt_native/src/<name>.rs` — `pub const KERNEL_VERSION`, `pub fn register`.
 2. One block in `src/lib.rs`.
-3. The Python caller: `load_logged`, use it when not None, else the twin. 2-D arrays go in C-ordered (`np.ascontiguousarray`).
-4. `backend/tests/test_<name>_native.py` — kernel = twin.
+3. The Python caller: `native_ext.require(name, version)` where it is used; without a build it raises and the route answers 503 with the build command. 2-D arrays go in C-ordered (`np.ascontiguousarray`).
+4. `backend/tests/test_<name>_native.py` — fixed answers, worked by hand or from a reference library.
 5. A row in [`backend/native/bt_native/README.md`](backend/native/bt_native/README.md) (the kernel table) and the module in
    `memory/reference/architecture.md`.
-6. `python backend/native/bt_native/build.py`, restart the backend, read `GET /api/health/native`.
+6. `python backend/native/bt_native/build.py` (a backend on `dev_server.py` reloads by itself), read `GET /api/health/native`.
 
 Bump `KERNEL_VERSION` when the Python call changes. Write `.rs` / `.py` with the editor tool, not a Git Bash heredoc (it
 mangles `\r`, `\0`, `\t`). Never commit build output (`target/`, `dist/`, `*.pyd`, `*.so`) — the repo is public.
@@ -152,7 +154,7 @@ bash scripts/setup.sh --check    # what this machine lacks (agents run only --ch
 # Backend — Windows
 cd backend && python dev_server.py --port 9317
 # Backend — macOS / Linux
-cd backend && python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
+cd backend && python dev_server.py --port 9317
 # Frontend
 npm run dev                      # http://ceres.localhost:9318
 
@@ -200,7 +202,7 @@ Formats: `memory/AGENTS.md` §6b.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 

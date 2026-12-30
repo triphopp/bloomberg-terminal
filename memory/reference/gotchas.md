@@ -7,6 +7,32 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### A screen says "none", or a figure looks normal, while the read behind it failed (audit 2026-12-28, all but one fixed the same day)
+
+Five shapes of one mistake:
+- **One empty value with two meanings.** `risk._fx_close` answered `None` for "same currency" and for "download failed", so a
+  missing rate left the numbers unconverted without a word (now `FxHistoryMissing`). A failed read raises or carries a flag; it is never the value of "nothing to do".
+- **`fetch` without `r.ok`** (`OptionsTab`, `OptionTradeLog`, `TradeLogTab` did): the proxy's 503 body is read as data, the list is empty.
+  Use `apiGet`, and show `errorText(error)` before any "No … yet". A hook that returns `query.data ?? []` returns `error` too.
+  A write says `meta: { failed: "…" }` when its component shows no error (`lib/query-errors.ts`).
+- **`logger.debug` in an `except`** is written nowhere (the root level is INFO); since 2026-12-28 `test_silent_except.py` counts it as silent.
+- **A skip that waits for the other side**, logged at INFO (`sync/files.py`): neither side ever clears it. Still open; STATUS names it (`sync_pages`).
+
+- **`except OSError` around a small state file** read as "there is none": an identity, a lease, a shared calendar id. The next line then
+  writes a new one over it. Only `FileNotFoundError` means "none"; a Drive file is often locked for a second while it syncs.
+
+`api.test.ts`, `query-errors.test.ts` and `test_silent_except.py` catch the second and third; `test_unread_is_said.py` holds the fifth.
+Start-up is part of it: a trigger dropped and made again outside one transaction leaves a gap in which a write is not audited, and a second
+start fails on "already exists". A schema step that re-creates triggers begins with `_in_one_go(conn)` (`db.py`; `test_startup_triggers.py`). A page that crashes on a field that is not there, right after a pull: the build is older than the backend → `npm run build`.
+Places, evidence and fixes: `memory/reports/silent-errors-2026-12-28-risk-report.md` (on the machine that ran the audit).
+
+### A Thai search answers 500, `UnicodeEncodeError: 'charmap' codec` in `logs/backend.log` (Windows, fixed 2026-12-27)
+
+A redirected stdout opens in cp1252, so a `print()` of Thai text raises; inside an `except` it also skips the fallback
+after it (`_search_upstream` in `routers/stock.py`). `backend/stdio_utf8.py`, the first import of `main.py`, makes both
+streams UTF-8 and escapes what cannot be written. A new entry point imports it first; new code logs through `logging`,
+never `print()`.
+
 ### `next dev` answers 404 (HTML) on every `/api/*` route after `ceres.exe --mode dev` (2026-12-12)
 
 Seen once, right after a new route folder (`app/api/rs/[...path]`) was added while `next start` served and the
@@ -87,11 +113,11 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 |---|---|---|
 | Client `json.loads(get_thesis(...))` ล้ม `Unterminated string` ใกล้ตัวอักษร 40,000 | `backend/mcp_server.py:_out()` ตัด serialized JSON ที่ `MAX_CHARS=40_000` โดยไม่รักษาโครงสร้าง; AXTI เกิดจริงหลัง event เพิ่ม | ระหว่างนี้เรียก `get_thesis(event_limit=0)` หรือจำกัด events; ควรแก้ให้ paginate/คืน JSON ที่ valid. [risk report](../reports/mcp-thesis-output-truncation-risk-report.md) |
 
-### `UNIQUE constraint failed: sync_pending.table_name, sync_pending.row_key` on a save (2026-09-29)
+### `UNIQUE constraint failed: sync_pending.table_name, sync_pending.row_key` on a save (2026-09-29, fixed 2026-12-27)
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| Second save of the same row → 500 with the error above | An UPSERT (`INSERT … ON CONFLICT DO UPDATE`) on a table in `SYNC_TABLES`: its conflict policy overrides the `INSERT OR IGNORE INTO sync_pending` inside the op-log capture triggers (`sync/oplog.py`), so a row still pending flush collides | Write synced rows with UPDATE, then INSERT when `rowcount == 0` (see `routers/margin.py put_settings`). Six older UPSERT sites listed in `reports/sqlite-upsert-oplog-risk-report.md` |
+| Any save of a row that already exists → `IntegrityError` above (a 500, or silent where the caller catches it) — even with `sync_pending` empty | An UPSERT's DO UPDATE overrides an `INSERT OR IGNORE` **inside a trigger**, and one update notes its key twice (the `updated_at` trigger updates the row again). A new row went in fine, which hid it | Fixed at the source: the op-log capture triggers ask first (`oplog.note`: `INSERT … SELECT … WHERE NOT EXISTS`), so an UPSERT on a synced table is allowed again. **Never write `OR IGNORE` / `OR REPLACE` in a trigger** whose table an UPSERT may write. A machine still on older code keeps the old triggers until its next start on this one. Every writer is saved twice in `tests/test_upsert_synced_rows.py`. Side effect to know: `iv_snapshots` could be overwritten for the first time, so a reading later than 4 h after the bell never replaces a stored one (`options.IV_QUOTES_LAST`; Yahoo's IVs are off by then) |
 
 ### Watchlist pin on one machine never shows on the other, sync says in_sync (2026-09-28)
 
@@ -148,6 +174,7 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 | Summary realized/cash differs from latest NAV history | Saved snapshots retain historical inputs after source edits | C1 detects the difference; do not rewrite history automatically. Dime/all difference ≈฿… in this run; see [risk/evidence](../reports/accounting-validation-risk-report.md). |
 | D1 says a Finansia subaccount dividend is missing although both rows exist | The check evaluated each dividend row against holdings across both subaccounts, ignoring the matching sibling payout on the same XD | Include sibling rows with the same account/asset/XD/currency/per-unit before claiming missing. Existing OR/TASCO/DCON pairs now clear in local audit; test a truly missing sibling still warns. Original acquisition dates of inherited positions remain unknown. |
 | OR in 1000002 and 1000003 show the same ENTRY; OR 1000002 appears as two rows | `/sell`, `_rebase_open_lots_to_avco` and `avco_replay` pooled every open lot of (account, symbol) across sub-ports; `mergePositions` keyed rows on the whole note; partial sales wrote the split row with `note=""` (lost its sub-port) | 2026-09-30: `backend/sub_port.py` — pool = leading "Name (id)" tag, only on accounts with ≥2 tags (`split_accounts`; Dime's lone "TH DIME" stays one pool). Parser takes the FIRST segment only: the old "any segment ending in (…)" rule read `price-match; was 2026-06-06` as a Dime sub-port. Repair: `scripts/apply_subport_split.py` (dry run default). Frontend twin `views/portfolio/sub-ports.ts`. |
+| A position's open cost is higher than the sum of its lots, and cash is short by the same | A lot's cost was `trades.amount` when stored, else `price_entry × volume`, and `price_entry` is the pool's average. A pool where only some lots carried `amount` (takeover lots) counted part of the cost twice after the next buy; a partial sale lowered `volume` and left `amount` whole | 2026-12-24: one rule, `portfolio_currency.lot_cost` (= `bt_core::Lot::cost_native`): average × quantity, `amount` only when no price was written. `_sell_lot` splits `amount` with the shares. A PAST day uses `dated_cost_thb` (price paid, less the average taken out by each sale), or a later buy would move earlier days; THB lots only, see the plan. `tests/test_lot_cost.py` fails on a reader with a rule of its own |
 
 Preview `/ledger/check` explicitly labels skipped C1/N1 and partial D1; these are not audit passes. Stock-card preview is reconstructed legacy, not a posted journal. `ledger_events` must not enter sync's UPDATE/restamp path before append-only sync is implemented.
 
@@ -203,7 +230,9 @@ IV scheduler test `test_run_once_skips_without_touching_the_network` depends on 
 | Crawl goes BACK to `MARKET DATA LOADING...` mid-session, for about a minute | Every fetcher in `routers/ticker.py` catches its own errors and returns `[]`; the assembled empty result was then `_cache.set()` like any other. One upstream 429 blanked the bar for the full TTL | A degraded build (no index/commodity/FX row at all) never replaces a payload that still has rows. Plus stale-while-revalidate: past `FRESH_TTL` the old payload goes out flagged `stale` while a thread refreshes behind it |
 | Ticker badge reads **STALE** nearly all the time, data looks fine (`degraded: false`, full rows) | Refresh-on-read: each 90s poll finds an entry ~81s old (the refresh the previous poll started). The `stale` flag was tied to `FRESH_TTL` (45s), so a perfectly healthy cycle flagged every poll. Rule: **with stale-while-revalidate, "time to refresh" ≠ "too old to trust"** | ✅ FIXED 2026-09-29 — `routers/ticker.py`: refresh still starts past `FRESH_TTL`, `stale` only past `FRESH_TTL + STALE_GRACE` (180s ≈ two failed refreshes). Weekend (Fri 17:00 → Sun 17:00 ET, FX closed) uses `QUIET_FRESH_TTL` 600s: ~6 builds/h instead of ~40. Tests `test_ticker_cache.py` |
 | Nearly every 60s poll is slow, not just the first | Ticker TTL 60s == frontend `refetchInterval` 60s == `CACHE_TTL` 60s on market+heatmap. The whole chain expired at the instant the next request arrived | `FRESH_TTL = 45` against a 90s poll. **Keep the server window strictly under the client interval** |
+| PORT waits 10–46 s at times, 0.2 s at others | Yahoo's queue was first come, first served: the option-chain capture (~1,200 calls a pass) stood in front of PORT's prices, and an expired USD/THB, spot or chain was read again **inside** the request | 2026-12-28: lanes (`backend/request_lane.py`: main · screen · background) in `yahoo_gate.LaneGate` and `market_requests`; a GET gets the last USD/THB (≤ 1 h), spot (≤ 15 min), chain (≤ 1 h, `quote_as_of`) while it is read again; `option_oi` and `sip_archive` wait for pages; POSITIONS asks in three steps. New vendor work in a thread pool: `call_origin.carry(fn)`, or it loses its lane. A new background job starts in a function named `..._loop`, else add it to `BACKGROUND_STARTS`. Written values never take the held one (`request_lane.reading()`) |
 | Any `download_quotes()` call is ~0.9s per symbol | `yf.Tickers(...)` *looks* batched, but `fast_info` is lazy — each symbol is its own HTTP round-trip. 20 FX pairs = 18.7s, almost the entire cold cost of the endpoint | `ThreadPoolExecutor` over the symbols in `sources/yfinance_source.py:download_quotes`. 18.7s → 3.5s. Benefits `fx.py` and `crypto.py` alike |
+| `/api/ticker` answers 500 now and then, `Out of range float values are not JSON compliant` | When the batched v7 quote fails, `fast_info` answers instead, and yfinance's `previous_close` is the second-last Close taken unchecked. Yahoo leaves that Close blank at times → NaN, which is truthy and not None, so `if price` / `prev or price` let it through | `market_snapshots.finite_or_none` in the shared fast_info loader and wherever `ticker.fast_info` is read directly (`routers/market.py`); the strip leaves out a row without a value and names it in the log (`ticker._sendable`). Never test a vendor number with `if x` alone (2026-12-28) |
 
 **Anti-pattern — negative caching.** A fetcher that returns `[]` on error makes
 "upstream failed" indistinguishable from "there is nothing". Caching that result
@@ -469,6 +498,7 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `TAVILY_API_KEY` / `BRAVE_API_KEY` | ASK has no general `web_search` tool — it still searches news and opens pages |
 | `DB_POOL_SIZE` (optional, default 16) | `get_db()` connection pool; `0` = open-per-call (old behaviour, ~35 ms reads under concurrency) |
 | `LATENCY_SLOW_MS` / `LATENCY_LOG` (optional, 200 / `logs/latency.jsonl`) | slow-request log threshold / path |
+| `ERROR_LOG` / `ACCESS_LOG` (optional) | path of `logs/errors.jsonl` (`off` = not written) / `all` = every request in `logs/backend.log`, not only status ≥ 400 |
 | `LATENCY_LOCAL_LANE` / `LATENCY_LOCAL_TOKENS` (optional, on / 16) | DB-only routers' own thread lane; `0` = share the 40-thread pool with Yahoo-bound routes |
 | `OLLAMA_URL` (wrong) | Clippings AI panel fails (default: `http://localhost:11434`) |
 | `BOT_API_TOKEN` | `/api/bot/auctions` → 401 |
@@ -486,7 +516,6 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `WEBULL_TOKEN_DIR` (optional) | where the access token file goes; default app-data. Inside the repo → refused |
 | `WEBULL_TOKEN_SHARE` (optional) | default on whenever this machine has the sync folder: a token got here is also left, AES-256-GCM sealed under a key derived from `WEBULL_APP_SECRET`, in `<SYNC_DIR>/webull/token-<tag>.enc`, and the other machine takes it (newest `expires_at` wins; REQUEST TOKEN looks there first, so no second SMS). Needs the same key + secret on every machine — a different secret shows in `/api/webull/status` → `shared.error`. `off` = this machine keeps its token to itself |
 | `WEBULL_STREAM_HOST` (optional) | MQTT host of the live book; default follows `WEBULL_API_HOST` (`data-api.webull.co.th` / `data-api.uat.webullbroker.com`). A custom API host with no stream host → the panel stays on `○ 2s` (poll) and `/api/webull/status` → `stream.error` says so |
-| `FACEBOOK_ACCESS_TOKEN` | FB social feed falls back to RSSHub (may be rate-limited) |
 | `CLIPPINGS_DIR` | Clippings view empty (default: `./data/clippings`) |
 | `SYNC_DIR` (unset/unreachable) | Cloud sync silent no-op — app runs local-only (fail-soft, never blocks startup); SYNC chip shows OFFLINE |
 | Google `redirect_uri_mismatch` on CONNECT | the OAuth client is type **Web application** — add `http://localhost:9317/api/gcal/callback` to its Authorized redirect URIs (or use a Desktop app client, which needs none) |
@@ -502,8 +531,10 @@ fixes a file made from the old template. A comment after a real value (`LIMIT=25
 | `TONE_MODEL=llm-entity` | Every WATCHLIST / ROTATION headline goes to DeepSeek once per (headline, symbol) — needs `DEEPSEEK_API_KEY`; new headlines read NEU until the background batch answers (seconds), and the hourly archive rescore labels every archived pair of the day. Without a key it shows NEU everywhere and `ready()` is false |
 | `TONE_MODEL=<name>` | Changes the tone every NEWS surface shows (WATCHLIST, ROTATION, members) — `tone_models`; an unknown name falls back to `lm-moves` silently except in `tone_model` of each response. ROTATION caches each group's labels for 10 min, so a switch shows there after the next pull. Scores already archived for another model stay under its own id |
 | `NEWS_ARCHIVE=off` | NEWS headlines are no longer kept (`news_archive.py`) — tone is still shown, but nothing is added to `<SYNC_DIR>/news-tone/` for the sentiment model, and **the gap is permanent** (feeds roll over in days, Yahoo 1-minute prices in 7). `local` = no Drive copy. `NEWS_ARCHIVE_INTERVAL=0` = no background pulls: only what the NEWS view happens to pull is kept (biased to when someone looked). Only the lease holder (`news-tone/recorder.json`) pulls in the background and joins days — two machines with the same hostname both think they hold it → set `SYNC_DEVICE_ID`. Tests set `NEWS_ARCHIVE=off` in `conftest.py` |
+| `EARNINGS_BRIEF=off` | CAL writes no new earnings summary (`earnings_briefs.py`); held ones stay. Without `DEEPSEEK_API_KEY` the same |
 | `MACRO_THEMES=off` | MACRO themes never call DeepSeek (weekly run and RUN NOW refused); the tab's own ON/OFF switch is the everyday way. Without `DEEPSEEK_API_KEY` nothing runs (RUN NOW → 409). `NEWS_ARCHIVE=off` also starves it (no headlines to send, no daily counts) |
 | `RS_RATING=off` / `never` | The MKT RS tab and CHECK's RS block show the last file only (or "no RS session yet"). `never` still reads the other machine's files on the Drive; `off` stops the loop. A run is ~505 Yahoo history requests (S&P 500; batches of 100, waits out `upstream_cooldown`) plus one State Street GET — when that GET fails the saved `members.json` (≤ 7 days) is used, older = the run fails. The first version ranked the whole market: ~5,700 requests in 9 min drew 146 Yahoo rate-limit refusals on quote / quoteSummary for the rest of the app (2026-12-12) — do not widen the universe without pacing the download. A session whose SPY candle Yahoo has not published yet fails with that reason and is retried an hour later. Tests set `RS_RATING=off` in `conftest.py` |
+| `NATIVE_BUILD=off` (shell) | A pull / backend start no longer builds the Rust kernels; stale ones run on their Python twin, NATIVE shows in the header |
 | `SYMBOL_LISTING=off` | The search box asks Yahoo for every text (~700 ms, Yahoo's order — no PTT for "pt"); the TH / US / JP filter still works on Yahoo's rows. Also the state of a new machine for its first ~3 minutes, until the first listing is read |
 | `SIP_ARCHIVE=off` / `read` | OPT → TAPE stops gaining days on this machine: `off` = no GEX log, no Drive copies (read or written); `read` = GEX still filed, nothing pulled ahead (another machine's sessions are read). **A session's GEX cannot be made later** except from a kept chain (`chain_store.py`, 20 sessions) — Yahoo shows today's OI only; the prints can (`sip_prints.py`). Without Alpaca keys → state `no_keys`, only sessions already on the Drive are read. Lease = `<SYNC_DIR>/sip-prints/recorder.json`, stale after 180 s; two machines with one hostname → set `SYNC_DEVICE_ID`. A `TAPE: NONE` for a stock whose tape "was on the Drive" (2026-12-24) was the old recorder's cap of 8 names, not a Drive fault. Tests set `SIP_ARCHIVE=off` in `conftest.py` |
 | `IV_SNAPSHOT_INTERVAL=0` | ATM IV recorder off → SD heatmap stops gaining columns. **The gap is permanent**: the provider exposes only the CURRENT IV of a chain, so a day nobody recorded can never be back-filled |
@@ -1813,13 +1844,12 @@ DRAMeXchange แสดงราคา spot ของ "วันนี้" ฟร
 (`chart.dramexchange.com/chart.php` ตอบ "Only for MI members") และหน้า
 LPDDR/GDDR/Wafer redirect ไป login
 
-**กฎ:** ข้อมูลประเภทนี้ต้องบันทึกเองวันละจุด (`series_scheduler.py`) — เหมือน `iv_snapshots`
+**กฎ:** ข้อมูลประเภทนี้ต้องบันทึกเองวันละจุด — เหมือน `iv_snapshots` (ตัวเก็บราคา DRAM ถูกลบ 2026-12-27 เพราะไม่ได้ใช้; กฎยังใช้กับแหล่งใหม่)
 วันที่ไม่มีใครบันทึก = รูถาวร ซ่อมย้อนหลังไม่ได้ และ **`date` ของจุดต้องเป็นวันที่ผู้เผยแพร่ประทับ
 ไม่ใช่วันที่เครื่องเราอ่าน** — ไม่งั้นซีรีส์จะเลื่อนไปมาตามว่าเครื่องไหนตื่นตอนกี่โมง
 
 **parser พังแบบเงียบ:** collector ต้อง `raise` เมื่อเจอโครงหน้าที่ไม่รู้จัก ห้ามคืน list ว่าง —
 list ว่างแปลว่า "วันนี้เขาไม่ประกาศ" ซึ่งเป็นสถานะจริงคนละเรื่องกัน
-(`backend/series_sources/dramexchange.py:ParseError`)
 
 ## recharts 2.x: `<Line>` ข้างใน `<AreaChart>` หายเงียบ (2026-09-20)
 
@@ -2562,6 +2592,10 @@ picklable, light imports; Windows spawns). `CPU_POOL_WORKERS=0` disables it.
 `yf.Ticker("^SET.BK").history(period="1y")` → 1 row (same for `^SET50.BK`). Anything needing SET index history must use a
 proxy: `TDEX.BK` (SET50 ETF, THB, Thai calendar, ~248 bars/yr) or `THD` (iShares Thailand, USD, US calendar). The stop
 simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-proxy lookups.
+**Benchmark line (fixed 2026-12-27):** `/nav-index` read that one bar: no SET line on ANALYTICS → INDEX, and where the curve ran past
+the bar's date (a weekend) it was carried forward → index "+0.0 %" and the whole portfolio return shown as EXCESS. Now
+`portfolio_v2._benchmark_closes` rebuilds it from hourly bars (`stock._fill_short_history`) and `history_fallback.covers` refuses any
+series that does not reach both ends of the span: no benchmark, never 0 %. `pytest tests/test_nav_index_benchmark.py`.
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
 Some closed lots have `price_entry` = the average cost of the whole earlier position but `date_entry` = a later buy
@@ -2639,10 +2673,10 @@ posted as today's event, not back-dated. Dime display rate that day = 33.55 THB/
 (derived) still differs from the app by ≈฿… of FX mixing — the ledger is the reconciled figure. Backup before setup:
 `backend/backups/portfolio-before-ledger-dime-20260930.db`.
 
-## UPSERT on a synced table fails with "UNIQUE constraint failed: sync_pending" (2026-09-30)
+## UPSERT on a synced table fails with "UNIQUE constraint failed: sync_pending" (2026-09-30, fixed 2026-12-27)
 `INSERT … ON CONFLICT DO UPDATE` on a table with op-log capture triggers: the outer statement's conflict clause overrides the
-trigger's `INSERT OR IGNORE INTO sync_pending`, so updating a row whose key is still pending sync aborts. First save works,
-second save (before a flush) fails with a 500. Use UPDATE, then INSERT if rowcount = 0 (`ledger.set_wallet`).
+trigger's `INSERT OR IGNORE INTO sync_pending`, so updating an existing row aborts. First save works, every later one
+fails with a 500. Fixed in the triggers themselves 2026-12-27 (`oplog.note`); the UPDATE-then-INSERT in `ledger.set_wallet` and `margin.put_settings` still works and needs no change.
 
 ## Ledger cutover is a MOMENT, not a day (2026-09-30)
 Dime's snapshot was 00:54 Bangkok on 30 Sep, but US trades filled 01:46–01:51 the same night carry trade date 29 Sep (= the
@@ -2668,7 +2702,7 @@ Diagnose: `curl -s localhost:9317/api/health/latency` or `logs/latency.jsonl` (q
 
 ## NEWS slow / hangs — `feedparser.parse(url)` has no timeout; Polymarket pool stampede (fixed 2026-09-30)
 
-- `feedparser.parse(url)` fetches through urllib with **no timeout** (nothing sets `socket.setdefaulttimeout`), opens a new TLS connection each call and is invisible to `upstream_health`. One stuck feed held the NEWS watchlist request until the 45 s Next proxy timeout. Fetch feeds with `backend/rss.py` `fetch_feed(url, headers=…)` (pooled `requests.Session`, `(4, 8)` s timeout) — never pass a URL to feedparser.
+- `feedparser.parse(url)` fetches through urllib with **no timeout** (nothing sets `socket.setdefaulttimeout`), opens a new TLS connection each call and is invisible to `upstream_health`. One stuck feed held the NEWS watchlist request until the 45 s Next proxy timeout. Fetch feeds with `backend/rss.py` `fetch_items(url, headers=…)` (pooled `requests.Session`, `(4, 8)` s timeout) — never pass a URL to feedparser.
 - `polymarket._refresh_market_pool()` had no lock: on a cold start the 8 signal workers + 4 NEWS-watchlist workers each pulled all 30 Gamma pages (~550 KB each) → up to 360 requests. Now one refresher (`_pool_lock`), pages fetched in parallel, and callers holding an older pool get it back while the refresh runs. Measured: 12 concurrent cold callers → 30 page requests, 0.6 s.
 - `/api/news/watchlist` per-symbol cache is stale-while-revalidate (fresh 5 min, served up to 30 min while one background refresh runs); Polymarket matching runs alongside the news fan-out.
 - Dead feeds removed from `/api/news/feed`: Reuters (DNS gone), Investopedia (403 + 680 KB body). MarketWatch → `feeds.content.dowjones.io/public/rss/mw_topstories`.
@@ -2680,7 +2714,7 @@ Diagnose: `curl -s localhost:9317/api/health/latency` or `logs/latency.jsonl` (q
 Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expired path. What the numbers said:
 
 - **Nasdaq RSS stalls every NEW connection 1.5–3.5 s, then answers in ~50 ms on the same kept-alive connection** (holds ≥ 330 s idle). It is per connection, not per symbol or per request — opening more connections in parallel makes it worse. `news_watchlist._SOURCE_WORKERS["nasdaq"] = 2`. TCP+TLS to every news host is ~120 ms, so "slow first request" is the server, not the handshake.
-- **feedparser is pure Python and holds the GIL**: 44–57 ms for one Google News answer (100 entries, 124 KB; 6 are kept), ~2.8 s across a 26-symbol watchlist — every other fetch thread waits behind it. Headline paths use `rss.fetch_items` / `parse_items` (ElementTree, 12× faster, same title / link / date on 12 live feeds; falls back to feedparser on XML that is not well-formed or carries a DTD). `fetch_feed` (feedparser) stays for callers that need the whole object (social, Facebook).
+- **feedparser is pure Python and holds the GIL**: 44–57 ms for one Google News answer (100 entries, 124 KB; 6 are kept), ~2.8 s across a 26-symbol watchlist — every other fetch thread waits behind it. Headline paths use `rss.fetch_items` / `parse_items` (ElementTree, 12× faster, same title / link / date on 12 live feeds; falls back to feedparser on XML that is not well-formed or carries a DTD).
 - **One request waited for the slowest source of the slowest symbol.** Now one stored pull per (symbol, source), a deadline (`wait`) and `pending` — see `api-endpoints.md` → Watchlist News. Cold first paint 3–7 s → ≤ 1.6 s (rest within ~3.5 s); after a restart 0.2 s from `backend/cache/news_watchlist.json`; toggling a source off / changing `/SYM` = cache hit; switching one on pulls only that source.
 - **`--reload` empties every `TTLCache`** — with the launcher's default, each saved `.py` made the next NEWS open cold. Anything expensive to rebuild that should survive a restart goes in `persist_cache.PersistentStore` (JSON in `backend/cache/`, gitignored). It writes only when something changed (a test or script importing the module must not overwrite the running backend's newer file).
 - **ETF / future / index symbols were asked of Yahoo `.info` again every 10 minutes** (no sector → "Unclassified" → treated as a failed lookup): ~0.6 s on each such request. A quoteType that never has a sector is now final (`_NO_SECTOR_TYPES`) and remembered for 7 days.
@@ -2980,8 +3014,7 @@ reports a delay and React Query retries something that cannot succeed. Test:
 | Call/put IV jump 3–10 pp strike to strike (SNDK) | Not the model: each point sits inside its own bid→ask IV width (SNDK 2026-12-31: 4–22 vol pts). ITM wings are worst (little time value) | Read the width before blaming the IV: `/api/options/american-iv` returns `ivBid`/`ivAsk`. Use OTM smile; SVI is spread-weighted |
 | Raw SVI draws a sharp V | Noisy, near-linear quotes do not identify sigma; the weighted fit ran it to the 0.001 bound for an RMSE 0.004 pp better than sigma 0.05 | Sigma floor `SIGMA_FLOOR_SHARE`·√median(w) in `analytics/svi.py` — do not lower it to chase RMSE |
 | Deep-ITM call before an ex-date shows no IV in IV CRR | Price ≈ exercise value; vega ~0, so any vol fits and the tree's last cent would decide it | Intended (`MIN_VEGA_PER_PT`, `EEP_ERR_SHARE` in `analytics/american_iv.py`) |
-| `bt_native built from older source than native/bt_native/src` in the log | A pull changed a Rust kernel and this machine did not rebuild. The build carries `SOURCE_HASH` (FNV over `src/*.rs`, `build.rs`); `native_ext.load` compares it with the checkout and refuses a stale build | `bash scripts/setup.sh` (step 4) or `python backend/native/bt_native/build.py`, then restart the backend. `tests/test_american_iv_native.py::test_installed_build_is_current_and_in_use` fails on such a machine on purpose |
-| `setup.sh --check` said `bt_native installed and current` while kernels were missing (Mac, 2026-12-19: 6 of 14) | It asked one caller, `american_iv`, and `iv` had not changed in the pull | Fixed the same day: `native_ext.build_status()` checks every `src/*.rs` (present + source hash) and names what is missing or old. A new kernel is covered by its file; never check one kernel for the whole build |
+| `bt_native built from older source than native/bt_native/src` in the log | A pull changed a Rust kernel and the automatic build (2026-12-24: `.husky/post-merge`, `dev_server.py`) did not run or failed: no cargo, `NATIVE_BUILD=off`, a linked worktree, `git pull --rebase` with no backend restart. The build carries `SOURCE_HASH` (FNV over `src/*.rs`, `build.rs`); `native_ext.load` compares it with the checkout and refuses a stale build | `bash scripts/setup.sh` (step 4) or `python backend/native/bt_native/build.py`, then restart the backend. `tests/test_american_iv_native.py::test_installed_build_is_current_and_in_use` fails on such a machine on purpose |
 | IV CRR slow again (~0.6–1.5 s per expiry) / `engine: "numpy"` in `/api/options/{s}/american-iv` | `bt_native` not installed on this machine, or refused by `native_ext.load` (log: `bt_native … using numpy`): another `iv` KERNEL_VERSION, or a stale build | `bash scripts/setup.sh` or `python backend/native/bt_native/build.py`, then restart the backend (or save `analytics/american_iv.py` so dev_server reloads). Plain `pip install ./backend/native/bt_native` fails on Windows when maturin.exe is not on PATH — use the script. Change a kernel → change its numpy twin the same way; `tests/test_american_iv_native.py` holds them equal. (The crate was `crr_tree` until 2026-12-02: `pip uninstall crr-tree` if a machine still has it.) |
 
 ### Option IV "Insufficient IV points" / a 3% ATM IV before the US open (2026-12-02)
@@ -3452,15 +3485,6 @@ the module that calls `date.today()`, not `datetime`). Never loosen the toleranc
 discrete dividend jumps 0.0003–0.0024 from one T to the next (lattice alignment), so a moving T fails at random.
 Report: `memory/reports/port-option-greeks-date-risk-report.md`.
 
-## Rust = pandas "bit for bit" fails on an Apple-silicon Mac only (2026-12-19)
-18 tests of `tests/test_signal_panel_native.py` failed on the Mac with a fresh build and passed elsewhere. pandas' ewm there
-differs from its own written recursion in the last bits (≤ 6e-14 on a price of 64): the arm64 wheel appears to fuse
-`old_wt * y + alpha * x` into one rounding (FMA; redoing one case with `math.fma` gave pandas' value). Rust does not fuse. The kernel is right.
-- The test measures it (`PANDAS_FUSES`: pandas against the plain recursion) and only there holds the ewm slots to 1e-12 of the
-  price; where pandas does not fuse it stays bit for bit. Do not loosen it by platform name or for every machine, and do not put `mul_add` in the kernel.
-- A MACD histogram that is 0 but for rounding (a straight line) has no real sign: `barsSinceCross` read 11 on one engine and 1 on the other.
-- CI (Linux) does not build `bt_native`, so every `needs_build` test is skipped there: run them on the machine after touching a kernel.
-
 ## Yahoo Thai daily candles: days nobody traded, and shares that stopped but go on (2026-12-21)
 
 Found building the SET ranking of `rs_rating.py`. (1) Some days have candles with **zero volume across the whole SET**
@@ -3654,3 +3678,95 @@ meanwhile stored that error in its own row.
   shows it ÷ the live rate. Never sum cash in USD. `cash_fx` goes into the kernel in THB whatever the report is.
 - What is left between `/summary` and `/nav-history` is the live rate against the last stored close (`cash_fx_base` − `cash_fx_reval`).
 - Offsets written before are not repaired by this: set the balances from the broker (PORT → CASH → Set from broker), per currency.
+
+## A fallback that looks like a reading (2026-12-27)
+
+`live_usd_thb()` answered a fixed 33.5 when Yahoo was silent, and TAIL's DCC v3 answered `NORMAL` when its fit failed:
+nothing on the page told either from a real reading (the rate was 34.02 that day, so every converted figure was 1.5 % off).
+Now the rate is the last one known (this process, else `fx_rates`) and `/summary` says `thb_per_usd_status` / `_as_of`
+(`usd_thb_state()`), shown in PORT; the DCC levels answer `UNKNOWN`, which the board counts as unknown, not as calm.
+**A value that could not be read is never replaced by a plausible one without a field that says so.** Held by
+`tests/test_honest_fallbacks.py`.
+The pages hold no rate either: ANALYTICS, POSITIONS and HISTORY had `?? 33.5` of their own; now `thbOnScreen` (`views/portfolio/rate-note.ts`)
+answers null without a rate and the page shows "—". `rate-note.test.ts` fails on a rate written into `views/portfolio`.
+The same page summed `summary?.accounts ?? []`: a summary that failed read as cash $0.00, realized +$0.00 and a NAV without cash.
+**`?? []` / `?? 0` before a sum turns "not loaded" into "nothing"**: pass null through (`book-capital.ts`) and say what did not load.
+
+## A test's worker thread wrote into the real cache (2026-12-27)
+
+CAL lost every FRED date but two. A new test called `fred_release_dates.events()` with the stores patched but the worker not:
+the thread outlived the test, the patches were undone, and it went on with another test's fake FRED (`[]`) and the machine's
+real `calendar_fred.json`. **A test that reaches a module with a background pull patches the start of the pull
+(`_schedule`, `ensure`), not only its store — or waits for `idle()` before it ends.** `_pull` now also refuses an empty
+answer where dates or figures were held. Repair: `GET /api/calendar?refresh=true`.
+
+## `CAL STOPPED: Failed to load chunk …` after `npm run build` (2026-12-29)
+
+A build renames every file and deletes the old ones. A tab opened before it still asks for the old names, so the first view it had not
+opened yet crashed (CAL on 12-27 and 12-29; PORT and EQUITY are fetched ahead, so they rarely did). Nothing is wrong with the view.
+Now the view's boundary loads the new build by itself (`components/ceres/lib/stale-build.ts`): once per missing file and tab, only when
+`/` and every file it lists answer (a reload in the middle of a build or a restart would lose the whole terminal), not over an open
+dialog or unsent ASK text. The box still shows in those cases, and when the file is missing in the new build too — that is a broken
+build, and only then is it filed in `errors.jsonl`. A tab from before 2026-12-29 does not have this: reload it once by hand.
+
+## A restart that worked answered "Backend unavailable" (2026-12-29)
+
+`POST /api/dev/restart` touched `main.py` inside the request; the reloader took the worker down within milliseconds, before the answer was
+sent. Anything that ends its own process answers first and acts after (`threading.Timer(0.5, …)`, both ways in `dev_status.request_restart`).
+
+## A setting saved to `backend/.env` that changes nothing (2026-12-29)
+
+`load_dotenv()` never overrides a variable that already exists, and most schedulers read theirs once, at the start. So: set in the machine's own
+environment → the file is ignored (`config.ENV_OUTSIDE`, shown as locked in SETTINGS); not `live=True` in `app_settings.py` → waits for a restart.
+
+## Changing a risk rule in SETTINGS moves stops of what is already held (2026-12-29)
+
+A stop the user did not type is worked out on every read (`trade_guard.auto_stop`), never stored: a new `GUARD_STOP_*` applies to open lots too, and a
+STOP_HIT can appear or go right after the restart. The rules are this machine's (`backend/.env`), so two machines with different ones alert differently.
+Tests run on the defaults: `conftest.py` blanks every `GUARD_*` / `CHECK_*` line of the machine's file.
+
+## The stock page's wrong figures: percents, zeros and last year's statements (2026-12-29)
+
+- **Yahoo mixes percents and fractions.** `dividendYield`, `fiveYearAvgDividendYield`, `debtToEquity` and the calendar's `surprise` are percents already; margins, returns,
+  `payoutRatio`, `growth`, `surprisePercent`, `pctHeld` are fractions. One helper multiplied both (NVDA's yield read 71.00%). `views/stock/format.ts`: `pct` / `pctOf`.
+- **Yahoo's 0 is often "none":** a bank's gross margin, an estimate nobody makes, a price target, the value of shares given. Its oldest statement column is a date with nothing under it.
+- **A `us-gaap` tag dies when the company changes it** (NVDA's revenue stopped in 2020, JPM's in 2014): take the tag with the newest period, never the first that answers. Cash flow is filed
+  year-to-date only, so a quarter is that less the one before (`derived`).
+- **EDGAR sends no charset:** `requests` then reads UTF-8 as Latin-1 ("â€¢"). `company_filings._decode`.
+- **Annual inputs are up to 15 months old.** The DCF and RATE STRESS read the last four quarters and the newest balance sheet (`latest_statements.py`). The other side of it: twelve months can be a
+  price year. PTT's operating margin was 12.6% against 6.6% in its own years, and carried forward it made +352% out of −29%; energy and basic materials now go to the normalized model when the margin
+  is 1.5× away from the middle of their years (`analytics/dcf._off_cycle`). Look at a cyclical company before and after any change of the inputs.
+
+## Yahoo's screener records: eight ways to a wrong comparison (2026-12-29)
+
+`backend/peers.py` (COMPARE) reads them; anything else that does needs the same care.
+- **Send the query as UTF-8, never `\u` escapes.** `json=` of `requests` / yfinance escapes the dash of "Banks—Diversified" and Yahoo answers 200 with no company: 31 industries (every bank,
+  software, REIT, insurer) looked empty. The mapping in `yfinance.const` has the right dash; `yf.screen` sends UTF-8 (`ensure_ascii=False`) and is fine.
+- **Growth divides by the year before even when that was a loss:** a loss that shrank reads −76.8% (SLAB), one that grew +974% (SYNA). Kept only when both years are profits.
+- **Market value of a record is in pence for London, revenue in the statements' currency** (TSM: TWD, price USD). Market value comes from the quote; revenue is shown and never ranked.
+- **"Levered free cash flow" is a vendor's formula, not cash from operations less capital spending** (MSFT 3.0B against 60.0B, NVDA 77B against 149B).
+- **`priceToBook` of the quote is wrong for ADRs** (TSM 66.85, the record's 7.86 is right).
+- **ROE on negative equity reads as a good one** (67%), EV / EBITDA of a loss as cheap. No figure.
+- **Financial Services is a third funds and shells** (closed-end funds ~210, blank-cheque companies 113 of 910 lines): a fund's net margin is 6,561%. `_no_business`.
+- **One company, many lines:** share classes, preferreds, NVDRs, Thai depositary receipts (`NVDA80.BK`), London's coded foreign lines (`0R1M.L`).
+
+## "Same business" from descriptions: what went wrong first (2026-12-29)
+
+`bt_native.peers.alike` + `backend/business_text.py`. Before changing a cut-off, count known rivals found among the first 12 again (US 106 of 141, Thai 26 of 31).
+- **Do not hammer `quoteSummary`:** ~2,500 descriptions in 30 s and Yahoo answered 429 to every call of the machine, quotes included (58 refused calls in two minutes). The reader takes one at a time, 0.25 s apart, and stops at the first 429.
+- **In a small market plain words look telling:** among 615 Thai descriptions "manufacturing distribution" and "advertising media" put a steel mill and an expressway beside a dessert café (AU.BK). One of another
+  sector must come within 60% of the likest company, another industry within 40%. Counting words over 3,600 companies found no more rivals and took four times as long.
+- **A cosine is not a percent:** 0.2 is already the closest rival. The page shows Close (words and label agree) / In part / Loosely, never the figure.
+- **A company with no description, or not read yet,** has nothing to be matched by: its label's companies stand in.
+
+## EPS: two bases under one name, and four traps in the filed one (2026-12-29)
+
+`backend/eps_series.py` + `bt_native.eps` handle all of these; anything that reads EPS elsewhere meets them again.
+- **Trailing EPS / P/E of Yahoo is GAAP, forward EPS / P/E and `Reported EPS` are what analysts count,** the company's non-GAAP figure when it has one. PANW: 0.57 beside 4.93 read as growth of 8×; its own 12 months are 3.95.
+- **A filed figure stays in the shares of its day.** The SEC still says 52.60 for SNDK's October quarter after the 8-for-1 split of 2026-11-20 (6.58 today). Divide by the splits after the day it was **filed**, not after the quarter's end: a later filing restates it.
+- **Yahoo lists spin-offs as splits** (GE 1.281 and 1.253, PFE 1.054): the price is adjusted for them, a share count is not. A split is one that the diluted shares show, the same period filed before and after it.
+- **No 10-K states its fourth quarter** (since 2021). Year − nine months is right within 1 cent in 88% and 3 cents in 95% of 228 quarters that were filed; profit ÷ shares was no better.
+- **XBRL slips:** early EPS facts sit under the unit `pure` (KO, WMT, COST: read `USD/shares`), a loss-making company files `EarningsPerShareBasicAndDiluted` (PANW to 2022), COHR once filed 380 for 0.38.
+- **Companies with share classes file no plain EPS** (V, BRK): the SEC's concept answers 404. That is "none", a timeout is not: keep the two apart, or a failure is cached as "has no GAAP".
+- **A new holding company starts a new SEC number with an empty past** (XOM: CIK 2115436 since July 2026, its older filings stay under 34088). Its GAAP quarters begin there, `year_gaap` is null until
+  four are on file, and every other EDGAR reader (`/xbrl`, `/filings`) sees the same short history. Nothing follows the old number yet.
