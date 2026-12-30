@@ -65,3 +65,15 @@ export function coveredByWatchlist(
 export function dropLegacyMarketTopic(saved: string[]): string[] {
   return saved.filter((t) => t.trim().toLowerCase() !== "market");
 }
+
+/** The topics kept in localStorage, or null when there is nothing usable and the
+ *  defaults apply. A list the user emptied stays empty; one that is empty only
+ *  because the old "market" topic was dropped gets the defaults. */
+export function savedTopics(raw: string | null, migrated: boolean): string[] | null {
+  if (!raw) return null;
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return null;
+  if (migrated) return parsed;
+  const kept = dropLegacyMarketTopic(parsed);
+  return kept.length > 0 ? kept : null;
+}

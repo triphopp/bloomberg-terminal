@@ -31,6 +31,8 @@ os.environ["SIP_ARCHIVE"] = "off"
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
 os.environ["RS_RATING"] = "off"
+# No test reads the real themes or sends a headline to the model (macro_themes.py, theme_labels.py).
+os.environ["MACRO_THEMES"] = "off"
 # No test files an option chain on this machine or the Drive (chain_store.py).
 os.environ["OPTIONS_CHAIN_STORE"] = "off"
 # No test asks the running ceres-stream for a feed: it would fetch the real site (rss.py).

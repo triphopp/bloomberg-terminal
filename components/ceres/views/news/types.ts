@@ -292,6 +292,10 @@ export interface Article {
   topic: string;
   /** Yahoo's related tickers; empty for RSS stories (and older cached answers). */
   tickers?: string[];
+  /** The week's MACRO theme it is about, "other" or "not-macro"; absent while themes are off. */
+  theme?: string;
+  /** "words" = by keywords, until the model has read the headline. */
+  theme_by?: "ai" | "words";
 }
 
 export type NewsTab = "watchlist" | "feed" | "research";

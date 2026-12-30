@@ -1,21 +1,37 @@
 /**
- * MACRO themes — which stories on the tab belong to which theme, by the keywords of
- * the week's themes (`backend/macro_themes.py`: DeepSeek designs them from nothing each
- * run; no theme is written in code). Matching is the backend's twin: whole words,
- * spaces or hyphens between a phrase's words, a plural "s"/"es" allowed, case ignored.
+ * MACRO themes — the share of the stories on screen each of the week's themes holds
+ * (`backend/macro_themes.py`: DeepSeek designs them from nothing each run; no theme is
+ * written in code). Which headline is about which theme comes with the article
+ * (`Article.theme`): read by the model, its keywords until then (`theme_labels.py`).
  *
  * Pure — tested in `__tests__/macro-themes.test.ts`. A share is what the newswire is
  * busy with, never a signal.
  */
 
+/** `Article.theme` of macro news no theme covers, and of what is not macro news at all
+ *  (a stock pick, personal finance) — the latter is left out of every share. */
+export const OTHER = "other";
+export const NOT_MACRO = "not-macro";
+
+/** One sentence of a brief and the headlines it rests on. */
+export interface BriefSentence {
+  text: string;
+  sources: string[];
+}
+
 export interface ActiveTheme {
   name: string;
   about: string;
+  /** What happened, at most 100 words; the first sentence tells it by itself. Empty when
+   *  the model gave none that passed the checks (`backend/theme_briefs.py`). */
+  brief?: BriefSentence[];
   keywords: string[];
 }
 
 export interface RunTheme extends ActiveTheme {
-  /** Headlines of the week its keywords found when the run was made. */
+  /** Which headlines belong and which near ones do not — what the model files them by. */
+  scope?: string;
+  /** Headlines of the week it held when the run was made. */
   headlines: number;
   examples?: string[];
 }
@@ -37,6 +53,8 @@ export interface ThemePeriod {
   from: string;
   to: string;
   headlines: number;
+  /** Without what is not macro news; absent on runs before 2026-12-27. */
+  macro?: number;
   covered: number;
 }
 
@@ -72,37 +90,37 @@ export interface ThemeCounts {
 export interface ThemeShare {
   name: string;
   about: string;
-  /** Stories (cards) holding at least one headline of the theme. */
+  brief: BriefSentence[];
+  /** Stories (cards) that are about the theme. */
   stories: number;
   share: number;
   trend: "up" | "down" | "flat" | null;
 }
 
-const normKw = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** One regex over the keywords, or null for none. Twin of `macro_themes.matcher`. */
-export function themeRegex(keywords: readonly string[]): RegExp | null {
-  const kws = [...new Set(keywords.map(normKw).filter(Boolean))].sort(
-    (a, b) => b.length - a.length
-  );
-  if (!kws.length) return null;
-  const parts = kws.map((k) => `${k.split(" ").map(escapeRe).join("[\\s-]+")}(?:e?s)?`);
-  return new RegExp(`(?<![a-z0-9])(?:${parts.join("|")})(?![a-z0-9])`);
-}
-
-export function matchesTheme(rx: RegExp | null, title: string): boolean {
-  return rx?.test(title.toLowerCase()) === true;
-}
-
-/** A theme's regexes, built once per dictionary. */
-export function themeMatchers(themes: readonly ActiveTheme[]): Map<string, RegExp | null> {
-  return new Map(themes.map((t) => [t.name, themeRegex(t.keywords)]));
-}
-
-/** Does any headline of the group belong to the theme? */
-export function groupInTheme(titles: readonly string[], rx: RegExp | null): boolean {
-  return rx !== null && titles.some((t) => matchesTheme(rx, t));
+/**
+ * The one theme of a story: what most of its headlines are about; on a tie a theme
+ * before "other", "other" before "not macro". A theme not in `shown` (hidden, or of the
+ * week before) and an article without one count as "other".
+ */
+export function storyTheme(
+  labels: readonly (string | undefined)[],
+  shown: ReadonlySet<string>
+): string {
+  const rank = (t: string) => (t === NOT_MACRO ? 0 : t === OTHER ? 1 : 2);
+  const n = new Map<string, number>();
+  for (const raw of labels) {
+    const t = raw === NOT_MACRO || (raw && shown.has(raw)) ? raw : OTHER;
+    n.set(t, (n.get(t) ?? 0) + 1);
+  }
+  let best = OTHER;
+  let top = 0;
+  for (const [t, k] of n) {
+    if (k > top || (k === top && rank(t) > rank(best))) {
+      best = t;
+      top = k;
+    }
+  }
+  return best;
 }
 
 /**
@@ -128,33 +146,39 @@ export function themeTrend(counts: ThemeCounts | undefined, name: string): Theme
 }
 
 /**
- * Share of the groups (story cards, or single headlines in TIME mode) in each theme,
- * largest first. A group may count under several themes; `unthemed` is the rest.
+ * Share of the macro stories in each theme, largest first, from the stories' themes
+ * (`storyTheme`). One story has one theme, so the shares and `other` add up to 100%.
  */
 export function themeShares(
-  groups: readonly (readonly string[])[],
+  stories: readonly string[],
   themes: readonly ActiveTheme[],
   counts?: ThemeCounts
-): { shares: ThemeShare[]; unthemed: number } {
-  const matchers = themeMatchers(themes);
-  const inAny = new Array(groups.length).fill(false);
+): { shares: ThemeShare[]; other: number; notMacro: number; macro: number } {
+  const n = new Map<string, number>();
+  for (const t of stories) n.set(t, (n.get(t) ?? 0) + 1);
+  const notMacro = n.get(NOT_MACRO) ?? 0;
+  const macro = stories.length - notMacro;
   const shares = themes.map((t) => {
-    const rx = matchers.get(t.name) ?? null;
-    let n = 0;
-    groups.forEach((g, i) => {
-      if (groupInTheme(g, rx)) {
-        n += 1;
-        inAny[i] = true;
-      }
-    });
+    const k = n.get(t.name) ?? 0;
     return {
       name: t.name,
       about: t.about,
-      stories: n,
-      share: groups.length ? n / groups.length : 0,
+      brief: t.brief ?? [],
+      stories: k,
+      share: macro ? k / macro : 0,
       trend: themeTrend(counts, t.name),
     };
   });
   shares.sort((a, b) => b.stories - a.stories || a.name.localeCompare(b.name));
-  return { shares, unthemed: inAny.filter((x) => !x).length };
+  return { shares, other: n.get(OTHER) ?? 0, notMacro, macro };
+}
+
+/** The theme told in one sentence: what the tape shows. Its name when there is no brief. */
+export function themeLead(t: { name: string; brief: readonly BriefSentence[] }): string {
+  return t.brief[0]?.text ?? t.name;
+}
+
+/** Everything known about the theme, for a tooltip. */
+export function themeText(t: { about: string; brief: readonly BriefSentence[] }): string {
+  return t.brief.map((b) => b.text).join(" ") || t.about;
 }

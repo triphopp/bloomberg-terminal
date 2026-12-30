@@ -3,7 +3,8 @@ import type { Sentiment } from "./types";
 // ── localStorage keys ─────────────────────────────────────────────────────────
 
 export const TOPICS_KEY = "bloomberg_news_topics";
-export const SOCIAL_KEY = "bloomberg_social_handles";
+/** "0" = MACRO THEMES show names only. */
+export const THEMES_FULL_KEY = "bloomberg_news_themes_full";
 export const WL_SOURCES_KEY = "bloomberg_news_wl_sources";
 /** Every source id this browser has been offered — a source added later is switched on
  *  once for a saved selection instead of staying off because it was not there to pick. */

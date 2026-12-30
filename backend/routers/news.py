@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Query
 
+import macro_themes
 import news_archive
 import yahoo_search
 from cache import TTLCache
@@ -239,7 +240,31 @@ def _build_feed(topic_list: list[str], limit: int, fresh: bool = False) -> dict:
                 unique.append(item)
 
     unique.sort(key=lambda x: x.get("published_at", ""), reverse=True)
+    # The model reads a new headline's theme now, so it is known when a page asks.
+    _themes_of(unique)
     return {"articles": unique[:limit]}
+
+
+def _themes_of(articles: list[dict]):
+    """macro_themes.file_titles, or None: a feed never fails for its themes."""
+    try:
+        return macro_themes.file_titles([a["title"] for a in articles])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"news/feed: themes: {type(exc).__name__}")
+        return None
+
+
+def _with_themes(data: dict) -> dict:
+    """The answer with each article's `theme` (a theme's name, "other" or "not-macro") and
+    `theme_by` ("ai", or "words" until the model has read it); `labelling` = how many wait.
+    Put on at answer time, not kept in the cache: labels land after the feed was built."""
+    filed = _themes_of(data["articles"])
+    if filed is None:
+        return data
+    rows, waiting = filed
+    return {**data, "labelling": waiting,
+            "articles": [{**a, "theme": name, "theme_by": by}
+                         for a, (name, by) in zip(data["articles"], rows)]}
 
 
 def _refresh_feed_behind(cache_key: str, topic_list: list[str], limit: int) -> None:
@@ -274,13 +299,13 @@ def news_feed(
     cached = None if fresh else _feed_cache.get(cache_key)
     if cached is not None:
         if time.time() - cached["ts"] < _FEED_FRESH_S:
-            return cached["data"]
+            return _with_themes(cached["data"])
         if swr:
             # Only for a caller that will ask again (the NEWSFEED tab). ASK and
             # other one-shot readers get the rebuilt feed below.
             _refresh_feed_behind(cache_key, topic_list, limit)
-            return {**cached["data"], "refreshing": True}
+            return {**_with_themes(cached["data"]), "refreshing": True}
 
     result = _build_feed(topic_list, limit, fresh=bool(fresh))
     _feed_cache.set(cache_key, {"data": result, "ts": time.time()})
-    return result
+    return _with_themes(result)
