@@ -68,22 +68,24 @@ export function VarValidationCard({ accountId, colors }: { accountId: string; co
         onClick={() => setOpen((v) => !v)}
         className="text-left text-bb-text-sec"
         title={
-          data.first_forecast ? `เริ่มบันทึก ${data.first_forecast} · รอผล ${data.pending}` : undefined
+          data.first_forecast
+            ? `recording since ${data.first_forecast} · ${data.pending} waiting for a result`
+            : undefined
         }
       >
-        {open ? "▾" : "▸"} บันทึกพยากรณ์จริงรายวัน:{" "}
+        {open ? "▾" : "▸"} Real daily forecasts:{" "}
         {data.first_forecast ? (
           <span className="text-bb-text">
-            เกินคาด {hist?.exceptions ?? 0} ใน {hist?.n ?? 0} วัน
+            past the line {hist?.exceptions ?? 0} of {hist?.n ?? 0} days
           </span>
         ) : (
-          "ยังไม่มี"
+          "none yet"
         )}
-        {n < ENOUGH_DAYS && ` · ต้องครบ ${ENOUGH_DAYS} วันถึงสรุปได้`}
+        {n < ENOUGH_DAYS && ` · ${ENOUGH_DAYS} days needed before it says anything`}
       </button>
       {open && n > 0 && (
         <div className="grid grid-cols-[repeat(4,auto)] justify-start gap-x-6 gap-y-0.5 pt-1.5 tabular-nums">
-          {["คาดเมื่อ", "ผลของวันที่", "คาดว่าไม่เกิน", "เกิดจริง"].map((h) => (
+          {["FORECAST ON", "RESULT OF", "EXPECTED WITHIN", "ACTUAL"].map((h) => (
             <span key={h} className="text-bb-text-dim">
               {h}
             </span>
@@ -97,8 +99,8 @@ export function VarValidationCard({ accountId, colors }: { accountId: string; co
                 style={{ color: r.realized_pct >= 0 ? colors.positiveAlt : colors.negativeAlt }}
               >
                 {r.realized_pct >= 0 ? "+" : "−"}
-                {Math.abs(r.realized_pct).toFixed(2)}%{r.hist_exception ? " เกินคาด" : ""}
-                {r.coverage_pct < 99 ? ` (ข้อมูล ${r.coverage_pct}%)` : ""}
+                {Math.abs(r.realized_pct).toFixed(2)}%{r.hist_exception ? " past the line" : ""}
+                {r.coverage_pct < 99 ? ` (data ${r.coverage_pct}%)` : ""}
               </span>
             </div>
           ))}

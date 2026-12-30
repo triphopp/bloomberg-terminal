@@ -131,18 +131,18 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                   "how big an ordinary day is: daily sigma (EWMA) of each holding, account, sub-port and the book, "
                   "with 1-day VaR and CVaR at 95% — divide today's % move by sigma_pct to say if the day is unusual"),
         "guard": ("/api/v2/portfolio/risk/guard", {"base_currency": "THB"},
-                  "TRADE GUARD: light, required actions, per-position and per-sector risk, heat, drawdown, sizing multiplier"),
+                  "TRADE GUARD: light, required actions, open options (size as shares in % of NAV, days left, what is left to lose), per-position and per-sector risk, heat, drawdown, sizing multiplier"),
         "factors": ("/api/v2/portfolio/risk/factors", {"base_currency": "THB"},
-                    "RISK → BUDGET · FACTOR: the book's beta to US / Thai equity, size, value, momentum, rates, credit, USD/THB, oil, "
+                    "the book's beta to US / Thai equity, size, value, momentum, rates, credit, USD/THB, oil, "
                     "gold, Bitcoin; each factor's share of the book's risk, the effect of a one-SD month, which holdings bring it"),
         "budget": ("/api/v2/portfolio/risk/budget", {"base_currency": "THB", "scope": "symbol"},
-                   "RISK → BUDGET · FACTOR: share of the book's risk each holding uses against the budget the user set, "
+                   "Share of the book's risk each holding uses against the budget the user set, "
                    "over / under budget and how much to sell or room to add, the volatility cap"),
         "rebalance": ("/api/v2/portfolio/risk/rebalance", {},
-                      "RISK → REBALANCE: holdings whose gain pushed their weight past target — TRIM (sell now, how much), "
+                      "RISK → take-profit list: holdings whose gain pushed their weight past target — TRIM (sell now, how much), "
                       "HOLD (declined for now, with the user's reason and review date), WAIT, WATCH; the rules in force"),
         "bear-paths": ("/api/v2/portfolio/risk/bear-paths", {"base_currency": "THB"},
-                       "RISK → down-tilted paths: the book held as is through random paths with more losing days than "
+                       "Down-tilted paths (no page shows it): the book held as is through random paths with more losing days than "
                        "winning ones at 3 / 5 / 7 / 21 / 42 trading days — median, worst 5%, chance of ending down, "
                        "drawdown on the way, the neutral run beside it, which holdings cost most. A stress, not a forecast"),
         "subscriptions": ("/api/v2/portfolio/subscriptions", {},

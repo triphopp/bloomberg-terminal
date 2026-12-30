@@ -9,7 +9,7 @@
 //!   BT_NATIVE_KERNEL_HASHES "name:hash,…" — one per kernel: src/<name>.rs alone,
 //!                           plus the bt_core sources it uses (`core_uses`):
 //!                           all of them for `acct` and `book`, the option
-//!                           model alone for `iv`. A kernel is refused only when ITS
+//!                           model alone for `iv`, `riskline` and `paths`. A kernel is refused only when ITS
 //!                           sources changed, so an edit to one kernel (or to
 //!                           lib.rs, which only registers them) does not send
 //!                           every other kernel to numpy.
@@ -54,7 +54,7 @@ fn rs_files(dir: &str) -> Vec<PathBuf> {
 fn core_uses(kernel: &str, file: &Path) -> bool {
     match kernel {
         "acct" | "book" => true,
-        "iv" => file.file_name().is_some_and(|f| f == "option_model.rs"),
+        "iv" | "riskline" | "paths" => file.file_name().is_some_and(|f| f == "option_model.rs"),
         _ => false,
     }
 }

@@ -41,8 +41,6 @@ import {
   headlineOf,
   isGuardEvent,
   isModalEvent,
-  riskLinkLabel,
-  riskTargetOf,
   severityOf,
 } from "../alerts/guard-alert";
 import {
@@ -125,10 +123,12 @@ export interface UseAlertNotificationsResult {
   /** Unacked events whose rule asked for the ticker, newest first. */
   tickerEvents: AlertEvent[];
   ackEvents: ReturnType<typeof useAlertEvents>["ackEvents"];
+  /** Set while the alerts cannot be read: nothing new pops up until they can. */
+  error: Error | null;
 }
 
 export function useAlertNotifications(): UseAlertNotificationsResult {
-  const { events, ackEvents } = useAlertEvents({ acked: false, limit: 50 });
+  const { events, ackEvents, error } = useAlertEvents({ acked: false, limit: 50 });
   // Mirrors the localStorage mark. Also covers the window between a toast
   // firing and the write landing, and keeps working when storage is blocked.
   const announcedRef = useRef<number | null>(null);
@@ -147,13 +147,10 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
           enqueueModal((q) => (q.some((e) => e.id === event.id) ? q : [...q, event]));
         } else if (isGuardEvent(event)) {
           // The left rule carries the severity (see .bb-toast in globals.css).
-          // The action is the way to the page where the event is acted on —
-          // a rebalance alert lands on PORT → RISK → REBALANCE, not the summary.
-          const target = riskTargetOf(event) ?? "summary";
           toast(`${event.symbol} · ${headlineOf(event)}`, {
             description: describeGuard(event),
             style: { "--bb-toast-rule": SEVERITY_COLOR[severityOf(event)] } as CSSProperties,
-            action: { label: `${riskLinkLabel(target)} →`, onClick: () => openRisk(target) },
+            action: { label: "OPEN RISK →", onClick: openRisk },
           });
         } else if (isWebullEvent(event)) {
           // What ended, and the way to where it is put right.
@@ -238,7 +235,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
       toast(`TRADE GUARD · +${heldFresh} more`, {
         description: "รายการที่เหลือรออยู่ใน PORT → RISK",
         style: { "--bb-toast-rule": "#FFB300" } as CSSProperties,
-        action: { label: "OPEN RISK →", onClick: () => openRisk("summary") },
+        action: { label: "OPEN RISK →", onClick: openRisk },
       });
     }
     for (const t of calendarToasts(ordered.filter(isReminder))) {
@@ -260,5 +257,6 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
     // A guard condition past its first few events is listed in PORT → RISK only.
     tickerEvents: events.filter((e) => e.notify.includes("ticker") && !isQuietGuard(e)),
     ackEvents,
+    error,
   };
 }

@@ -37,7 +37,7 @@ import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/Lazy
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx, fmtQty } from "../helpers";
 import type { RebalTrade } from "./RebalancePanel";
-import { Card } from "./Section";
+import { Shell } from "./Section";
 
 // ── types ────────────────────────────────────────────────────────────────────
 
@@ -778,30 +778,6 @@ export function WhatIfSimPanel({
 }
 
 // ── pieces ───────────────────────────────────────────────────────────────────
-
-export function Shell({
-  colors,
-  title,
-  right,
-  children,
-}: {
-  colors: Colors;
-  title: string;
-  right?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card
-      colors={colors}
-      title={title}
-      right={
-        <div className="flex items-baseline gap-3 flex-wrap text-[9px] font-mono">{right}</div>
-      }
-    >
-      <div className="flex flex-col gap-1.5 font-mono text-[10px]">{children}</div>
-    </Card>
-  );
-}
 
 // memo: typing a quantity re-renders the panel; the charts only change with the sim result.
 const ScenarioChart = memo(function ScenarioChart({

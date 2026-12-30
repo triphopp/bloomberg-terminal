@@ -390,7 +390,7 @@ export function PortfolioView() {
   }, [refetchSummary]);
 
   const topBadges: Partial<Record<TopTab, ReactNode>> = {
-    risk: <GuardInboxBadge {...guardInbox.badge} />,
+    risk: <GuardInboxBadge {...guardInbox.badge} error={guardInbox.error} />,
     tools: (
       <>
         <QuestionBadges pending={qCounts?.pending ?? 0} watch={0} />

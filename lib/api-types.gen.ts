@@ -2947,6 +2947,31 @@ export interface components {
             state: "NORMAL" | "AFTER_GAIN" | "DRAWDOWN";
         };
         /**
+         * RiskLineLot
+         * @description One option lot at the close of `latest.date`. Fractions of NAV unless named _thb.
+         */
+        RiskLineLot: {
+            /**
+             * Cvar
+             * @description 1-day CVaR 95% of the lot by itself; never added across lots
+             */
+            cvar: number | null;
+            /** Cvar Thb */
+            cvar_thb: number | null;
+            /**
+             * Id
+             * @description the trade that opened the lot, as in /open-positions options[].id
+             */
+            id: string;
+            /**
+             * Part
+             * @description mean loss of the lot on the book's worst days: the parts add up to latest.cvar with the shares' own; below 0 = it pays on those days
+             */
+            part: number | null;
+            /** Part Thb */
+            part_thb: number | null;
+        };
+        /**
          * RiskLineOut
          * @description GET /api/v2/portfolio/risk/line — the book's own past, never a signal.
          */
@@ -2976,6 +3001,12 @@ export interface components {
              * @default 0
              */
             live_deltas: number;
+            /**
+             * Lots
+             * @description the option lots held at the close of latest.date
+             * @default []
+             */
+            lots: components["schemas"]["RiskLineLot"][];
             /**
              * Note
              * @default null
@@ -3043,10 +3074,25 @@ export interface components {
              */
             bench_sigma: number | null;
             /**
+             * Beta
+             * @description beta-adjusted exposure, × NAV: the book's move when SPY moves 1%; 60 days of returns on SPY's same day + day before
+             */
+            beta: number | null;
+            /**
+             * Beta Se
+             * @description standard error of beta
+             */
+            beta_se: number | null;
+            /**
              * Cvar
-             * @description 1-day CVaR 95% from the last 250 days, fraction of NAV
+             * @description 1-day CVaR 95% from the last 250 days, fraction of NAV; every option priced again in every scenario
              */
             cvar: number | null;
+            /**
+             * Cvar Iv
+             * @description which case gave cvar: the options' IV held, or moved with the VIX; null with no options
+             */
+            cvar_iv: ("HELD" | "MOVED") | null;
             /**
              * Cvar Of Gain
              * @description cvar_thb ÷ gain_thb when the gain is positive
@@ -3082,7 +3128,10 @@ export interface components {
             iv_assumed: boolean;
             /** Nav */
             nav: number;
-            /** Net */
+            /**
+             * Net
+             * @description Σ exposure ÷ NAV, signed: below 0 the book is short
+             */
             net: number | null;
             /**
              * Options Share

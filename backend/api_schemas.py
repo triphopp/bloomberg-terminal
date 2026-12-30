@@ -750,7 +750,10 @@ class RiskLinePoint(_Shape):
     date: str
     nav: float
     gross: float | None = Field(description="Σ|exposure| ÷ NAV, options as delta × underlying")
-    net: float | None
+    net: float | None = Field(description="Σ exposure ÷ NAV, signed: below 0 the book is short")
+    beta: float | None = Field(description="beta-adjusted exposure, × NAV: the book's move when SPY moves 1%; "
+                               "60 days of returns on SPY's same day + day before")
+    beta_se: float | None = Field(description="standard error of beta")
     top1: float | None
     top5: float | None
     eff_n: float | None = Field(description="(Σ|e|)² ÷ Σe² — how many equal positions the book is like")
@@ -758,7 +761,10 @@ class RiskLinePoint(_Shape):
     sigma: float | None = Field(description="ex-ante σ: today's weights × the last 60 days of returns")
     sigma_hold: float | None = Field(description="σ of yesterday's quantities at today's prices")
     decision: float | None = Field(description="sigma − sigma_hold: what that day's trades did to σ")
-    cvar: float | None = Field(description="1-day CVaR 95% from the last 250 days, fraction of NAV")
+    cvar: float | None = Field(description="1-day CVaR 95% from the last 250 days, fraction of NAV; "
+                               "every option priced again in every scenario")
+    cvar_iv: Literal["HELD", "MOVED"] | None = Field(
+        description="which case gave cvar: the options' IV held, or moved with the VIX; null with no options")
     cvar_thb: float | None
     gain_thb: float | None = Field(description="gain since the first day, net of flows")
     cvar_of_gain: float | None = Field(description="cvar_thb ÷ gain_thb when the gain is positive")
@@ -797,6 +803,17 @@ class RiskLineTopDay(_Shape):
     symbols: list[str]
 
 
+class RiskLineLot(_Shape):
+    """One option lot at the close of `latest.date`. Fractions of NAV unless named _thb."""
+
+    id: str = Field(description="the trade that opened the lot, as in /open-positions options[].id")
+    cvar: float | None = Field(description="1-day CVaR 95% of the lot by itself; never added across lots")
+    cvar_thb: float | None
+    part: float | None = Field(description="mean loss of the lot on the book's worst days: the parts add up "
+                               "to latest.cvar with the shares' own; below 0 = it pays on those days")
+    part_thb: float | None
+
+
 class RiskLineOut(_Shape):
     """GET /api/v2/portfolio/risk/line — the book's own past, never a signal."""
 
@@ -808,6 +825,7 @@ class RiskLineOut(_Shape):
     sigma_median: float | None = None
     gain_cut: float | None = None
     latest: RiskLinePoint | None = None
+    lots: list[RiskLineLot] = Field([], description="the option lots held at the close of latest.date")
     behaviour: list[RiskLineBehaviour] = []
     top_days: list[RiskLineTopDay] = []
     points: list[RiskLinePoint]

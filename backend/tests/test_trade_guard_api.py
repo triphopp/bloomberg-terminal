@@ -57,6 +57,23 @@ def test_create_requires_reason_and_stores_review_date(risk):
     assert risk.create_guard_override(bad)["ok"] is False
 
 
+def test_a_hold_can_run_five_years_and_no_longer(risk):
+    from datetime import date, timedelta
+
+    import risk_journal
+
+    def hold(days):
+        return risk.create_guard_override(risk.GuardOverrideIn(
+            account_id="a", yf_symbol="goog", first_entry="2026-09-01",
+            codes=["STOP_HIT"], reason="long-term", review_days=days))
+
+    top = risk_journal.MAX_REVIEW_DAYS
+    assert hold(top)["review_on"] == (date.today() + timedelta(days=top)).isoformat()
+    assert hold(top + 1)["ok"] is False
+    # The refused one did not end the hold that is live.
+    assert len(risk._guard_overrides(None)) == 1
+
+
 def _lot(conn, tid, sl=None, acct="finansia", sym="AOT", wl="P"):
     conn.execute(
         "INSERT INTO trades (id, account_id, symbol, resolved_symbol, price_entry, volume, "
@@ -132,8 +149,9 @@ def test_rolling_oos_backtest_is_not_tautological(risk):
 
 def _opt(underlying, delta_notional, worth):
     """An open option lot as portfolio_options values it, THB."""
-    return {"underlying": underlying, "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
-            "delta": 0.5, "delta_notional_base": delta_notional, "market_value_base": worth}
+    return {"underlying": underlying, "currency": "THB", "option_type": "call", "strike": 50.0, "expiry": "2030-01-18", "quantity": 1, "multiplier": 100,
+            "delta": 0.5, "delta_notional_base": delta_notional, "market_value_base": worth,
+            "cost_basis_base": worth, "cost_basis_native": worth}
 
 
 def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
@@ -218,6 +236,7 @@ def test_guard_sizes_on_the_premium_of_the_scope_it_is_asked_about(risk, monkeyp
         "accounts": [{"account": {"id": "dime"}, "cash_base": 300.0, "options_mv_base": 150.0}]})
 
     monkeypatch.setattr(risk, "_open_positions_priced", lambda acc: [{**lot, "id": "1", "current_price": 100.0}])
+    real = risk._option_lots
     monkeypatch.setattr(risk, "_option_lots", lambda acc, base: [_opt("AAA", 900.0, 150.0 if acc else 200.0)])
 
     assert risk._guard_snapshot(None, "THB")["nav_value"] == 1700        # 1,000 + 500 + 200, never the delta
@@ -225,6 +244,22 @@ def test_guard_sizes_on_the_premium_of_the_scope_it_is_asked_about(risk, monkeyp
     size = risk.get_guard_size(symbol="AAA", price=1.0, currency="THB", account_id=None, base_currency="THB",
                                stop=None, risk=None, notional=None, risk_stop=None)
     assert size["buckets"]["M"]["notional_base"] == pytest.approx(1700 * 0.06)
+
+    # The options cannot be read: the stock is judged all the same, the NAV is not known,
+    # and the answer names what was left out. A risk figure without them is refused.
+    import portfolio_options
+    def unread(*_):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(portfolio_options, "open_option_positions", unread)
+    lots_now = risk._option_lots
+    monkeypatch.setattr(risk, "_option_lots", real)
+    snap = risk._guard_snapshot(None, "THB")
+    assert [p["symbol"] for p in snap["positions"]] == ["AAA"] and snap["nav_value"] is None
+    assert [s["symbol"] for s in snap["skipped"]] == ["OPTIONS"]
+    with pytest.raises(risk.HTTPException) as err:
+        risk._risk_extras(None, "THB")
+    assert err.value.status_code == 503
+    monkeypatch.setattr(risk, "_option_lots", lots_now)
 
     def broken(**_):
         raise RuntimeError("no summary")

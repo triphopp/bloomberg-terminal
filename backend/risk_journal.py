@@ -30,7 +30,8 @@ import account_scope
 KINDS = ("STOP", "REBALANCE", "BUDGET", "OTHER")
 DECISIONS = ("HOLD", "FOLLOW", "CHANGE", "NOTE")
 DEFAULT_REVIEW_DAYS = 14
-NO_REASON = "ไม่ระบุเหตุผล"
+MAX_REVIEW_DAYS = 1827      # 5 years, the longest that can be (29 Feb + 5y)
+NO_REASON = "no reason given"
 
 
 def record(
@@ -71,8 +72,8 @@ def record(
 
 def review_date(days: Optional[int], today: Optional[date] = None) -> str:
     d = DEFAULT_REVIEW_DAYS if days is None else int(days)
-    if not 1 <= d <= 365:
-        raise ValueError("review_days must be 1–365")
+    if not 1 <= d <= MAX_REVIEW_DAYS:
+        raise ValueError(f"review_days must be 1–{MAX_REVIEW_DAYS}")
     return ((today or date.today()) + timedelta(days=d)).isoformat()
 
 

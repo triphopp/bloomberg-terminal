@@ -35,7 +35,7 @@ import type { Colors } from "../helpers";
 import { fmtAmt } from "../helpers";
 import { netEquity } from "../own-money";
 import { useBorrowed } from "../useBorrowed";
-import { Shell } from "./WhatIfSimPanel";
+import { Shell } from "./Section";
 
 interface BearHorizon {
   days: number;

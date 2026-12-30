@@ -252,7 +252,7 @@ export const CheckPanel = memo(function CheckPanel({
   const go = (c: PrebuyCheckItem) => {
     if (c.view === "ROT") onOpenRot?.();
     else if (c.view === "CAL") openCalendar(c.date ? { date: c.date } : {});
-    else if (c.view === "RISK") openRisk("summary");
+    else if (c.view === "RISK") openRisk();
     else if ((c.view === "THESES" || c.view === "TRACK") && c.thesis_id)
       openTools({ sub: "theses", thesisId: c.thesis_id });
   };
@@ -348,7 +348,7 @@ export const CheckPanel = memo(function CheckPanel({
             className="hover:opacity-70"
             style={{ color: guard.light === "RED" ? "#FF4444" : "#FFB300" }}
             title={`TRADE GUARD (whole book, not counted as a conflict): ${guard.why.join(" · ")}`}
-            onClick={() => openRisk("summary")}
+            onClick={openRisk}
           >
             GUARD {guard.light} ×{guard.size_multiplier}
           </button>

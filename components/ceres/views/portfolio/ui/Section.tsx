@@ -105,6 +105,31 @@ export function Card({
   );
 }
 
+/** A Card whose body is one column of monospace rows, its controls on the heading line. */
+export function Shell({
+  colors,
+  title,
+  right,
+  children,
+}: {
+  colors: Colors;
+  title: string;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card
+      colors={colors}
+      title={title}
+      right={
+        <div className="flex items-baseline gap-3 flex-wrap text-[9px] font-mono">{right}</div>
+      }
+    >
+      <div className="flex flex-col gap-1.5 font-mono text-[10px]">{children}</div>
+    </Card>
+  );
+}
+
 /** Tabs of a merged card, set like the card title it replaces. 2026-12-09: the
  *  ANALYTICS page put related views in separate cards (ACCOUNTS / BY SUB-PORT /
  *  CAPM, ROTATION / ALLOCATION, …); each group is now one card with tabs. */

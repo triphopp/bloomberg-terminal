@@ -7,7 +7,8 @@ needs rules that live at the TRADE level instead: every position gets a stop
 without the user typing one, a time stop, a size cap and a sector cap, and the
 whole book gets one traffic light.
 
-Rules (all constants below — the numbers are starting defaults, not research):
+Rules (the numbers are starting defaults, not research; the user changes them in SETTINGS →
+กติกาความเสี่ยง, `rule()` below):
     stop      manual `price_stoploss` if set; else entry × (1 − 2×ATR14% at the
               entry date), the distance clamped to 5–12%; no history → 8%.
               The stop is anchored to the ENTRY, so it never drifts with today's
@@ -45,12 +46,19 @@ concentration caps are set on; sizing uses NAV = invested + cash + what the open
 options are worth (their premium, never their delta). Long positions only: a short lot
 is reported in `skipped`.
 
+Open options have two rules of their own (`option_rows`, 2026-12-27): the shares they
+stand for (delta notional, netted with the stock by the book engine) against the same
+10% per name, of NAV, and the last three weeks before expiry. Until then the card
+named an ETF at 15% as the largest holding of a book whose one call stood for 126%.
+They colour the light; they do not change the size of a new trade and send no alert.
+
 Pure functions; `routers/risk.py` (/risk/guard*) and `guard_scheduler.py` do the I/O.
 """
 from __future__ import annotations
 
 import logging
 import math
+import os
 from datetime import date
 from typing import Any, Callable, Iterable, Optional
 
@@ -58,42 +66,64 @@ import pandas as pd
 
 from sector_map import to_gics
 
+logger = logging.getLogger(__name__)
+
+
+def rule(name: str, default: float) -> float:
+    """A rule as the user set it (backend/.env, read when the backend starts), else
+    `default` — a value that cannot be a limit is never taken for one."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not math.isfinite(value) or value <= 0:
+        logger.warning("%s=%r is not a limit — using %g", name, raw, default)
+        return default
+    return value
+
+
 ATR_PERIOD = 14
-STOP_ATR_MULT = 2.0
-STOP_MIN_PCT = 0.05
-STOP_MAX_PCT = 0.12
-STOP_DEFAULT_PCT = 0.08
+STOP_ATR_MULT = rule("GUARD_STOP_ATR", 2.0)
+STOP_MIN_PCT = rule("GUARD_STOP_MIN_PCT", 5) / 100
+STOP_MAX_PCT = rule("GUARD_STOP_MAX_PCT", 12) / 100
+STOP_DEFAULT_PCT = rule("GUARD_STOP_DEFAULT_PCT", 8) / 100
 NEAR_STOP_FRACTION = 1 / 3
-TIME_STOP_DAYS = 28
-TIME_STOP_MIN_GAIN = 0.02
-MAX_WEIGHT = 0.10
-MAX_SECTOR = 0.25
-DAY_LOSS_LIMIT = 0.02
-DD_HALF = 0.05          # NAV drawdown from peak -> new trades at half size
-DD_STOP = 0.10          # -> no new trades
-LOSS_STREAK = 4         # consecutive losing closes -> half size
-HOLD_REVIEW_DAYS = 14   # a HOLD without an explicit review date expires after this
-SIZE_BUCKETS = {"S": 0.03, "M": 0.06, "L": 0.10}
+TIME_STOP_DAYS = int(rule("GUARD_TIME_STOP_DAYS", 28))
+TIME_STOP_MIN_GAIN = rule("GUARD_TIME_STOP_GAIN_PCT", 2) / 100
+MAX_WEIGHT = rule("GUARD_MAX_WEIGHT_PCT", 10) / 100
+MAX_SECTOR = rule("GUARD_MAX_SECTOR_PCT", 25) / 100
+DAY_LOSS_LIMIT = rule("GUARD_DAY_LOSS_PCT", 2) / 100
+DD_HALF = rule("GUARD_DD_HALF_PCT", 5) / 100    # NAV drawdown from peak -> new trades at half size
+DD_STOP = rule("GUARD_DD_STOP_PCT", 10) / 100   # -> no new trades
+LOSS_STREAK = int(rule("GUARD_LOSS_STREAK", 4))                # consecutive losing closes -> half size
+OPTION_EXPIRY_DAYS = int(rule("GUARD_OPTION_EXPIRY_DAYS", 21)) # an option this close to expiry is named
+HOLD_REVIEW_DAYS = int(rule("GUARD_HOLD_REVIEW_DAYS", 14))     # a HOLD without a review date expires after this
+SIZE_BUCKETS = {"S": rule("GUARD_SIZE_S_PCT", 3) / 100, "M": rule("GUARD_SIZE_M_PCT", 6) / 100,
+                "L": rule("GUARD_SIZE_L_PCT", 10) / 100}
 
 LONG_HORIZON_STRATEGIES = {"value", "core", "dividend", "long term", "long-term", "income"}
 UNCLASSIFIED = "Unclassified"
 
 RULES = {
     "stop_atr_mult": STOP_ATR_MULT,
-    "stop_min_pct": STOP_MIN_PCT * 100,
-    "stop_max_pct": STOP_MAX_PCT * 100,
-    "stop_default_pct": STOP_DEFAULT_PCT * 100,
+    "stop_min_pct": round(STOP_MIN_PCT * 100, 2),
+    "stop_max_pct": round(STOP_MAX_PCT * 100, 2),
+    "stop_default_pct": round(STOP_DEFAULT_PCT * 100, 2),
     "near_stop_fraction": round(NEAR_STOP_FRACTION, 4),
     "time_stop_days": TIME_STOP_DAYS,
-    "time_stop_min_gain_pct": TIME_STOP_MIN_GAIN * 100,
-    "max_weight_pct": MAX_WEIGHT * 100,
-    "max_sector_pct": MAX_SECTOR * 100,
-    "day_loss_limit_pct": DAY_LOSS_LIMIT * 100,
-    "dd_half_pct": DD_HALF * 100,
-    "dd_stop_pct": DD_STOP * 100,
+    "time_stop_min_gain_pct": round(TIME_STOP_MIN_GAIN * 100, 2),
+    "max_weight_pct": round(MAX_WEIGHT * 100, 2),
+    "max_sector_pct": round(MAX_SECTOR * 100, 2),
+    "day_loss_limit_pct": round(DAY_LOSS_LIMIT * 100, 2),
+    "dd_half_pct": round(DD_HALF * 100, 2),
+    "dd_stop_pct": round(DD_STOP * 100, 2),
     "loss_streak": LOSS_STREAK,
     "hold_review_days": HOLD_REVIEW_DAYS,
-    "size_buckets_pct": {k: v * 100 for k, v in SIZE_BUCKETS.items()},
+    "option_expiry_days": OPTION_EXPIRY_DAYS,
+    "size_buckets_pct": {k: round(v * 100, 2) for k, v in SIZE_BUCKETS.items()},
 }
 
 
@@ -262,19 +292,19 @@ def size_multiplier(nav_drawdown_pct: Optional[float], streak: int,
                     dd_unknown: bool = False) -> tuple[float, list[str]]:
     """Fraction of the normal S/M/L size allowed right now, and why."""
     if nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_STOP * 100:
-        return 0.0, [f"DD {nav_drawdown_pct:.2f}% ≤ −{DD_STOP * 100:.0f}%"]
+        return 0.0, [f"DD {nav_drawdown_pct:.2f}% ≤ −{DD_STOP * 100:g}%"]
     why: list[str] = []
     mult = 1.0
     if dd_unknown:
         # Fail closed: a drawdown we cannot measure is not a drawdown of zero.
         mult = 0.5
-        why.append("NAV drawdown ไม่ทราบ")
+        why.append("NAV drawdown unknown")
     if nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_HALF * 100:
         mult = 0.5
-        why.append(f"DD {nav_drawdown_pct:.2f}% ≤ −{DD_HALF * 100:.0f}%")
+        why.append(f"DD {nav_drawdown_pct:.2f}% ≤ −{DD_HALF * 100:g}%")
     if streak >= LOSS_STREAK:
         mult = 0.5
-        why.append(f"เสียติดกัน {streak} ไม้")
+        why.append(f"{streak} losses in a row")
     return mult, why
 
 
@@ -294,6 +324,67 @@ def loss_streak(closed: Iterable[dict]) -> int:
     return n
 
 
+def option_rows(lots: list[dict], exposure: list[dict], nav: Optional[float],
+                today: date) -> list[dict]:
+    """Each open option lot against its rules: how big, how long, how much it can lose.
+
+    `lots` and `exposure` are the book engine's (portfolio_options / book_core); nothing
+    is priced or added up here. A lot is OPTION_SIZE when its SYMBOL, stock and options
+    netted, passes MAX_WEIGHT of NAV, so a put against its own stock is judged with it.
+    `max_loss` = what a bought lot is worth now, all it can still lose; None for a sold
+    one. No delta (no IV) → `size_pct` None and a DATA flag, never "small". `today` is the
+    New York date, as POSITIONS counts the days.
+    """
+    net = {str(e["key"]).upper(): e.get("net") for e in exposure}
+    out = []
+    for lot in lots:
+        sym = str(lot["underlying"]).strip().upper()
+        delta = lot.get("delta_notional_base")
+        days = (date.fromisoformat(str(lot["expiry"])[:10]) - today).days
+        size = delta / nav * 100 if delta is not None and nav and nav > 0 else None
+        total = net.get(sym)
+        flags = []
+        if size is None and not lot.get("expired"):
+            flags.append("DATA")
+        elif total is not None and nav and abs(total) / nav > MAX_WEIGHT:
+            flags.append("OPTION_SIZE")
+        if days <= OPTION_EXPIRY_DAYS:
+            flags.append("OPTION_EXPIRY")
+        long = float(lot.get("quantity") or 0) * float(lot.get("direction") or 1) > 0
+        value = lot.get("market_value_base")
+        out.append({
+            "id": lot.get("id"),
+            "account_id": lot.get("account_id"),
+            "symbol": sym,
+            "contract": f"{fmt_px(float(lot['strike']))}{str(lot['option_type'])[:1].upper()} "
+                        f"{str(lot['expiry'])[:10]}",
+            "size_pct": round(size, 2) if size is not None else None,
+            "days_left": days,
+            "max_loss": round(max(float(value), 0.0), 2) if long and value is not None else None,
+            "short": not long,
+            "flags": flags,
+        })
+    out.sort(key=lambda r: -abs(r["size_pct"] or 0))
+    return out
+
+
+def _option_action(o: dict) -> Optional[dict]:
+    """One line per lot: size says more than expiry, and carries the days with it."""
+    if not o["flags"]:
+        return None
+    name, days = f"{o['symbol']} {o['contract']}", o["days_left"]
+    left = "expired" if days < 0 else f"{days} day{'' if days == 1 else 's'} left"
+    key = {"option_id": o["id"], "account_id": o["account_id"]}
+    if "OPTION_SIZE" in o["flags"]:
+        return _action("YELLOW", "OPTION_SIZE", o["symbol"],
+                       f"{name} moves like shares worth {o['size_pct']:.2f}% of NAV "
+                       f"(cap {MAX_WEIGHT * 100:g}% a name) · {left} → review the size", key)
+    if "OPTION_EXPIRY" in o["flags"]:
+        return _action("YELLOW", "OPTION_EXPIRY", o["symbol"],
+                       f"{name} {left} → close, roll or let it expire", key)
+    return _action("YELLOW", "DATA", o["symbol"], f"{name} has no IV — the option's size is unknown", key)
+
+
 def evaluate(
     positions: list[dict],
     atr_by_symbol: dict[str, Optional[float]],
@@ -305,6 +396,7 @@ def evaluate(
     nav_drawdown_unknown: bool = False,
     option_value: float = 0.0,
     nav_value: Optional[float] = None,
+    options: Optional[list[dict]] = None,
 ) -> dict[str, Any]:
     """Apply the rules to aggregated long positions.
 
@@ -319,7 +411,8 @@ def evaluate(
     `nav_drawdown_unknown` = the caller tried and could not measure the drawdown.
     `cash_value`, `option_value` (premium, short lots negative) and `nav_value` are
     reported as the caller got them from the book engine (book_core): NAV sizes a
-    new trade, and the rules and weights stay on stocks. None = cash unknown.
+    new trade, and the stock weights stay on stocks. None = cash unknown.
+    `options` = `option_rows(...)`, judged beside them.
     """
     today = today or date.today()
     overrides = overrides or {}
@@ -393,14 +486,14 @@ def evaluate(
         # An expired / broken HOLD says why its codes are loud again.
         ended = ""
         if ov and not ov["active"]:
-            ended = (f" · HOLD หมดอายุ {ov['review_on']}" if ov["ended"] == "REVIEW"
-                     else f" · หลุด floor ของ HOLD {fmt_px(ov['floor_price'])}")
+            ended = (f" · HOLD ended {ov['review_on']}" if ov["ended"] == "REVIEW"
+                     else f" · broke the HOLD floor {fmt_px(ov['floor_price'])}")
 
         def push(level: str, code: str, text: str) -> None:
             if code in held:
-                reason = ov.get("reason") or "ไม่ระบุเหตุผล"
+                reason = ov.get("reason") or "no reason given"
                 actions.append(_action(
-                    "INFO", code, sym, f"{sym} ถือต่อ ({code.replace('_', ' ')}) — {reason}",
+                    "INFO", code, sym, f"{sym} held on purpose ({code.replace('_', ' ')}) — {reason}",
                     {**key, "override_id": ov.get("id")},
                 ))
             else:
@@ -416,24 +509,24 @@ def evaluate(
         if r["price"] <= r["stop"]:
             flags.append("STOP_HIT")
             push("RED", "STOP_HIT",
-                 f"{sym} หลุด stop {fmt_px(r['stop'])} (ราคา {fmt_px(r['price'])}, "
-                 f"{r['return_pct']:+.2f}% จากทุน) → ขาย หรือกด HOLD พร้อมเหตุผลถ้าตั้งใจถือต่อ")
+                 f"{sym} below its stop {fmt_px(r['stop'])} (price {fmt_px(r['price'])}, "
+                 f"{r['return_pct']:+.2f}% from cost) → sell, or press HOLD with a reason to keep it")
         elif r["entry_price"] > r["stop"] and \
                 (r["price"] - r["stop"]) <= NEAR_STOP_FRACTION * (r["entry_price"] - r["stop"]):
             flags.append("NEAR_STOP")
-            age = f" · ถือมา {days} วัน {r['return_pct']:+.2f}%" if stale else ""
+            age = f" · held {days} days {r['return_pct']:+.2f}%" if stale else ""
             push("YELLOW", "NEAR_STOP",
-                 f"{sym} ใกล้ stop {fmt_px(r['stop'])} (ห่าง {r['to_stop_pct']:.2f}%){age} → เตรียมแผนออก")
+                 f"{sym} near its stop {fmt_px(r['stop'])} ({r['to_stop_pct']:.2f}% away){age} → plan the exit")
         if stale:
             flags.append("TIME")
         if stale and not {"STOP_HIT", "NEAR_STOP"} & set(flags):
             push("YELLOW", "TIME",
-                 f"{sym} ถือ {days} วัน ยังไม่ไปไหน ({r['return_pct']:+.2f}%) → รีวิว: ขาย, กด HOLD "
-                 f"หรือระบุ strategy เป็น Value/Core ถ้าตั้งใจถือยาว")
+                 f"{sym} held {days} days, going nowhere ({r['return_pct']:+.2f}%) → review: sell, press HOLD "
+                 f"or tag it Value/Core to keep it long")
         if r["weight_pct"] > MAX_WEIGHT * 100:
             flags.append("OVERWEIGHT")
             push("YELLOW", "OVERWEIGHT",
-                 f"{sym} หนัก {r['weight_pct']:.2f}% ของพอร์ต (เพดาน {MAX_WEIGHT * 100:.0f}%) → ลดขนาด")
+                 f"{sym} is {r['weight_pct']:.2f}% of the book (cap {MAX_WEIGHT * 100:g}%) → trim it")
         r["flags"] = flags
 
     sector_rows = sorted(
@@ -446,8 +539,8 @@ def evaluate(
         if s["breach"]:
             actions.append(_action(
                 "YELLOW", "SECTOR", None,
-                f"กลุ่ม {s['sector']} รวม {s['weight_pct']:.2f}% (เพดาน {MAX_SECTOR * 100:.0f}%) "
-                f"→ อย่าเพิ่มตัวในกลุ่มนี้",
+                f"{s['sector']} adds up to {s['weight_pct']:.2f}% (cap {MAX_SECTOR * 100:g}%) "
+                f"→ add nothing in this sector",
                 {"sector": s["sector"], "weight_pct": round(s["weight_pct"], 2)},
             ))
 
@@ -461,35 +554,35 @@ def evaluate(
     if day_pnl_pct is not None and day_pnl_pct <= -DAY_LOSS_LIMIT * 100:
         book.append(_action(
             "RED", "DAY_LOSS", None,
-            f"วันนี้พอร์ตลง {day_pnl_pct:.2f}% (เพดาน −{DAY_LOSS_LIMIT * 100:.0f}%) → หยุดเปิดไม้ใหม่วันนี้",
+            f"The book is down {day_pnl_pct:.2f}% today (limit −{DAY_LOSS_LIMIT * 100:g}%) → no new trades today",
         ))
     if nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_STOP * 100:
         book.append(_action(
             "RED", "DD_STOP", None,
-            f"NAV ลงจากจุดสูงสุด {nav_drawdown_pct:.2f}% (เพดาน −{DD_STOP * 100:.0f}%) "
-            f"→ หยุดเปิดไม้ใหม่ รีวิวทั้งพอร์ตก่อน",
+            f"NAV is {nav_drawdown_pct:.2f}% from its peak (limit −{DD_STOP * 100:g}%) "
+            f"→ no new trades, review the whole book first",
         ))
     elif nav_drawdown_pct is not None and nav_drawdown_pct <= -DD_HALF * 100:
         book.append(_action(
             "YELLOW", "DD_HALF", None,
-            f"NAV ลงจากจุดสูงสุด {nav_drawdown_pct:.2f}% (เกิน −{DD_HALF * 100:.0f}%) → ไม้ใหม่ใช้ครึ่งไซซ์",
+            f"NAV is {nav_drawdown_pct:.2f}% from its peak (past −{DD_HALF * 100:g}%) → new trades at half size",
         ))
     if streak >= LOSS_STREAK:
         book.append(_action(
             "YELLOW", "STREAK", None,
-            f"เสียติดกัน {streak} ไม้ล่าสุด → ไม้ใหม่ใช้ครึ่งไซซ์จนกว่าจะชนะ 1 ไม้",
+            f"The last {streak} trades lost → new trades at half size until one win",
         ))
     # Fail closed: what the guard could not check is something to look at.
     for s_ in skipped:
-        what = {"no live price": "ไม่มีราคาล่าสุด — ตรวจ stop ไม่ได้",
-                "no entry price": "ไม่มีราคาทุน — ตรวจ stop ไม่ได้",
-                "short / zero volume": "short / volume 0 — guard ไม่ตรวจ"}[s_["reason"]]
+        what = {"no live price": "no live price — the stop cannot be checked",
+                "no entry price": "no entry price — the stop cannot be checked",
+                "short / zero volume": "short / zero volume — not checked"}[s_["reason"]]
         book.append(_action("YELLOW", "DATA", s_["symbol"], f"{s_['symbol']} {what}",
                             {"account_id": s_.get("account_id")}))
     if nav_drawdown_unknown:
         book.append(_action("YELLOW", "DATA", None,
-                            "NAV drawdown คำนวณไม่ได้ → ไม้ใหม่ใช้ครึ่งไซซ์จนกว่าจะรู้ค่า"))
-    actions = book + actions
+                            "NAV drawdown cannot be computed → new trades at half size until it is known"))
+    actions = book + [a for a in map(_option_action, options or []) if a] + actions
 
     live = [a for a in actions if a["level"] != "INFO"]
     light = ("RED" if any(a["level"] == "RED" for a in live)
@@ -514,6 +607,7 @@ def evaluate(
         "light": light,
         "actions": actions,
         "positions": rows,
+        "options": options or [],
         "sectors": [{**s, "weight_pct": round(s["weight_pct"], 2)} for s in sector_rows],
         "invested_value": round(total, 2),
         "cash_value": round(cash_value, 2) if cash_value is not None else None,
@@ -577,6 +671,7 @@ def size_buckets(
         "atr_pct": round(atr_frac * 100, 2) if atr_frac is not None else None,
         "multiplier": multiplier,
         "lot": lot or None,
+        "rules": RULES,
     }
 
 
@@ -709,7 +804,7 @@ def risk_size(
     rows: list[dict[str, Any]] = []
     if price > 0 and risk_base > 0:
         if atr_frac and atr_frac > 0:
-            for m in RISK_LADDER_ATR:
+            for m in sorted({*RISK_LADDER_ATR, STOP_ATR_MULT}):   # the user's own distance is always offered
                 if m * atr_frac < 0.95:
                     rows.append(row(price * (1 - m * atr_frac), f"{m:g}×ATR"))
         else:
@@ -725,7 +820,7 @@ def risk_size(
         stop = stop_for_risk(risk_base, vol, price, fx, fee_fn) if vol > 0 else None
         if stop is None:
             plan = {"volume": vol, "stop": None,
-                    "error": "ค่าธรรมเนียมเกินงบความเสี่ยง" if vol > 0 else "เงินไม่พอซื้อ 1 ล็อต"}
+                    "error": "fees exceed the risk budget" if vol > 0 else "not enough money for 1 lot"}
         else:
             dist = (price - stop) / price
             mult = dist / atr_frac if atr_frac else None
@@ -906,14 +1001,14 @@ REMIND_DAILY_BOOK_CODES = ("DD_STOP",)
 BOOK_KEY = "book|all"
 
 GUARD_EVENT_LABELS = {
-    "STOP_HIT": "หลุด stop",
-    "NEAR_STOP": "ใกล้ stop",
-    "TIME": "ถือนานไม่ไปไหน",
-    "DAY_LOSS": "พอร์ตลงเกินเพดานรายวัน",
-    "DD_STOP": "NAV drawdown ≥10% — หยุดเปิดไม้",
-    "DD_HALF": "NAV drawdown ≥5% — ครึ่งไซซ์",
-    "STREAK": "เสียติดกัน — ครึ่งไซซ์",
-    "REBALANCE": "กำไรโตเกินสัดส่วน — ถึงรอบ rebalance",
+    "STOP_HIT": "Stop hit",
+    "NEAR_STOP": "Near stop",
+    "TIME": "Held long, going nowhere",
+    "DAY_LOSS": "The book is past its daily loss limit",
+    "DD_STOP": f"NAV drawdown ≥{DD_STOP * 100:g}% — no new trades",
+    "DD_HALF": f"NAV drawdown ≥{DD_HALF * 100:g}% — half size",
+    "STREAK": "Losing streak — half size",
+    "REBALANCE": "Winner past its slice — time to rebalance",
 }
 
 

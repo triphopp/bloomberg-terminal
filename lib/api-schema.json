@@ -7023,6 +7023,72 @@
         "title": "RiskLineBehaviour",
         "type": "object"
       },
+      "RiskLineLot": {
+        "additionalProperties": false,
+        "description": "One option lot at the close of `latest.date`. Fractions of NAV unless named _thb.",
+        "properties": {
+          "cvar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1-day CVaR 95% of the lot by itself; never added across lots",
+            "title": "Cvar"
+          },
+          "cvar_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar Thb"
+          },
+          "id": {
+            "description": "the trade that opened the lot, as in /open-positions options[].id",
+            "title": "Id",
+            "type": "string"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "mean loss of the lot on the book's worst days: the parts add up to latest.cvar with the shares' own; below 0 = it pays on those days",
+            "title": "Part"
+          },
+          "part_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Thb"
+          }
+        },
+        "required": [
+          "id",
+          "cvar",
+          "cvar_thb",
+          "part",
+          "part_thb"
+        ],
+        "title": "RiskLineLot",
+        "type": "object"
+      },
       "RiskLineOut": {
         "additionalProperties": false,
         "description": "GET /api/v2/portfolio/risk/line — the book's own past, never a signal.",
@@ -7079,6 +7145,15 @@
             "description": "option lots of the newest day priced with POSITIONS' delta",
             "title": "Live Deltas",
             "type": "integer"
+          },
+          "lots": {
+            "default": [],
+            "description": "the option lots held at the close of latest.date",
+            "items": {
+              "$ref": "#/components/schemas/RiskLineLot"
+            },
+            "title": "Lots",
+            "type": "array"
           },
           "note": {
             "anyOf": [
@@ -7247,6 +7322,30 @@
             "description": "the same σ of SPY in THB",
             "title": "Bench Sigma"
           },
+          "beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "beta-adjusted exposure, × NAV: the book's move when SPY moves 1%; 60 days of returns on SPY's same day + day before",
+            "title": "Beta"
+          },
+          "beta_se": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "standard error of beta",
+            "title": "Beta Se"
+          },
           "cvar": {
             "anyOf": [
               {
@@ -7256,8 +7355,24 @@
                 "type": "null"
               }
             ],
-            "description": "1-day CVaR 95% from the last 250 days, fraction of NAV",
+            "description": "1-day CVaR 95% from the last 250 days, fraction of NAV; every option priced again in every scenario",
             "title": "Cvar"
+          },
+          "cvar_iv": {
+            "anyOf": [
+              {
+                "enum": [
+                  "HELD",
+                  "MOVED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "which case gave cvar: the options' IV held, or moved with the VIX; null with no options",
+            "title": "Cvar Iv"
           },
           "cvar_of_gain": {
             "anyOf": [
@@ -7362,6 +7477,7 @@
                 "type": "null"
               }
             ],
+            "description": "Σ exposure ÷ NAV, signed: below 0 the book is short",
             "title": "Net"
           },
           "options_share": {
@@ -7453,6 +7569,8 @@
           "nav",
           "gross",
           "net",
+          "beta",
+          "beta_se",
           "top1",
           "top5",
           "eff_n",
@@ -7461,6 +7579,7 @@
           "sigma_hold",
           "decision",
           "cvar",
+          "cvar_iv",
           "cvar_thb",
           "gain_thb",
           "cvar_of_gain",

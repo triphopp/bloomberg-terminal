@@ -143,7 +143,7 @@ def test_near_stop_carries_age_instead_of_second_time_line():
     out = _book(*rows)
     mine = [a for a in out["actions"] if a["symbol"] == "N"]
     assert [a["code"] for a in mine] == ["NEAR_STOP"]
-    assert "58 วัน" in mine[0]["text"]
+    assert "58 days" in mine[0]["text"]
     assert next(r for r in out["positions"] if r["symbol"] == "N")["flags"] == ["NEAR_STOP", "TIME"]
 
 
@@ -195,6 +195,54 @@ def test_nav_and_option_premium_are_reported_and_the_weights_do_not_move():
     assert held["invested_value"] == plain["invested_value"]
     assert [r["weight_pct"] for r in held["positions"]] == [r["weight_pct"] for r in plain["positions"]]
     assert tg.evaluate(rows, {}, today=TODAY, option_value=300)["nav_value"] is None   # cash unknown
+
+
+# ── Options ──────────────────────────────────────────────────────────────────
+
+def _lot(underlying="XYZ", delta=5000.0, value=300.0, expiry="2027-06-18", direction=1, **over):
+    return {"id": underlying, "account_id": "a", "underlying": underlying, "strike": 50.0,
+            "option_type": "call", "expiry": expiry, "expired": False, "quantity": 2.0,
+            "direction": direction, "market_value_base": value, "delta_notional_base": delta, **over}
+
+
+def _options(*lots, net=None, nav=10_000.0):
+    exposure = [{"key": k, "net": v} for k, v in (net or {}).items()]
+    return tg.option_rows(list(lots), exposure, nav, TODAY)
+
+
+def test_an_option_past_the_cap_is_named_with_size_days_and_what_it_can_lose():
+    rows = _options(_lot(), net={"XYZ": 5000.0})
+    assert (rows[0]["size_pct"], rows[0]["days_left"], rows[0]["max_loss"]) == (50.0, 263, 300.0)
+    assert rows[0]["contract"] == "50.00C 2027-06-18"
+    out = tg.evaluate([], {}, today=TODAY, options=rows)
+    assert [a["code"] for a in out["actions"]] == ["OPTION_SIZE"] and out["light"] == "YELLOW"
+    assert out["size_multiplier"] == 1.0          # names it, never sizes a new trade by it
+
+
+def test_option_size_is_judged_on_the_symbol_netted_with_its_stock():
+    put = _lot(delta=-5000.0)
+    assert _options(put, net={"XYZ": 900.0})[0]["flags"] == []
+    assert _options(put, net={"XYZ": -5000.0})[0]["flags"] == ["OPTION_SIZE"]
+    small = _options(_lot(delta=1000.0), net={"XYZ": 1000.0})   # exactly at the cap
+    assert tg.evaluate([], {}, today=TODAY, options=small)["light"] == "GREEN"
+
+
+def test_option_near_expiry_is_named_once():
+    near = _options(_lot(delta=500.0, expiry="2026-10-19"), _lot("BIG", expiry="2026-10-19"),
+                    _lot("FAR", delta=500.0, expiry="2026-10-20"), net={"XYZ": 500.0, "BIG": 5000.0, "FAR": 500.0})
+    out = tg.evaluate([], {}, today=TODAY, options=near)
+    assert [(a["symbol"], a["code"]) for a in out["actions"]] == [("BIG", "OPTION_SIZE"), ("XYZ", "OPTION_EXPIRY")]
+
+
+def test_an_option_without_delta_is_never_read_as_small():
+    row = _options(_lot(delta=None))[0]
+    assert row["size_pct"] is None and row["flags"] == ["DATA"]
+    assert tg.evaluate([], {}, today=TODAY, options=[row])["light"] == "YELLOW"
+
+
+def test_a_sold_option_has_no_worst_loss_to_show():
+    row = _options(_lot(direction=-1, delta=-500.0, value=-300.0), net={"XYZ": -500.0})[0]
+    assert row["short"] and row["max_loss"] is None
 
 
 # ── Sizing ───────────────────────────────────────────────────────────────────
@@ -272,7 +320,7 @@ def test_hold_expires_on_review_date():
     out = tg.evaluate([_pos(price=90, first="2026-09-20")], {}, today=TODAY, overrides=ov)
     assert out["light"] == "RED"
     hit = next(a for a in out["actions"] if a["code"] == "STOP_HIT")
-    assert hit["level"] == "RED" and "HOLD หมดอายุ" in hit["text"]
+    assert hit["level"] == "RED" and "HOLD ended" in hit["text"]
     assert out["positions"][0]["override"]["ended"] == "REVIEW"
     _, events = tg.transitions({}, out)
     assert [e["code"] for e in events] == ["STOP_HIT"] and events[0]["snapshot"]["hold_ended"] == 1

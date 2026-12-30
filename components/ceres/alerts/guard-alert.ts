@@ -10,7 +10,6 @@
  */
 
 import { atom } from "jotai";
-import type { RiskSubTabRequest } from "../atoms";
 import type { AlertEvent } from "../hooks/useAlertRules";
 import { fmtAmt, fmtPx } from "../views/portfolio/helpers";
 
@@ -58,29 +57,18 @@ const HEADLINE: Record<string, string> = {
 
 /** What the user should do next — one line, Thai like the guard card. */
 const NEXT_STEP: Record<string, string> = {
-  "guard:STOP_HIT": "ราคาหลุด stop แล้ว → ขายตามแผน หรือกด HOLD ใน PORT → RISK พร้อมเหตุผล",
-  "guard:DAY_LOSS": "พอร์ตลงเกินเพดานรายวัน → หยุดเปิดไม้ใหม่วันนี้",
-  "guard:DD_STOP": "NAV drawdown ≥10% → หยุดเปิดไม้ใหม่จนกว่าจะฟื้น",
+  "guard:STOP_HIT":
+    "Price is below the stop → sell as planned, or press HOLD in PORT → RISK with a reason",
+  "guard:DAY_LOSS": "The book lost more than its daily limit → no new trades today",
+  "guard:DD_STOP": "NAV has fallen to the no-new-trades line → no new trades until it recovers",
   "guard:REBALANCE":
-    "กำไรโตจนน้ำหนักเกินเป้า → ดูแผนขายบางส่วนใน PORT → RISK → REBALANCE หรือกด ยังไม่ขาย พร้อมเหตุผล",
-  "margin:DANGER": "ใกล้โดน liquidate → ลดสถานะหรือเติมเงิน",
-  "margin:LIQUIDATION": "excess liquidity ติดลบ → โบรกเกอร์จะบังคับขาย",
+    "A winner has grown past its target weight → see how much to sell in PORT → RISK, or press NOT YET with a reason",
+  "margin:DANGER": "Close to liquidation → cut positions or add cash",
+  "margin:LIQUIDATION": "Excess liquidity is negative → the broker will force a sale",
 };
 
-export function isGuardEvent(e: AlertEvent): boolean {
+export function isGuardEvent(e: Pick<AlertEvent, "ruleId">): boolean {
   return e.ruleId.startsWith("guard:") || e.ruleId.startsWith("margin:");
-}
-
-/** The PORT → RISK page where this event is acted on; null = not a guard event. */
-export function riskTargetOf(e: Pick<AlertEvent, "ruleId">): RiskSubTabRequest | null {
-  if (e.ruleId === "guard:REBALANCE") return "rebalance";
-  if (e.ruleId.startsWith("guard:") || e.ruleId.startsWith("margin:")) return "summary";
-  return null;
-}
-
-/** Label of the link that goes there. */
-export function riskLinkLabel(target: RiskSubTabRequest): string {
-  return target === "rebalance" ? "OPEN REBALANCE" : "OPEN RISK";
 }
 
 export function isModalEvent(e: AlertEvent): boolean {
@@ -101,7 +89,7 @@ export function nextStepOf(e: AlertEvent): string | null {
   // guard_scheduler sets hold_ended when a HOLD's review date passed or price
   // broke its floor — the line is loud again because of that, say so.
   if (e.snapshot.hold_ended) {
-    return "HOLD ที่บันทึกไว้หมดอายุหรือหลุด floor แล้ว → ขาย หรือ HOLD ใหม่พร้อมวันทบทวน";
+    return "The HOLD has ended or its floor broke → sell, or HOLD again with a review date";
   }
   return NEXT_STEP[e.ruleId] ?? null;
 }
@@ -128,7 +116,7 @@ export function fieldsOf(e: AlertEvent): { label: string; value: string; color?:
         value:
           s.weight_pct == null
             ? "—"
-            : `${s.weight_pct.toFixed(1)}% → เป้า ${s.target_pct?.toFixed(1) ?? "—"}%`,
+            : `${s.weight_pct.toFixed(1)}% → target ${s.target_pct?.toFixed(1) ?? "—"}%`,
       },
       { label: "GAIN", value: pct(s.growth_pct), color: tone(s.growth_pct) },
       { label: "SELL", value: s.sell_value == null ? "—" : fmtAmt(s.sell_value) },

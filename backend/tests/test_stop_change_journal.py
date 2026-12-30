@@ -58,7 +58,7 @@ def test_cleared_stop_is_journalled_and_a_blank_reason_is_said(env):
     mod.patch_trade("t1", mod.TradePatch(price_stoploss=None))
     r = _journal(db)[0]
     assert r["snapshot"] == {"stop_from": 340.0, "price_entry": 341.20, "trade_id": "t1"}
-    assert r["reason"] == "ไม่ระบุเหตุผล"
+    assert r["reason"] == "no reason given"
 
 
 def test_same_stop_other_fields_and_closed_lots_write_nothing(env):

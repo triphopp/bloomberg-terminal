@@ -14,6 +14,7 @@ import time
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -1309,8 +1310,9 @@ def _save_risk_snapshot(metrics: dict, account_id: str, regime: dict | None = No
                 regime_label,
                 round(avg_wedge, 4),
             ))
-    except Exception:
-        pass  # never block the metrics response
+    except Exception as exc:
+        # never block the metrics response
+        logger.warning("risk snapshot not saved: %s", exc)
 
 
 # ── EWS Backfill (historical rolling computation) ────────────────────────────
@@ -2806,7 +2808,14 @@ def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
         logger.warning("guard: summary failed for %s", account_id or "all", exc_info=True)
         summ = {}                                   # cash unknown → NAV unknown, sizes on stocks
     # The NAV PORT and RISK show, every lot in it — not only the ones the rules judge.
-    cash, option_lots = _risk_extras(account_id, base, summ)
+    # The stops of the stocks are judged even when the options cannot be read; the NAV is
+    # then unknown, as it is without the cash.
+    cash = _guard_cash(account_id, base, summ)
+    try:
+        option_lots, options_read = _option_lots(account_id, base), True
+    except HTTPException as exc:
+        option_lots, options_read = [], False
+        skipped = [*skipped, {"symbol": "OPTIONS", "reason": str(exc.detail)}]
     totals = _book_of(_open_positions_priced(account_id), option_lots, cash, base)[1]
     out = trade_guard.evaluate(
         positions, atr,
@@ -2815,7 +2824,9 @@ def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
         streak=trade_guard.loss_streak(closed),
         cash_value=cash,
         option_value=totals["options"],
-        nav_value=totals["nav"] if totals["cash_known"] else None,
+        nav_value=totals["nav"] if totals["cash_known"] and options_read else None,
+        options=trade_guard.option_rows(option_lots, totals["exposure"], totals["risk_nav"],
+                                        datetime.now(ZoneInfo("America/New_York")).date()),
         # Holdings but no drawdown = unknown, which sizes as half (fail closed).
         nav_drawdown_unknown=nav_dd is None and bool(positions),
     )
@@ -2860,6 +2871,7 @@ def create_guard_override(body: GuardOverrideIn):
     """Record "hold anyway" for one holding period. The flag stays on the row;
     the action drops to INFO and stops colouring the light — until the review
     date or until price breaks the floor, then it is loud again."""
+    import risk_journal
     import trade_guard
 
     codes = sorted({c.upper() for c in body.codes if c})
@@ -2869,14 +2881,23 @@ def create_guard_override(body: GuardOverrideIn):
         # The UI already insists; the API must too (MCP, scripts).
         return {"ok": False, "error": "reason required"}
     days = body.review_days if body.review_days is not None else trade_guard.HOLD_REVIEW_DAYS
-    if not 1 <= days <= 365:
-        return {"ok": False, "error": "review_days must be 1–365"}
+    try:
+        review_on = risk_journal.review_date(days)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
     if body.floor_price is not None and body.floor_price <= 0:
         return {"ok": False, "error": "floor_price must be > 0"}
-    review_on = (date.today() + timedelta(days=days)).isoformat()
     oid = str(uuid.uuid4())
     with get_db() as conn:
-        # One live decision per holding: a new HOLD replaces the previous one.
+        # One live decision per holding: a new HOLD (or an edited one) replaces the
+        # previous one, in the journal as well, or it lists two live HOLDs of one lot.
+        conn.execute(
+            "UPDATE risk_decisions SET cleared_at = ? WHERE source = 'guard' AND cleared_at IS NULL "
+            "AND ref_id IN (SELECT id FROM guard_overrides WHERE account_id = ? AND yf_symbol = ? "
+            "AND first_entry = ? AND cleared_at IS NULL)",
+            (datetime.now().isoformat(timespec="seconds"),
+             body.account_id, body.yf_symbol.upper(), body.first_entry[:10]),
+        )
         conn.execute(
             "UPDATE guard_overrides SET cleared_at = datetime('now') "
             "WHERE account_id = ? AND yf_symbol = ? AND first_entry = ? AND cleared_at IS NULL",
@@ -2890,7 +2911,6 @@ def create_guard_override(body: GuardOverrideIn):
         )
         # The same decision in the journal that also holds rebalance and
         # stop-level decisions, so "why did I not sell" is one list.
-        import risk_journal
         risk_journal.record(
             conn, kind="STOP", decision="HOLD", reason=body.reason, account_id=body.account_id,
             symbol=body.symbol or body.yf_symbol, yf_symbol=body.yf_symbol,
@@ -3351,6 +3371,72 @@ def _mc_book_stamp(account_id: Optional[str]) -> str:
     return hashlib.md5(repr(rows).encode()).hexdigest()[:12]
 
 
+def _daily_moves(px: "pd.Series", calendar: "pd.DatetimeIndex") -> np.ndarray:
+    """Simple return of a price series on each day of `calendar`, in its own unit:
+    0 on a day it did not trade, NaN before it was listed."""
+    p = px.dropna().sort_index()
+    p = p.reindex(p.index.union(calendar)).ffill()
+    return (p / p.shift(1) - 1).where(p.shift(1).notna()).reindex(calendar).to_numpy(dtype=float)
+
+
+def _mc_options(lots: list[dict], keep: list[str], close: "pd.DataFrame", calendar: "pd.DatetimeIndex",
+                factor_Z: np.ndarray, base: str, scale: float) -> tuple[Optional[dict], dict[str, float]]:
+    """The open option lots as port_mc prices them along a path, and what stays
+    outside: {symbol: delta notional} of the lots that cannot be priced (no IV, no
+    spot, past expiry), which go on moving like shares.
+
+    Each underlying gets a column in its own currency and each currency one, on the
+    holdings' days."""
+    import option_contract
+    import port_mc
+    import risk_free
+
+    cols: dict[str, int] = {}
+    moves, factors, out = [], [], []
+    linear: dict[str, float] = {}
+    today = date.today()
+
+    def column(key: str, series: "pd.Series", factor: np.ndarray) -> int:
+        if key not in cols:
+            cols[key] = len(moves)
+            moves.append(_daily_moves(series, calendar))
+            factors.append(factor)
+        return cols[key]
+
+    for o in lots:
+        sym = str(o.get("underlying") or "").strip().upper()
+        if sym not in keep:
+            continue
+        ccy = normalize_currency(o.get("currency") or base)
+        try:
+            fx = _fx_close(ccy, base, MC_WINDOW_DAYS) if ccy != base else None
+        except FxHistoryMissing:
+            fx = None                   # not `ok` below: the lot goes by its delta
+        try:
+            expiry = date.fromisoformat(str(o.get("expiry") or "")[:10])
+        except ValueError:
+            expiry = None
+        ok = (expiry is not None and expiry >= today and not o.get("expired") and (ccy == base or fx is not None)
+              and all((o.get(k) or 0) > 0 for k in ("spot", "strike", "implied_volatility", "mark")))
+        if not ok:
+            linear[sym] = linear.get(sym, 0.0) + float(o.get("delta_notional_base") or 0.0)
+            continue
+        j = keep.index(sym)
+        spot_col = column(sym, close[sym], factor_Z[:, j])
+        fx_col = column(f"{ccy}/{base}", fx, np.full(len(calendar), np.nan)) if fx is not None else -1
+        size = float(o["quantity"]) * float(o.get("multiplier") or 100.0)
+        out.append(port_mc.OptionLot(
+            owner=j, spot_col=spot_col, fx_col=fx_col, units=size * convert_amount(1.0, ccy, base) * scale,
+            spot=float(o["spot"]), strike=float(o["strike"]), iv=float(o["implied_volatility"]),
+            mark=float(o["mark"]), is_call=str(o.get("option_type")).lower() == "call",
+            american=option_contract.exercise_style(sym) == option_contract.AMERICAN, expiry=expiry))
+    if not out:
+        return None, linear
+    Z, s2, lr = port_mc.garch_filter(np.column_stack(moves))
+    Z, _ = port_mc.backfill(Z, np.column_stack(factors))
+    return {"lots": out, "Z": Z, "s2": s2, "lr": lr, "rate": risk_free.continuous(), "today": today}, linear
+
+
 def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dict:
     """The slow half of a Monte Carlo run: the book as held (positions, cash,
     option deltas) and ~3y of base-currency daily returns filtered into
@@ -3439,8 +3525,19 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
         for acct, vals in by_account.items()
     } if len(by_account) > 1 else {}
 
+    # The options priced along the paths leave the linear book; `exposure` keeps
+    # them as delta, for the weights shown and for ขาลง (bear_paths).
+    options, linear = _mc_options(opt, keep, close, rets.index, factor_Z, base, scale)
+    delta_of = {e["key"]: e["options"] for e in held}
+    repriced = np.array([(delta_of[s] - linear.get(s, 0.0)) if options else 0.0 for s in keep])
+    if options and "options Δ" in groups:
+        left = groups.pop("options Δ") - repriced * scale
+        if np.abs(left).max() > 0.005:
+            groups["options Δ"] = left
+
     out = {
         "symbols": keep, "labels": [label[s] for s in keep],
+        "linear_exposure": (exposure - repriced) * scale, "options": options,
         "factors": [_SIM_FACTOR_LABEL.get(factor_of[s], factor_of[s]) for s in keep],
         "exposure": exposure * scale, "nav": float(nav), "cash": float(cash or 0.0),
         "option_delta_value": float(option_value),
@@ -3488,12 +3585,16 @@ def get_monte_carlo(
         return hit
 
     t0 = time.perf_counter()
+    book = inp["options"]
+    options = book and port_mc.OptionBook(
+        lots=book["lots"], Z=book["Z"], s2_start=book["s2"] if vol == "current" else book["lr"],
+        lr_var=book["lr"], rate=book["rate"], today=book["today"])
     out = port_mc.simulate(
-        inp["exposure"], inp["nav"], inp["Z"],
+        inp["linear_exposure"], inp["nav"], inp["Z"],
         inp["s2"] if vol == "current" else inp["lr"], inp["lr"],
         horizon=horizon, n_paths=n_paths,
         drift_daily=math.log1p(drift_annual_pct / 100) / 252,
-        groups=inp["groups"],
+        groups=inp["groups"], options=options,
     )
     elapsed = (time.perf_counter() - t0) * 1000
 
@@ -3514,6 +3615,8 @@ def get_monte_carlo(
         "account_id": scope or "all", "base_currency": base,
         "nav": round(nav, 2), "cash": round(inp["cash"], 2),
         "option_delta_value": round(inp["option_delta_value"], 2),
+        "option_lots": len(book["lots"]) if book else 0,
+        "option_value": round(sum(o.units * o.mark for o in book["lots"]), 2) if book else 0.0,
         "window_days": inp["window_days"], "window_from": inp["window_from"], "as_of": inp["as_of"],
         "excluded": inp["excluded"], "elapsed_ms": round(elapsed, 1),
     })
@@ -4214,16 +4317,16 @@ def get_risk_line(
     import nav_pipeline
     import risk_line
 
-    # The deltas POSITIONS shows (its own chain cache), in the key too: when
+    # The deltas and IVs POSITIONS shows (its own chain cache), in the key too: when
     # they move the answer is computed again, so the two pages agree.
-    live = risk_line.live_deltas(account_id)
-    marks = ",".join(f"{k}:{v:.4f}" for k, v in sorted(live.items()))
+    deltas, ivs = risk_line.live_readings(account_id)
+    marks = ",".join(f"{k}:{v:.4f}" for m in (deltas, ivs) for k, v in sorted(m.items()))
     with get_db() as conn:
         key = f"{account_scope.label(account_id)}|{days}|{nav_pipeline.inputs_fingerprint(conn)}|{marks}"
         if not fresh:
             hit = _risk_line_cache.get(key)
             if hit is not None:
                 return hit
-        out = risk_line.build(conn, account_id, days, live_delta=live)
+        out = risk_line.build(conn, account_id, days, live_delta=deltas, live_iv=ivs)
     _risk_line_cache.set(key, out)
     return out

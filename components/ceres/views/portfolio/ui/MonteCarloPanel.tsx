@@ -41,7 +41,7 @@ import type { Colors } from "../helpers";
 import { fmtAmt } from "../helpers";
 import { netEquity } from "../own-money";
 import { useBorrowed } from "../useBorrowed";
-import { Shell } from "./WhatIfSimPanel";
+import { Shell } from "./Section";
 
 // ── types ────────────────────────────────────────────────────────────────────
 
@@ -80,6 +80,9 @@ interface McData {
   nav: number;
   cash: number;
   option_delta_value: number;
+  /** Option lots priced again along every path, and what they are worth today. */
+  option_lots: number;
+  option_value: number;
   window_days: number;
   window_from: string;
   as_of: string;
@@ -953,14 +956,20 @@ function ModelNotes({ data, colors }: { data: McData; colors: Colors }) {
       )}
       {li(
         "สิ่งที่ไม่ได้จำลอง",
-        "การซื้อขายและ stop (ดู WHAT-IF) · ดอกเบี้ยเงินสด · option คิดเป็น delta ของหุ้นอ้างอิง (ไม่มี gamma) · วันที่แย่กว่าที่เคยเกิดในช่วงประวัติ"
+        "การซื้อขายและ stop (ดู WHAT-IF) · ดอกเบี้ยเงินสด · ปันผลก่อนออปชันหมดอายุ · วันที่แย่กว่าที่เคยเกิดในช่วงประวัติ"
       )}
       {li(
         "ค่าเงิน",
         `ผลตอบแทนทุกตัวแปลงเป็น ${data.base_currency} แล้ว การแกว่งของค่าเงินจึงอยู่ในแบบจำลองด้วย`
       )}
-      {data.option_delta_value !== 0 &&
-        li("Option", `มี delta เทียบเท่าหุ้น ${fmtAmt(data.option_delta_value)} รวมอยู่ในน้ำหนักของหุ้นอ้างอิง`)}
+      {data.option_lots > 0 &&
+        li(
+          "ออปชัน",
+          `${data.option_lots} รายการ มูลค่ารวม ${fmtAmt(data.option_value)} คิดราคาใหม่ทุกวันในทุกเส้นทาง ฝั่งซื้อจึงขาดทุนได้ไม่เกินมูลค่าวันนี้ ฝั่งขายขาดทุนได้มากกว่านั้น · IV ขยับตามความผันผวนของเส้นทางนั้น · หมดอายุแล้วปิดเป็นเงินสด ไม่ซื้ออะไรต่อ · น้ำหนักในตารางยังแสดงเป็น delta`
+        )}
+      {data.option_lots === 0 &&
+        data.option_delta_value !== 0 &&
+        li("ออปชัน", "ไม่มีราคาหรือ IV พอให้คิดราคาใหม่ จึงนับเป็น delta ของหุ้นอ้างอิง")}
     </ul>
   );
 }

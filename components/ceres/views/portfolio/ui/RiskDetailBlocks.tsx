@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PORT → RISK → สรุป, foot of the page: two sections, each ONE sentence the
+ * PORT → RISK, foot of the page: two sections, each ONE sentence the
  * screen writes itself plus ONE picture that shows why (2026-10-07; redrawn
  * without boxes 2026-12-22).
  *
@@ -60,16 +60,16 @@ export function WhoCarriesRiskBlock({ assets, colors }: { assets: RiskAsset[]; c
 
   return (
     <Card
-      title="ตัวไหนทำให้พอร์ตแกว่ง"
+      title="WHAT MOVES THE BOOK"
       colors={colors}
-      note="แถบ = ส่วนของความผันผวนพอร์ตที่มาจากตัวนั้น รวมผลของการขยับไปด้วยกัน · ขีด = ส่วนแบ่งของขนาดที่ถือทั้งหมด ออปชันนับเป็นจำนวนหุ้นที่มันขยับตาม (delta) · แถบยาวเลยขีด = เสี่ยงเกินขนาด"
+      note="Bar = the share of the book's volatility that comes from the holding, moving together included · Tick = its share of everything held, an option counted as the shares it moves like (delta) · A bar past its tick = more risk than its size"
     >
       <p className="text-[11px] leading-relaxed text-bb-text mb-3">
-        <b>{top.symbol}</b> ตัวเดียวคือ <b>{pct(top.risk)}</b> ของการแกว่งทั้งพอร์ต
+        <b>{top.symbol}</b> alone is <b>{pct(top.risk)}</b> of the book's swing
         {spreaders.length > 0 && (
           <span className="text-bb-text-sec">
             {" "}
-            · {spreaders.map((r) => r.symbol).join(", ")} ช่วยให้นิ่งขึ้น
+            · {spreaders.map((r) => r.symbol).join(", ")} steady the book
           </span>
         )}
       </p>
@@ -78,7 +78,7 @@ export function WhoCarriesRiskBlock({ assets, colors }: { assets: RiskAsset[]; c
           <div
             key={r.symbol}
             className="grid grid-cols-[112px_minmax(0,1fr)_52px_80px] items-center gap-3 h-5"
-            title={`${r.symbol}\nส่วนแบ่งความเสี่ยง ${pct(r.risk)}\nส่วนแบ่งขนาด ${pct(r.size)}`}
+            title={`${r.symbol}\nShare of risk ${pct(r.risk)}\nShare of size ${pct(r.size)}`}
           >
             <span className="truncate text-bb-text">{r.symbol}</span>
             <svg width="100%" height={12} aria-hidden="true">
@@ -93,7 +93,7 @@ export function WhoCarriesRiskBlock({ assets, colors }: { assets: RiskAsset[]; c
               />
             </svg>
             <b className="text-right text-bb-text">{pct(r.risk)}</b>
-            <span className="text-right text-[9px] text-bb-text-sec">ขนาด {pct(r.size)}</span>
+            <span className="text-right text-[9px] text-bb-text-sec">size {pct(r.size)}</span>
           </div>
         ))}
       </div>
@@ -102,9 +102,9 @@ export function WhoCarriesRiskBlock({ assets, colors }: { assets: RiskAsset[]; c
           <svg width={14} height={6} className="inline-block align-middle mr-1" aria-hidden="true">
             <rect width={14} height={6} rx={1.5} className="fill-bb-blue" />
           </svg>
-          ส่วนแบ่งความเสี่ยง
+          Share of risk
         </span>
-        <span>│ ส่วนแบ่งขนาด</span>
+        <span>│ Share of size</span>
         {rows.length > CARRIER_ROWS && (
           <button
             aria-pressed={all}
@@ -112,7 +112,7 @@ export function WhoCarriesRiskBlock({ assets, colors }: { assets: RiskAsset[]; c
             className="ml-auto text-bb-accent"
             onClick={() => setAll((v) => !v)}
           >
-            {all ? "▾ ย่อ" : `▸ อีก ${rows.length - CARRIER_ROWS} ตัว`}
+            {all ? "▾ less" : `▸ ${rows.length - CARRIER_ROWS} more`}
           </button>
         )}
       </div>
@@ -164,10 +164,10 @@ export function ModelTrustBlock({
 
   const verdict =
     rolling.signal === "GREEN"
-      ? "ใช้ได้ตามที่เขียน"
+      ? "holds as written"
       : rolling.signal === "YELLOW"
-        ? "ต่ำไปเล็กน้อย — เผื่อไว้มากกว่านี้"
-        : "ต่ำไป — วันแย่จริงมาบ่อยกว่าที่ตัวเลขบอก";
+        ? "slightly low — allow for more"
+        : "too low — bad days come more often than it says";
 
   let chart: React.ReactNode = null;
   if (series?.length) {
@@ -200,7 +200,7 @@ export function ModelTrustBlock({
             className="flex-1"
             style={{ height: H, display: "block" }}
             role="img"
-            aria-label={`ผลตอบแทนรายวัน ${series.length} วันเทียบเส้น VaR; เกินเส้น ${rolling.exceptions} วัน`}
+            aria-label={`Daily returns of ${series.length} days against the VaR line; ${rolling.exceptions} days past it`}
           >
             <line
               x1={0}
@@ -222,7 +222,7 @@ export function ModelTrustBlock({
                 fill={d.x ? P.breach : P.day}
                 opacity={d.x ? 1 : 0.5}
               >
-                <title>{`${d.d}\nพอร์ต ${signed(d.r, 2)}%\nเส้น VaR ${d.v.toFixed(2)}%${d.x ? "\nเกินเส้น" : ""}`}</title>
+                <title>{`${d.d}\nBook ${signed(d.r, 2)}%\nVaR line ${d.v.toFixed(2)}%${d.x ? "\nPast the line" : ""}`}</title>
               </rect>
             ))}
             <path
@@ -247,16 +247,17 @@ export function ModelTrustBlock({
 
   return (
     <Card
-      title="ตัวเลข “วันแย่” เชื่อได้ไหม"
+      title="CAN THE BAD-DAY FIGURE BE TRUSTED"
       colors={colors}
-      note={`เส้น = ขาดทุนที่คาดว่าจะเกินเพียง ${((1 - confidence) * 100).toFixed(0)}% ของวัน (VaR ${(confidence * 100).toFixed(0)}%) คำนวณจากวันก่อนหน้าเท่านั้น · เป็นพอร์ตที่ถือวันนี้ย้อนหลัง ไม่ใช่พอร์ตที่ถือจริงในวันนั้น — บันทึกจริงอยู่ใต้กราฟ · ${rolling.kupiec >= 0.05 ? "ทางสถิติยังไม่ถึงขั้นบอกว่าโมเดลผิด" : "ทางสถิติถือว่าโมเดลผิด"} (Kupiec p ${rolling.kupiec.toFixed(3)})`}
+      note={`Line = the loss expected to be passed on only ${((1 - confidence) * 100).toFixed(0)}% of days (VaR ${(confidence * 100).toFixed(0)}%), from earlier days alone · It is today's book taken back in time, not the one held on those days — the real record is under the chart · ${rolling.kupiec >= 0.05 ? "The statistics do not reject the model" : "The statistics reject the model"} (Kupiec p ${rolling.kupiec.toFixed(3)})`}
     >
       {insufficient ? (
-        <p className="text-[11px] text-bb-text">ประวัติราคายังสั้นเกินไปที่จะทดสอบย้อนหลัง</p>
+        <p className="text-[11px] text-bb-text">The price history is still too short to test</p>
       ) : (
         <div className="flex flex-col gap-3 font-mono">
           <p className="text-[11px] leading-relaxed text-bb-text">
-            ลงแรงเกินคาด <b>{rolling.exceptions} วัน</b> ใน {obs} วัน ควรเป็นราว {expected.toFixed(2)} →{" "}
+            Fell past the line on <b>{rolling.exceptions} days</b> of {obs}, about{" "}
+            {expected.toFixed(2)} expected →{" "}
             <b className={rolling.signal === "GREEN" ? "text-bb-up-soft" : "text-bb-warn"}>
               {verdict}
             </b>
@@ -265,17 +266,19 @@ export function ModelTrustBlock({
           <div className="flex flex-wrap gap-x-5 text-[9px] text-bb-text-sec">
             <span>
               <LineSwatch color={P.day} width={5} />
-              ขึ้นลงแต่ละวัน
+              Each day's move
             </span>
             <span>
               <LineSwatch color={P.breach} width={5} />
-              วันที่ลงเกินคาด
+              Days past the line
             </span>
             <span>
               <LineSwatch color={P.line} width={2} />
-              เส้นที่คาดไว้
+              Expected line
             </span>
-            {recent >= 3 && <span className="text-bb-text">{recent} ครั้งอยู่ใน 20 วันล่าสุด</span>}
+            {recent >= 3 && (
+              <span className="text-bb-text">{recent} of them in the last 20 days</span>
+            )}
           </div>
         </div>
       )}

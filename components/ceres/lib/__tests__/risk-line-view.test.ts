@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { clampSwing, daySwing, habits, levelOf, stateRuns, swingAxis } from "../risk-line-view.ts";
+import {
+  betaBand,
+  clampSwing,
+  daySwing,
+  exposureAxis,
+  habits,
+  levelOf,
+  stateRuns,
+  swingAxis,
+} from "../risk-line-view.ts";
 
 test("annual σ becomes a one-day swing in %", () => {
   assert.equal(daySwing(Math.sqrt(252) / 100)?.toFixed(6), "1.000000");
@@ -17,6 +26,24 @@ test("the axis covers the highest day and ignores the few near-cash days", () =>
   assert.equal(clampSwing(0.01, a.domain), 0.5);
   assert.equal(clampSwing(null, a.domain), null);
   assert.ok(swingAxis([1, 1]).domain[0] < swingAxis([1, 1]).domain[1]);
+});
+
+test("the exposure axis holds the lines, the band and zero", () => {
+  assert.deepEqual(betaBand({ beta: 2, beta_se: 0.25 }), [1.5, 2.5]);
+  assert.equal(betaBand({ beta: null, beta_se: null }), null);
+  assert.deepEqual(exposureAxis([{ gross: 0.6, net: 0.6, beta: 0.2, beta_se: 0.1 }]), {
+    domain: [0, 1],
+    ticks: [0, 1],
+  });
+  // Short in net, and a band wider than any line.
+  assert.deepEqual(
+    exposureAxis([
+      { gross: 3.3, net: -1.75 },
+      { gross: 2, net: 2, beta: 4.3, beta_se: 0.9 },
+    ]),
+    { domain: [-2, 7], ticks: [-2, 0, 1, 2, 4, 6] }
+  );
+  assert.deepEqual(exposureAxis([]).domain, [0, 1]);
 });
 
 test("runs break on a normal day and on a change of state", () => {

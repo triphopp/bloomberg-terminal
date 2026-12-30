@@ -201,6 +201,19 @@ export const portfolioQueries = {
     staleTime: 10 * 60_000,
   }),
 
+  /** The risk line of a scope; RISK and the CVaR95 of POSITIONS read its latest day. */
+  riskLine: (accountId: string) => ({
+    queryKey: ["risk-line", accountId] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) =>
+      apiGet<components["schemas"]["RiskLineOut"]>(
+        `/api/v2/portfolio/risk/line?account_id=${encodeURIComponent(accountId || "all")}`,
+        signal
+      ),
+    // Short: the backend answers from its cache unless a price or an option delta moved.
+    staleTime: 60_000,
+    gcTime: 60 * 60_000,
+  }),
+
   costOverrides: (accountId: string) => ({
     queryKey: ["portfolio", "cost-overrides", accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>

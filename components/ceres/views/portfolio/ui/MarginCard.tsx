@@ -12,6 +12,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { errorText } from "../../../lib/api";
 
 import type { Colors } from "../helpers";
 import { fmt, fmtAmt, fmtPx, fmtQty } from "../helpers";
@@ -46,14 +47,23 @@ export function MarginCard({
 // ── All accounts ─────────────────────────────────────────────────────────────
 
 function MarginOverviewCard({ scope, colors }: { scope: MarginScope; colors: Colors }) {
-  const { data } = useMarginOverview();
+  const { data, error } = useMarginOverview();
   const rows = (data?.accounts ?? []).filter((a) => a.scope === scope);
+  if (!data && error)
+    return (
+      <div role="alert" className="flex items-baseline gap-2 font-mono text-[9px]">
+        <Title colors={colors} />
+        <span className="text-bb-down-soft">Could not be read — {errorText(error)}</span>
+      </div>
+    );
   if (!rows.length) return null; // nothing on margin — no card
   return (
     <div className="font-mono">
       <div className="flex items-baseline gap-2 mb-1">
         <Title colors={colors} />
-        <span style={{ color: colors.textSecondary, fontSize: 9 }}>เลือกบัญชีด้านบนเพื่อดูราย asset</span>
+        <span style={{ color: colors.textSecondary, fontSize: 9 }}>
+          Pick an account above to see each asset
+        </span>
       </div>
       <table className="w-full text-[9px] tabular-nums">
         <thead>
@@ -107,7 +117,7 @@ function MarginOverviewCard({ scope, colors }: { scope: MarginScope; colors: Col
 function Title({ colors }: { colors: Colors }) {
   return (
     <span className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
-      เงินกู้โบรก (MARGIN)
+      BROKER MARGIN
     </span>
   );
 }
@@ -134,7 +144,7 @@ function MarginAccountCard({
       <div className="flex gap-2 items-baseline">
         <Title colors={colors} />
         <span style={{ color: colors.textSecondary, fontSize: 9 }}>
-          {error ? `โหลดไม่ได้ (${(error as Error).message})` : "กำลังคำนวณ…"}
+          {error ? `Could not load (${(error as Error).message})` : "Computing…"}
         </span>
       </div>
     );
@@ -145,7 +155,7 @@ function MarginAccountCard({
         <div className="flex gap-2 items-baseline flex-wrap">
           <Title colors={colors} />
           <span style={{ color: colors.textSecondary, fontSize: 9 }}>
-            ปิดอยู่ — บัญชีนี้คิดเป็น cash account
+            Off — this account is treated as a cash account
           </span>
           <button
             aria-pressed={editing}
@@ -181,7 +191,7 @@ function MarginAccountCard({
           <span
             className="px-1 text-[8px] font-bold"
             style={{ background: "#FF444422", color: "#FF4444" }}
-            title="Available Funds < 0: IBKR ไม่รับคำสั่งเปิด position ใหม่ที่เพิ่ม margin"
+            title="Available Funds < 0: IBKR refuses new orders that add margin"
           >
             NO NEW POSITIONS
           </span>
@@ -233,15 +243,15 @@ function MarginAccountCard({
         />
         <Kpi
           label="MARKET DROP → CALL"
-          value={d.drop_to_call == null ? "ไม่ถึง" : `−${marginPct(d.drop_to_call)}`}
+          value={d.drop_to_call == null ? "never" : `−${marginPct(d.drop_to_call)}`}
           color={d.drop_to_call == null ? colors.text : c}
-          title="ทุก underlying ลงพร้อมกันกี่ % ถึงจะ Excess Liquidity < 0 (option: time value คงที่)"
+          title="How far every underlying must fall together before Excess Liquidity < 0 (options: time value held)"
           colors={colors}
         />
         <Kpi
           label="RISE → CALL"
           value={d.rise_to_call == null ? "—" : `+${marginPct(d.rise_to_call)}`}
-          title="เฉพาะ book ที่มี short stock / short call"
+          title="Only for a book with short stock / short calls"
           colors={colors}
         />
       </div>
@@ -251,7 +261,8 @@ function MarginAccountCard({
         {d.cash_is_estimate && (
           <span style={{ color: "#FF9100" }}>
             {" "}
-            · ⚠ cash เป็นค่าประมาณ (derived) — reconcile ใน PORTFOLIO → CASH ให้ตรง statement IBKR
+            · ⚠ cash is an estimate (derived) — set it in PORTFOLIO → CASH to match the IBKR
+            statement
           </span>
         )}
         {d.missing.length > 0 && (
@@ -322,7 +333,7 @@ function MarginAccountCard({
         className="self-start text-[8px]"
         style={{ color: colors.textSecondary }}
       >
-        {showLines ? "▾" : "▸"} requirement ราย position ({d.lines.length})
+        {showLines ? "▾" : "▸"} requirement by position ({d.lines.length})
       </button>
       {showLines && (
         <table className="w-full text-[8.5px] tabular-nums">
@@ -365,11 +376,11 @@ function MarginAccountCard({
       )}
 
       <div className="text-[7.5px] leading-snug" style={{ color: colors.textDimmed }}>
-        Reg T: หุ้น long maint {marginPct(d.settings.maint_long)} / initial{" "}
-        {marginPct(d.settings.initial)} · short FINRA 4210 · short option ตามกฎ CBOE (covered → 0,
-        spread → max loss, naked 20%/15% index) · long option ไม่มี loan value. ไม่รวม: SMA/เช็ค Reg T
-        ตอนปิดตลาด, house margin ที่ IBKR ขึ้นเองรายตัว (ใส่ใน SETTINGS → overrides), portfolio margin,
-        ดอกเบี้ย margin.
+        Reg T: long stock maint {marginPct(d.settings.maint_long)} / initial{" "}
+        {marginPct(d.settings.initial)} · short FINRA 4210 · short options by CBOE rules (covered →
+        0, spread → max loss, naked 20%/15% index) · long options have no loan value. Not included:
+        SMA / the Reg T check at the close, house margin IBKR sets per symbol (enter it in SETTINGS
+        → overrides), portfolio margin, margin interest.
       </div>
     </>
   );
@@ -495,7 +506,7 @@ function SettingsForm({
         const line = raw.trim();
         if (!line) continue;
         const m = line.match(/^([^=\s]+)\s*=\s*([\d.]+)\s*%?$/);
-        if (!m) throw new Error(`override อ่านไม่ออก: "${line}" (รูปแบบ SYMBOL=75)`);
+        if (!m) throw new Error(`cannot read the override "${line}" (format SYMBOL=75)`);
         ov[m[1].toUpperCase()] = Number(m[2]) / 100;
       }
       await saveMarginSettings({
@@ -538,11 +549,11 @@ function SettingsForm({
     <div className="flex flex-col gap-1 p-1.5 my-1" style={{ background: colors.surfaceDeep }}>
       <label className="flex items-center gap-1 text-[9px]" style={{ color: colors.text }}>
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-        ใช้ margin (IBKR Reg T) กับบัญชีนี้
+        Use margin (IBKR Reg T) on this account
         {initial.scope === "paper" && (
           <span style={{ color: colors.textSecondary }}>
             {" "}
-            — PAPER จะตรวจ buying power ตาม Reg T แทน cash
+            — PAPER checks buying power by Reg T instead of cash
           </span>
         )}
       </label>
@@ -551,14 +562,14 @@ function SettingsForm({
         {input("SHORT MAINT %", maintShort, setMaintShort, "FINRA 4210: 30% (≥$5)")}
         {input("INITIAL %", init, setInit, "Reg T: 50%")}
         <span className="w-2" />
-        {input("WATCH < %", watch, setWatch, "cushion ต่ำกว่านี้ = WATCH")}
+        {input("WATCH < %", watch, setWatch, "cushion below this = WATCH")}
         {input("WARNING < %", warning, setWarning)}
         {input("DANGER < %", danger, setDanger)}
       </div>
       <label className="flex flex-col text-[7px] tracking-wider">
         <span style={{ color: colors.textSecondary }}>
-          OVERRIDES — maint % รายตัว บรรทัดละ SYMBOL=% (เช่น TQQQ=75 ตาม house margin ใน statement
-          IBKR)
+          OVERRIDES — maint % per symbol, one SYMBOL=% a line (e.g. TQQQ=75, the house margin on the
+          IBKR statement)
         </span>
         <textarea
           value={overrides}
@@ -580,7 +591,7 @@ function SettingsForm({
         </button>
         {initial.scope === "port" && enabled && (
           <span className="text-[8px]" style={{ color: colors.textSecondary }}>
-            บัญชีจะถูกตั้ง account_type = margin (cash ติดลบได้ใน accounting checks)
+            The account becomes account_type = margin (accounting checks then allow negative cash)
           </span>
         )}
         {err && (

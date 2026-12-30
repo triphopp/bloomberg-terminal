@@ -32,6 +32,40 @@ export function swingAxis(values: number[]): { domain: [number, number]; ticks: 
 export const clampSwing = (v: number | null, [lo, hi]: [number, number]): number | null =>
   v == null ? null : Math.min(hi, Math.max(lo, v));
 
+export interface ExposureDay {
+  gross?: number | null;
+  net?: number | null;
+  beta?: number | null;
+  beta_se?: number | null;
+}
+
+/** Beta ± 2 standard errors: the range the estimate cannot tell apart. */
+export const betaBand = (p: ExposureDay | null | undefined): [number, number] | null =>
+  p?.beta == null || p.beta_se == null ? null : [p.beta - 2 * p.beta_se, p.beta + 2 * p.beta_se];
+
+/**
+ * The axis of the exposure chart, in whole multiples of NAV: every line and the
+ * band inside it, zero and 1× always on it, below zero only when the book went there.
+ */
+export function exposureAxis(days: ExposureDay[]): { domain: [number, number]; ticks: number[] } {
+  let lo = 0;
+  let hi = 1;
+  for (const p of days)
+    for (const v of [p.gross, p.net, p.beta, ...(betaBand(p) ?? [])]) {
+      if (v == null || !Number.isFinite(v)) continue;
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  // A hair under zero is rounding or the band of a flat day, not a short book.
+  const bottom = lo < -0.05 ? Math.floor(lo) : 0;
+  const top = Math.ceil(hi);
+  const step = top - bottom > 6 ? 2 : 1;
+  const ticks: number[] = [];
+  for (let t = Math.ceil(bottom / step) * step; t <= top; t += step) ticks.push(t);
+  if (!ticks.includes(1)) ticks.push(1);
+  return { domain: [bottom, top], ticks: ticks.sort((a, b) => a - b) };
+}
+
 /** Runs of consecutive days in one state, for the shaded bands. */
 export function stateRuns<P extends { date: string; state?: RiskState | null }>(
   points: P[]

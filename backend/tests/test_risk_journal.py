@@ -155,3 +155,17 @@ def test_guard_hold_is_mirrored_and_its_undo_removes_the_mirror(risk):
         risk.end_risk_decision(r["id"])                # guard owns its holds
     risk.delete_guard_override(hold["id"])
     assert risk.get_risk_decisions(None, "STOP", None, 50)["decisions"] == []
+
+
+def test_an_edited_guard_hold_leaves_one_live_row_in_the_journal(risk):
+    def hold(lot, days):
+        return risk.create_guard_override(risk.GuardOverrideIn(
+            account_id="dime", yf_symbol="goog", first_entry=lot, symbol="GOOG",
+            codes=["STOP_HIT"], reason="keep", review_days=days))
+
+    hold("2026-05-06", 14)
+    other = hold("2026-08-01", 14)                     # another holding period of the same name
+    edited = hold("2026-05-06", 30)
+    rows = risk.get_risk_decisions(None, "STOP", None, 50)["decisions"]
+    assert len(rows) == 3                              # the old decision stays on record
+    assert {r["ref_id"] for r in rows if r["active"]} == {other["id"], edited["id"]}

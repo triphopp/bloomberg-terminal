@@ -113,11 +113,6 @@ export const portfolioTabRequestAtom = atom<"portfolio" | "analytics" | "risk" |
   null
 );
 
-// PORT → RISK page another component asks to open with it (a guard:REBALANCE
-// alert → "rebalance"). RiskTab consumes it and resets it to null.
-export type RiskSubTabRequest = "summary" | "rebalance" | "exposure" | "whatif" | "mc" | "options";
-export const riskSubTabRequestAtom = atom<RiskSubTabRequest | null>(null);
-
 // PORT → TOOLS place another component asks to open: a thesis (a calendar
 // date or a CALENDAR alert → the thesis it belongs to, on NOTES at that note)
 // or a question. PortfolioView consumes it and resets it to null.

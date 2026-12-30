@@ -213,7 +213,7 @@ impl Contract<'_> {
     }
 
     /// `option_payoff._leg_prices`: the price at every spot, `horizon` years on.
-    fn prices(&self, spots: &[f64], horizon: f64, iv_shift: f64, rate_shift: f64) -> Vec<f64> {
+    pub fn prices(&self, spots: &[f64], horizon: f64, iv_shift: f64, rate_shift: f64) -> Vec<f64> {
         let t = self.time_years() - horizon;
         if t <= EPS || (horizon > 0.0 && horizon >= self.calendar_years - EPS) {
             return spots
