@@ -518,9 +518,10 @@ def test_a_planned_loan_is_not_a_debt_until_it_is_borrowed(app):
     assert [e["reversed"] for e in row["entries"]] == [True, False]
 
 
-def test_a_planned_loan_is_in_no_reminder_and_on_no_calendar(app):
+def test_a_planned_loan_is_in_no_reminder_and_on_no_calendar(app, monkeypatch):
     import calendar_feed
     import loan_alerts
+    monkeypatch.setattr(calendar_feed, "date", _Today)  # past its day the loan reads as late
     app.post(URL, json=designed(period(2, 5, "NOTHING"), planned=True, draw={"date": "2026-11-01"}))
     app.post(URL, json=designed(period(2, 5, "NOTHING"), name="Taken", draw={"date": "2026-10-28"}))
     with app.db.get_db() as conn:
