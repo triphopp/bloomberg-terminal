@@ -301,7 +301,7 @@ def _fetch_symbols_now(to_fetch: list[str]) -> dict[str, dict]:
     ]
     if missing:
         with ThreadPoolExecutor(max_workers=min(8, len(missing))) as ex:
-            for sym, q in zip(missing, ex.map(_fetch_one_quote, missing)):
+            for sym, q in zip(missing, ex.map(call_origin.carry(_fetch_one_quote), missing)):
                 # Merge, never replace: the batch may have supplied one of the
                 # two fields, and a failed fallback returns None for both.
                 prior = result.get(sym) or {}
@@ -336,7 +336,7 @@ def _refresh_in_background(symbols: list[str]) -> None:
             with _stale_lock:
                 _refresh_inflight.difference_update(todo)
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=call_origin.carry(_run, behind=True), daemon=True).start()
 
 
 def _batch_fetch_prices(symbols: list[str]) -> dict[str, dict]:

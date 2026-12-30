@@ -49,6 +49,7 @@ import alpaca_client
 import chain_store
 import config
 import gex_log
+import request_latency
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +145,9 @@ def held_days(symbol: str) -> set[str]:
         found = {p.name[:10] for p in folder.iterdir() if _FILE.match(p.name)}
     except FileNotFoundError:
         found = set()
+    except OSError as exc:      # the Drive did not answer: the last listing, never "none held"
+        logger.warning("sip archive: %s not listed on the Drive: %s", symbol, exc)
+        return hit[1] if hit else set()
     with _lock:
         _listed[str(folder)] = (time.monotonic(), found)
     return found
@@ -319,7 +323,8 @@ def first_snapshots(now: datetime) -> list[str]:
             done.append(sym)
         except Exception as exc:  # noqa: BLE001 — no listed options, or Yahoo refused: tomorrow again
             _no_options[sym] = today
-            logger.info("oi snapshot %s: %s", sym, exc)
+            level = logging.INFO if option_oi.has_none(exc) else logging.WARNING
+            logger.log(level, "oi snapshot %s: %s", sym, exc)
     return done
 
 
@@ -383,6 +388,7 @@ def _loop() -> None:
     time.sleep(STARTUP_DELAY_S)
     while True:
         try:
+            request_latency.wait_for_quiet()
             run_pass()
         except Exception as exc:  # noqa: BLE001 — keep the loop alive
             logger.warning("sip archive pass failed: %s", exc)

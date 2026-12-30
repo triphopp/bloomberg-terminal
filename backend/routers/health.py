@@ -41,7 +41,7 @@ def post_client_error(e: ClientError) -> None:
 @router.get("/upstream")
 def get_upstream():
     snap = upstream_health.snapshot()
-    snap["yahoo_gate"] = {"installed": yahoo_gate.INSTALLED, "max_concurrent": yahoo_gate.MAX_CONCURRENT}
+    snap["yahoo_gate"] = yahoo_gate.snapshot()
     return snap
 
 

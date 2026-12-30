@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
+import request_lane
+
 SLOW_MS = float(os.getenv("LATENCY_SLOW_MS", "200"))
 LOG_PATH = Path(os.getenv("LATENCY_LOG") or
                 (Path(__file__).resolve().parent.parent / "logs" / "latency.jsonl"))
@@ -59,7 +61,7 @@ LOCAL_PREFIXES: tuple[str, ...] = (
     # quote on the request path. NOT here on purpose: /api/v2/portfolio (open
     # positions / summary price holdings), /api/v2/portfolio/margin (uses the
     # enriched positions), /api/alerts (rule preview/scan download bars),
-    # /api/v2/series (/refresh fetches), /api/clippings (AI), /api/sync (Drive I/O).
+    # /api/clippings (AI), /api/sync (Drive I/O).
     "/api/pins",
     "/api/v2/ledger",
     "/api/v2/theses",
@@ -237,6 +239,15 @@ def wait_for_quiet(*, max_wait_s: float = QUIET_MAX_WAIT_S, quiet_s: float = 10,
         time.sleep(poll_s)
 
 
+def let_pages_pass(max_wait_s: float, *, busy_above: int = 2, poll_s: float = 0.5) -> float:
+    """Between two steps of a background pass: wait while a page is loading, no longer
+    than `max_wait_s`. No quiet period first, unlike `wait_for_quiet`. Seconds waited."""
+    start = time.monotonic()
+    while foreground_inflight() > busy_above and time.monotonic() - start < max_wait_s:
+        time.sleep(poll_s)
+    return time.monotonic() - start
+
+
 # ── middleware ────────────────────────────────────────────────────────────────
 
 class LatencyMiddleware:
@@ -256,6 +267,7 @@ class LatencyMiddleware:
             except Exception:
                 pass
         token = _current.set(req)
+        lane_token = request_lane.set_mark(request_lane.for_request(scope.get("method", ""), path))
         status = [0]
         counted = req.lane == "default" and not path.startswith(QUIET_IGNORE)
         global _fg_inflight
@@ -274,6 +286,7 @@ class LatencyMiddleware:
             if counted:
                 with _lock:
                     _fg_inflight -= 1
+            request_lane.reset(lane_token)
             _current.reset(token)
             _finish(scope, req, status[0])
 

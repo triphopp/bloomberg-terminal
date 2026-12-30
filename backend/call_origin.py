@@ -27,6 +27,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+import request_lane
+
 _ROOT = str(Path(__file__).resolve().parent).replace("\\", "/").lower() + "/"
 
 #: Layers every caller goes through. Their name is used only when nothing else is known.
@@ -34,7 +36,7 @@ _SHARED = frozenset({
     "call_origin.py", "upstream_health.py", "yahoo_gate.py", "upstream_cooldown.py",
     "market_requests.py", "market_snapshots.py", "yahoo_search.py", "rss.py", "feed_gate.py",
     "cache.py", "last_good.py", "persist_cache.py", "circuit_breaker.py", "http_tls.py",
-    "request_latency.py", "main.py", "dev_server.py",
+    "request_latency.py", "request_lane.py", "main.py", "dev_server.py",
 })
 
 _local = threading.local()
@@ -89,19 +91,25 @@ def current() -> str | None:
     return who if start in (None, who) else f"{who} < {start}"
 
 
-def carry(fn: Callable) -> Callable:
-    """`fn`, to be run in another thread, keeping the origin of this one."""
+def carry(fn: Callable, *, behind: bool = False) -> Callable:
+    """`fn`, to be run in another thread, keeping the origin of this one and its place in
+    the Yahoo queue (request_lane.py). `behind` = a refresh nobody waits for."""
     try:
         pair = _pair()
     except Exception:  # noqa: BLE001
         return fn
+    mark = request_lane.mark()
+    if behind:
+        mark = request_lane.behind(mark)
 
     @functools.wraps(fn)
     def run(*args, **kwargs):
         before = getattr(_local, "pair", None)
         _local.pair = pair
+        token = request_lane.set_mark(mark)
         try:
             return fn(*args, **kwargs)
         finally:
             _local.pair = before
+            request_lane.reset(token)
     return run

@@ -62,7 +62,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import chain_store
+import call_origin
 import option_flow
+import request_latency
 import us_session
 from absent import warn_unless_absent
 
@@ -101,6 +103,12 @@ _locks_guard = threading.Lock()
 #: symbol → ET date it showed no options / no OI; skipped for the rest of that day.
 _empty_today: dict[str, str] = {}
 _started = False
+
+
+def has_none(exc: BaseException) -> bool:
+    """No listed options or no OI, as the readers say it. A KeyError is a LookupError
+    too, and that one is a fault."""
+    return isinstance(exc, NoOpenInterest) or type(exc) is LookupError
 
 
 class NoOpenInterest(RuntimeError):
@@ -211,8 +219,8 @@ def _read_chains(ticker, symbol: str, expiries: list[str]) -> tuple[dict, dict]:
         chains = [one(e) for e in expiries]
     else:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="oi-chain") as pool:
-            info_f = pool.submit(lambda: ticker.info or {})
-            chains = list(pool.map(one, expiries))
+            info_f = pool.submit(call_origin.carry(lambda: ticker.info or {}))
+            chains = list(pool.map(call_origin.carry(one), expiries))
             info = info_f.result()
     return info, {e: c for e, c in zip(expiries, chains) if c is not None}
 
@@ -367,17 +375,20 @@ def run_pass(now: datetime | None = None) -> list[str]:
         return []
     today = us_session.session_date(now).isoformat()
     done = []
+    patience = request_latency.QUIET_MAX_WAIT_S      # for the whole pass, not per symbol
     for symbol in target_symbols():
         if _empty_today.get(symbol) == today or not needs_capture(load(symbol), now):
             continue
+        patience -= request_latency.let_pages_pass(patience)
         try:
             capture(symbol, now)
             done.append(symbol)
-        except (NoOpenInterest, LookupError) as exc:
-            _empty_today[symbol] = today
-            logger.info("oi snapshot %s: %s", symbol, exc)
         except Exception as exc:  # noqa: BLE001 — keep the loop alive
-            logger.warning("oi snapshot %s failed: %s", symbol, exc)
+            if has_none(exc):
+                _empty_today[symbol] = today
+                logger.info("oi snapshot %s: %s", symbol, exc)
+            else:
+                logger.warning("oi snapshot %s failed: %s", symbol, exc)
     return done
 
 
@@ -385,6 +396,7 @@ def _loop(interval: int) -> None:
     time.sleep(STARTUP_DELAY)
     while True:
         try:
+            request_latency.wait_for_quiet()
             done = run_pass()
             if done:
                 logger.info("oi snapshot: captured %s", ", ".join(done))
