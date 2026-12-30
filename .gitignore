@@ -126,5 +126,9 @@ backend/.oplog_device_*
 research/graphs/*
 !research/graphs/_template.html
 
+# Research notebook, on Google Drive since 2026-12-30. A checkout that still has the folder holds figures drawn
+# from SIP data in it: never commit them.
+/research-empirical-analysis/
+
 # Python env made by scripts/setup.sh (macOS / Linux)
 .venv/
