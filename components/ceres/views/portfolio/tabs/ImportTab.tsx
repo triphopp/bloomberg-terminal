@@ -40,6 +40,7 @@ import {
 import { SubPortSelect, useSubPorts } from "../ui/SubPortSelect";
 import { WalletSelect, useInvalidateLedger } from "../ui/ledger-client";
 import { type ExtraField, type ExtraState, useEntryExtras } from "../ui/useEntryExtras";
+import { useReserveKept, useReserveUnread } from "../useReserveKept";
 
 const FALLBACK_ACCOUNTS: Account[] = [
   {
@@ -87,6 +88,8 @@ export function ImportTab({
 }) {
   const [mode, setMode] = useState<"excel" | "manual">(variant === "manual" ? "manual" : "excel");
   const [side, setSide] = useState<"buy" | "sell">("buy");
+  const kept = useReserveKept(book, side === "sell");
+  const reserveUnread = useReserveUnread(book, side === "sell");
   // ENTRY is the one place a fill is typed in: a stock trade or an option fill.
   const [instrument, setInstrument] = useState<"stock" | "option">(
     optionPrefill ? "option" : "stock"
@@ -826,6 +829,8 @@ export function ImportTab({
                     avgEntry={heldAvg}
                     allLots={heldLots}
                     settlementLabel={slipWallet}
+                    kept={kept.get(heldLots[0].yf_symbol ?? "")}
+                    reserveUnread={reserveUnread}
                     fromEntry={{
                       price: form.price_exit,
                       date: form.date_exit,

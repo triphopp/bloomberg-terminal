@@ -48,6 +48,7 @@ export interface LoanPicture {
   /** Step lines of the principal owed, 0–100 on both axes, y down. */
   recorded: string;
   planned: string;
+  /** `x` = left edge. A bar ends on its payment's day, so the last one ends with the picture. */
   bars: { row: LoanRow; x: number; principal: number; interest: number }[];
   barWidth: number;
   maxBalance: number;
@@ -92,16 +93,17 @@ export function loanPicture(rows: readonly LoanRow[], today: string): LoanPictur
     level = to;
   }
   if (recorded.length) recorded.push(`H${at(today)}`);
+  const barWidth = Math.min(1.6, 70 / Math.max(1, pays.length));
   return {
     recorded: recorded.join(""),
     planned: planned.join(""),
     bars: pays.map((row) => ({
       row,
-      x: at(row.date),
+      x: Math.max(0, at(row.date) - barWidth),
       principal: maxPayment ? (row.principal / maxPayment) * 100 : 0,
       interest: maxPayment ? (row.interest / maxPayment) * 100 : 0,
     })),
-    barWidth: Math.min(1.6, 70 / Math.max(1, pays.length)),
+    barWidth,
     maxBalance,
     maxPayment,
     first,

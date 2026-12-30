@@ -12,12 +12,19 @@ type Case = components["schemas"]["LoanCase"];
 
 const num = (v: string) => Number.parseFloat(v) || null;
 
-function nameOf(c: Case, l: Loan, once: number | null, each: number | null): string {
+function nameOf(
+  c: Case,
+  l: Loan,
+  once: number | null,
+  each: number | null,
+  /** Paying more can also make the payments smaller: say which row is which. */
+  twoWays: boolean
+): string {
   switch (c.case) {
     case "NOW":
       return l.method === "FLEXIBLE" ? "At the pace of late" : "As it is now";
     case "ONCE":
-      return `${money(once ?? 0)} extra today${l.method === "ANNUITY" ? ", ends sooner" : ""}`;
+      return `${money(once ?? 0)} extra today${twoWays ? ", ends sooner" : ""}`;
     case "ONCE_SMALLER":
       return `${money(once ?? 0)} extra today, smaller payments`;
     case "EACH":
@@ -27,7 +34,9 @@ function nameOf(c: Case, l: Loan, once: number | null, each: number | null): str
     case "CLOSE":
       return "Paid off today";
     case "RATE":
-      return `Rate goes to ${c.rate.toFixed(2)}%`;
+      return l.method === "PERIODS"
+        ? `Every rate ${Math.abs(c.change).toFixed(2)}% ${c.change < 0 ? "lower" : "higher"}`
+        : `Rate goes to ${c.rate.toFixed(2)}%`;
   }
 }
 
@@ -54,6 +63,15 @@ export function LoanWhatIf({ loan }: { loan: Loan }) {
     // Not read by the server: after a payment the answer is asked for again.
     owed: loan.owed,
   });
+  // Before a period of equal payments begins, paying more only makes them smaller.
+  const all = q?.data?.items ?? [];
+  const asOnce = all.find((c) => c.case === "ONCE");
+  const smaller = all.find((c) => c.case === "ONCE_SMALLER");
+  const twoWays =
+    !!asOnce &&
+    !!smaller &&
+    (asOnce.payoff_date !== smaller.payoff_date || asOnce.payment !== smaller.payment);
+  const cases = twoWays ? all : all.filter((c) => c !== smaller);
   const dash = (v: number | null, text: (n: number) => ReactNode = money) =>
     v == null ? "—" : text(v);
   return (
@@ -114,14 +132,16 @@ export function LoanWhatIf({ loan }: { loan: Loan }) {
             </tr>
           </thead>
           <tbody>
-            {(q?.data?.items ?? []).map((c) => (
+            {cases.map((c) => (
               <tr
-                key={`${c.case}${c.rate}`}
+                key={`${c.case}${c.change}`}
                 className={`border-t border-bb-border align-top ${
                   c.case === "NOW" ? "font-bold" : ""
                 } text-bb-text`}
               >
-                <td className="whitespace-nowrap py-1.5 pr-4">{nameOf(c, loan, once, each)}</td>
+                <td className="whitespace-nowrap py-1.5 pr-4">
+                  {nameOf(c, loan, once, each, twoWays)}
+                </td>
                 <td className={CELL}>{dash(c.payment)}</td>
                 <td className={CELL}>
                   {c.payoff_date ? (

@@ -1162,6 +1162,19 @@ class LoanPlanned(_Shape):
     balance: float = Field(description="principal owed after it")
 
 
+class LoanInstallment(_Shape):
+    """One due day. Money goes to the oldest one still short, then to the one coming."""
+
+    date: str
+    amount: float = Field(description="of this day alone: what was late before it stays with its own day")
+    paid: float
+    left: float
+    paid_on: str | None = Field(description="the day it was paid in full")
+    status: Literal["paid", "late", "part", "missed", "next"] = Field(
+        description="late = in full, after its day; next = its day is not over")
+    days_late: int = Field(description="after its day: until it was paid, else until today")
+
+
 class LoanEntry(_Shape):
     id: str
     date: str
@@ -1179,11 +1192,39 @@ class LoanEntry(_Shape):
     fees: float | None
     balance: float | None = Field(description="principal owed after it")
     adjusted: float | None = Field(description="CHECK: the lender's figure less ours")
+    statement_interest: float | None = Field(description="CHECK: the interest on it, null = not shown")
+    replaces: str | None = Field(description="the undone entry this one corrects")
+    from_reserve: float = Field(description="PAYMENT: how much of it came out of the reserve")
+    saved_on: str = Field(description="the day it was typed")
+
+
+class LoanPeriod(_Shape):
+    months: int
+    rate: float = Field(description="percent a year")
+    how: Literal["ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "NOTHING", "FIXED"]
+    amount: float | None = Field(description="FIXED: paid each time; interest above it joins the debt")
+
+
+class LoanExtra(_Shape):
+    month: int = Field(description="months after the money came")
+    amount: float
+
+
+class LoanPart(_Shape):
+    """One period of a PERIODS loan, as it went or is planned to go."""
+
+    from_: str = Field(alias="from")
+    to: str = Field(description="its last payment day; the next period starts then")
+    rate: float
+    how: Literal["ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "NOTHING", "FIXED"]
+    payment: float | None = Field(description="the first one asked for in it; null = paid off before")
+    balance: float | None = Field(description="principal owed when it is over; null = paid off before")
 
 
 class LoanCostOut(_Shape):
     id: str
-    status: Literal["upcoming", "open", "overdue", "closed"]
+    status: Literal["planned", "upcoming", "open", "overdue", "closed"] = Field(
+        description="planned = not borrowed: nothing is owed, only the plan is worked out")
     principal: float
     interest_due: float
     fees_due: float
@@ -1214,13 +1255,16 @@ class LoanCostOut(_Shape):
     to_pay: float | None = Field(description="all the payments still to come until payoff_date")
     whole_cost: float | None = Field(description="interest and fees from the first day to payoff_date")
     share: float = Field(description="how much of the money received went into the portfolio, 0 to 1")
+    parts: list[LoanPart] = Field(description="PERIODS, oldest first; empty for every other method")
+    installments: list[LoanInstallment] = Field(
+        description="every due day so far and the one coming, oldest first; the later ones are in `schedule`")
     schedule: list[LoanPlanned] = Field(description="the payments still to come")
 
 
 class LoanOut(LoanCostOut):
     name: str
     lender: str
-    method: Literal["ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "BULLET", "FLEXIBLE"]
+    method: Literal["ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "BULLET", "FLEXIBLE", "PERIODS"]
     frequency_months: int
     term_months: int | None
     first_payment: str | None
@@ -1232,8 +1276,14 @@ class LoanOut(LoanCostOut):
     min_payment: float | None
     credit_limit: float | None
     due_date: str | None
+    planned: bool
+    periods: list[LoanPeriod] = Field(description="PERIODS, as agreed")
+    extras: list[LoanExtra] = Field(description="PERIODS: payments on top meant to be made")
     note: str
     entries: list[LoanEntry] = Field(description="oldest first")
+    pays_from: str | None = Field(description="the account the last payment came out of; null = the user's own pocket")
+    checked_on: str | None = Field(description="the last day the lender's balance was entered")
+    check_due: bool = Field(description="6 months without the lender's balance")
 
 
 class LoanInvested(_Shape):
@@ -1258,11 +1308,13 @@ class LoansOut(_Shape):
     as_of: str
     items: list[LoanOut] = Field(description="late first, then the soonest payment, closed last")
     totals: LoanTotalsOut
+    reserve: float | None = Field(description="in the reserve, for the next payment; null = not known without the Rust build")
 
 
 class LoanCase(_Shape):
     case: Literal["NOW", "ONCE", "ONCE_SMALLER", "EACH", "CLOSE", "RATE"] = Field(description="NOW = carrying on")
     rate: float = Field(description="percent a year from tomorrow, as a reducing rate")
+    change: float = Field(description="RATE: points on every rate from tomorrow on, never below 0 %; else 0")
     payment: float | None = Field(description="each payment after today; FLEXIBLE: a month")
     payments: int
     payoff_date: str | None
@@ -1285,11 +1337,96 @@ class LoanPaymentPreview(_Shape):
     overpaid: float
     owed: float = Field(description="after it")
     interest_due: float
+    owed_before: float
     arrears: float
+    arrears_before: float
     payoff_date: str | None
     payoff_before: str | None
     interest_left: float | None
     interest_left_before: float | None
+
+
+# ── /api/v2/portfolio/reserve (backend/cash_reserve.py) ──────────────────────
+
+class ReserveLoan(_Shape):
+    id: str
+    name: str
+    state: Literal["counted", "planned", "no_plan"] = Field(description="no_plan = no agreed payments; only counted ones are")
+
+
+class ReservePaid(_Shape):
+    id: str
+    payments: int
+    each: float | None = Field(description="null = they are not all the same")
+    amount: float
+
+
+class ReserveWorking(_Shape):
+    """The day that asks for the most, line by line."""
+
+    date: str
+    month: int = Field(description="monthly savings made by then")
+    loans: list[ReservePaid]
+    due: float
+    income: float = Field(description="the least the shares held have ever paid in a stretch that long, after tax")
+    short: float = Field(description="due less income; negative = income covers it")
+    set_aside: float
+    gap: float
+    save: float
+
+
+class ReserveMove(_Shape):
+    id: str
+    date: str
+    kind: Literal["SET_ASIDE", "USED", "RELEASED"] = Field(description="USED = went into a loan payment, undone with it")
+    amount: float
+    held_in: str = Field(description="Yahoo symbol of the share it was put in as or taken out of; empty = cash")
+    note: str
+    reversed: bool
+    balance: float | None = Field(description="in the jar once it was made; null = undone")
+
+
+class ReserveHolding(_Shape):
+    symbol: str = Field(description="Yahoo symbol")
+    name: str
+    amount: float = Field(description="in the jar as this share, never more than it is worth now")
+    less: float = Field(description="put in as this share and not worth that any more (sold, or its price fell): asked of the cash")
+    room: float | None = Field(description="worth now and not in the jar; null = no price")
+    units: float = Field(description="units that make up `amount`, over every account of the book")
+    units_left: float = Field(description="units held that are not in the jar")
+
+
+class ReserveProfit(_Shape):
+    month: str = Field(description="YYYY-MM")
+    realized: float = Field(description="made by what was sold in it, options with it; negative = a loss")
+    closed: int
+
+
+class ReserveOut(_Shape):
+    """GET /reserve. Baht."""
+
+    as_of: str
+    months_ahead: int | None = Field(description="null = until the loans are paid")
+    needed: float
+    set_aside: float = Field(description="in the jar now")
+    save: float = Field(description="each month from now on, whole baht")
+    missing: float = Field(description="needed and not in the jar yet")
+    in_cash: float = Field(description="the part of set_aside that has to be there in cash")
+    holdings: list[ReserveHolding] = Field(description="every share held, the most worth first; the rest of set_aside is in these")
+    free: float = Field(description="cash less in_cash; negative = some of it is spent")
+    runs_out: str | None = Field(description="the first payment that could not be made if nothing more is put in")
+    covers: int = Field(description="how many of `payments` come before that one")
+    payments: int
+    due: float
+    working: ReserveWorking | None = Field(description="null = nothing to pay")
+    cash: float
+    loans: list[ReserveLoan]
+    income_since: str | None = Field(description="first month on record of the dividends, YYYY-MM; null = not measured")
+    young: list[str] = Field(description="shares under a year on record: not counted")
+    reading: list[str] = Field(description="symbols whose dividends are on their way")
+    unread: list[str] = Field(description="symbols whose dividends could not be read: not counted")
+    moves: list[ReserveMove] = Field(description="oldest first")
+    profits: list[ReserveProfit] = Field(description="this month so far, then the last one")
 
 
 # ── /api/v2/portfolio/rotation, /themes (PORT → ANALYTICS → ROTATION) ────────
@@ -1509,7 +1646,7 @@ SCHEMAS: list[type[BaseModel]] = [
     ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
-    LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, RotationOut, RotationThemesOut,
+    LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, ReserveOut, RotationOut, RotationThemesOut,
     DividendTotalsOut, CashAdjustmentOut, NavIndexOut,
     AppErrorsOut,
 ]

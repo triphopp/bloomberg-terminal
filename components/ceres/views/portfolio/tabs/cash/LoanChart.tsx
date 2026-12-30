@@ -12,7 +12,8 @@ export function LoanChart({ rows, today }: { rows: readonly LoanRow[]; today: st
   if (!p) return null;
   const pick = (e: React.PointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - box.left) / box.width) * 100;
+    // Bars are told apart by their left edge, so the pointer is moved half a bar left.
+    const x = ((e.clientX - box.left) / box.width) * 100 - p.barWidth / 2;
     let near: (typeof p.bars)[number] | undefined;
     for (const b of p.bars) if (!near || Math.abs(b.x - x) < Math.abs(near.x - x)) near = b;
     setOver(near?.row ?? null);
@@ -76,14 +77,14 @@ export function LoanChart({ rows, today }: { rows: readonly LoanRow[]; today: st
             {p.bars.map((b) => (
               <g key={b.row.key} opacity={over && over !== b.row ? 0.5 : b.row.entry ? 1 : 0.75}>
                 <rect
-                  x={Math.min(b.x, 100 - p.barWidth)}
+                  x={b.x}
                   y={100 - b.principal}
                   width={p.barWidth}
                   height={b.principal}
                   fill="var(--bb-blue)"
                 />
                 <rect
-                  x={Math.min(b.x, 100 - p.barWidth)}
+                  x={b.x}
                   y={100 - b.principal - b.interest}
                   width={p.barWidth}
                   height={b.interest}

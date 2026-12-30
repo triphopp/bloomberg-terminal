@@ -45,6 +45,8 @@ SYNC_TABLES: list[tuple[str, list[str]]] = [
     # event, so a merge is a union.
     ("loans",                   ["id"]),
     ("loan_events",             ["id"]),
+    # Money kept back for the loans: append-only (below), undone by another row.
+    ("reserve_moves",           ["id"]),
     ("broker_statements",        ["id"]),  # cited, versioned broker evidence
     ("broker_executions",         ["id"]),  # cited broker fills; no implied cash/wallet
     # Ledger v2 (plans/port-ledger-v2.md). Journal + period closes are
@@ -233,7 +235,7 @@ TABLE_PK: dict[str, list[str]] = {t: pk for t, pk in SYNC_TABLES}
 # trigger (it is an UPDATE, which the append-only trigger aborts), no
 # tombstones, and a peer row that differs from ours under the same key is a
 # conflict to review, never an overwrite.
-APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_close"})
+APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_close", "reserve_moves"})
 
 # Tables holding real money. A delete only beats a concurrent edit here when it
 # is STRICTLY newer — on a same-timestamp tie the row survives and is reported as
@@ -241,7 +243,7 @@ APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_
 # deleted trade is silent and gone. Everything else keeps delete-wins-on-tie.
 MONEY_TABLES: frozenset[str] = frozenset({
     "transactions", "trades", "cash_ledger", "cash_adjustments", "broker_statements",
-    "broker_executions", "dividends", "subscriptions", "loans", "loan_events",
+    "broker_executions", "dividends", "subscriptions", "loans", "loan_events", "reserve_moves",
     "option_trades", "option_trade_matches", "trade_fee_items",
     "portfolio_accounts", "position_cost_overrides",
     "ledger_events", "ledger_period_close", "ledger_wallets",

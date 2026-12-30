@@ -1265,6 +1265,11 @@ export interface components {
              */
             case: "NOW" | "ONCE" | "ONCE_SMALLER" | "EACH" | "CLOSE" | "RATE";
             /**
+             * Change
+             * @description RATE: points on every rate from tomorrow on, never below 0 %; else 0
+             */
+            change: number;
+            /**
              * Interest
              * @description still to come
              */
@@ -1333,6 +1338,11 @@ export interface components {
             /** Installment */
             installment: number | null;
             /**
+             * Installments
+             * @description every due day so far and the one coming, oldest first; the later ones are in `schedule`
+             */
+            installments: components["schemas"]["LoanInstallment"][];
+            /**
              * Interest Cost
              * @description all interest so far, paid or not
              */
@@ -1386,6 +1396,11 @@ export interface components {
             /** Paid This Month */
             paid_this_month: number;
             /**
+             * Parts
+             * @description PERIODS, oldest first; empty for every other method
+             */
+            parts: components["schemas"]["LoanPart"][];
+            /**
              * Payoff Date
              * @description FLEXIBLE: an estimate from `pace`
              */
@@ -1409,9 +1424,10 @@ export interface components {
             share: number;
             /**
              * Status
+             * @description planned = not borrowed: nothing is owed, only the plan is worked out
              * @enum {string}
              */
-            status: "upcoming" | "open" | "overdue" | "closed";
+            status: "planned" | "upcoming" | "open" | "overdue" | "closed";
             /**
              * To Pay
              * @description all the payments still to come until payoff_date
@@ -1453,6 +1469,11 @@ export interface components {
             fee: number;
             /** Fees */
             fees: number | null;
+            /**
+             * From Reserve
+             * @description PAYMENT: how much of it came out of the reserve
+             */
+            from_reserve: number;
             /** Id */
             id: string;
             /** Interest */
@@ -1472,10 +1493,68 @@ export interface components {
             /** Principal */
             principal: number | null;
             /**
+             * Replaces
+             * @description the undone entry this one corrects
+             */
+            replaces: string | null;
+            /**
              * Reversed
              * @description undone: counted nowhere, the split is null
              */
             reversed: boolean;
+            /**
+             * Saved On
+             * @description the day it was typed
+             */
+            saved_on: string;
+            /**
+             * Statement Interest
+             * @description CHECK: the interest on it, null = not shown
+             */
+            statement_interest: number | null;
+        };
+        /** LoanExtra */
+        LoanExtra: {
+            /** Amount */
+            amount: number;
+            /**
+             * Month
+             * @description months after the money came
+             */
+            month: number;
+        };
+        /**
+         * LoanInstallment
+         * @description One due day. Money goes to the oldest one still short, then to the one coming.
+         */
+        LoanInstallment: {
+            /**
+             * Amount
+             * @description of this day alone: what was late before it stays with its own day
+             */
+            amount: number;
+            /** Date */
+            date: string;
+            /**
+             * Days Late
+             * @description after its day: until it was paid, else until today
+             */
+            days_late: number;
+            /** Left */
+            left: number;
+            /** Paid */
+            paid: number;
+            /**
+             * Paid On
+             * @description the day it was paid in full
+             */
+            paid_on: string | null;
+            /**
+             * Status
+             * @description late = in full, after its day; next = its day is not over
+             * @enum {string}
+             */
+            status: "paid" | "late" | "part" | "missed" | "next";
         };
         /**
          * LoanInvested
@@ -1509,6 +1588,16 @@ export interface components {
              * @description left of the credit limit
              */
             available: number | null;
+            /**
+             * Check Due
+             * @description 6 months without the lender's balance
+             */
+            check_due: boolean;
+            /**
+             * Checked On
+             * @description the last day the lender's balance was entered
+             */
+            checked_on: string | null;
             /** Compound Unpaid */
             compound_unpaid: boolean;
             /**
@@ -1539,6 +1628,11 @@ export interface components {
              * @description oldest first
              */
             entries: components["schemas"]["LoanEntry"][];
+            /**
+             * Extras
+             * @description PERIODS: payments on top meant to be made
+             */
+            extras: components["schemas"]["LoanExtra"][];
             /** Fee Cost */
             fee_cost: number;
             /** Fees Due */
@@ -1551,6 +1645,11 @@ export interface components {
             id: string;
             /** Installment */
             installment: number | null;
+            /**
+             * Installments
+             * @description every due day so far and the one coming, oldest first; the later ones are in `schedule`
+             */
+            installments: components["schemas"]["LoanInstallment"][];
             /**
              * Interest Cost
              * @description all interest so far, paid or not
@@ -1574,7 +1673,7 @@ export interface components {
              * Method
              * @enum {string}
              */
-            method: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "BULLET" | "FLEXIBLE";
+            method: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "BULLET" | "FLEXIBLE" | "PERIODS";
             /** Min Payment */
             min_payment: number | null;
             /** Name */
@@ -1618,10 +1717,27 @@ export interface components {
             /** Paid This Month */
             paid_this_month: number;
             /**
+             * Parts
+             * @description PERIODS, oldest first; empty for every other method
+             */
+            parts: components["schemas"]["LoanPart"][];
+            /**
              * Payoff Date
              * @description FLEXIBLE: an estimate from `pace`
              */
             payoff_date: string | null;
+            /**
+             * Pays From
+             * @description the account the last payment came out of; null = the user's own pocket
+             */
+            pays_from: string | null;
+            /**
+             * Periods
+             * @description PERIODS, as agreed
+             */
+            periods: components["schemas"]["LoanPeriod"][];
+            /** Planned */
+            planned: boolean;
             /** Principal */
             principal: number;
             /**
@@ -1651,9 +1767,10 @@ export interface components {
             share: number;
             /**
              * Status
+             * @description planned = not borrowed: nothing is owed, only the plan is worked out
              * @enum {string}
              */
-            status: "upcoming" | "open" | "overdue" | "closed";
+            status: "planned" | "upcoming" | "open" | "overdue" | "closed";
             /** Term Months */
             term_months: number | null;
             /**
@@ -1667,10 +1784,42 @@ export interface components {
              */
             whole_cost: number | null;
         };
+        /**
+         * LoanPart
+         * @description One period of a PERIODS loan, as it went or is planned to go.
+         */
+        LoanPart: {
+            /**
+             * Balance
+             * @description principal owed when it is over; null = paid off before
+             */
+            balance: number | null;
+            /** From */
+            from: string;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "NOTHING" | "FIXED";
+            /**
+             * Payment
+             * @description the first one asked for in it; null = paid off before
+             */
+            payment: number | null;
+            /** Rate */
+            rate: number;
+            /**
+             * To
+             * @description its last payment day; the next period starts then
+             */
+            to: string;
+        };
         /** LoanPaymentPreview */
         LoanPaymentPreview: {
             /** Arrears */
             arrears: number;
+            /** Arrears Before */
+            arrears_before: number;
             /** Fees */
             fees: number;
             /** Interest */
@@ -1688,12 +1837,34 @@ export interface components {
              * @description after it
              */
             owed: number;
+            /** Owed Before */
+            owed_before: number;
             /** Payoff Before */
             payoff_before: string | null;
             /** Payoff Date */
             payoff_date: string | null;
             /** Principal */
             principal: number;
+        };
+        /** LoanPeriod */
+        LoanPeriod: {
+            /**
+             * Amount
+             * @description FIXED: paid each time; interest above it joins the debt
+             */
+            amount: number | null;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "NOTHING" | "FIXED";
+            /** Months */
+            months: number;
+            /**
+             * Rate
+             * @description percent a year
+             */
+            rate: number;
         };
         /** LoanPlanned */
         LoanPlanned: {
@@ -1757,6 +1928,11 @@ export interface components {
              * @description late first, then the soonest payment, closed last
              */
             items: components["schemas"]["LoanOut"][];
+            /**
+             * Reserve
+             * @description in the reserve, for the next payment; null = not known without the Rust build
+             */
+            reserve: number | null;
             totals: components["schemas"]["LoanTotalsOut"];
         };
         /**
@@ -2427,6 +2603,240 @@ export interface components {
             pending: string[];
             sme: components["schemas"]["SmePart"];
             spf: components["schemas"]["SpfPart"];
+        };
+        /** ReserveHolding */
+        ReserveHolding: {
+            /**
+             * Amount
+             * @description in the jar as this share, never more than it is worth now
+             */
+            amount: number;
+            /**
+             * Less
+             * @description put in as this share and not worth that any more (sold, or its price fell): asked of the cash
+             */
+            less: number;
+            /** Name */
+            name: string;
+            /**
+             * Room
+             * @description worth now and not in the jar; null = no price
+             */
+            room: number | null;
+            /**
+             * Symbol
+             * @description Yahoo symbol
+             */
+            symbol: string;
+            /**
+             * Units
+             * @description units that make up `amount`, over every account of the book
+             */
+            units: number;
+            /**
+             * Units Left
+             * @description units held that are not in the jar
+             */
+            units_left: number;
+        };
+        /** ReserveLoan */
+        ReserveLoan: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @description no_plan = no agreed payments; only counted ones are
+             * @enum {string}
+             */
+            state: "counted" | "planned" | "no_plan";
+        };
+        /** ReserveMove */
+        ReserveMove: {
+            /** Amount */
+            amount: number;
+            /**
+             * Balance
+             * @description in the jar once it was made; null = undone
+             */
+            balance: number | null;
+            /** Date */
+            date: string;
+            /**
+             * Held In
+             * @description Yahoo symbol of the share it was put in as or taken out of; empty = cash
+             */
+            held_in: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description USED = went into a loan payment, undone with it
+             * @enum {string}
+             */
+            kind: "SET_ASIDE" | "USED" | "RELEASED";
+            /** Note */
+            note: string;
+            /** Reversed */
+            reversed: boolean;
+        };
+        /**
+         * ReserveOut
+         * @description GET /reserve. Baht.
+         */
+        ReserveOut: {
+            /** As Of */
+            as_of: string;
+            /** Cash */
+            cash: number;
+            /**
+             * Covers
+             * @description how many of `payments` come before that one
+             */
+            covers: number;
+            /** Due */
+            due: number;
+            /**
+             * Free
+             * @description cash less in_cash; negative = some of it is spent
+             */
+            free: number;
+            /**
+             * Holdings
+             * @description every share held, the most worth first; the rest of set_aside is in these
+             */
+            holdings: components["schemas"]["ReserveHolding"][];
+            /**
+             * In Cash
+             * @description the part of set_aside that has to be there in cash
+             */
+            in_cash: number;
+            /**
+             * Income Since
+             * @description first month on record of the dividends, YYYY-MM; null = not measured
+             */
+            income_since: string | null;
+            /** Loans */
+            loans: components["schemas"]["ReserveLoan"][];
+            /**
+             * Missing
+             * @description needed and not in the jar yet
+             */
+            missing: number;
+            /**
+             * Months Ahead
+             * @description null = until the loans are paid
+             */
+            months_ahead: number | null;
+            /**
+             * Moves
+             * @description oldest first
+             */
+            moves: components["schemas"]["ReserveMove"][];
+            /** Needed */
+            needed: number;
+            /** Payments */
+            payments: number;
+            /**
+             * Profits
+             * @description this month so far, then the last one
+             */
+            profits: components["schemas"]["ReserveProfit"][];
+            /**
+             * Reading
+             * @description symbols whose dividends are on their way
+             */
+            reading: string[];
+            /**
+             * Runs Out
+             * @description the first payment that could not be made if nothing more is put in
+             */
+            runs_out: string | null;
+            /**
+             * Save
+             * @description each month from now on, whole baht
+             */
+            save: number;
+            /**
+             * Set Aside
+             * @description in the jar now
+             */
+            set_aside: number;
+            /**
+             * Unread
+             * @description symbols whose dividends could not be read: not counted
+             */
+            unread: string[];
+            /** @description null = nothing to pay */
+            working: components["schemas"]["ReserveWorking"] | null;
+            /**
+             * Young
+             * @description shares under a year on record: not counted
+             */
+            young: string[];
+        };
+        /** ReservePaid */
+        ReservePaid: {
+            /** Amount */
+            amount: number;
+            /**
+             * Each
+             * @description null = they are not all the same
+             */
+            each: number | null;
+            /** Id */
+            id: string;
+            /** Payments */
+            payments: number;
+        };
+        /** ReserveProfit */
+        ReserveProfit: {
+            /** Closed */
+            closed: number;
+            /**
+             * Month
+             * @description YYYY-MM
+             */
+            month: string;
+            /**
+             * Realized
+             * @description made by what was sold in it, options with it; negative = a loss
+             */
+            realized: number;
+        };
+        /**
+         * ReserveWorking
+         * @description The day that asks for the most, line by line.
+         */
+        ReserveWorking: {
+            /** Date */
+            date: string;
+            /** Due */
+            due: number;
+            /** Gap */
+            gap: number;
+            /**
+             * Income
+             * @description the least the shares held have ever paid in a stretch that long, after tax
+             */
+            income: number;
+            /** Loans */
+            loans: components["schemas"]["ReservePaid"][];
+            /**
+             * Month
+             * @description monthly savings made by then
+             */
+            month: number;
+            /** Save */
+            save: number;
+            /** Set Aside */
+            set_aside: number;
+            /**
+             * Short
+             * @description due less income; negative = income covers it
+             */
+            short: number;
         };
         /** RiskLineBehaviour */
         RiskLineBehaviour: {

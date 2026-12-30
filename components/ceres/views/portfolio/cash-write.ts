@@ -33,6 +33,12 @@ export function readWrite(method: string, http: number, text: string): WriteResu
   return { status: "refused", http, message: apiErrorMessage(http, text), body };
 }
 
+/** What the server asks before it keeps figures that look like a slip (409 `confirm`); null = nothing. */
+export function questionOf(r: WriteResult): string | null {
+  if (r.status !== "refused" || r.http !== 409) return null;
+  return (r.body.detail as { code?: unknown } | undefined)?.code === "confirm" ? r.message : null;
+}
+
 export async function sendWrite(
   url: string,
   method: "POST" | "PUT" | "PATCH" | "DELETE",

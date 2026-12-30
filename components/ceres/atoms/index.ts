@@ -126,8 +126,9 @@ export type ToolsRequest =
   | { sub: "questions"; thesisId: string | null; questionId: string };
 export const toolsRequestAtom = atom<ToolsRequest | null>(null);
 
-// PORT → CASH at one loan (a LOAN alert, a loan's day on the calendar).
-// PortfolioView turns to CASH; LoansPanel picks the loan and resets it to null.
+// PORT → CASH at one loan (a LOAN alert, a loan's day on the calendar), or at the
+// reserve when `loanId` is empty. PortfolioView turns to CASH; LoansPanel picks the loan
+// (ReservePanel: comes into sight) and resets it to null.
 export const cashRequestAtom = atom<{ loanId: string } | null>(null);
 
 // A day (and category) the CAL view is asked to open on — an alert no thesis

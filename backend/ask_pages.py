@@ -150,8 +150,16 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                           "renew_on (paid up, waiting for the user to renew), paid so far, cost per month and year in THB. Paid from their own pocket: not in cash, NAV or P&L"),
         "loans": ("/api/v2/portfolio/loans", {},
                   "CASH → loans: money the user borrowed — owed, rate and the rate with fees, next payment, arrears, what "
-                  "was paid split into principal / interest / fees, the payments to come. A debt, not in NAV; never "
-                  "advise borrowing"),
+                  "was paid split into principal / interest / fees, installments (each due day: "
+                  "paid, late, part, missed or next), the payments to come. planned = only an idea, nothing "
+                  "is owed on it. A debt, not in NAV; never advise borrowing"),
+        "reserve": ("/api/v2/portfolio/reserve", {"months": 12},
+                    "CASH → reserve: the jar the loan instalments are paid from — needed (the most the loans can ask for in 12 "
+                    "months above the least the dividends have ever been), set_aside (in it now: in_cash, the rest in "
+                    "holdings), missing, save (each month), covers "
+                    "of payments (how many it is enough for), runs_out, working (the sum), moves (put in, taken out, used for a "
+                    "payment), profits (realized this month and last). A label, NAV does not move. The least on record is not a "
+                    "guarantee; never advise borrowing"),
         "decisions": ("/api/v2/portfolio/risk/decisions", {"limit": 60},
                       "RISK → decision journal: why a stop-loss or a rebalance was held, followed or changed — the "
                       "reason typed, the numbers at that moment, the review date, whether the hold is still live"),

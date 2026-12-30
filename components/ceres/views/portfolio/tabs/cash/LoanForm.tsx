@@ -5,10 +5,14 @@ import { useEffect, useRef, useState } from "react";
 import { apiSend, errorText } from "../../../../lib/api";
 import { localDay } from "../../../../lib/trade-day";
 import { dayText } from "../../cash-days";
-import { newRequestId, sendWrite } from "../../cash-write";
+import { newRequestId } from "../../cash-write";
+import { addMonths, dayOf, firstOn, payDayText } from "../../loan-days";
+import { type ExtraRow, type PeriodRow, SHAPES, lumpAtEnd, typed } from "../../loan-periods";
 import type { Loan } from "../../loan-view";
 import { NumInput } from "../../ui/NumInput";
-import { type AccountOption, FIELD, Field, FormShell, money } from "./form";
+import { LoanPeriods } from "./LoanPeriods";
+import { type AccountOption, Choice, FIELD, Field, FormShell, money } from "./form";
+import { useSave } from "./use-save";
 
 type Cost = components["schemas"]["LoanCostOut"];
 type Method = Loan["method"];
@@ -20,6 +24,7 @@ export const METHOD: Record<Method, string> = {
   EQUAL_PRINCIPAL: "Same principal every time",
   INTEREST_ONLY: "Interest only, principal at the end",
   BULLET: "Everything at the end",
+  PERIODS: "In periods, each its own way",
   FLEXIBLE: "Whatever I can, whenever I can",
 };
 export const EVERY: Record<number, string> = {
@@ -78,15 +83,23 @@ function planText(c: Cost, method: Method): string {
   if (method === "FLEXIBLE")
     return `A month's interest is ${money(c.interest_month)}: pay less than that and the debt grows`;
   const parts: string[] = [];
-  if (c.installment != null) parts.push(`${money(c.installment)} each time`);
+  const lump = method === "PERIODS" ? lumpAtEnd(c) : null;
+  if (method === "PERIODS") parts.push(`${c.schedule.length} payments`);
+  else if (c.installment != null) parts.push(`${money(c.installment)} each time`);
   else if (c.next_amount != null) parts.push(`First payment ${money(c.next_amount)}`);
   if (c.interest_left != null) parts.push(`${money(c.interest_left)} interest in total`);
   if (c.effective_rate != null) parts.push(`really ${c.effective_rate.toFixed(2)}% a year`);
-  if (c.payoff_date) parts.push(`paid off ${dayText(c.payoff_date)}`);
+  if (c.payoff_date)
+    parts.push(
+      lump == null
+        ? `paid off ${dayText(c.payoff_date)}`
+        : `${money(lump)} to be paid in one go on ${dayText(c.payoff_date)}`
+    );
   return parts.join(" · ");
 }
 
 const num = (v: string) => Number.parseFloat(v) || 0;
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 
 /** Mounted anew for every opening, so its state is that of one loan. */
 export function LoanForm({
@@ -120,11 +133,24 @@ export function LoanForm({
   const months = item?.term_months ?? null;
   const [unit, setUnit] = useState(months && months % 12 ? 1 : 12);
   const [term, setTerm] = useState(months ? months / unit : 0);
-  const [d, setD] = useState({ date: localDay(), amount: 0, fee: 0, account_id: "" });
+  const [rows, setRows] = useState<PeriodRow[]>(
+    () => item?.periods.map((p, i) => ({ ...p, key: i + 1 })) ?? []
+  );
+  const [extras, setExtras] = useState<ExtraRow[]>(
+    () => item?.extras.map((x, i) => ({ ...x, key: i + 1 })) ?? []
+  );
+  const [planned, setPlanned] = useState(item?.planned ?? false);
+  const draw = item?.entries.find((e) => e.kind === "DRAW" && !e.reversed);
+  const [d, setD] = useState({
+    date: draw?.date ?? localDay(),
+    amount: draw?.amount ?? 0,
+    fee: draw?.fee ?? 0,
+    account_id: "",
+  });
+  // Picked as a day of the month; a date typed for the first payment takes its place.
+  const [payDay, setPayDay] = useState<number | null>(null);
   // Null = all that was received.
   const [booked, setBooked] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const requestId = useRef("");
   requestId.current ||= newRequestId();
   const set = (patch: Partial<typeof f>) => setF((cur) => ({ ...cur, ...patch }));
@@ -133,43 +159,64 @@ export function LoanForm({
   const timed =
     f.method === "ANNUITY" || f.method === "EQUAL_PRINCIPAL" || f.method === "INTEREST_ONLY";
   const flexible = f.method === "FLEXIBLE";
-  const periodic = timed || (flexible && !!f.min_payment);
+  const inPeriods = f.method === "PERIODS";
+  const periodic = timed || inPeriods || (flexible && !!f.min_payment);
+  // Once borrowed, the money is an entry of its own and is not edited here.
+  const withMoney = !item || item.planned;
   const received = Math.max(0, d.amount - d.fee);
+  const every = f.frequency_months;
+  const first = f.first_payment || (payDay && isDay(d.date) ? firstOn(d.date, every, payDay) : "");
+  // What the server takes when none is given.
+  const falls = first || (isDay(d.date) ? addMonths(d.date, every) : "");
+  const stood =
+    item && (item.first_payment || (draw ? addMonths(draw.date, item.frequency_months) : ""));
+  const moved =
+    !!stood && falls !== stood && !!item?.entries.some((e) => e.kind === "PAYMENT" && !e.reversed);
   const terms = {
     ...f,
-    rate: f.rate ?? 0,
+    rate: (inPeriods ? rows[0]?.rate : f.rate) ?? 0,
     term_months: timed ? Math.round(term * unit) : null,
-    first_payment: f.first_payment || null,
+    first_payment: first || null,
     due_date: f.due_date || null,
+    periods: inPeriods
+      ? rows.map((r) => ({
+          months: r.months,
+          rate: r.rate ?? 0,
+          how: r.how,
+          amount: r.how === "FIXED" ? r.amount : null,
+        }))
+      : [],
+    extras: inPeriods ? extras.map((x) => ({ month: x.month, amount: x.amount })) : [],
   };
+  // A plan puts nothing into the portfolio.
+  const into = planned || item ? "" : d.account_id;
   const body = {
     ...terms,
-    draw: {
-      ...d,
-      account_id: d.account_id || null,
-      book_amount: d.account_id ? (booked ?? received) : 0,
-    },
+    planned,
+    draw: { ...d, account_id: into || null, book_amount: into ? (booked ?? received) : 0 },
   };
   const complete =
-    f.rate != null &&
+    (inPeriods ? typed(rows, extras) : f.rate != null) &&
     (!timed || term > 0) &&
     (f.method !== "BULLET" || isDay(f.due_date)) &&
-    (!!item || (d.amount > 0 && isDay(d.date)));
+    (!withMoney || (d.amount > 0 && isDay(d.date)));
   const preview = usePreview<Cost>(
     `${LOANS_API}/preview`,
-    !item && complete ? { ...body, name: "", note: "" } : null
+    (withMoney || inPeriods) && complete && d.amount > 0 ? { ...body, name: "", note: "" } : null
   );
 
+  const { send, shell } = useSave(body);
   const save = async () => {
-    setBusy(true);
-    setError(null);
     const r = item
-      ? await sendWrite(`${LOANS_API}/${item.id}`, "PUT", terms)
-      : await sendWrite(LOANS_API, "POST", { ...body, request_id: requestId.current });
-    setBusy(false);
+      ? await send(`${LOANS_API}/${item.id}`, "PUT", {
+          ...terms,
+          draw: item.planned
+            ? { date: d.date, amount: d.amount, fee: d.fee, request_id: requestId.current }
+            : null,
+        })
+      : await send(LOANS_API, "POST", { ...body, request_id: requestId.current });
     onWritten(r.status === "done" && typeof r.body.id === "string" ? r.body.id : null);
     if (r.status === "done") onClose();
-    else setError(r.message);
   };
 
   return (
@@ -177,11 +224,22 @@ export function LoanForm({
       title={item ? `Edit ${item.name}` : "Add loan"}
       onSubmit={save}
       onCancel={onClose}
-      busy={busy}
       canSave={!!f.name.trim() && complete}
-      error={error}
+      {...shell}
       extra={preview?.data ? planText(preview.data, f.method) : errorText(preview?.error)}
     >
+      {!item && (
+        <div className="mb-3">
+          <Choice
+            options={[
+              ["Borrowed", "no"],
+              ["Planned, not borrowed yet", "yes"],
+            ]}
+            value={planned ? "yes" : "no"}
+            onChange={(v) => setPlanned(v === "yes")}
+          />
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <Field id="loan-name" label="Name">
           <input
@@ -201,9 +259,12 @@ export function LoanForm({
             placeholder="Bank, family, friend"
           />
         </Field>
-        {!item && (
+        {withMoney && (
           <>
-            <Field id="loan-amount" label="Amount borrowed (฿)">
+            <Field
+              id="loan-amount"
+              label={planned ? "Amount to borrow (฿)" : "Amount borrowed (฿)"}
+            >
               <NumInput
                 id="loan-amount"
                 className={FIELD}
@@ -220,7 +281,7 @@ export function LoanForm({
                 placeholder="None"
               />
             </Field>
-            <Field id="loan-date" label="Received on">
+            <Field id="loan-date" label={planned ? "Expected on" : "Received on"}>
               <input
                 id="loan-date"
                 type="date"
@@ -231,20 +292,27 @@ export function LoanForm({
             </Field>
           </>
         )}
-        <Field id="loan-rate" label="Interest (% a year)">
-          <NumInput
-            id="loan-rate"
-            className={FIELD}
-            value={f.rate ?? ""}
-            onChange={(e) => set({ rate: e.target.value === "" ? null : num(e.target.value) })}
-          />
-        </Field>
+        {!inPeriods && (
+          <Field id="loan-rate" label="Interest (% a year)">
+            <NumInput
+              id="loan-rate"
+              className={FIELD}
+              value={f.rate ?? ""}
+              onChange={(e) => set({ rate: e.target.value === "" ? null : num(e.target.value) })}
+            />
+          </Field>
+        )}
         <Field id="loan-method" label="How it is paid back" className="col-span-2">
           <select
             id="loan-method"
             className={FIELD}
             value={f.method}
-            onChange={(e) => set({ method: e.target.value as Method })}
+            onChange={(e) => {
+              const method = e.target.value as Method;
+              set({ method });
+              if (method === "PERIODS" && !rows.length)
+                setRows(SHAPES[0].rows(Math.round(term * unit) || 60, f.rate));
+            }}
           >
             {Object.entries(METHOD).map(([v, label]) => (
               <option key={v} value={v}>
@@ -301,14 +369,34 @@ export function LoanForm({
                 ))}
               </select>
             </Field>
+            <Field id="loan-day" label="Day of the month">
+              <select
+                id="loan-day"
+                className={FIELD}
+                value={falls ? dayOf(falls) : ""}
+                onChange={(e) => {
+                  setPayDay(Number(e.target.value));
+                  set({ first_payment: "" });
+                }}
+              >
+                {DAYS.map((n) => (
+                  <option key={n} value={n}>
+                    {payDayText(n)}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field id="loan-first" label="First payment on">
               <input
                 id="loan-first"
                 type="date"
                 className={FIELD}
-                value={f.first_payment}
-                onChange={(e) => set({ first_payment: e.target.value })}
-                title={`Blank = one ${EVERY[f.frequency_months]} after the money was received`}
+                value={falls}
+                onChange={(e) => {
+                  setPayDay(null);
+                  set({ first_payment: e.target.value });
+                }}
+                title={`Cleared = one ${EVERY[every]} after the money was received`}
               />
             </Field>
           </>
@@ -338,7 +426,7 @@ export function LoanForm({
             </select>
           </Field>
         )}
-        {!item && (
+        {!item && !planned && (
           <>
             <Field id="loan-into" label="Put into the portfolio">
               <PlaceSelect
@@ -362,6 +450,22 @@ export function LoanForm({
           </>
         )}
       </div>
+      {periodic && moved && (
+        <p className="mt-2 text-[11px] text-bb-warn">
+          Every due day moves, those already paid too: some payments may then read as late or short.
+          Change it only if the day was entered wrong.
+        </p>
+      )}
+      {inPeriods && (
+        <LoanPeriods
+          rows={rows}
+          extras={extras}
+          cost={preview?.data}
+          every={EVERY[every]}
+          onRows={setRows}
+          onExtras={setExtras}
+        />
+      )}
       <details className="mt-3 text-[11px] text-bb-text-sec">
         <summary className="cursor-pointer">More from the contract</summary>
         <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -378,17 +482,19 @@ export function LoanForm({
               <option value="MONTHLY">By the month (12 equal months)</option>
             </select>
           </Field>
-          <Field id="loan-compound" label="Interest not paid in time">
-            <select
-              id="loan-compound"
-              className={FIELD}
-              value={f.compound_unpaid ? "yes" : "no"}
-              onChange={(e) => set({ compound_unpaid: e.target.value === "yes" })}
-            >
-              <option value="no">Stays apart, earns no interest</option>
-              <option value="yes">Is added to the principal each month</option>
-            </select>
-          </Field>
+          {!inPeriods && (
+            <Field id="loan-compound" label="Interest not paid in time">
+              <select
+                id="loan-compound"
+                className={FIELD}
+                value={f.compound_unpaid ? "yes" : "no"}
+                onChange={(e) => set({ compound_unpaid: e.target.value === "yes" })}
+              >
+                <option value="no">Stays apart, earns no interest</option>
+                <option value="yes">Is added to the principal each month</option>
+              </select>
+            </Field>
+          )}
           {f.method === "ANNUITY" && (
             <Field id="loan-installment" label="Instalment in the contract (฿)">
               <NumInput
@@ -423,7 +529,9 @@ export function LoanForm({
       </details>
       {!item && (
         <p className="mt-2 text-[11px] text-bb-text-sec">
-          Already paying it back? Enter today's date, what you still owe, and the time left.
+          {planned
+            ? "Nothing is owed and nothing is counted as a debt until you press Borrowed on it."
+            : "Already paying it back? Enter today's date, what you still owe, and the time left."}
         </p>
       )}
     </FormShell>

@@ -20,7 +20,8 @@ import { isWebullEvent } from "./webull-alert";
 
 /** The page an alert is acted on: PORT → RISK for TRADE GUARD / MARGIN, the
  *  thesis (or the calendar day) for a CALENDAR reminder, MKT → STRUCTURE →
- *  DEPTH for a WEBULL notice (where a token is requested), PORT → CASH for a loan. */
+ *  DEPTH for a WEBULL notice (where a token is requested), PORT → CASH for a loan or the
+ *  reserve (`loanId` empty). */
 export type AlertTarget =
   | { kind: "risk"; sub: RiskSubTabRequest }
   | { kind: "tools"; req: CalendarTarget }
@@ -41,7 +42,7 @@ export function alertTargetOf(
 
 export function alertLinkLabel(t: AlertTarget): string {
   if (t.kind === "depth") return "OPEN DEPTH";
-  if (t.kind === "loan") return "OPEN LOAN";
+  if (t.kind === "loan") return t.loanId ? "OPEN LOAN" : "OPEN RESERVE";
   return t.kind === "risk" ? riskLinkLabel(t.sub) : calendarLinkLabel(t.req);
 }
 

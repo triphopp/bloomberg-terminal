@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
 import type { SigmaPayload } from "./day-context";
 import type { Loans } from "./loan-view";
+import type { Reserve } from "./reserve-view";
 import type { OptionLot } from "./tabs/OptionsTab";
 import type { Trade } from "./types";
 
@@ -105,6 +106,19 @@ export const portfolioQueries = {
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
       apiGet<Loans>("/api/v2/portfolio/loans", signal),
     staleTime: 5 * 60_000,
+  }),
+
+  /** The jar the loan instalments are paid from. `months` null = until they are paid. */
+  reserve: (months: number | null) => ({
+    queryKey: ["portfolio", "reserve", months] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => {
+      const qs = months ? `?months=${months}` : "";
+      return apiGet<Reserve>(`/api/v2/portfolio/reserve${qs}`, signal);
+    },
+    staleTime: 60_000,
+    // Dividends asked for just now come a moment later.
+    refetchInterval: (q: { state: { data?: Reserve } }) =>
+      q.state.data?.reading.length ? 5_000 : (false as const),
   }),
 
   subscriptions: () => ({

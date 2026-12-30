@@ -12,6 +12,13 @@ ordinary deposit / withdrawal in `cash_ledger`, written with the event and named
 
 `rates` is a list, oldest first: `[{"from": "2026-07-28", "rate": 7.0}]`, percent a year.
 
+A PERIODS loan is designed by the borrower: `periods` = stretches of months, each with its
+rate and way of paying (`[{"months": 24, "rate": 5, "how": "INTEREST_ONLY", "amount": null}]`),
+`extras` = payments on top meant to be made (`[{"month": 36, "amount": 50000}]`, counted only
+while they are still to come). Its `rates` hold the first rate and what the lender changed
+since; the periods to come keep their own. `planned` = 1: not borrowed. Its DRAW is the one
+meant to be, nothing is owed and no total holds it, until `POST /{id}/borrowed`.
+
 Rust `bt_native.acct.loans` (bt_core::loan) computes; `_compute_twin` gives the same
 figures (tests/test_loans.py). Python here only reads SQLite — the FastAPI / SQLite
 exception of the Rust-first rule.
@@ -23,6 +30,7 @@ import logging
 import math
 from datetime import date
 from functools import lru_cache
+from itertools import accumulate
 from typing import Optional
 
 import nav_core
@@ -30,7 +38,8 @@ from subscriptions import add_months
 
 logger = logging.getLogger(__name__)
 
-METHODS = ("ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "BULLET", "FLEXIBLE")
+METHODS = ("ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "BULLET", "FLEXIBLE", "PERIODS")
+WAYS = ("ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "NOTHING", "FIXED")      # of one period
 FREQUENCIES = (1, 3, 6, 12)
 
 
@@ -45,7 +54,8 @@ def rows(conn) -> list[dict]:
     for e in held:
         if not e["reverses_id"]:
             events.setdefault(e["loan_id"], []).append({**e, "reversed": e["id"] in undone})
-    return [{**dict(r), "rates": json.loads(r["rates"]), "events": events.get(r["id"], [])}
+    return [{**dict(r), **{k: json.loads(r[k] or "[]") for k in ("rates", "periods", "extras")},
+             "events": events.get(r["id"], [])}
             for r in conn.execute("SELECT * FROM loans ORDER BY created_at, name, id")]
 
 
@@ -57,11 +67,32 @@ def _item(r: dict) -> dict:
         "flat": r["rate_basis"] == "FLAT", "monthly": r["day_count"] == "MONTHLY",
         "compound": bool(r["compound_unpaid"]), "installment": r["installment"],
         "min_payment": r["min_payment"], "credit_limit": r["credit_limit"], "due_date": r["due_date"] or None,
+        "periods": [{"months": int(x["months"]), "rate": float(x["rate"]), "how": x["how"], "amount": x.get("amount")}
+                    for x in r.get("periods") or []],
+        "extras": [{"month": int(x["month"]), "amount": float(x["amount"])} for x in r.get("extras") or []],
+        "planned": bool(r.get("planned")),
         "events": [{"id": e["id"], "date": e["date"], "kind": e["kind"], "amount": float(e["amount"]),
                     "fee": float(e["fee"] or 0.0), "interest": e["statement_interest"],
                     "smaller": e["prepay_effect"] == "SMALLER",
                     "booked": max(float(e.get("book_flow") or 0.0), 0.0) if e["kind"] == "DRAW" else 0.0} for e in r["events"] if not e["reversed"]],
     }
+
+
+def extra_days(row: dict) -> set[str]:
+    """The days on which a PERIODS loan has a payment on top meant to be made."""
+    draws = [e["date"] for e in row["events"] if e["kind"] == "DRAW" and not e["reversed"]]
+    return {add_months(min(draws), int(x["month"])) for x in row["extras"]} if draws else set()
+
+
+def ends_in_a_lump(row: dict, cost: dict) -> bool:
+    """The last payment is what the ones before it left owed, not one more of the same."""
+    if row["method"] != "PERIODS":
+        return row["method"] in ("BULLET", "INTEREST_ONLY")
+    last, plan = row["periods"][-1], cost["schedule"]
+    if not plan or plan[-1]["date"] < cost["parts"][-1]["to"]:
+        return False
+    return last["how"] in ("NOTHING", "INTEREST_ONLY") or (
+        last["how"] == "FIXED" and plan[-1]["amount"] > float(last["amount"] or 0))
 
 
 def _answer(kernel: str, twin, body: dict, force_twin: bool):
@@ -167,6 +198,8 @@ class _Terms:
         last = _parse(loan["due_date"])
         first = _parse(loan["first_payment"]) or _months_after(start, every)
         dues: list[int] = []
+        periods = loan["periods"]
+        self.over = list(accumulate(max(x["months"] // every, 1) for x in periods))
         if method == "BULLET":
             dues = [last] if last else []
         elif method == "FLEXIBLE":
@@ -181,14 +214,39 @@ class _Terms:
                 dues.append(last)
         else:
             term = every if loan["term_months"] is None else loan["term_months"]
-            dues = [_months_after(first, k * every) for k in range(term // every)]
+            n = self.over[-1] if self.over else term // every
+            dues = [_months_after(first, k * every) for k in range(n)]
         flat = loan["flat"] and method == "ANNUITY"
         self.rates = [(_parse(r["from"]), r["rate"]) for r in loan["rates"]]
         if flat:
             self.rates = [(self.rates[0][0], _flat_to_reducing(self.rates[0][1], every, len(dues)))]
+        if periods:
+            own = [(start if i == 0 else dues[self.over[i - 1] - 1], x["rate"])
+                   for i, x in enumerate(periods) if x["rate"] is not None]
+            self.rates = sorted(own + (self.rates[1:] if periods[0]["rate"] is not None else self.rates),
+                                key=lambda r: r[0])
+        self.extras = [(_months_after(start, x["month"]), _satang(x["amount"])) for x in loan["extras"]]
         self.monthly = loan["monthly"] or flat
         self.dues = dues
         self.ends = method != "FLEXIBLE" or last is not None
+
+    def part(self, due: int) -> Optional[int]:
+        return next((i for i, n in enumerate(self.over) if due < n), None)
+
+    def way(self, due: int) -> str:
+        i = self.part(due)
+        return self.loan["method"] if i is None else self.loan["periods"][i]["how"]
+
+    def charged(self, day: int) -> float:
+        return self.rate_on(day - 1 if self.over else day)
+
+    def sized(self, day: int, next_due: int, spread: int, was: tuple[int, int]) -> tuple[int, int]:
+        left, way = sum(d > day for d in self.dues[next_due:]), self.way(next_due)
+        if left and way == "ANNUITY":
+            return _level(spread, self.rate_on(day), self.every, left), was[1]
+        if left and way == "EQUAL_PRINCIPAL":
+            return was[0], _half_up(spread / left)
+        return was
 
     def rate_on(self, day: int) -> float:
         return next((r for d, r in reversed(self.rates) if d <= day), self.rates[0][1])
@@ -219,10 +277,61 @@ def _planned(day: int, split: tuple, debt: _Debt) -> dict:
             "fees": f / 100.0, "balance": debt.principal / 100.0}
 
 
+def _to_spread(debt: _Debt, late: int, fees: int, interest: float) -> int:
+    before = debt.fees - fees + _half_up(max(debt.interest - interest, 0.0))
+    return debt.principal - min(max(late - max(before, 0), 0), debt.principal)
+
+
+class _Dues:
+    """Rows are [day, amount, paid, paid_on]."""
+
+    def __init__(self):
+        self.rows: list[list] = []
+        self.pot: list[tuple[int, int]] = []
+        self.complete = False
+
+    @staticmethod
+    def _take(r: list, day: int, money: int) -> int:
+        x = min(money, r[1] - r[2])
+        r[2] += x
+        if x > 0 and r[2] == r[1]:
+            r[3] = day
+        return x
+
+    def pay(self, day: int, money: int) -> None:
+        for r in self.rows:
+            money -= self._take(r, day, money)
+        if money > 0:
+            self.pot.append((day, money))
+
+    def ask(self, day: int, amount: int, short: int) -> None:
+        due = [day, max(amount, 0), 0, None]
+        for on, money in self.pot:
+            self._take(due, on, money)
+        self.pot = []
+        self.rows.append(due)
+        above = sum(r[1] - r[2] for r in self.rows) - max(short, 0)
+        for r in reversed(self.rows):
+            x = min(max(above, 0), r[1] - r[2])
+            r[1] -= x
+            above -= x
+            if x > 0 and r[2] == r[1]:
+                r[3] = day
+        self.rows = [r for r in self.rows if r[1] > 0]
+
+    def told(self, today: int) -> list[dict]:
+        return [{
+            "date": _iso(day), "amount": amount / 100.0, "paid": paid / 100.0, "left": (amount - paid) / 100.0,
+            "paid_on": _iso(on) if on else None,
+            "status": ("late" if on > day else "paid") if on else "next" if day >= today else "part" if paid else "missed",
+            "days_late": max((on or today) - day, 0),
+        } for day, amount, paid, on in self.rows]
+
+
 def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
     ln = t.loan
     method, flexible = ln["method"], ln["method"] == "FLEXIBLE"
-    out: dict = {"id": ln["id"], "status": "upcoming", "rate": t.rate_on(today), "entries": [], "schedule": [],
+    out: dict = {"id": ln["id"], "status": "upcoming", "rate": t.rate_on(today), "entries": [], "installments": [], "schedule": [], "parts": [],
                  **{k: 0.0 for k in _COUNT}, **{k: None for k in _NONE}}
     if not events:
         return out
@@ -246,14 +355,22 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
     paid_p = paid_i = paid_f = 0
     got, period_interest, period_fees = 0, 0.0, 0
     arrears, since = 0, None
+    dues = _Dues()
     next_event, next_due, paces, turns = 0, 0, 1, 1
     zero_day = None
     planned_total = known = 0
+    out["parts"] = []
+    for i, x in enumerate(ln["periods"]):
+        since_day = start if i == 0 else t.dues[t.over[i - 1] - 1]
+        out["parts"].append({"from": _iso(since_day), "to": _iso(t.dues[t.over[i] - 1]), "rate": t.rate_on(since_day),
+                             "how": x["how"], "payment": None, "balance": None})
+    ends_on = {t.dues[n - 1]: i for i, n in enumerate(t.over)}
+    extras = dict(reversed(t.extras))
 
     for day in range(start, max(start, today) + HORIZON + 1):
         if day > start:
             year = (_day360(day) - _day360(day - 1)) / 360.0 if t.monthly else 1.0 / 365.0
-            x = debt.principal * t.rate_on(day) / 100.0 * year
+            x = debt.principal * t.charged(day) / 100.0 * year
             debt.interest += x
             accrued += x
             period_interest += x
@@ -283,7 +400,9 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
                 adjusted = debt.owed() - before
             else:
                 split = debt.pay(amount)
-                got += 0 if e["kind"] == "EXTRA" else amount
+                if e["kind"] != "EXTRA":
+                    got += amount
+                    dues.pay(day, amount)
                 paid_p += split[0]
                 paid_i += split[1]
                 paid_f += split[2]
@@ -294,14 +413,9 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
                 "balance": debt.principal / 100.0, "adjusted": adjusted / 100.0})
         while next_due < len(t.dues) and t.dues[next_due] < day:
             next_due += 1
-        if again:
-            left = sum(d > day for d in t.dues[next_due:])
-            before = debt.fees - period_fees + _half_up(max(debt.interest - period_interest, 0.0))
-            spread = debt.principal - min(max(arrears - got - max(before, 0), 0), debt.principal)
-            if left and method == "ANNUITY":
-                level_pay = _level(spread, t.rate_on(day), t.every, left)
-            elif left and method == "EQUAL_PRINCIPAL":
-                share = _half_up(spread / left)
+        if again and not t.over:
+            level_pay, share = t.sized(day, next_due, _to_spread(debt, arrears - got, period_fees, period_interest),
+                                       (level_pay, share))
         if debt.owed() > 0:
             zero_day = None
         elif zero_day is None:
@@ -330,18 +444,26 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
 
         if next_due < len(t.dues) and t.dues[next_due] == day:
             last = t.ends and next_due + 1 == len(t.dues)
-            owed = debt.owed()
-            if method == "ANNUITY":
+            owed, way, i = debt.owed(), t.way(next_due), t.part(next_due)
+            if way == "ANNUITY":
                 asked = level_pay
-            elif method == "EQUAL_PRINCIPAL":
+            elif way == "EQUAL_PRINCIPAL":
                 asked = share + _half_up(period_interest)
-            elif method == "INTEREST_ONLY":
+            elif way == "INTEREST_ONLY":
                 asked = _half_up(period_interest)
             elif flexible and ln["min_payment"] is not None:
                 asked = _satang(ln["min_payment"])
+            elif way == "FIXED" and ln["periods"][i]["amount"] is not None:
+                asked = _satang(ln["periods"][i]["amount"])
             else:
                 asked = 0
-            short = (got + owed if last else min(arrears + asked + period_fees, got + owed)) - got
+            if i is not None and owed + got > 0 and out["parts"][i]["payment"] is None:
+                out["parts"][i]["payment"] = min(asked, got + owed) / 100.0
+            need = got + owed if last else min(arrears + asked + period_fees, got + owed)
+            short = need - got
+            if not dues.complete and (day < today or not (flexible and last)):
+                dues.ask(day, need - arrears, short)
+                dues.complete = day >= today
             if day < today:
                 arrears = max(short, 0)
                 since = (since or day) if short > 0 else None
@@ -354,8 +476,30 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
                     planned_total += sum(split[:3])
                     out["schedule"].append(_planned(day, split, debt))
                 arrears = 0
+            if not last and way in ("NOTHING", "FIXED"):
+                debt.principal += _half_up(debt.interest)
+                debt.interest = 0.0
+                if out["schedule"] and out["schedule"][-1]["date"] == _iso(day):
+                    out["schedule"][-1]["balance"] = debt.principal / 100.0
             got, period_interest, period_fees = 0, 0.0, 0
             next_due += 1
+        if t.over:
+            if day in extras and day > today and debt.owed() > 0:
+                split = debt.pay(min(extras[day], debt.owed()))
+                planned_total += sum(split[:3])
+                row, held = _planned(day, split, debt), out["schedule"]
+                if held and held[-1]["date"] == row["date"]:
+                    for k in ("amount", "principal", "interest", "fees"):
+                        held[-1][k] = (_satang(held[-1][k]) + _satang(row[k])) / 100.0
+                    held[-1]["balance"] = row["balance"]
+                else:
+                    held.append(row)
+                again = True
+            if again:
+                spread = _to_spread(debt, arrears - got, period_fees, period_interest)
+                level_pay, share = t.sized(day, next_due, spread, (level_pay, share))
+            if day in ends_on and zero_day is None:
+                out["parts"][ends_on[day]]["balance"] = debt.principal / 100.0
         if pace and day > today and day == _months_after(today, paces):
             paces += 1
             split = debt.pay(min(pace, debt.owed()))
@@ -367,7 +511,7 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
             debt.interest = 0.0
 
         if day >= today and next_event == len(events):
-            if debt.owed() == 0:
+            if debt.owed() == 0 and (got == 0 or flexible or next_due == len(t.dues)):
                 out["payoff_date"] = _iso(day if zero_day is None else zero_day)
                 break
             due_left = next_due < len(t.dues)
@@ -386,6 +530,7 @@ def _follow(t: _Terms, events: list[tuple[int, dict]], today: int) -> dict:
         out["days_left"] = _parse(out["next_date"]) - today
     out["pace"] = None if pace is None else pace / 100.0
     out["overpaid"] = overpaid / 100.0
+    out["installments"] = dues.told(today)
     return out
 
 
@@ -426,8 +571,15 @@ def _share(events: list[tuple[int, dict]], today: int) -> float:
 
 def _cost_of(ln: dict, today: int) -> dict:
     events = sorted(((_parse(e["date"]), e) for e in ln["events"]), key=lambda x: (x[0], _ORDER.get(x[1]["kind"], 3)))
-    terms = _Terms(ln, events[0][0] if events else today)
+    start = events[0][0] if events else today
+    if ln["planned"]:
+        today = min(today, start - 1)
+    terms = _Terms(ln, start)
     cost = _follow(terms, events, today)
+    if ln["planned"]:
+        cost["status"], cost["days_left"] = "planned", None
+        if cost["whole_cost"] is not None:
+            cost["whole_cost"] = (_satang(cost["whole_cost"]) + sum(_satang(e["fee"]) for _, e in events)) / 100.0
     cost["share"] = _share(events, today)
     draws = [x for x in events if x[1]["kind"] == "DRAW"]
     if draws and ln["method"] != "FLEXIBLE":
@@ -463,6 +615,10 @@ def _what_if_twin(b: dict) -> list[dict]:
     return [base, *(_outcome(loan, now, c, today, base) for c in b["cases"])]
 
 
+def _starts(ln: dict, today: int) -> int:
+    return min((_parse(e["date"]) for e in ln["events"]), default=today)
+
+
 def _outcome(loan: dict, now: dict, case: dict, today: int, base: Optional[dict]) -> dict:
     ln = {**loan, "each": case["each"], "events": list(loan["events"]), "rates": [dict(r) for r in loan["rates"]]}
     owed = _satang(now["owed"])
@@ -472,7 +628,11 @@ def _outcome(loan: dict, now: dict, case: dict, today: int, base: Optional[dict]
                              "interest": None, "smaller": case["smaller"], "booked": 0.0})
     change = case["rate_change"]
     if change:
-        on, start = _Terms(loan, today).rate_on(today + 1), _iso(today + 1)
+        terms, start = _Terms(loan, _starts(loan, today)), _iso(today + 1)
+        on = terms.rate_on(today + 1)
+        if ln["periods"]:
+            ln["rates"] = [{"from": _iso(d), "rate": x} for d, x in terms.rates]
+            ln["periods"] = [{**x, "rate": None} for x in ln["periods"]]
         rates = [{**r, "rate": max(r["rate"] + change, 0.0)} if r["from"] > start else r
                  for r in ln["rates"] if r["from"] != start]
         at = next((i for i, r in enumerate(rates) if r["from"] > start), len(rates))
@@ -494,7 +654,7 @@ def _outcome(loan: dict, now: dict, case: dict, today: int, base: Optional[dict]
         return int(day[:4]) * 12 + int(day[5:7])
 
     return {
-        "rate": _Terms(ln, today).rate_on(today + 1), "payment": payment, "payments": len(r["schedule"]),
+        "rate": _Terms(ln, _starts(ln, today)).rate_on(today + 1), "payment": payment, "payments": len(r["schedule"]),
         "payoff_date": r["payoff_date"], "paid_now": (once + penalty) / 100.0, "penalty": penalty / 100.0,
         "to_pay": None if r["to_pay"] is None else (_satang(r["to_pay"]) + once + penalty) / 100.0, "interest": left,
         "saved": None if before is None or left is None else (_satang(before) - _satang(left) - penalty) / 100.0,

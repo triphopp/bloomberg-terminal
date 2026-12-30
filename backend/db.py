@@ -782,6 +782,7 @@ def init_portfolio_v2() -> None:
         # splits, what is due and the status are worked out on read. `rates` = JSON, oldest
         # first: [{"from": day, "rate": percent a year}]. An event is never edited: a
         # REVERSAL row names the one it undoes. `cash_ledger_id` = its deposit / withdrawal.
+        # `periods` / `extras` = JSON, a loan the borrower designed; `planned` = not borrowed.
         conn.execute("""
             CREATE TABLE IF NOT EXISTS loans (
                 id                TEXT PRIMARY KEY,
@@ -823,6 +824,9 @@ def init_portfolio_v2() -> None:
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_loan_events_loan ON loan_events(loan_id)")
+        _ensure_column(conn, "loans", "periods", "periods TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "loans", "extras", "extras TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "loans", "planned", "planned INTEGER NOT NULL DEFAULT 0")
         # Broker evidence is versioned by append, so a correction retains the
         # original statement and points to it via supersedes_id. Currency is
         # the account's native currency; positions are a complete day-end list.
@@ -1445,6 +1449,7 @@ def init_portfolio_v2() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_pco_account ON position_cost_overrides(account_id)")
 
         _init_ledger_events(conn)
+        _init_reserve_moves(conn)
         _init_nav_store(conn)
 
         # No default accounts — users create their own via the portfolio UI
@@ -1672,6 +1677,27 @@ def _append_only(conn: sqlite3.Connection, table: str) -> None:
                 SELECT RAISE(ABORT, '{table} is append-only: post a REVERSAL instead');
             END
         """)
+
+
+def _init_reserve_moves(conn: sqlite3.Connection) -> None:
+    """The jar the loan instalments are paid from (PORT → CASH → Reserve, cash_reserve.py):
+    put in, taken out, used for a payment (`held_in` = the share it is kept in, empty = cash).
+    A label on money that is held anyway, so nothing here is cash.
+    Append-only like the journal: a mistake is undone by a REVERSAL row."""
+    conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS reserve_moves (
+            id           TEXT PRIMARY KEY,
+            date         TEXT NOT NULL,
+            kind         TEXT NOT NULL CHECK(kind IN ('SET_ASIDE','USED','RELEASED','REVERSAL')),
+            amount_thb   REAL NOT NULL,
+            held_in      TEXT NOT NULL DEFAULT '',
+            reverses_id  TEXT,
+            note         TEXT NOT NULL DEFAULT '',
+            created_at   TEXT NOT NULL DEFAULT ({_NOW_MS}),
+            updated_at   TEXT NOT NULL DEFAULT ({_NOW_MS})
+        )
+    """)
+    _append_only(conn, "reserve_moves")
 
 
 def _init_ledger_events(conn: sqlite3.Connection) -> None:

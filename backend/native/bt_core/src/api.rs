@@ -19,6 +19,7 @@ use crate::lot::Lot;
 use crate::mark::{mark_nav, MarkInput, MarkOutput};
 use crate::nav::{replay_nav, trading_days, NavReplay, Series};
 use crate::perf::{bench_rebase, nav_index, trade_analytics, NavIndexRow, StatRow};
+use crate::reserve::{floors, jar, reserve, FloorsInput, JarInput, ReserveInput};
 use crate::subscription::{subscriptions, SubscriptionsInput};
 use crate::summary::{summarize, SummaryInput};
 use crate::wallet::{cash_days, CashDaysInput};
@@ -297,6 +298,24 @@ pub fn loans_json(payload: &str) -> Result<String, String> {
 pub fn loan_what_if_json(payload: &str) -> Result<String, String> {
     let inp: WhatIfInput = serde_json::from_str(payload).map_err(err)?;
     serde_json::to_string(&what_if(&inp)).map_err(err)
+}
+
+/// The least some assets have paid (`reserve::floors`).
+pub fn dividend_floors_json(payload: &str) -> Result<String, String> {
+    let inp: FloorsInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&floors(&inp)).map_err(err)
+}
+
+/// What the reserve holds and in what (`reserve::jar`).
+pub fn reserve_jar_json(payload: &str) -> Result<String, String> {
+    let inp: JarInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&jar(&inp)).map_err(err)
+}
+
+/// The cash to keep back for the loans (`reserve::reserve`).
+pub fn cash_reserve_json(payload: &str) -> Result<String, String> {
+    let inp: ReserveInput = serde_json::from_str(payload).map_err(err)?;
+    serde_json::to_string(&reserve(&inp)).map_err(err)
 }
 
 /// What the subscriptions cost (`subscription::subscriptions`).

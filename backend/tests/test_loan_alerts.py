@@ -40,6 +40,22 @@ def test_a_payment_is_said_seven_days_ahead_and_again_the_day_before():
     assert week["DUE"]["snapshot"]["detail"] == "฿5,318.47"
 
 
+def test_the_day_itself_is_said_aloud_and_can_be_recorded_at_once():
+    day = said("2027-01-10", events=paid(*ALL_YEAR))
+    assert set(day) == {"DUE_TODAY"} and day["DUE_TODAY"]["snapshot"]["one_press"]
+    from routers.alert_rules import _ruleless_notify
+    assert _ruleless_notify("loan:DUE_TODAY", {}) == ["ticker", "toast"] and _ruleless_notify("loan:DUE", {}) == ["ticker"]
+    late = said("2027-01-10", events=paid(*ALL_YEAR[:-1]))
+    assert set(late) == {"DUE_TODAY", "OVERDUE"} and not late["DUE_TODAY"]["snapshot"]["one_press"]
+
+
+def test_what_is_late_is_named_by_its_day():
+    events = [*paid(*ALL_YEAR[:9]), *paid("2026-11-10", amount=4000)]
+    assert said("2026-11-20", events=events)["OVERDUE"]["snapshot"]["detail"] == "10 Nov: ฿1,318.47 short of ฿5,318.47"
+    detail = said("2026-12-20", events=paid(*ALL_YEAR[:8]))["OVERDUE"]["snapshot"]["detail"]
+    assert detail == "10 Oct: ฿5,318.47 not recorded as paid · 10 Nov: ฿5,318.47 not recorded as paid · and 1 more, ฿15,955.41 in all"
+
+
 def test_a_late_payment_is_said_until_it_is_recorded_and_again_every_week():
     first, later = said("2026-12-11", events=paid(*ALL_YEAR[:-1])), said("2026-12-18", events=paid(*ALL_YEAR[:-1]))
     assert first["OVERDUE"]["snapshot"]["date"] == "2026-12-10"
@@ -84,7 +100,7 @@ def test_recording_the_payment_clears_the_reminder_at_once(app, monkeypatch):  #
     kind, snap = standing()[0]
     assert kind == "loan:OVERDUE" and snap["loan_id"] == loan_id and "9,900.60" in snap["detail"]
     pay(app, loan_id, "2026-12-15", 4000)
-    assert "5,900.60" in standing()[0][1]["detail"]         # the same row, with what is late now
+    assert "5,900.60 short of" in standing()[0][1]["detail"]         # the same row, with what is late now
     pay(app, loan_id, "2026-12-20", 5900.60)
     assert standing() == []
 

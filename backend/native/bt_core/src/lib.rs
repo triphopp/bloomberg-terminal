@@ -32,6 +32,8 @@
 //!              (backend/subscriptions.py)
 //!   loan     — what a loan costs, each payment split, the payments to come, what-if cases
 //!              (backend/loans.py)
+//!   reserve  — the cash to keep back for the loans when income is at its lowest
+//!              (backend/cash_reserve.py)
 //!   api      — JSON in / JSON out for the Python binding (bt_native.acct)
 //!   dates    — ISO date ↔ day number, weekday (no chrono dependency)
 
@@ -46,12 +48,13 @@ pub mod mark;
 pub mod nav;
 pub mod option_model;
 pub mod perf;
+pub mod reserve;
 pub mod subscription;
 pub mod summary;
 pub mod wallet;
 
 /// Bumped whenever a ported function changes what it returns.
-pub const CORE_VERSION: u32 = 6;
+pub const CORE_VERSION: u32 = 10;
 
 pub use currency::{Ccy, FxTable, When};
 pub use lot::Lot;

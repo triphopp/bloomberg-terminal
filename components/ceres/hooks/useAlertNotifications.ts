@@ -45,11 +45,18 @@ import {
   riskTargetOf,
   severityOf,
 } from "../alerts/guard-alert";
-import { describeLoan, isLoanEvent, loanHeadline, loanIdOf } from "../alerts/loan-alert";
+import {
+  describeLoan,
+  isLoanEvent,
+  loanHeadline,
+  loanIdOf,
+  payableDay,
+} from "../alerts/loan-alert";
 import { useOpenDepth } from "../alerts/useOpenAlertTarget";
 import { useOpenCash } from "../alerts/useOpenCash";
 import { useOpenRisk } from "../alerts/useOpenRisk";
 import { useOpenCalendarTarget } from "../alerts/useOpenTools";
+import { usePayInstalment } from "../alerts/usePayInstalment";
 import { describeWebull, isWebullEvent, webullHeadline } from "../alerts/webull-alert";
 import { isQuietGuard, splitGuardBatch } from "../lib/guard-inbox";
 import { type AlertEvent, ruleDisplayName, useAlertEvents } from "./useAlertRules";
@@ -131,6 +138,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
   const openCalendarTarget = useOpenCalendarTarget();
   const openDepth = useOpenDepth();
   const openCash = useOpenCash();
+  const payInstalment = usePayInstalment();
 
   const announce = useCallback(
     (event: AlertEvent) => {
@@ -155,10 +163,25 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
             action: { label: "OPEN DEPTH →", onClick: openDepth },
           });
         } else if (isLoanEvent(event)) {
+          const due = payableDay(event);
+          const open = {
+            label: loanIdOf(event) ? "OPEN LOAN →" : "OPEN RESERVE →",
+            onClick: () => openCash(loanIdOf(event)),
+          };
           toast(loanHeadline(event), {
             description: describeLoan(event),
             style: { "--bb-toast-rule": "var(--bb-warn)" } as CSSProperties,
-            action: { label: "OPEN LOAN →", onClick: () => openCash(loanIdOf(event)) },
+            ...(due
+              ? {
+                  // Long enough to be read and answered.
+                  duration: 30_000,
+                  action: {
+                    label: "PAID",
+                    onClick: () => void payInstalment(loanIdOf(event), due),
+                  },
+                  cancel: open,
+                }
+              : { action: open }),
           });
         } else {
           toast(`${event.symbol} · ${ruleDisplayName(event.ruleName, event.symbol)}`, {
@@ -170,7 +193,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
         playBeep();
       }
     },
-    [enqueueModal, openRisk, openDepth, openCash]
+    [enqueueModal, openRisk, openDepth, openCash, payInstalment]
   );
 
   useEffect(() => {

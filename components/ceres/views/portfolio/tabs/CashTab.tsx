@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cashWrittenAtom } from "../../../atoms/quick-cash";
+import { ErrorBoundary } from "../../../layout/error-boundary";
 import { apiGet, errorText } from "../../../lib/api";
 import { yearEndLine } from "../broker-opening";
 import { dayText } from "../cash-days";
@@ -24,6 +25,7 @@ import { type DivSuggestion, DividendForm } from "./cash/DividendForm";
 import { FlowForm } from "./cash/FlowForm";
 import { LoansPanel } from "./cash/LoansPanel";
 import { type MoveFilter, MovementsPanel } from "./cash/MovementsPanel";
+import { ReservePanel } from "./cash/ReservePanel";
 import { SubscriptionsPanel } from "./cash/SubscriptionsPanel";
 import { TransferForm } from "./cash/TransferForm";
 import { Figure, Parts, money, monies } from "./cash/form";
@@ -353,9 +355,18 @@ export function CashTab({
           />
         </div>
 
-        <SubscriptionsPanel colors={colors} />
+        {/* One box each: a panel that crashes must not take the page (Reserve did, 2026-12-28). */}
+        <ErrorBoundary name="INVESTING COSTS">
+          <SubscriptionsPanel colors={colors} />
+        </ErrorBoundary>
 
-        <LoansPanel accounts={accounts} colors={colors} onCash={reread} />
+        <ErrorBoundary name="LOANS">
+          <LoansPanel accounts={accounts} colors={colors} onCash={reread} />
+        </ErrorBoundary>
+
+        <ErrorBoundary name="RESERVE">
+          <ReservePanel colors={colors} />
+        </ErrorBoundary>
 
         <MovementsPanel
           key={accountId}

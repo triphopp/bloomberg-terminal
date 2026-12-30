@@ -3122,6 +3122,11 @@
             "title": "Case",
             "type": "string"
           },
+          "change": {
+            "description": "RATE: points on every rate from tomorrow on, never below 0 %; else 0",
+            "title": "Change",
+            "type": "number"
+          },
           "interest": {
             "anyOf": [
               {
@@ -3215,6 +3220,7 @@
         "required": [
           "case",
           "rate",
+          "change",
           "payment",
           "payments",
           "payoff_date",
@@ -3296,6 +3302,14 @@
               }
             ],
             "title": "Installment"
+          },
+          "installments": {
+            "description": "every due day so far and the one coming, oldest first; the later ones are in `schedule`",
+            "items": {
+              "$ref": "#/components/schemas/LoanInstallment"
+            },
+            "title": "Installments",
+            "type": "array"
           },
           "interest_cost": {
             "description": "all interest so far, paid or not",
@@ -3410,6 +3424,14 @@
             "title": "Paid This Month",
             "type": "number"
           },
+          "parts": {
+            "description": "PERIODS, oldest first; empty for every other method",
+            "items": {
+              "$ref": "#/components/schemas/LoanPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "payoff_date": {
             "anyOf": [
               {
@@ -3445,7 +3467,9 @@
             "type": "number"
           },
           "status": {
+            "description": "planned = not borrowed: nothing is owed, only the plan is worked out",
             "enum": [
+              "planned",
               "upcoming",
               "open",
               "overdue",
@@ -3512,6 +3536,8 @@
           "to_pay",
           "whole_cost",
           "share",
+          "parts",
+          "installments",
           "schedule"
         ],
         "title": "LoanCostOut",
@@ -3584,6 +3610,11 @@
             ],
             "title": "Fees"
           },
+          "from_reserve": {
+            "description": "PAYMENT: how much of it came out of the reserve",
+            "title": "From Reserve",
+            "type": "number"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3652,10 +3683,39 @@
             ],
             "title": "Principal"
           },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the undone entry this one corrects",
+            "title": "Replaces"
+          },
           "reversed": {
             "description": "undone: counted nowhere, the split is null",
             "title": "Reversed",
             "type": "boolean"
+          },
+          "saved_on": {
+            "description": "the day it was typed",
+            "title": "Saved On",
+            "type": "string"
+          },
+          "statement_interest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CHECK: the interest on it, null = not shown",
+            "title": "Statement Interest"
           }
         },
         "required": [
@@ -3674,9 +3734,96 @@
           "interest",
           "fees",
           "balance",
-          "adjusted"
+          "adjusted",
+          "statement_interest",
+          "replaces",
+          "from_reserve",
+          "saved_on"
         ],
         "title": "LoanEntry",
+        "type": "object"
+      },
+      "LoanExtra": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "month": {
+            "description": "months after the money came",
+            "title": "Month",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "amount"
+        ],
+        "title": "LoanExtra",
+        "type": "object"
+      },
+      "LoanInstallment": {
+        "additionalProperties": false,
+        "description": "One due day. Money goes to the oldest one still short, then to the one coming.",
+        "properties": {
+          "amount": {
+            "description": "of this day alone: what was late before it stays with its own day",
+            "title": "Amount",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "days_late": {
+            "description": "after its day: until it was paid, else until today",
+            "title": "Days Late",
+            "type": "integer"
+          },
+          "left": {
+            "title": "Left",
+            "type": "number"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "number"
+          },
+          "paid_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day it was paid in full",
+            "title": "Paid On"
+          },
+          "status": {
+            "description": "late = in full, after its day; next = its day is not over",
+            "enum": [
+              "paid",
+              "late",
+              "part",
+              "missed",
+              "next"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "amount",
+          "paid",
+          "left",
+          "paid_on",
+          "status",
+          "days_late"
+        ],
+        "title": "LoanInstallment",
         "type": "object"
       },
       "LoanInvested": {
@@ -3737,6 +3884,23 @@
             ],
             "description": "left of the credit limit",
             "title": "Available"
+          },
+          "check_due": {
+            "description": "6 months without the lender's balance",
+            "title": "Check Due",
+            "type": "boolean"
+          },
+          "checked_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the last day the lender's balance was entered",
+            "title": "Checked On"
           },
           "compound_unpaid": {
             "title": "Compound Unpaid",
@@ -3819,6 +3983,14 @@
             "title": "Entries",
             "type": "array"
           },
+          "extras": {
+            "description": "PERIODS: payments on top meant to be made",
+            "items": {
+              "$ref": "#/components/schemas/LoanExtra"
+            },
+            "title": "Extras",
+            "type": "array"
+          },
           "fee_cost": {
             "title": "Fee Cost",
             "type": "number"
@@ -3857,6 +4029,14 @@
             ],
             "title": "Installment"
           },
+          "installments": {
+            "description": "every due day so far and the one coming, oldest first; the later ones are in `schedule`",
+            "items": {
+              "$ref": "#/components/schemas/LoanInstallment"
+            },
+            "title": "Installments",
+            "type": "array"
+          },
           "interest_cost": {
             "description": "all interest so far, paid or not",
             "title": "Interest Cost",
@@ -3893,7 +4073,8 @@
               "EQUAL_PRINCIPAL",
               "INTEREST_ONLY",
               "BULLET",
-              "FLEXIBLE"
+              "FLEXIBLE",
+              "PERIODS"
             ],
             "title": "Method",
             "type": "string"
@@ -4004,6 +4185,14 @@
             "title": "Paid This Month",
             "type": "number"
           },
+          "parts": {
+            "description": "PERIODS, oldest first; empty for every other method",
+            "items": {
+              "$ref": "#/components/schemas/LoanPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "payoff_date": {
             "anyOf": [
               {
@@ -4015,6 +4204,30 @@
             ],
             "description": "FLEXIBLE: an estimate from `pace`",
             "title": "Payoff Date"
+          },
+          "pays_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the account the last payment came out of; null = the user's own pocket",
+            "title": "Pays From"
+          },
+          "periods": {
+            "description": "PERIODS, as agreed",
+            "items": {
+              "$ref": "#/components/schemas/LoanPeriod"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "planned": {
+            "title": "Planned",
+            "type": "boolean"
           },
           "principal": {
             "title": "Principal",
@@ -4055,7 +4268,9 @@
             "type": "number"
           },
           "status": {
+            "description": "planned = not borrowed: nothing is owed, only the plan is worked out",
             "enum": [
+              "planned",
               "upcoming",
               "open",
               "overdue",
@@ -4133,6 +4348,8 @@
           "to_pay",
           "whole_cost",
           "share",
+          "parts",
+          "installments",
           "schedule",
           "name",
           "lender",
@@ -4148,10 +4365,80 @@
           "min_payment",
           "credit_limit",
           "due_date",
+          "planned",
+          "periods",
+          "extras",
           "note",
-          "entries"
+          "entries",
+          "pays_from",
+          "checked_on",
+          "check_due"
         ],
         "title": "LoanOut",
+        "type": "object"
+      },
+      "LoanPart": {
+        "additionalProperties": false,
+        "description": "One period of a PERIODS loan, as it went or is planned to go.",
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "principal owed when it is over; null = paid off before",
+            "title": "Balance"
+          },
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "how": {
+            "enum": [
+              "ANNUITY",
+              "EQUAL_PRINCIPAL",
+              "INTEREST_ONLY",
+              "NOTHING",
+              "FIXED"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the first one asked for in it; null = paid off before",
+            "title": "Payment"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "to": {
+            "description": "its last payment day; the next period starts then",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "rate",
+          "how",
+          "payment",
+          "balance"
+        ],
+        "title": "LoanPart",
         "type": "object"
       },
       "LoanPaymentPreview": {
@@ -4159,6 +4446,10 @@
         "properties": {
           "arrears": {
             "title": "Arrears",
+            "type": "number"
+          },
+          "arrears_before": {
+            "title": "Arrears Before",
             "type": "number"
           },
           "fees": {
@@ -4204,6 +4495,10 @@
             "title": "Owed",
             "type": "number"
           },
+          "owed_before": {
+            "title": "Owed Before",
+            "type": "number"
+          },
           "payoff_before": {
             "anyOf": [
               {
@@ -4238,13 +4533,60 @@
           "overpaid",
           "owed",
           "interest_due",
+          "owed_before",
           "arrears",
+          "arrears_before",
           "payoff_date",
           "payoff_before",
           "interest_left",
           "interest_left_before"
         ],
         "title": "LoanPaymentPreview",
+        "type": "object"
+      },
+      "LoanPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FIXED: paid each time; interest above it joins the debt",
+            "title": "Amount"
+          },
+          "how": {
+            "enum": [
+              "ANNUITY",
+              "EQUAL_PRINCIPAL",
+              "INTEREST_ONLY",
+              "NOTHING",
+              "FIXED"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "months": {
+            "title": "Months",
+            "type": "integer"
+          },
+          "rate": {
+            "description": "percent a year",
+            "title": "Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "months",
+          "rate",
+          "how",
+          "amount"
+        ],
+        "title": "LoanPeriod",
         "type": "object"
       },
       "LoanPlanned": {
@@ -4379,6 +4721,18 @@
             "title": "Items",
             "type": "array"
           },
+          "reserve": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "in the reserve, for the next payment; null = not known without the Rust build",
+            "title": "Reserve"
+          },
           "totals": {
             "$ref": "#/components/schemas/LoanTotalsOut"
           }
@@ -4386,7 +4740,8 @@
         "required": [
           "as_of",
           "items",
-          "totals"
+          "totals",
+          "reserve"
         ],
         "title": "LoansOut",
         "type": "object"
@@ -5948,6 +6303,465 @@
           "pending"
         ],
         "title": "ResearchOut",
+        "type": "object"
+      },
+      "ReserveHolding": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "in the jar as this share, never more than it is worth now",
+            "title": "Amount",
+            "type": "number"
+          },
+          "less": {
+            "description": "put in as this share and not worth that any more (sold, or its price fell): asked of the cash",
+            "title": "Less",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "worth now and not in the jar; null = no price",
+            "title": "Room"
+          },
+          "symbol": {
+            "description": "Yahoo symbol",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "units": {
+            "description": "units that make up `amount`, over every account of the book",
+            "title": "Units",
+            "type": "number"
+          },
+          "units_left": {
+            "description": "units held that are not in the jar",
+            "title": "Units Left",
+            "type": "number"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "amount",
+          "less",
+          "room",
+          "units",
+          "units_left"
+        ],
+        "title": "ReserveHolding",
+        "type": "object"
+      },
+      "ReserveLoan": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "description": "no_plan = no agreed payments; only counted ones are",
+            "enum": [
+              "counted",
+              "planned",
+              "no_plan"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "title": "ReserveLoan",
+        "type": "object"
+      },
+      "ReserveMove": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "in the jar once it was made; null = undone",
+            "title": "Balance"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "held_in": {
+            "description": "Yahoo symbol of the share it was put in as or taken out of; empty = cash",
+            "title": "Held In",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "USED = went into a loan payment, undone with it",
+            "enum": [
+              "SET_ASIDE",
+              "USED",
+              "RELEASED"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "reversed": {
+            "title": "Reversed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "kind",
+          "amount",
+          "held_in",
+          "note",
+          "reversed",
+          "balance"
+        ],
+        "title": "ReserveMove",
+        "type": "object"
+      },
+      "ReserveOut": {
+        "additionalProperties": false,
+        "description": "GET /reserve. Baht.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "covers": {
+            "description": "how many of `payments` come before that one",
+            "title": "Covers",
+            "type": "integer"
+          },
+          "due": {
+            "title": "Due",
+            "type": "number"
+          },
+          "free": {
+            "description": "cash less in_cash; negative = some of it is spent",
+            "title": "Free",
+            "type": "number"
+          },
+          "holdings": {
+            "description": "every share held, the most worth first; the rest of set_aside is in these",
+            "items": {
+              "$ref": "#/components/schemas/ReserveHolding"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "in_cash": {
+            "description": "the part of set_aside that has to be there in cash",
+            "title": "In Cash",
+            "type": "number"
+          },
+          "income_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "first month on record of the dividends, YYYY-MM; null = not measured",
+            "title": "Income Since"
+          },
+          "loans": {
+            "items": {
+              "$ref": "#/components/schemas/ReserveLoan"
+            },
+            "title": "Loans",
+            "type": "array"
+          },
+          "missing": {
+            "description": "needed and not in the jar yet",
+            "title": "Missing",
+            "type": "number"
+          },
+          "months_ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = until the loans are paid",
+            "title": "Months Ahead"
+          },
+          "moves": {
+            "description": "oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ReserveMove"
+            },
+            "title": "Moves",
+            "type": "array"
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "number"
+          },
+          "payments": {
+            "title": "Payments",
+            "type": "integer"
+          },
+          "profits": {
+            "description": "this month so far, then the last one",
+            "items": {
+              "$ref": "#/components/schemas/ReserveProfit"
+            },
+            "title": "Profits",
+            "type": "array"
+          },
+          "reading": {
+            "description": "symbols whose dividends are on their way",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reading",
+            "type": "array"
+          },
+          "runs_out": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the first payment that could not be made if nothing more is put in",
+            "title": "Runs Out"
+          },
+          "save": {
+            "description": "each month from now on, whole baht",
+            "title": "Save",
+            "type": "number"
+          },
+          "set_aside": {
+            "description": "in the jar now",
+            "title": "Set Aside",
+            "type": "number"
+          },
+          "unread": {
+            "description": "symbols whose dividends could not be read: not counted",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unread",
+            "type": "array"
+          },
+          "working": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReserveWorking"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = nothing to pay"
+          },
+          "young": {
+            "description": "shares under a year on record: not counted",
+            "items": {
+              "type": "string"
+            },
+            "title": "Young",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "months_ahead",
+          "needed",
+          "set_aside",
+          "save",
+          "missing",
+          "in_cash",
+          "holdings",
+          "free",
+          "runs_out",
+          "covers",
+          "payments",
+          "due",
+          "working",
+          "cash",
+          "loans",
+          "income_since",
+          "young",
+          "reading",
+          "unread",
+          "moves",
+          "profits"
+        ],
+        "title": "ReserveOut",
+        "type": "object"
+      },
+      "ReservePaid": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "each": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = they are not all the same",
+            "title": "Each"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payments": {
+            "title": "Payments",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "payments",
+          "each",
+          "amount"
+        ],
+        "title": "ReservePaid",
+        "type": "object"
+      },
+      "ReserveProfit": {
+        "additionalProperties": false,
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "month": {
+            "description": "YYYY-MM",
+            "title": "Month",
+            "type": "string"
+          },
+          "realized": {
+            "description": "made by what was sold in it, options with it; negative = a loss",
+            "title": "Realized",
+            "type": "number"
+          }
+        },
+        "required": [
+          "month",
+          "realized",
+          "closed"
+        ],
+        "title": "ReserveProfit",
+        "type": "object"
+      },
+      "ReserveWorking": {
+        "additionalProperties": false,
+        "description": "The day that asks for the most, line by line.",
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "due": {
+            "title": "Due",
+            "type": "number"
+          },
+          "gap": {
+            "title": "Gap",
+            "type": "number"
+          },
+          "income": {
+            "description": "the least the shares held have ever paid in a stretch that long, after tax",
+            "title": "Income",
+            "type": "number"
+          },
+          "loans": {
+            "items": {
+              "$ref": "#/components/schemas/ReservePaid"
+            },
+            "title": "Loans",
+            "type": "array"
+          },
+          "month": {
+            "description": "monthly savings made by then",
+            "title": "Month",
+            "type": "integer"
+          },
+          "save": {
+            "title": "Save",
+            "type": "number"
+          },
+          "set_aside": {
+            "title": "Set Aside",
+            "type": "number"
+          },
+          "short": {
+            "description": "due less income; negative = income covers it",
+            "title": "Short",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "month",
+          "loans",
+          "due",
+          "income",
+          "short",
+          "set_aside",
+          "gap",
+          "save"
+        ],
+        "title": "ReserveWorking",
         "type": "object"
       },
       "RiskLineBehaviour": {

@@ -78,6 +78,30 @@ fn loan_what_if(py: Python<'_>, payload: &str) -> PyResult<String> {
         .map_err(PyValueError::new_err)
 }
 
+/// The least some assets have paid in any month, 3 months and year → JSON (bt_core::reserve::floors).
+#[pyfunction]
+fn dividend_floors(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::dividend_floors_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
+/// What the reserve holds and in what → JSON (bt_core::reserve::jar).
+#[pyfunction]
+fn reserve_jar(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::reserve_jar_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
+/// The cash to keep back for the loans → JSON (bt_core::reserve::reserve).
+#[pyfunction]
+fn cash_reserve(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::cash_reserve_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("KERNEL_VERSION", KERNEL_VERSION)?;
     m.add_function(wrap_pyfunction!(replay_nav, m)?)?;
@@ -88,5 +112,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(subscriptions, m)?)?;
     m.add_function(wrap_pyfunction!(loans, m)?)?;
     m.add_function(wrap_pyfunction!(loan_what_if, m)?)?;
+    m.add_function(wrap_pyfunction!(dividend_floors, m)?)?;
+    m.add_function(wrap_pyfunction!(reserve_jar, m)?)?;
+    m.add_function(wrap_pyfunction!(cash_reserve, m)?)?;
     Ok(())
 }

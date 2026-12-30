@@ -321,7 +321,10 @@ body.light select option {
   font-weight: 700;
   letter-spacing: 0.08em;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
+.bb-toast-cancel + .bb-toast-action { margin-left: 4px; }
 .bb-toast-action { color: var(--bb-accent); }
 .bb-toast-cancel { color: var(--bb-text-dim); }
 

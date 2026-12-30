@@ -651,7 +651,7 @@ def subscription_events(conn, start: date, end: date) -> list[dict]:
 def loan_events(conn, start: date, end: date) -> list[dict]:
     """Payments of the user's loans (PORT → CASH): those recorded, the ones agreed and still
     to come, what is late, and the days a rate changes. What a pay-what-you-can loan may be
-    paid later is a guess, so only its agreed days are here."""
+    paid later is a guess, so only its agreed days are here. A loan only planned has none."""
     try:
         rows = loans.rows(conn)
     except sqlite3.OperationalError as exc:
@@ -661,6 +661,8 @@ def loan_events(conn, start: date, end: date) -> list[dict]:
         return []
     lo, hi, out = start.isoformat(), end.isoformat(), []
     for r, c in zip(rows, loans.compute(rows, date.today())["items"]):
+        if r["planned"]:
+            continue
         name, ref = _short(r["name"], 60), {"type": "loan", "id": r["id"]}
 
         def add(day: Optional[str], title: str, detail: str, key: str = "", **more) -> None:
@@ -683,11 +685,13 @@ def loan_events(conn, start: date, end: date) -> list[dict]:
                 add(c["next_date"], "จ่ายขั้นต่ำ", f"{c['next_amount']:,.2f} {r['currency']}")
             add(r["due_date"], "ครบกำหนดคืน", f"วันนี้ค้างอยู่ {c['owed']:,.2f} {r['currency']}")
         else:
-            lump = r["method"] in ("BULLET", "INTEREST_ONLY")
+            lump, extra = loans.ends_in_a_lump(r, c), loans.extra_days(r)
             for i, p in enumerate(c["schedule"], 1):
-                add(p["date"], "ครบกำหนดคืน" if lump and i == len(c["schedule"]) else "จ่ายงวด",
+                add(p["date"], "ครบกำหนดคืน" if lump and i == len(c["schedule"])
+                    else "จ่ายงวด + จ่ายเพิ่มที่ตั้งใจไว้" if p["date"] in extra else "จ่ายงวด",
                     f"{p['amount']:,.2f} {r['currency']} · เงินต้น {p['principal']:,.2f} · ดอก {p['interest']:,.2f}")
-        for x in r["rates"][1:]:
+        steps = [b for a, b in zip(c["parts"], c["parts"][1:]) if a["rate"] != b["rate"]]
+        for x in [*steps, *r["rates"][1:]]:
             add(x["from"], "ดอกเบี้ยเปลี่ยน", f"เป็น {x['rate']:g}% ต่อปี", ":rate", done=x["from"] < date.today().isoformat())
     return out
 
