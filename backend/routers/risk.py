@@ -19,7 +19,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 import yfinance as yf
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 import account_scope
 import api_schemas
@@ -30,10 +30,12 @@ from pydantic import BaseModel, Field
 from cache import TTLCache
 from db import get_db
 from portfolio_currency import (
+    USD_EQUIVALENTS,
     convert_amount,
     normalize_currency,
     report_currency,
     trade_currency,
+    live_usd_thb,
 )
 from absent import warn_unless_absent
 
@@ -202,34 +204,76 @@ def _fetch_returns(symbols: list[str], days: int = 252) -> dict[str, np.ndarray]
     return out
 
 
-def _usd_leg(ccy: str, days: int) -> Optional["pd.Series"]:
-    """Close series of `ccy` per 1 USD (1.0 for USD itself)."""
-    ccy = (ccy or "USD").upper()
-    if ccy == "USD":
-        return None                     # caller treats None as the constant 1.0
-    frame = _fetch_close_frame([f"{ccy}=X"], days)
-    if frame.empty or f"{ccy}=X" not in frame.columns:
+class FxHistoryMissing(LookupError):
+    """No dated rate between two currencies that differ. Never `None`: that is the
+    answer for one currency, and read as such it left the figures unconverted
+    without a word (audit 2026-12-28)."""
+
+
+#: Fewer daily closes than this is a failed pull, not a rate history.
+_MIN_FX_BARS = 20
+#: Kept rates that end earlier than this say nothing about the days since.
+_KEPT_FX_MAX_AGE_DAYS = 10
+
+
+def _kept_usd_leg(ccy: str, days: int) -> Optional["pd.Series"]:
+    """`ccy` per 1 USD from `fx_rates` (what the NAV history is built on), over the
+    window `_fetch_close_frame` would have asked for. None when it is not kept."""
+    since = (datetime.utcnow() - timedelta(days=int(days * 1.5) + 14)).strftime("%Y-%m-%d")
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT date, rate FROM fx_rates WHERE base = 'USD' AND quote = ? AND date >= ? ORDER BY date",
+                (ccy, since),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        logger.warning("kept USD/%s rates could not be read: %s", ccy, exc)
         return None
-    return frame[f"{ccy}=X"].dropna()
+    if len(rows) < _MIN_FX_BARS:
+        return None
+    out = pd.Series([float(r[1]) for r in rows], index=pd.to_datetime([r[0] for r in rows]))
+    if (datetime.utcnow() - out.index[-1]).days > _KEPT_FX_MAX_AGE_DAYS:
+        return None
+    return out
+
+
+def _usd_leg(ccy: str, days: int) -> "pd.Series":
+    """Close series of `ccy` per 1 USD: Yahoo's, else the rates kept in the database.
+    Raises FxHistoryMissing when neither has it."""
+    sym = f"{ccy}=X"
+    frame = _fetch_close_frame([sym], days)
+    if not frame.empty and sym in frame.columns:
+        leg = frame[sym].dropna()
+        if len(leg) >= _MIN_FX_BARS:
+            return leg
+    kept = _kept_usd_leg(ccy, days)
+    if kept is None:
+        logger.warning("no USD/%s history from Yahoo and none kept: figures that need it are left out", ccy)
+        raise FxHistoryMissing(f"no USD/{ccy} history")
+    logger.warning("USD/%s history did not come from Yahoo: the kept rates are used (to %s)",
+                   ccy, kept.index[-1].date())
+    return kept
 
 
 def _fx_close(from_ccy: str, to_ccy: str, days: int) -> Optional["pd.Series"]:
     """`to_ccy` units per one `from_ccy` unit, as a dated series.
 
     Cross rates go through USD (rate = usd_to(to) / usd_to(from)), which is how
-    both legs are quoted by the provider.
+    both legs are quoted by the provider. `None` = one currency, nothing to
+    convert, and only that; a rate that cannot be had raises FxHistoryMissing.
     """
-    from_ccy, to_ccy = (from_ccy or "USD").upper(), (to_ccy or "USD").upper()
+    from_ccy, to_ccy = (
+        "USD" if c in USD_EQUIVALENTS else c
+        for c in ((from_ccy or "USD").upper(), (to_ccy or "USD").upper())
+    )
     if from_ccy == to_ccy:
         return None
-    to_leg, from_leg = _usd_leg(to_ccy, days), _usd_leg(from_ccy, days)
-    if to_leg is None and from_leg is None:
-        return None
-    if from_leg is None:                # from == USD
-        return to_leg
-    if to_leg is None:                  # to == USD
-        return 1.0 / from_leg
-    joined = pd.concat([to_leg.rename("t"), from_leg.rename("f")], axis=1).dropna()
+    if from_ccy == "USD":
+        return _usd_leg(to_ccy, days)
+    if to_ccy == "USD":
+        return 1.0 / _usd_leg(from_ccy, days)
+    joined = pd.concat([_usd_leg(to_ccy, days).rename("t"), _usd_leg(from_ccy, days).rename("f")],
+                       axis=1).dropna()
     return joined["t"] / joined["f"]
 
 
@@ -254,6 +298,10 @@ def _aligned_returns(
     market instead of shifting its whole history by one row. The calendar is
     the union of the non-24/7 symbols' own trading days — crypto's weekend bars
     would otherwise invent ~100 zero-return days a year for every equity.
+
+    A holding whose exchange-rate history cannot be had empties the frame, with
+    the reason in `excluded`: left in unconverted it is another number, and
+    dropping every dollar holding would hand its weight to the baht ones.
 
     `common_only=False` keeps the days before a symbol was listed as NaN
     instead of cutting every symbol down to the youngest one's history (the
@@ -294,12 +342,19 @@ def _aligned_returns(
     if base_currency and ccy_map:
         base = report_currency(base_currency)
         fx_cache: dict[str, Optional[pd.Series]] = {}
+        no_rate: list[dict] = []
         for sym in keep:
             ccy = normalize_currency(ccy_map.get(sym) or base)
             if ccy == base:
                 continue
             if ccy not in fx_cache:
-                fx_cache[ccy] = _fx_close(ccy, base, days)
+                try:
+                    fx_cache[ccy] = _fx_close(ccy, base, days)
+                except FxHistoryMissing:
+                    no_rate = [{"symbol": s, "reason": f"no {ccy}/{base} rate",
+                                "bars": int(close[s].dropna().shape[0])}
+                               for s in keep if normalize_currency(ccy_map.get(s) or base) == ccy]
+                    break
             fx = fx_cache[ccy]
             if fx is None:
                 continue
@@ -308,6 +363,8 @@ def _aligned_returns(
             # the weights already do) leaves the FX out of risk entirely.
             fx_ret = np.log(fx.reindex(calendar).ffill()).diff()
             rets[sym] = rets[sym] + fx_ret
+        if no_rate:
+            return pd.DataFrame(), excluded + no_rate
 
     rets = rets.dropna() if common_only else rets.dropna(how="all")
     if len(rets) > days:
@@ -343,14 +400,6 @@ def _ledoit_wolf_shrinkage(returns: np.ndarray) -> np.ndarray:
     delta = max(0.0, min(1.0, b2 / d2)) if d2 > 0 else 1.0
 
     return (1 - delta) * S + delta * F
-
-
-def _get_thb_per_usd() -> float:
-    try:
-        from routers.portfolio_v2 import _get_thb_per_usd as get_rate
-        return get_rate()
-    except Exception:
-        return 33.5
 
 
 # ── Ensemble Risk Helpers ────────────────────────────────────────────────────
@@ -608,7 +657,8 @@ def _compute_portfolio_risk(
     )
     valid_syms = list(returns_df.columns) if not returns_df.empty else []
     if len(valid_syms) < 1:
-        return _empty_metrics()
+        return {**_empty_metrics(), "excluded_symbols": [
+            {**e, "symbol": sym_to_yf.get(e["symbol"], e["symbol"])} for e in excluded]}
 
     R = returns_df.values
     w = np.array([weights[symbols.index(s)] for s in valid_syms])
@@ -1489,13 +1539,14 @@ def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
 
 
 def _option_lots(account_id: Optional[str], base: str) -> list[dict]:
-    """The open option lots as PORT values them; [] (logged) when they cannot be had."""
+    """The open option lots as PORT values them. 503 when they cannot be read: a risk
+    figure without them looks like any other, and the day's snapshot would keep it."""
     try:
         from portfolio_options import open_option_positions
         return open_option_positions(account_id, base)
     except Exception as exc:
         logger.warning("risk: option lots unavailable for %s", account_id or "all", exc_info=True)
-        return []
+        raise HTTPException(503, "Option lots could not be read, so the risk of this book is not known") from exc
 
 
 def _risk_extras(account_id: Optional[str], base: str,
@@ -1543,7 +1594,10 @@ def get_risk_metrics(
                 metrics.get("portfolio_value", 0), base_currency, "THB"
             ),
         }
-    _save_risk_snapshot(snapshot_metrics, account_id or "all", regime=regime)
+    # One row a day, first one kept: an empty result (no prices, no exchange rate)
+    # would file a day of zeros and lock the real reading out.
+    if metrics.get("return_days"):
+        _save_risk_snapshot(snapshot_metrics, account_id or "all", regime=regime)
 
     # One-time backfill of historical EWS from existing return series (background thread)
     if port_returns_arr is not None and len(port_returns_arr) > 42:
@@ -1666,8 +1720,12 @@ def get_position_sigma(
         out["excluded"] = excluded
         _sigma_miss.set(key, out)
         return out
-    based, _ = _aligned_returns(symbols, SIGMA_LOOKBACK, ccy_map=ccy, base_currency=base,
-                                common_only=False, close=close)
+    based, no_rate = _aligned_returns(symbols, SIGMA_LOOKBACK, ccy_map=ccy, base_currency=base,
+                                      common_only=False, close=close)
+    if based.empty:                     # prices without the rate: no VaR in this currency
+        out["excluded"] = no_rate
+        _sigma_miss.set(key, out)
+        return out
     cols = list(px.columns)
     res = port_sigma.compute(lots, cols, px.values, based[cols].values, prices, confidence)
     out.update(res)
@@ -1873,7 +1931,10 @@ def _index_return(symbol: str, since: Optional[str], base_currency: str) -> Opti
     base = report_currency(base_currency)
     ccy = _benchmark_currency(symbol)
     if ccy != base:
-        fx = _fx_close(ccy, base, 900)
+        try:
+            fx = _fx_close(ccy, base, 900)
+        except FxHistoryMissing:
+            return None                 # a dollar return is not a baht one
         if fx is not None:
             px = (px * fx.reindex(px.index).ffill().bfill()).dropna()
     try:
@@ -1938,7 +1999,8 @@ def get_capm(
     from routers.portfolio_v2 import get_portfolio_returns
     try:
         returns = get_portfolio_returns(account_id, base_currency)
-    except Exception:
+    except Exception as exc:
+        logger.warning("portfolio returns missing from CAPM: %s", exc)
         returns = {}
 
     # Enrich with live prices (same shape handling as /metrics)
@@ -1955,8 +2017,8 @@ def get_capm(
             if i in pos_yf:
                 snap = prices.get(pos_yf[i])
                 pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("CAPM positions left without a live price: %s", exc)
 
     base = report_currency(base_currency)
     bench_ccy = _benchmark_currency(benchmark)
@@ -1976,7 +2038,7 @@ def get_capm(
     # that holding instead of shifting its entire history by a row.
     bench_close = _fetch_close_frame([benchmark], lookback)
     bench_local = bench_dated = None
-    bench_last_date = None
+    bench_last_date = bench_note = None
     if not bench_close.empty and benchmark in bench_close.columns:
         series = bench_close[benchmark].dropna()
         if len(series) >= 20:
@@ -1985,11 +2047,12 @@ def get_capm(
             if bench_ccy == base:
                 bench_dated = bench_local
             else:
-                fx = _fx_close(bench_ccy, base, lookback)
-                if fx is None:
-                    bench_dated = bench_local
+                try:
+                    fx = _fx_close(bench_ccy, base, lookback)
+                except FxHistoryMissing:
+                    bench_note = f"no {bench_ccy}/{base} rate history"
                 else:
-                    fx_ret = np.log(fx.reindex(bench_local.index).ffill()).diff()
+                    fx_ret = 0.0 if fx is None else np.log(fx.reindex(bench_local.index).ffill()).diff()
                     bench_dated = (bench_local + fx_ret).dropna()
 
     calendar = bench_local.index if bench_local is not None else None
@@ -2082,6 +2145,7 @@ def get_capm(
         "rf_as_of": rf_info["as_of"],
         "rf_currency": rf_info["currency"],
         "benchmark_available": bench_dated is not None,
+        "benchmark_note": bench_note,
         "portfolio": _capm_for(positions, (returns or {}).get("total")),
     }
 
@@ -2229,7 +2293,8 @@ def get_risk_parity_allocation(
         from routers.portfolio_v2 import _batch_fetch_prices
         price_map = _batch_fetch_prices(
             sorted({y for y in (_position_yf_symbol(p) for p in positions) if y}))
-    except Exception:
+    except Exception as exc:
+        logger.warning("risk parity without live prices: %s", exc)
         price_map = {}
 
     for pos in positions:
@@ -2396,7 +2461,8 @@ def get_risk_balance(
     ok = set(returns_df.columns) if not returns_df.empty else set()
     units = [u for u in value if u[1] in ok]
     if len(units) < 2:
-        return empty
+        why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
+        return {**empty, "note": ", ".join(why)} if why else empty
     # Two units of one symbol share its return series: perfectly correlated, as they are.
     cov = _ledoit_wolf_shrinkage(returns_df[[u[1] for u in units]].values)
     v0 = np.array([value[u] for u in units])
@@ -2530,7 +2596,7 @@ def stress_test(
     if not positions:
         return {"scenarios": []}
 
-    thb_per_usd = _get_thb_per_usd()
+    thb_per_usd = live_usd_thb()
 
     # Common THB denominator is mandatory for mixed-market portfolios.
     total_value = sum(
@@ -3350,7 +3416,8 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
         e["weight_pct"] = round(100 * value[e["symbol"]] / nav, 2)
         e["symbol"] = label.get(e["symbol"], e["symbol"])
     if not keep:
-        return {"symbols": [], "note": "no price history", "excluded": excluded}
+        why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
+        return {"symbols": [], "note": ", ".join(why) or "no price history", "excluded": excluded}
 
     cols = keep + [f for f in extra if f in rets.columns]
     col_of = {c: i for i, c in enumerate(cols)}

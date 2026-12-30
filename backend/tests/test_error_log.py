@@ -131,6 +131,21 @@ def test_a_real_process_dates_every_line():
     assert "seen" not in text
 
 
+def test_no_print_in_the_backend():
+    """A print() has no time, no level and never reaches errors.jsonl: use logging."""
+    import ast
+    found = []
+    for p in BACKEND.rglob("*.py"):
+        rel = p.relative_to(BACKEND)
+        if rel.parts[0] in ("tests", "scripts", "native", "backups", ".venv", "venv", "cache"):
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8-sig"))
+        tree.body = [n for n in tree.body if not (isinstance(n, ast.If) and "__main__" in ast.unparse(n.test))]
+        found += [f"{rel.as_posix()}:{n.lineno}" for n in ast.walk(tree)
+                  if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "print"]
+    assert not found
+
+
 def test_report_script_reads_both_files(tmp_path):
     import time
     now = time.time()

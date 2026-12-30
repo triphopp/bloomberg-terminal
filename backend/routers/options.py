@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 from bisect import bisect_left, bisect_right
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any, Literal, Optional, Sequence
 
 import pandas as pd
@@ -1394,6 +1394,16 @@ IV_SNAPSHOT_TARGET_DTE = 30
 IV_SANITY_MIN = 0.032
 IV_SANITY_MAX = 5.0
 
+#: How long after the bell a chain still replaces the day's reading. Later Yahoo blanks
+#: the quotes and the IVs come from old last prices: over the stored rows of 7+ days to expiry (2026-12-27)
+#: the 90th percentile of the move against the day before is 21 % for a reading of the
+#: session or the four hours after it, 130 % for one of the eight hours after those.
+IV_QUOTES_LAST = timedelta(hours=4)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
 
 def pick_snapshot_expiry(
     expirations: Sequence[str],
@@ -1435,7 +1445,9 @@ def _record_iv_snapshot(
 
     Called from the chain endpoint, so a schema problem or a locked DB must not
     take the chain down with it — the snapshot is a side effect, not the answer.
-    Re-fetching the same day overwrites: the later read is the fresher one.
+    Re-fetching the same day overwrites while the chain carries quotes
+    (IV_QUOTES_LAST): the later read is the fresher one. After that the stored
+    reading is kept, and only a day nobody read is filed. True = the day is held.
 
     The row is dated by the US session the chain shows (us_session.py), never by
     `date.today()` — this machine's date turns at 13:00 ET, and two machines
@@ -1450,6 +1462,9 @@ def _record_iv_snapshot(
     if dte < 0:
         return False
 
+    now = _utcnow()
+    session = us_session.session_date(now)
+    replaces = now <= us_session.close_utc(session) + IV_QUOTES_LAST
     try:
         with get_db() as conn:
             conn.execute(
@@ -1466,10 +1481,11 @@ def _record_iv_snapshot(
                     iv_put     = excluded.iv_put,
                     iv_mid     = excluded.iv_mid,
                     created_at = datetime('now')
+                WHERE ?
                 """,
                 (
                     symbol.upper(),
-                    us_session.session_date().isoformat(),
+                    session.isoformat(),
                     expiry,
                     dte,
                     float(spot),
@@ -1477,6 +1493,7 @@ def _record_iv_snapshot(
                     float(iv_call) if iv_call is not None else None,
                     float(iv_put) if iv_put is not None else None,
                     float(iv_mid),
+                    replaces,
                 ),
             )
         # The σ-band answer is derived from exactly the rows just changed, and its

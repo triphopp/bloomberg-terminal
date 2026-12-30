@@ -33,7 +33,7 @@ import { GuardInboxBadge, useGuardInbox } from "./ui/GuardInboxPanel";
 import { MobileAccountBar, MobileSummary, MobileTabs } from "./ui/MobilePort";
 import type { OptionEntryPrefill } from "./ui/OptionEntryForm";
 import type { TransferHint } from "./ui/SlipReader";
-import { CurrencyToggle, SummaryBar } from "./ui/SummaryBar";
+import { CurrencyToggle, RateNote, SummaryBar } from "./ui/SummaryBar";
 
 type TopTab = "portfolio" | "analytics" | "risk" | "tools";
 type PortfolioSub = "positions" | "options" | "trades" | "cash" | "entry";
@@ -654,6 +654,8 @@ export function PortfolioView() {
           </div>
         </>
       )}
+
+      <RateNote summary={summary} />
 
       {/* Content */}
       <div className="flex-1 overflow-hidden">

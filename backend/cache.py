@@ -114,14 +114,9 @@ class TTLCache:
             fn:  Zero-argument callable that computes the value (may be slow).
             ttl: Override TTL for this entry (seconds).  None → default TTL.
         """
-        # Fast path — no locking
-        val = self.get(key, ttl=ttl)
-        if val is not None:
-            return val
-
-        # Slow path — one creator, N waiters per key
+        # One creator, N waiters per key. An expired entry stays until it is replaced:
+        # get_or_refresh may serve it to a page meanwhile.
         with self._lock:
-            # Re-check inside lock (another thread may have just set it)
             entry = self._store.get(key)
             effective_ttl = ttl if ttl is not None else self._ttl
             if entry is not None and time.time() - entry["ts"] < effective_ttl:
@@ -138,8 +133,12 @@ class TTLCache:
                 waiter = False
 
         if waiter:
-            event.wait(timeout=30)
-            # Read whatever the creator stored (None on error)
+            # A waiter fails as its creator did. Until 2026-12-28 it was handed None, which
+            # a route sent on as a 200 with nothing in it.
+            if not event.wait(timeout=30):
+                logger.warning("%s: %s not ready after 30 s, answered with nothing", self.origin, key)
+            if (error := getattr(event, "error", None)) is not None:
+                raise error
             return self.get(key, ttl=ttl)
 
         # We are the creator
@@ -147,6 +146,9 @@ class TTLCache:
             data = fn()
             self.set(key, data)
             return data
+        except Exception as exc:
+            event.error = exc
+            raise
         finally:
             with self._lock:
                 self._inflight.pop(key, None)

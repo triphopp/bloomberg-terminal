@@ -82,6 +82,8 @@ def device_id(db_path: Path | str | None = None) -> str:
             return v
     except FileNotFoundError:
         pass
+    # Any other failure goes up. A new id written over one that could not be read for a
+    # moment would make this machine a stranger to its peers for good.
     host = "".join(ch if ch.isalnum() else "-" for ch in socket.gethostname().lower()).strip("-") or "host"
     v = f"{host}-{uuid.uuid4().hex[:8]}"
     f.write_text(v, encoding="utf-8")
@@ -92,6 +94,16 @@ def device_id(db_path: Path | str | None = None) -> str:
 # ── schema ───────────────────────────────────────────────────────────────────
 def key_expr(prefix: str, pk: list[str]) -> str:
     return " || char(31) || ".join(f"CAST({prefix}.{c} AS TEXT)" for c in pk)
+
+
+def note(table: str, key: str) -> str:
+    """The capture triggers' statement: this row changed. A key already noted is skipped
+    by asking first, not with OR IGNORE: inside an UPSERT's DO UPDATE the outer
+    statement's conflict rule replaces the trigger's own, and one update notes its key
+    twice (the updated_at trigger updates the row again) — so every second save of a row
+    failed (UNIQUE sync_pending, until 2026-12-27)."""
+    return (f"INSERT INTO sync_pending (table_name, row_key) SELECT '{table}', {key} WHERE NOT EXISTS "
+            f"(SELECT 1 FROM sync_pending WHERE table_name = '{table}' AND row_key = {key});")
 
 
 def install(conn: sqlite3.Connection) -> None:
@@ -166,22 +178,22 @@ def install(conn: sqlite3.Connection) -> None:
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_ins AFTER INSERT ON {table} FOR EACH ROW
                 WHEN {guard} BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
+                    {note(table, new_k)}
                 END;""")
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_upd AFTER UPDATE ON {table} FOR EACH ROW
                 WHEN {guard} BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
+                    {note(table, new_k)}
                 END;""")
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_updk AFTER UPDATE ON {table} FOR EACH ROW
                 WHEN {guard} AND ({old_k}) IS NOT ({new_k}) BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
+                    {note(table, old_k)}
                 END;""")
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_del AFTER DELETE ON {table} FOR EACH ROW
                 WHEN {guard} BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
+                    {note(table, old_k)}
                 END;""")
 
 

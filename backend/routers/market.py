@@ -1,6 +1,7 @@
 """
 Market data & heatmap endpoints — extracted from main.py.
 """
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -18,7 +19,9 @@ from config import (
 )
 from db import get_symbol_list, get_heatmap_groups
 from market_session import is_today_at, local_date_of
-from market_snapshots import get_raw_fast_info, v7_quotes
+from market_snapshots import finite_or_none, get_raw_fast_info, v7_quotes
+
+logger = logging.getLogger("market")
 
 router = APIRouter()
 
@@ -64,7 +67,8 @@ def fetch_etf_size(etf_symbol: str) -> float:
         fi = market_data.get_fast_info(etf_symbol)
         mc = getattr(fi, "market_cap", None)
         size = round(mc / 1e9, 4) if (mc and mc > 0) else 1.0
-    except Exception:
+    except Exception as exc:
+        logger.warning("ETF size %s, 1.0 used: %s", etf_symbol, exc)
         size = 1.0
     _etf_size_cache.set(etf_symbol, size)
     return size
@@ -80,10 +84,14 @@ def get_ytd_start_price(symbol: str) -> float | None:
         hist = market_data.get_ticker(symbol).history(start=f"{year}-01-01", interval="1d")
         if hist.empty:
             return None
-        price = float(hist["Close"].iloc[0])
+        closes = hist["Close"].dropna()  # Yahoo leaves a Close blank at times
+        if closes.empty:
+            return None
+        price = float(closes.iloc[0])
         _ytd_cache.set(symbol, price)
         return price
-    except Exception:
+    except Exception as exc:
+        logger.warning("year-start price %s: %s", symbol, exc)
         return None
 
 
@@ -150,7 +158,7 @@ def fetch_one(cfg: dict) -> dict | None:
             if row is not None:
                 return row
         except Exception as exc:  # noqa: BLE001 — fall through to the slow path
-            print(f"[v7-quote] {cfg['symbol']}: {exc}")
+            logger.warning(f"v7-quote: {cfg['symbol']}: {exc}")
     return _fetch_one_slow(cfg)
 
 
@@ -165,7 +173,7 @@ def _fetch_one_slow(cfg: dict) -> dict | None:
         ticker = market_data.get_ticker(cfg["symbol"])
         fi = ticker.fast_info
 
-        price = fi.last_price
+        price = finite_or_none(fi.last_price)
         if price is None or price == 0:
             return None
 
@@ -173,15 +181,15 @@ def _fetch_one_slow(cfg: dict) -> dict | None:
         info: dict = {}
         try:
             info = ticker.info or {}
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("company info: %s", exc)
 
         if info.get("regularMarketChange") is not None:
             change = round(info["regularMarketChange"], 2)
             pct_change = round(info.get("regularMarketChangePercent", 0), 4)
             price = info.get("regularMarketPrice") or price
         else:
-            prev = fi.previous_close or price
+            prev = finite_or_none(fi.previous_close) or price
             change = round(price - prev, 2)
             pct_change = round((change / prev) * 100, 4) if prev else 0.0
 
@@ -225,7 +233,7 @@ def _fetch_one_slow(cfg: dict) -> dict | None:
             "size": size,
         }
     except Exception as exc:
-        print(f"[yfinance] {cfg['symbol']}: {exc}")
+        logger.warning(f"yfinance: {cfg['symbol']}: {exc}")
         return None
 
 
@@ -343,7 +351,7 @@ def fetch_heatmap_item(cfg: dict) -> dict | None:
             "size": compute_size(fi),
         }
     except Exception as exc:
-        print(f"[heatmap] {cfg['symbol']}: {exc}")
+        logger.warning(f"heatmap: {cfg['symbol']}: {exc}")
         return None
 
 
@@ -369,7 +377,7 @@ def _fetch_holding_info(symbol: str) -> dict | None:
             "marketCap":  info.get("marketCap"),
         }
     except Exception as exc:
-        print(f"[sector-detail] holding {symbol}: {exc}")
+        logger.warning(f"sector-detail: holding {symbol}: {exc}")
         return None
 
 
@@ -655,7 +663,7 @@ def get_sector_detail(etf: str = Query("XLK"), limit: int = Query(10)):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[sector-detail] holdings for {etf}: {exc}")
+        logger.warning(f"sector-detail: holdings for {etf}: {exc}")
 
     if not holdings_raw:
         raise HTTPException(
@@ -714,7 +722,7 @@ def _fetch_lightweight_stock(holding: dict) -> dict | None:
             "size":      holding["weight"],
         }
     except Exception as exc:
-        print(f"[sector-stocks] {holding['symbol']}: {exc}")
+        logger.warning(f"sector-stocks: {holding['symbol']}: {exc}")
         return None
 
 
@@ -740,7 +748,7 @@ def get_sector_stocks(etf: str = Query("XLK"), limit: int = Query(10)):
                         "weight": round(float(row.get("Holding Percent", 0)) * 100, 2),
                     })
     except Exception as exc:
-        print(f"[sector-stocks] holdings for {etf}: {exc}")
+        logger.warning(f"sector-stocks: holdings for {etf}: {exc}")
 
     if not holdings_raw:
         return {"etf": etf.upper(), "stocks": []}
@@ -773,7 +781,7 @@ def _fetch_intl_stock(cfg: dict) -> dict | None:
         ticker = market_data.get_ticker(sym)
         fi = ticker.fast_info
 
-        price = fi.last_price
+        price = finite_or_none(fi.last_price)
         if price is None or price == 0:
             return None
 
@@ -781,13 +789,13 @@ def _fetch_intl_stock(cfg: dict) -> dict | None:
         info: dict = {}
         try:
             info = ticker.info or {}
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("company info: %s", exc)
 
         if info.get("regularMarketPrice"):
             price = info["regularMarketPrice"]
 
-        prev = fi.previous_close or price
+        prev = finite_or_none(fi.previous_close) or price
         change = round(price - prev, 4)
         pct_change = round((change / prev) * 100, 4) if prev else 0.0
 
@@ -814,7 +822,7 @@ def _fetch_intl_stock(cfg: dict) -> dict | None:
             "marketCap": info.get("marketCap"),
         }
     except Exception as exc:
-        print(f"[intl-sectors] {cfg['symbol']}: {exc}")
+        logger.warning(f"intl-sectors: {cfg['symbol']}: {exc}")
         return None
 
 

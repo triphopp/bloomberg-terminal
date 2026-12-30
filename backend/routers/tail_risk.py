@@ -393,11 +393,12 @@ def _fetch_dcc_prices() -> pd.DataFrame | None:
 
 
 def _compute_dcc_v1_signal(ret: pd.DataFrame, lambda_: float = 0.94) -> str:
-    """EWMA-DCC symmetric signal (v1, production model)."""
+    """EWMA-DCC symmetric signal (v1, production model). UNKNOWN = not computed:
+    never NORMAL for a level nobody measured."""
     R = ret.values
     T, n = R.shape
     if T < 30 or n < 2:
-        return "NORMAL"
+        return "UNKNOWN"
 
     H = np.zeros((T, n))
     H[0] = np.maximum(np.var(R[: min(20, T)], axis=0), 1e-12)
@@ -434,18 +435,19 @@ def _compute_dcc_v1_signal(ret: pd.DataFrame, lambda_: float = 0.94) -> str:
 
 
 def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
-    """HMM 2-regime signal (v3). Returns NORMAL when hmmlearn is absent."""
+    """HMM 2-regime signal (v3). UNKNOWN when it could not be computed (no hmmlearn,
+    too short a history, a fit that failed)."""
     try:
         from hmmlearn.hmm import GaussianHMM  # noqa: F401 — the twin; missing → fail early
 
         warnings.filterwarnings("ignore")
     except ImportError:
-        return "NORMAL"
+        return "UNKNOWN"
 
     R = ret.values
     T, n = R.shape
     if T < corr_window + 30 or n < 2:
-        return "NORMAL"
+        return "UNKNOWN"
 
     corr_series: list[float] = []
     for t in range(corr_window, T + 1):
@@ -455,7 +457,7 @@ def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
         corr_series.append(float(np.mean(off)) if off else 0.0)
 
     if len(corr_series) < 40:
-        return "NORMAL"
+        return "UNKNOWN"
 
     arr = np.array(corr_series)
     is_len = max(30, int(len(arr) * 0.70))
@@ -477,8 +479,9 @@ def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
         probs = model.predict_proba(pred_obs)
         crisis_frac = float(np.mean(states == crisis_state))
         crisis_prob = float(probs[-1, crisis_state])
-    except Exception:
-        return "NORMAL"
+    except Exception as exc:
+        logger.warning("DCC v3 failed, UNKNOWN reported: %s", exc)
+        return "UNKNOWN"
 
     if crisis_prob > 0.80 and crisis_frac > 0.50:
         return "EXTREME"
@@ -969,6 +972,18 @@ def _state(active: bool | None, *, value=None, detail=None, reason=None) -> dict
     }
 
 
+def _dcc_states(v1: str, v3: str) -> dict[str, dict]:
+    """Each level on its own: v3 (the HMM fit) can fail while v1 answers."""
+    out = {}
+    for sig, level in (("dcc_v1", v1), ("dcc_hmm", v3)):
+        if level in _DCC_RANK:
+            out[sig] = _state(_DCC_RANK[level] >= 2, value=level, detail=level)
+        else:
+            out[sig] = _state(None, reason="DCC asset download failed" if v1 == "UNKNOWN"
+                              else "correlation model did not run")
+    return out
+
+
 def _vol_table(vf: VolFrame) -> list[dict]:
     """The raw board: every index with level, 1-day change, z and percentile."""
     spec = [
@@ -1125,12 +1140,7 @@ def _compute() -> dict:
     # ── Correlation (DCC) ─────────────────────────────────────────────────────
     dcc_v1, dcc_v3 = _dcc_levels()
     dcc_ok = dcc_v1 != "UNKNOWN"
-    if dcc_ok:
-        states["dcc_v1"] = _state(_DCC_RANK.get(dcc_v1, 0) >= 2, value=dcc_v1, detail=dcc_v1)
-        states["dcc_hmm"] = _state(_DCC_RANK.get(dcc_v3, 0) >= 2, value=dcc_v3, detail=dcc_v3)
-    else:
-        states["dcc_v1"] = _state(None, reason="DCC asset download failed")
-        states["dcc_hmm"] = _state(None, reason="DCC asset download failed")
+    states.update(_dcc_states(dcc_v1, dcc_v3))
 
     # ── Positioning (CFTC COT, SQLite — no outbound call here) ───────────────
     states["cot_crowding"] = _cot_state()
@@ -1230,7 +1240,7 @@ def _compute() -> dict:
     hy_thr = ((crisis.get("signals") or {}).get("hy_spread") or {}).get("threshold") if crisis_ok else None
     market_events = _market_events(vf, crisis if crisis_ok else {}, {
         "dcc_v1": dcc_v1 if dcc_ok else None,
-        "dcc_v3": dcc_v3 if dcc_ok else None,
+        "dcc_v3": dcc_v3 if dcc_v3 in _DCC_RANK else None,
         "rsi": rsi_now,
         "fear_greed": float(fg_value) if fg_value is not None else None,
         "vxn_vix_spread_z": vxn_spread_z,

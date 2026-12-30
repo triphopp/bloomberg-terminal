@@ -54,6 +54,7 @@ from portfolio_currency import (
     fx_rate as _fx,
     infer_instrument_currency,
     live_usd_thb,
+    usd_thb_state,
     normalize_currency,
     realized_pnl_in_report,
     entry_fee_in_report,
@@ -2642,7 +2643,9 @@ def _run_dividend_check(body: DividendIn, currency: str, dividend_id: Optional[s
             )
     except Exception:
         logger.exception("dividend check failed for %s", body.asset)
-        return {"issues": []}
+        return {"issues": [{"level": "warn", "code": "not_checked",
+                            "message": "Not checked: the check itself failed. "
+                                       "Compare the amounts with the broker's statement."}]}
 
 
 def _guard_dividend(body: DividendIn, currency: str, dividend_id: Optional[str] = None) -> dict:
@@ -3745,6 +3748,7 @@ def get_summary(base_currency: str = Query("THB"), account_id: Optional[str] = Q
         "ytd_year": datetime.now().year,
         "base_currency": base_currency,
         "thb_per_usd": thb_per_usd,
+        **usd_thb_state(),
     }
 
 
@@ -4685,7 +4689,41 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
 RESTATE_GAP_FLAG_PCT = 0.5
 
 
-@router.get("/nav-index")
+def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any], Optional[str]]:
+    """Daily closes of `symbol` that cover start … end → (Series by date, "1h" when
+    rebuilt from hourly bars else None); (None, None) when there is no such series.
+
+    Yahoo sends one daily bar for ^SET.BK whatever the range, so a series that does
+    not cover the span goes through the repair the stock chart uses
+    (`history_fallback`). What still does not cover it is no benchmark at all: a bar
+    or two carried forward would draw a flat index and call the rest "excess".
+    """
+    import history_fallback
+    import pandas as pd
+    from routers import risk, stock
+
+    span_days = max((datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days + 5, 30)
+    frame = risk._fetch_close_frame([symbol], span_days)
+    if not frame.empty and symbol in frame.columns:
+        closes = frame[symbol].dropna()
+        if history_fallback.covers(closes, start, end):
+            return closes, None
+
+    period = "1y" if (datetime.now() - datetime.strptime(start, "%Y-%m-%d")).days < 350 else "2y"
+    try:
+        daily = stock.get_history(symbol, period, "1d", ttl=300)
+    except Exception as exc:  # the hourly bars may still answer
+        logger.warning("benchmark %s daily bars: %s", symbol, exc)
+        daily = pd.DataFrame(columns=history_fallback.OHLCV)
+    filled, source = stock._fill_short_history(symbol, daily, period, "1d")
+    if source is None:
+        return None, None
+    closes = filled["Close"].dropna()
+    closes.index = pd.DatetimeIndex(closes.index).tz_localize(None).normalize()
+    return (closes, source) if history_fallback.covers(closes, start, end) else (None, None)
+
+
+@router.get("/nav-index", responses={200: {"model": api_schemas.NavIndexOut}})
 def get_nav_index(
     account_id: Optional[str] = Query(None),
     days: int = Query(365),
@@ -4712,7 +4750,8 @@ def get_nav_index(
 
     The benchmark is translated into `base_currency` before it is rebased, so a
     THB book is not compared with a USD index's FX move. Both lines start at 100
-    on the first snapshot that has a NAV.
+    on the first snapshot that has a NAV. `benchmark_resampled_from` = "1h" when
+    the index's daily closes were rebuilt from hourly bars (`_benchmark_closes`).
     """
     base = report_currency(base_currency)
     benchmark = (benchmark or "").strip().upper()
@@ -4726,6 +4765,7 @@ def get_nav_index(
         "benchmark": benchmark,
         "benchmark_currency": None,
         "benchmark_available": False,
+        "benchmark_resampled_from": None,
         "base_currency": base,
         "points": points,
         **idx,
@@ -4741,16 +4781,15 @@ def get_nav_index(
         return out
 
     try:
-        from routers.risk import _benchmark_currency, _fetch_close_frame, _fx_close
+        from routers.risk import FxHistoryMissing, _benchmark_currency, _fx_close
 
         span_days = max(
             (datetime.strptime(points[-1]["date"], "%Y-%m-%d")
              - datetime.strptime(points[0]["date"], "%Y-%m-%d")).days + 5,
             30,
         )
-        frame = _fetch_close_frame([benchmark], span_days)
-        if not frame.empty and benchmark in frame.columns:
-            series = frame[benchmark].dropna()
+        series, resampled_from = _benchmark_closes(benchmark, points[0]["date"], points[-1]["date"])
+        if series is not None:
             bccy = _benchmark_currency(benchmark)
             out["benchmark_currency"] = bccy
             # FX translation, ffill onto the snapshot days and the rebase to 100:
@@ -4761,10 +4800,14 @@ def get_nav_index(
                 p["bench_index"] = v
             if b["available"]:
                 out["benchmark_available"] = True
+                out["benchmark_resampled_from"] = resampled_from
                 out["bench_pct"] = b["bench_pct"]
                 out["excess_pct"] = b["excess_pct"]
+    except FxHistoryMissing as exc:
+        out["note"] = f"No index line: {exc}"
     except Exception:
         logger.exception("nav-index benchmark leg failed")
+        out["note"] = "No index line: it could not be worked out"
 
     return out
 

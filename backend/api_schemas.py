@@ -874,6 +874,9 @@ class PortfolioSummaryOut(_Shape):
     global_win_rate: float
     base_currency: str
     thb_per_usd: float
+    thb_per_usd_status: Literal["live", "last", "assumed"] = Field(
+        description="last = no live rate, the last one known; assumed = none was ever read on this machine")
+    thb_per_usd_as_of: str | None = Field(description="the day of a `last` rate, else null")
 
 
 # ── /api/v2/portfolio/open-positions ────────────────────────────────────────
@@ -1349,6 +1352,54 @@ class DividendTotalsOut(_Shape):
 
 
 
+# ── /api/v2/portfolio/nav-index (routers/portfolio_v2.py, bt_core::perf) ─────
+
+
+class NavIndexPoint(_Shape):
+    """One day of the time-weighted equity curve."""
+
+    date: str
+    nav: float
+    flow: float = Field(description="capital_flow + adjustment_flow")
+    capital_flow: float = Field(description="deposits / withdrawals")
+    adjustment_flow: float = Field(description="cash reconciliation offsets — not money moved")
+    return_pct: float
+    port_index: float = Field(description="100 on the first day")
+    bench_index: float | None = Field(description="100 on the first day, in base_currency")
+    suspect: bool = Field(description="|return| > 50% in a day: usually a flow nobody recorded")
+    estimated: bool = Field(description="rebuilt later from closing prices, not captured that day")
+    observed: bool = Field(description="restated basis: the day was also observed")
+    restate_gap_pct: float | None = Field(description="restated against observed, %")
+
+
+class NavIndexOut(_Shape):
+    """GET /api/v2/portfolio/nav-index — the book against an index, flows removed."""
+
+    benchmark: str = Field(description="empty = no index line asked for")
+    benchmark_currency: str | None
+    benchmark_available: bool = Field(
+        description="false = no closes that cover the span: no line, no return, no excess")
+    benchmark_resampled_from: Literal["1h"] | None = Field(
+        description="the index's daily closes were rebuilt from these bars (Yahoo sent too few)")
+    base_currency: str
+    points: list[NavIndexPoint]
+    n_days: int
+    suspect_days: int
+    start: str | None
+    end: str | None
+    port_twr_pct: float | None
+    bench_pct: float | None
+    excess_pct: float | None
+    net_flow: float
+    net_capital_flow: float
+    net_adjustment_flow: float
+    estimated_until: str | None
+    observed_days: int = Field(description="restated: days that also have an observation")
+    gap_days: int = Field(description="restated: days further than 0.5% from what was observed")
+    basis: Literal["observed", "restated"] = Field(description="the layer the curve is drawn from")
+    note: str | None = Field(None, description="why there is no curve, or no index line")
+
+
 # ── /api/health/errors ──────────────────────────────────────────────────────
 
 
@@ -1375,6 +1426,6 @@ SCHEMAS: list[type[BaseModel]] = [
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, RotationOut, RotationThemesOut,
-    DividendTotalsOut,
+    DividendTotalsOut, NavIndexOut,
     AppErrorsOut,
 ]

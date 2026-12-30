@@ -15,7 +15,7 @@ import random
 import shutil
 import sys
 import tempfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -351,8 +351,10 @@ def test_bad_mode_rejected(sd_env):
 
 # ── Snapshot recording ────────────────────────────────────────────────────────
 
-def test_record_iv_snapshot_upserts(sd_env):
+def test_record_iv_snapshot_upserts(sd_env, monkeypatch):
     opt, db = sd_env["opt"], sd_env["db"]
+    # While the session trades: hours after it the stored reading is kept.
+    monkeypatch.setattr(opt, "_utcnow", lambda: datetime(2026, 12, 23, 16, tzinfo=timezone.utc))
     expiry = (date.today() + timedelta(days=30)).isoformat()
 
     assert opt._record_iv_snapshot("AAA", expiry, 100.0, 100.0, 0.20, 0.30, 0.25)

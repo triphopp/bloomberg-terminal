@@ -352,6 +352,23 @@ def _fetch_alerts() -> list[dict]:
 
 # ── Build ─────────────────────────────────────────────────────────────────────
 
+def _sendable(items: list[dict]) -> list[dict]:
+    """The rows JSON can carry. One NaN anywhere refuses the whole answer, so a row
+    without a real value is left out and a change that is not a number is sent as
+    None (the strip then shows the value alone). Named in the log: a NaN here means
+    a source let one through."""
+    out = []
+    for item in items:
+        bad = [k for k, v in item.items() if isinstance(v, float) and not math.isfinite(v)]
+        if bad:
+            logger.warning("%s: not a number: %s", item.get("label"), ", ".join(bad))
+            if "value" in bad:
+                continue
+            item = {**item, **dict.fromkeys(bad)}
+        out.append(item)
+    return out
+
+
 def _build_ticker() -> tuple[dict, bool]:
     """Assemble one ticker payload. Returns (payload, degraded).
 
@@ -419,12 +436,9 @@ def _build_ticker() -> tuple[dict, bool]:
     alerts     = out.get("alerts") or []
 
     # Order: SPX NDX INDU VIX | XAU WTI | EUR/USD USD/JPY ... | REGIME | FEAR-GREED
-    items = list(indices) + list(comms_vix) + list(fx)
+    items = _sendable(list(indices) + list(comms_vix) + list(fx))
     degraded = not items
-    if regime:
-        items.append(regime)
-    if fear_greed:
-        items.append(fear_greed)
+    items += _sendable([row for row in (regime, fear_greed) if row])
 
     # Strip internal _rank key before returning
     for item in items:

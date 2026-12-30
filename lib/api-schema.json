@@ -4125,6 +4125,292 @@
         "title": "LoansOut",
         "type": "object"
       },
+      "NavIndexOut": {
+        "additionalProperties": false,
+        "description": "GET /api/v2/portfolio/nav-index — the book against an index, flows removed.",
+        "properties": {
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "basis": {
+            "description": "the layer the curve is drawn from",
+            "enum": [
+              "observed",
+              "restated"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "bench_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Pct"
+          },
+          "benchmark": {
+            "description": "empty = no index line asked for",
+            "title": "Benchmark",
+            "type": "string"
+          },
+          "benchmark_available": {
+            "description": "false = no closes that cover the span: no line, no return, no excess",
+            "title": "Benchmark Available",
+            "type": "boolean"
+          },
+          "benchmark_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Currency"
+          },
+          "benchmark_resampled_from": {
+            "anyOf": [
+              {
+                "const": "1h",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the index's daily closes were rebuilt from these bars (Yahoo sent too few)",
+            "title": "Benchmark Resampled From"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "estimated_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Until"
+          },
+          "excess_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Pct"
+          },
+          "gap_days": {
+            "description": "restated: days further than 0.5% from what was observed",
+            "title": "Gap Days",
+            "type": "integer"
+          },
+          "n_days": {
+            "title": "N Days",
+            "type": "integer"
+          },
+          "net_adjustment_flow": {
+            "title": "Net Adjustment Flow",
+            "type": "number"
+          },
+          "net_capital_flow": {
+            "title": "Net Capital Flow",
+            "type": "number"
+          },
+          "net_flow": {
+            "title": "Net Flow",
+            "type": "number"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "why there is no curve, or no index line",
+            "title": "Note"
+          },
+          "observed_days": {
+            "description": "restated: days that also have an observation",
+            "title": "Observed Days",
+            "type": "integer"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/NavIndexPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "port_twr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Twr Pct"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "suspect_days": {
+            "title": "Suspect Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "benchmark",
+          "benchmark_currency",
+          "benchmark_available",
+          "benchmark_resampled_from",
+          "base_currency",
+          "points",
+          "n_days",
+          "suspect_days",
+          "start",
+          "end",
+          "port_twr_pct",
+          "bench_pct",
+          "excess_pct",
+          "net_flow",
+          "net_capital_flow",
+          "net_adjustment_flow",
+          "estimated_until",
+          "observed_days",
+          "gap_days",
+          "basis"
+        ],
+        "title": "NavIndexOut",
+        "type": "object"
+      },
+      "NavIndexPoint": {
+        "additionalProperties": false,
+        "description": "One day of the time-weighted equity curve.",
+        "properties": {
+          "adjustment_flow": {
+            "description": "cash reconciliation offsets — not money moved",
+            "title": "Adjustment Flow",
+            "type": "number"
+          },
+          "bench_index": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "100 on the first day, in base_currency",
+            "title": "Bench Index"
+          },
+          "capital_flow": {
+            "description": "deposits / withdrawals",
+            "title": "Capital Flow",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "estimated": {
+            "description": "rebuilt later from closing prices, not captured that day",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "flow": {
+            "description": "capital_flow + adjustment_flow",
+            "title": "Flow",
+            "type": "number"
+          },
+          "nav": {
+            "title": "Nav",
+            "type": "number"
+          },
+          "observed": {
+            "description": "restated basis: the day was also observed",
+            "title": "Observed",
+            "type": "boolean"
+          },
+          "port_index": {
+            "description": "100 on the first day",
+            "title": "Port Index",
+            "type": "number"
+          },
+          "restate_gap_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "restated against observed, %",
+            "title": "Restate Gap Pct"
+          },
+          "return_pct": {
+            "title": "Return Pct",
+            "type": "number"
+          },
+          "suspect": {
+            "description": "|return| > 50% in a day: usually a flow nobody recorded",
+            "title": "Suspect",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "date",
+          "nav",
+          "flow",
+          "capital_flow",
+          "adjustment_flow",
+          "return_pct",
+          "port_index",
+          "bench_index",
+          "suspect",
+          "estimated",
+          "observed",
+          "restate_gap_pct"
+        ],
+        "title": "NavIndexPoint",
+        "type": "object"
+      },
       "NetDeltaOut": {
         "additionalProperties": false,
         "properties": {
@@ -4749,6 +5035,28 @@
             "title": "Thb Per Usd",
             "type": "number"
           },
+          "thb_per_usd_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day of a `last` rate, else null",
+            "title": "Thb Per Usd As Of"
+          },
+          "thb_per_usd_status": {
+            "description": "last = no live rate, the last one known; assumed = none was ever read on this machine",
+            "enum": [
+              "live",
+              "last",
+              "assumed"
+            ],
+            "title": "Thb Per Usd Status",
+            "type": "string"
+          },
           "total_cash_adjustment_base": {
             "title": "Total Cash Adjustment Base",
             "type": "number"
@@ -4825,7 +5133,9 @@
           "ytd_year",
           "global_win_rate",
           "base_currency",
-          "thb_per_usd"
+          "thb_per_usd",
+          "thb_per_usd_status",
+          "thb_per_usd_as_of"
         ],
         "title": "PortfolioSummaryOut",
         "type": "object"

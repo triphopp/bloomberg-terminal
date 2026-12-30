@@ -329,6 +329,16 @@ def dedupe_pinned_assets(conn: sqlite3.Connection) -> int:
     return len(doomed)
 
 
+def _in_one_go(conn: sqlite3.Connection) -> None:
+    """From here to get_db()'s commit is one transaction, write lock taken first.
+
+    Start-up drops its triggers and makes them again. One statement at a time, a second
+    process starting beside us finds "already exists" and stays down, and a write between
+    the two is neither audited nor carried to the ledger (`sync.oplog.install`, 2026-12-19)."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+
+
 def init_db() -> None:
     _ensure_wal_mode()
     with get_db() as conn:
@@ -621,6 +631,7 @@ def _migrate_option_positions(conn: sqlite3.Connection) -> None:
 def init_portfolio_v2() -> None:
     """Create portfolio v2 tables (multi-account, trade log, cash, dividends)."""
     with get_db() as conn:
+        _in_one_go(conn)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS portfolio_accounts (
                 id           TEXT PRIMARY KEY,
@@ -2157,6 +2168,7 @@ def _init_zettel_fts(conn) -> None:
     # `updated_at`; an unrestricted trigger here would then fire a second time
     # with old == new and hand FTS a 'delete' for content it no longer holds,
     # and SQLite reports that as "database disk image is malformed".
+    _in_one_go(conn)
     conn.execute("DROP TRIGGER IF EXISTS zettel_fts_au")
     conn.execute("""
         CREATE TRIGGER zettel_fts_au AFTER UPDATE OF title, body, tags ON zettel
@@ -2669,6 +2681,7 @@ def init_audit_layer() -> None:
     reason = "(SELECT reason FROM _audit_context)"
 
     with get_db() as conn:
+        _in_one_go(conn)
         for table in AUDITED_TABLES:
             cols = [
                 str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()

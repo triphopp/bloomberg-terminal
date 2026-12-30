@@ -1645,6 +1645,134 @@ export interface components {
             items: components["schemas"]["LoanOut"][];
             totals: components["schemas"]["LoanTotalsOut"];
         };
+        /**
+         * NavIndexOut
+         * @description GET /api/v2/portfolio/nav-index — the book against an index, flows removed.
+         */
+        NavIndexOut: {
+            /** Base Currency */
+            base_currency: string;
+            /**
+             * Basis
+             * @description the layer the curve is drawn from
+             * @enum {string}
+             */
+            basis: "observed" | "restated";
+            /** Bench Pct */
+            bench_pct: number | null;
+            /**
+             * Benchmark
+             * @description empty = no index line asked for
+             */
+            benchmark: string;
+            /**
+             * Benchmark Available
+             * @description false = no closes that cover the span: no line, no return, no excess
+             */
+            benchmark_available: boolean;
+            /** Benchmark Currency */
+            benchmark_currency: string | null;
+            /**
+             * Benchmark Resampled From
+             * @description the index's daily closes were rebuilt from these bars (Yahoo sent too few)
+             */
+            benchmark_resampled_from: "1h" | null;
+            /** End */
+            end: string | null;
+            /** Estimated Until */
+            estimated_until: string | null;
+            /** Excess Pct */
+            excess_pct: number | null;
+            /**
+             * Gap Days
+             * @description restated: days further than 0.5% from what was observed
+             */
+            gap_days: number;
+            /** N Days */
+            n_days: number;
+            /** Net Adjustment Flow */
+            net_adjustment_flow: number;
+            /** Net Capital Flow */
+            net_capital_flow: number;
+            /** Net Flow */
+            net_flow: number;
+            /**
+             * Note
+             * @description why there is no curve, or no index line
+             * @default null
+             */
+            note: string | null;
+            /**
+             * Observed Days
+             * @description restated: days that also have an observation
+             */
+            observed_days: number;
+            /** Points */
+            points: components["schemas"]["NavIndexPoint"][];
+            /** Port Twr Pct */
+            port_twr_pct: number | null;
+            /** Start */
+            start: string | null;
+            /** Suspect Days */
+            suspect_days: number;
+        };
+        /**
+         * NavIndexPoint
+         * @description One day of the time-weighted equity curve.
+         */
+        NavIndexPoint: {
+            /**
+             * Adjustment Flow
+             * @description cash reconciliation offsets — not money moved
+             */
+            adjustment_flow: number;
+            /**
+             * Bench Index
+             * @description 100 on the first day, in base_currency
+             */
+            bench_index: number | null;
+            /**
+             * Capital Flow
+             * @description deposits / withdrawals
+             */
+            capital_flow: number;
+            /** Date */
+            date: string;
+            /**
+             * Estimated
+             * @description rebuilt later from closing prices, not captured that day
+             */
+            estimated: boolean;
+            /**
+             * Flow
+             * @description capital_flow + adjustment_flow
+             */
+            flow: number;
+            /** Nav */
+            nav: number;
+            /**
+             * Observed
+             * @description restated basis: the day was also observed
+             */
+            observed: boolean;
+            /**
+             * Port Index
+             * @description 100 on the first day
+             */
+            port_index: number;
+            /**
+             * Restate Gap Pct
+             * @description restated against observed, %
+             */
+            restate_gap_pct: number | null;
+            /** Return Pct */
+            return_pct: number;
+            /**
+             * Suspect
+             * @description |return| > 50% in a day: usually a flow nobody recorded
+             */
+            suspect: boolean;
+        };
         /** NetDeltaOut */
         NetDeltaOut: {
             /**
@@ -1903,6 +2031,17 @@ export interface components {
             global_win_rate: number;
             /** Thb Per Usd */
             thb_per_usd: number;
+            /**
+             * Thb Per Usd As Of
+             * @description the day of a `last` rate, else null
+             */
+            thb_per_usd_as_of: string | null;
+            /**
+             * Thb Per Usd Status
+             * @description last = no live rate, the last one known; assumed = none was ever read on this machine
+             * @enum {string}
+             */
+            thb_per_usd_status: "live" | "last" | "assumed";
             /** Total Cash Adjustment Base */
             total_cash_adjustment_base: number;
             /** Total Cash Base */

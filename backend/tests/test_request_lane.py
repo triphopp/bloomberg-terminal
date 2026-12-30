@@ -156,6 +156,44 @@ def test_background_reads_do_not_fill_the_pool_a_page_uses(page):
 
 # ── the last value first ──────────────────────────────────────────────────────
 
+def test_a_page_never_waits_long_for_the_rate_and_a_write_does(monkeypatch, page):
+    import portfolio_currency as pc
+    answer = threading.Event()
+
+    def slow():
+        answer.wait(5)
+        return pc.UsdThb(35.0, "live")
+    monkeypatch.setattr(pc, "_read_usd_thb", slow)
+    monkeypatch.setattr(pc, "_last_known_usd_thb", lambda: pc.UsdThb(34.0, "last", "2026-12-25"))
+    monkeypatch.setattr(pc, "PAGE_WAIT_S", 0.05)
+    monkeypatch.setattr(pc, "_served", None)
+    pc._live_fx_cache.clear()
+    try:
+        assert pc.usd_thb_quote() == (34.0, "last", "2026-12-25")
+        assert pc.usd_thb_state() == {"thb_per_usd_status": "last", "thb_per_usd_as_of": "2026-12-25"}
+        answer.set()
+        _until(lambda: pc.usd_thb_quote().rate == 35.0, "the read lands behind")
+        assert pc.usd_thb_state()["thb_per_usd_status"] == "live"
+
+        # Past its time: the page gets it at once, a write waits for the new one.
+        again = threading.Event()
+        monkeypatch.setattr(pc, "_read_usd_thb", lambda: (again.wait(5), pc.UsdThb(36.0, "live"))[1])
+        _age(pc._live_fx_cache, "USD/THB", 600)
+        assert pc.usd_thb_quote().rate == 35.0
+        again.set()
+        _until(lambda: pc.usd_thb_quote().rate == 36.0, "refreshed")
+        monkeypatch.setattr(pc, "_read_usd_thb", lambda: pc.UsdThb(37.0, "live"))
+        _age(pc._live_fx_cache, "USD/THB", 600)
+        token = rl.set_mark(rl.for_request("POST", "/api/v2/portfolio/trades"))
+        try:
+            assert pc.usd_thb_quote().rate == 37.0
+        finally:
+            rl.reset(token)
+    finally:
+        answer.set()
+        pc._live_fx_cache.clear()
+
+
 ROWS = {("call", 100.0): {"last": 5.0, "bid": 4.9, "ask": 5.1, "iv": 0.3}}
 
 

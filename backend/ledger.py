@@ -197,9 +197,7 @@ def set_wallet(conn, account_id: str, wallet: str, currency: str, is_default: bo
         conn.execute("UPDATE ledger_wallets SET is_default = 0 WHERE account_id = ? AND currency = ? "
                      "AND wallet <> ?", (account_id, currency, wallet))
     label = (broker_label or "").strip() or None
-    # UPDATE-then-INSERT, not an UPSERT: an UPSERT's conflict clause overrides
-    # the OR IGNORE inside the op-log capture trigger, so re-saving a row that
-    # is still waiting to sync fails on sync_pending's key.
+    # UPDATE-then-INSERT: until 2026-12-27 an UPSERT failed here (sync/oplog.py `note`).
     vals = (currency, 1 if is_default else 0, note or "", label, _now_ms())
     if not conn.execute("UPDATE ledger_wallets SET currency = ?, is_default = ?, note = ?, broker_label = ?, "
                         "updated_at = ? WHERE account_id = ? AND wallet = ?", (*vals, account_id, wallet)).rowcount:
