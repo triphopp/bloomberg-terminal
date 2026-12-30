@@ -22,7 +22,6 @@ Two parsers:
   every entry: 44 ms for one Google News answer (100 entries, 124 KB) of which
   6 are kept, ~2.8 s of GIL-bound work across a 26-symbol watchlist — the
   threads fetching the other feeds wait behind it (measured 2026-10-05).
-* `fetch_feed` — full feedparser object, for callers that need the rest.
 """
 from __future__ import annotations
 
@@ -56,14 +55,6 @@ _SESSION.headers.update({"User-Agent": _UA})
 _adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32)
 _SESSION.mount("https://", _adapter)
 _SESSION.mount("http://", _adapter)
-
-
-def fetch_feed(url: str, *, headers: dict | None = None,
-               timeout: tuple[float, float] = FEED_TIMEOUT) -> feedparser.FeedParserDict:
-    """GET `url` and parse it. Raises on network errors and non-2xx answers."""
-    res = _SESSION.get(url, headers=headers, timeout=timeout)
-    res.raise_for_status()
-    return feedparser.parse(res.content)
 
 
 def fetch_items(url: str, *, headers: dict | None = None,

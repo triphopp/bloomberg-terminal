@@ -205,7 +205,7 @@ def _check_metric_fields(conn, m: dict) -> list[str]:
             warn_unless_absent(logger, exc, "series check")
             known = None
         if not known:
-            bad.append(f"series_id: no indicator series '{m['series_id']}' — see GET /api/v2/series")
+            bad.append(f"series_id: no indicator series '{m['series_id']}' — none is recorded any more, leave it empty")
     return bad
 
 

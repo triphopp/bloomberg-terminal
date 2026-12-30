@@ -1320,8 +1320,8 @@ def track_add(
     document), source_url (a link that opens), source_locator (where inside:
     statement and line, table, XBRL tag), source_tool (the call that fetches it,
     e.g. "get_stock_data(MU, kind=balance-sheet)"). `definition` is the formula,
-    applied the same way every period. series_id binds an indicator series the
-    terminal already records (GET /api/v2/series).
+    applied the same way every period. series_id binds an indicator series kept
+    here; none is recorded any more (2026-12-27), so leave it out of a new metric.
 
     role KILLER = crossing the line breaks the thesis. kill_rule states the whole
     condition in words; kill_op + kill_value are its numeric part (checked on

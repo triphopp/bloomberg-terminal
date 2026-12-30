@@ -82,7 +82,7 @@ from analytics.regime_v2 import ensure_v2_fresh
 from contextlib import asynccontextmanager
 
 from analytics.bc_calibration import ensure_calibrated
-from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, subscriptions as subscriptions_router, loans as loans_router, portfolio_themes as portfolio_themes_router
+from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, subscriptions as subscriptions_router, loans as loans_router, portfolio_themes as portfolio_themes_router
 from routers import health as upstream_health_router
 from routers import chart_drawings
 from routers import changes as changes_router
@@ -111,7 +111,6 @@ import iv_scheduler
 import chain_store
 import option_oi
 import sip_archive
-import series_scheduler
 import fact_sheet_scheduler
 import tail_snapshots
 import news_archive
@@ -230,11 +229,6 @@ chain_store.start_background()
 # (sip_archive.py), read by OPT → TAPE. Pulls only while the US market is shut. SIP_ARCHIVE=off disables.
 sip_archive.start_background()
 
-# Memory spot/contract prices and anything else added to series_sources. Same
-# reason as the IV recorder above: the publishers show only today's number and
-# sell the history, so the series exists only if something writes it down daily.
-series_scheduler.start_background_recorder()
-
 # Fund fact sheet: last month-end's PDF, built once the month has closed
 # (fact_sheet_scheduler.py, output outside the repo). FACT_SHEET_AUTO=0 disables.
 fact_sheet_scheduler.start_background()
@@ -272,7 +266,6 @@ app.include_router(news_archive_router.router, tags=["News"])
 app.include_router(news_themes.router, tags=["News"])
 app.include_router(news_research.router, tags=["News"])
 app.include_router(news_ai.router, tags=["News"])
-app.include_router(social.router)
 app.include_router(macro.router)
 app.include_router(global_yields.router)
 app.include_router(rates.router, tags=["Rates"])
@@ -311,7 +304,6 @@ app.include_router(antithesis.router, tags=["Antithesis"])
 app.include_router(graphs.router, tags=["Graphs"])
 app.include_router(research_figures.router, tags=["Figures"])
 app.include_router(reads.router, tags=["Reads"])
-app.include_router(series.router, tags=["Series"])
 app.include_router(chart_drawings.router)
 app.include_router(changes_router.router, tags=["Changes"])
 app.include_router(backtest_v2.router)

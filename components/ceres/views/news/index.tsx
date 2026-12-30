@@ -5,11 +5,9 @@ import { AskBar, AskColumn, useAskColumnShown } from "../../ask";
 import { useTabShortcuts } from "../../hooks/useTabShortcuts";
 import { ceresColors } from "../../lib/theme-config";
 import { NEWS_TAB_KEY } from "./constants";
-import { DataTab } from "./data-tab";
 import { NewsFeedTab } from "./newsfeed-tab";
 import { PolymarketColumn } from "./polymarket-column";
 import { ResearchTab } from "./research-tab";
-import { SocialTab } from "./social-tab";
 import type { NewsTab, WatchlistMarket } from "./types";
 import { WatchlistNewsTab } from "./watchlist-tab";
 
@@ -17,16 +15,12 @@ import { WatchlistNewsTab } from "./watchlist-tab";
 // NewsView re-renders for reasons that are none of their business.
 const WatchlistTab = memo(WatchlistNewsTab);
 const FeedTab = memo(NewsFeedTab);
-const SocialFeedTab = memo(SocialTab);
-const SeriesTab = memo(DataTab);
 const SurveysTab = memo(ResearchTab);
 const MarketsColumn = memo(PolymarketColumn);
 
 const TABS: { id: NewsTab; label: string }[] = [
   { id: "watchlist", label: "WATCHLIST" },
   { id: "feed", label: "MACRO" },
-  { id: "social", label: "SOCIAL" },
-  { id: "data", label: "DATA" },
   { id: "research", label: "RESEARCH" },
 ];
 
@@ -99,11 +93,7 @@ export default function NewsView({ isDarkMode }: NewsViewProps) {
             ? "news sourced per watchlist symbol · grouped by sector"
             : activeTab === "feed"
               ? "topic newswire"
-              : activeTab === "social"
-                ? "followed social accounts"
-                : activeTab === "research"
-                  ? "forecaster and fund-manager surveys"
-                  : "published series — recorded here one day at a time"}
+              : "forecaster and fund-manager surveys"}
         </span>
       </div>
 
@@ -118,8 +108,6 @@ export default function NewsView({ isDarkMode }: NewsViewProps) {
               <WatchlistTab colors={colors} onMarketsChange={handleMarkets} />
             )}
             {activeTab === "feed" && <FeedTab colors={colors} />}
-            {activeTab === "social" && <SocialFeedTab colors={colors} />}
-            {activeTab === "data" && <SeriesTab colors={colors} />}
             {activeTab === "research" && <SurveysTab />}
           </div>
         </div>
@@ -127,7 +115,7 @@ export default function NewsView({ isDarkMode }: NewsViewProps) {
         <AskColumn />
 
         {/* The answer column takes this one's place while it is open. */}
-        {activeTab !== "data" && activeTab !== "research" && !askShown && (
+        {activeTab !== "research" && !askShown && (
           <MarketsColumn
             colors={colors}
             isDark={isDarkMode}

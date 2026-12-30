@@ -175,7 +175,8 @@ SYNC_TABLES: list[tuple[str, list[str]]] = [
     # Read marks (routers/reads.py): one head row per thing the user has looked
     # at; marking again moves seen_at, so LWW keeps the later look.
     ("read_marks",               ["target_type", "target_id"]),   # composite PK
-    # Indicator series (backend/series_sources). `series_meta` is a head row
+    # Indicator series: nothing records them since 2026-12-27 (the DATA tab is gone);
+    # the rows stay, TRACK still shows them. `series_meta` is a head row
     # like `theses` — a label or sort order is edited in place, so field-level
     # LWW. `series_points` is one published number on one day, keyed naturally,
     # which makes a merge a union: two devices recording the same day agree, and

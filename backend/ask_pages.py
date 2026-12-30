@@ -295,8 +295,6 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                      "Forecasters (quarterly) — and headlines about the BofA Fund Manager Survey, Bloomberg Markets "
                      "Pulse, JPMorgan's Treasury client survey (stories that mention it) and Goldman Sachs Insights. "
                      "The headlines are secondary: the reports themselves are not read here. Opinions, not a signal"),
-        "data": ("/api/v2/series", {},
-                 "DATA tab: published series recorded here day by day (e.g. DRAM spot prices): last value, date, source"),
     },
 }
 

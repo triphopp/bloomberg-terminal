@@ -1,21 +1,18 @@
 """
-News feed endpoints — Facebook social feed + multi-source financial newswire.
+News feed endpoint — multi-source financial newswire (NEWS → MACRO).
 """
 import datetime
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.parse import urlparse
+from concurrent.futures import ThreadPoolExecutor
 
-import requests
 from fastapi import APIRouter, Query
 
 import news_archive
 import yahoo_search
 from cache import TTLCache
-from config import FACEBOOK_TOKEN, RSSHUB_URL, FB_CACHE_TTL
-from rss import fetch_feed, fetch_items
+from rss import fetch_items
 from sources import market_data
 
 logger = logging.getLogger("news")
@@ -23,7 +20,6 @@ logger = logging.getLogger("news")
 router = APIRouter()
 
 # ── Module-level caches ───────────────────────────────────────────────────────
-_fb_cache   = TTLCache(ttl=FB_CACHE_TTL, maxsize=50)
 # /api/news/feed, two layers:
 #   _feed_cache   topics+limit → {"data", "ts"}. Fresh for 5 min; up to 30 min
 #                 old it is served at once while a refresh runs behind it.
@@ -74,133 +70,6 @@ _RSS_CATEGORIES: dict[str, frozenset[str]] = {
     # enforcement actions or consumer-regulation thresholds.
     "Federal Reserve": frozenset({"Monetary Policy", "Other Announcements"}),
 }
-
-
-# ── Helpers ──────────────────────────────────────────────────────────────────
-
-def _extract_fb_username(raw: str) -> str:
-    """Extract page username/ID from a Facebook URL or plain username."""
-    raw = raw.strip().rstrip("/")
-    try:
-        parsed = urlparse(raw if raw.startswith("http") else f"https://{raw}")
-        if "facebook.com" in (parsed.netloc or ""):
-            parts = [p for p in parsed.path.split("/") if p]
-            return parts[0] if parts else raw
-    except Exception:
-        pass
-    return raw
-
-
-def _fetch_via_rsshub(username: str, limit: int) -> list[dict]:
-    """Fetch Facebook page posts via RSSHub RSS feed."""
-    feed = fetch_feed(
-        f"{RSSHUB_URL}/facebook/page/{username}",
-        headers={"User-Agent": "Mozilla/5.0 (compatible; ceres/1.0)"},
-    )
-    if feed.get("bozo") and not feed.entries:
-        raise RuntimeError(f"feedparser bozo: {feed.get('bozo_exception')}")
-
-    page_name = feed.feed.get("title", username)
-    # Strip trailing " - Facebook" that RSSHub sometimes includes
-    page_name = page_name.removesuffix(" - Facebook").strip() or username
-
-    posts = []
-    for entry in feed.entries[:limit]:
-        posts.append({
-            "page_name": page_name,
-            "page_username": username,
-            "page_url": f"https://www.facebook.com/{username}",
-            "title": (entry.get("title") or "")[:300],
-            "summary": (entry.get("summary") or "")[:600],
-            "published": entry.get("published") or entry.get("updated") or "",
-            "post_url": entry.get("link") or "",
-        })
-    return posts
-
-
-def _fetch_via_graph_api(username: str, limit: int) -> list[dict]:
-    """Fetch Facebook page posts via Graph API (requires FACEBOOK_ACCESS_TOKEN)."""
-    headers = {"User-Agent": "Mozilla/5.0"}
-    params_info = {"access_token": FACEBOOK_TOKEN, "fields": "id,name"}
-    info_res = requests.get(
-        f"https://graph.facebook.com/v18.0/{username}",
-        params=params_info, headers=headers, timeout=10
-    )
-    info = info_res.json()
-    if "error" in info:
-        raise RuntimeError(info["error"].get("message", "Graph API error"))
-
-    page_id = info["id"]
-    page_name = info.get("name", username)
-
-    posts_res = requests.get(
-        f"https://graph.facebook.com/v18.0/{page_id}/posts",
-        params={
-            "access_token": FACEBOOK_TOKEN,
-            "fields": "id,message,story,created_time,permalink_url",
-            "limit": limit,
-        },
-        headers=headers, timeout=10,
-    )
-    posts = []
-    for post in posts_res.json().get("data", []):
-        msg = post.get("message") or post.get("story") or ""
-        posts.append({
-            "page_name": page_name,
-            "page_username": username,
-            "page_url": f"https://www.facebook.com/{username}",
-            "title": msg[:300],
-            "summary": msg,
-            "published": post.get("created_time", ""),
-            "post_url": post.get("permalink_url", ""),
-        })
-    return posts
-
-
-# ── Endpoints ────────────────────────────────────────────────────────────────
-
-@router.get("/api/news/facebook")
-def facebook_news(
-    pages: str = Query(..., description="Comma-separated Facebook page usernames or URLs"),
-    limit: int = Query(default=8, le=20),
-):
-    """Fetch recent posts from a list of Facebook pages.
-
-    Uses Facebook Graph API when FACEBOOK_ACCESS_TOKEN env var is set,
-    otherwise falls back to RSSHub (https://rsshub.app/facebook/page/{username}).
-    """
-    page_list = [_extract_fb_username(p) for p in pages.split(",") if p.strip()]
-    page_list = [p for p in page_list if p]
-    if not page_list:
-        return {"posts": [], "source": "none"}
-
-    cache_key = f"fb:{','.join(sorted(page_list))}:{limit}"
-    cached = _fb_cache.get(cache_key)
-    if cached is not None:
-        return cached
-
-    fetch_fn = _fetch_via_graph_api if FACEBOOK_TOKEN else _fetch_via_rsshub
-    source = "graph_api" if FACEBOOK_TOKEN else "rsshub"
-
-    all_posts: list[dict] = []
-    errors: list[str] = []
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(fetch_fn, username, limit): username for username in page_list}
-        for future in as_completed(futures):
-            username = futures[future]
-            try:
-                all_posts.extend(future.result())
-            except Exception as exc:
-                print(f"[facebook] {username}: {exc}")
-                errors.append(f"{username}: {exc}")
-
-    # Sort newest-first; ISO-8601 and RFC-2822 both sort correctly as strings
-    all_posts.sort(key=lambda x: x.get("published", ""), reverse=True)
-
-    data = {"posts": all_posts, "source": source, "errors": errors}
-    _fb_cache.set(cache_key, data)
-    return data
 
 
 # ── /api/news/feed ────────────────────────────────────────────────────────────

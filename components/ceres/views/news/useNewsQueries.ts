@@ -18,8 +18,6 @@ import type {
   RotationMemberNewsResponse,
   RotationNewsResponse,
   SectorScreenResponse,
-  SocialHandle,
-  SocialPost,
 } from "./types";
 
 // Server data for the NEWS tabs. These used to be `fetch` + `useState` inside
@@ -111,52 +109,6 @@ export function useResearch() {
     return query.refetch();
   }, [fresh, query.refetch]);
   return { ...query, refresh };
-}
-
-/** Posts kept per handle, and in the merged feed. The backend used to split
- *  80 across all handles, which tied every handle's request to the count. */
-const SOCIAL_PER_HANDLE = 20;
-const SOCIAL_LIMIT = 80;
-
-/**
- * One query per handle: adding a handle fetches just that one, removing one
- * fetches nothing, and a slow Nitter instance no longer holds up the rest.
- */
-export function useSocialFeed(handles: SocialHandle[]) {
-  const fresh = useFreshFlag();
-  const results = useQueries({
-    queries: handles.map(({ platform, handle }) => ({
-      queryKey: ["news-social", platform, handle],
-      staleTime: FIVE_MIN,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        apiGet<{ posts: SocialPost[]; errors?: string[] }>(
-          `/api/news/social?handles=${encodeURIComponent(JSON.stringify({ [platform]: [handle] }))}` +
-            `&limit=${SOCIAL_PER_HANDLE}${fresh.peek() ? "&fresh=1" : ""}`,
-          signal
-        ),
-    })),
-  });
-
-  const posts = results
-    .flatMap((r) => r.data?.posts ?? [])
-    .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
-    .slice(0, SOCIAL_LIMIT);
-  const errors = results.flatMap((r, i) =>
-    r.error
-      ? [`${handles[i].platform}/${handles[i].handle}: ${String(r.error)}`]
-      : (r.data?.errors ?? [])
-  );
-  const isFetching = results.some((r) => r.isFetching);
-
-  const refresh = async () => {
-    fresh.arm();
-    try {
-      await Promise.all(results.map((r) => r.refetch()));
-    } finally {
-      fresh.take();
-    }
-  };
-  return { posts, errors, isFetching, refresh };
 }
 
 /** Polymarket board: re-read every 2 min (= the backend's rebuild), and every

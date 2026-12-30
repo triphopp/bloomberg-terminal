@@ -302,7 +302,6 @@ INDEX_PROXY: dict[str, str] = {
 CACHE_TTL = 60
 STOCK_CACHE_TTL = 300
 MAX_HISTORY_CACHE_TTL = 43200  # 12 hours — for max/5y periods (historical data never changes)
-FB_CACHE_TTL = 300
 YTD_CACHE_TTL = 3600
 ETF_SIZE_CACHE_TTL = 3600
 MEM_CACHE_TTL = 300  # 5 minutes — used by bot, central_banks, crisis, macro, sovereign, polymarket
@@ -362,9 +361,6 @@ GAMMA_POOL_MAX = 3000
 GAMMA_PAGE_SIZE = 100
 
 # ── Environment variables ─────────────────────────────────────────────────────
-FACEBOOK_TOKEN = os.getenv("FACEBOOK_ACCESS_TOKEN", "")
-RSSHUB_URL = os.getenv("RSSHUB_URL", "https://rsshub.app")
-
 CLIPPINGS_DIR = Path(os.getenv("CLIPPINGS_DIR", "./data/clippings"))
 # 127.0.0.1, not localhost: Ollama binds IPv4 loopback, and on Windows Python
 # clients try ::1 first and wait ~2 s for it to fail — per request.

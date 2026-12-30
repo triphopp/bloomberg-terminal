@@ -84,7 +84,6 @@
     "components/ceres/lib/vix-term-shape.ts": 5,
     "components/ceres/pins/PinGroupPicker.tsx": 1,
     "components/ceres/pins/usePinActions.ts": 1,
-    "components/ceres/ui/series-board.tsx": 9,
     "components/ceres/views/bonds/charts.tsx": 19,
     "components/ceres/views/bonds/conditions.tsx": 16,
     "components/ceres/views/bonds/decomposition.tsx": 31,
@@ -105,15 +104,13 @@
     "components/ceres/views/heatmap-view.tsx": 20,
     "components/ceres/views/iv-smile-panel.tsx": 23,
     "components/ceres/views/market-view.tsx": 88,
-    "components/ceres/views/news/constants.ts": 48,
-    "components/ceres/views/news/data-tab.tsx": 1,
+    "components/ceres/views/news/constants.ts": 44,
     "components/ceres/views/news/news-pulse-grid.tsx": 1,
     "components/ceres/views/news/newsfeed-tab.tsx": 4,
     "components/ceres/views/news/polymarket-column.tsx": 9,
     "components/ceres/views/news/prediction-ladder.tsx": 8,
     "components/ceres/views/news/rotation-news.tsx": 12,
     "components/ceres/views/news/sector-screen.tsx": 9,
-    "components/ceres/views/news/social-tab.tsx": 3,
     "components/ceres/views/news/watchlist-tab.tsx": 24,
     "components/ceres/views/options-tab.tsx": 9,
     "components/ceres/views/options/dte-panel.tsx": 14,
@@ -224,5 +221,5 @@
     "components/ceres/views/tail/sector-rotation.tsx": 25,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4938
+  "styleTotal": 4879
 }

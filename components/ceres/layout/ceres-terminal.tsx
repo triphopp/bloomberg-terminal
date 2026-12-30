@@ -390,7 +390,7 @@ function CeresTerminal() {
   const headerColors = isDarkMode ? ceresColors.dark : ceresColors.light;
 
   const VIEW_SUBTITLES: Record<string, string> = {
-    news: "NEWS & SOCIAL",
+    news: "NEWS",
     movers: "GLOBAL MARKET MOVERS",
     portfolio: "PORTFOLIO",
     stock: "STOCK ANALYSIS",

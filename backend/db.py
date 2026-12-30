@@ -2782,9 +2782,9 @@ def init_series_schema() -> None:
     a `dram_prices` table means the next one needs a `freight_rates` table, a
     second endpoint and a second panel.
 
-    So the store is deliberately source-agnostic. A collector
-    (backend/series_sources/*.py) declares its series and hands back
-    observations; the router, the scheduler and the UI never learn what DRAM is.
+    So the store is deliberately source-agnostic. The collector, the router and
+    the NEWS → DATA tab were removed on 2026-12-27; the rows stay (they cannot be
+    fetched again) and TRACK shows them beside a metric bound to one.
 
     Two tables, for the same reason the thesis system has a head row and an
     append-only log:

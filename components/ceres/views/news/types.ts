@@ -1,4 +1,4 @@
-// Shared types for the NEWS view (watchlist · newsfeed · social · polymarket).
+// Shared types for the NEWS view (watchlist · newsfeed · research · polymarket).
 
 import type { ceresColors } from "../../lib/theme-config";
 
@@ -282,7 +282,7 @@ export interface SectorScreenResponse {
   error?: string;
 }
 
-// ── Topic newsfeed + social (unchanged shapes) ───────────────────────────────
+// ── Topic newsfeed ────────────────────────────────────────────────────────────
 
 export interface Article {
   title: string;
@@ -294,21 +294,4 @@ export interface Article {
   tickers?: string[];
 }
 
-export type Platform = "twitter" | "youtube" | "reddit" | "rss";
-
-export interface SocialHandle {
-  platform: Platform;
-  handle: string;
-}
-
-export interface SocialPost {
-  platform: Platform;
-  handle: string;
-  display_name: string;
-  title: string;
-  url: string;
-  published_at: string;
-  thumbnail: string | null;
-}
-
-export type NewsTab = "watchlist" | "feed" | "social" | "data" | "research";
+export type NewsTab = "watchlist" | "feed" | "research";
