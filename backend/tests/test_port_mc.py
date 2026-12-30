@@ -1,10 +1,11 @@
-"""Portfolio Monte Carlo — backend/port_mc.py + the /risk/monte-carlo inputs (no network)."""
+"""Portfolio Monte Carlo — backend/port_mc.py + its inputs from the book, book_monte_carlo.py (no network)."""
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
 
+import book_monte_carlo as mcb
 import book_summary
 import risk_inputs
 import price_frames
@@ -263,7 +264,7 @@ def test_options_without_a_build_are_refused(monkeypatch):
         _run([_lot(mark=3.5)], horizon=5, n=1000)
 
 
-# ── /risk/monte-carlo inputs ─────────────────────────────────────────────────
+# ── The inputs from the book (book_monte_carlo.py) ───────────────────────────
 
 def _prices(days: int, cols: dict[str, tuple[float, int]], seed: int = 0) -> pd.DataFrame:
     """{symbol: (daily σ, bars)} → close frame on a business-day index."""
@@ -281,9 +282,7 @@ def _prices(days: int, cols: dict[str, tuple[float, int]], seed: int = 0) -> pd.
 
 @pytest.fixture
 def risk_book(monkeypatch):
-    from routers import risk
-
-    monkeypatch.setattr(risk, "_mc_cache", risk.TTLCache(ttl=600, maxsize=64))
+    monkeypatch.setattr(mcb, "_cache", mcb.TTLCache(ttl=600, maxsize=64))
     positions = [
         {"symbol": "OLD", "resolved_symbol": "OLD", "account_id": "dime", "volume": 10,
          "current_price": 100.0, "currency": "THB"},
@@ -296,7 +295,7 @@ def risk_book(monkeypatch):
         risk_inputs, "open_positions_priced",
         lambda acc: [p for p in positions if acc in (None, "all") or p["account_id"] == acc])
     monkeypatch.setattr(risk_inputs, "extras", lambda acc, base, summ=None: (500.0, []))
-    monkeypatch.setattr(risk, "_mc_book_stamp", lambda acc: f"{acc}:{len(positions)}")
+    monkeypatch.setattr(mcb, "book_stamp", lambda acc: f"{acc}:{len(positions)}")
     monkeypatch.setattr(book_summary, "summary", lambda base_currency="THB": {})
     frame = _prices(800, {"OLD": (0.02, 800), "NEW": (0.03, 150), "TH.BK": (0.01, 800),
                           "^GSPC": (0.01, 800), "TDEX.BK": (0.008, 800)})
@@ -310,29 +309,28 @@ def risk_book(monkeypatch):
         return frame[got]
 
     monkeypatch.setattr(price_frames, "fetch_close_frame", fake_frame)
-    return risk, calls
+    return calls
 
 
 def test_inputs_recover_a_lost_symbol_and_backfill_a_new_listing(risk_book):
-    risk, calls = risk_book
-    inp = risk._mc_inputs(None, "THB")
+    calls = risk_book
+    inp = mcb.inputs(None, "THB")
     assert calls[1] == ["OLD"]                            # asked again on its own
     assert inp["symbols"] == ["OLD", "NEW", "TH.BK"] and inp["excluded"] == []
     assert inp["nav"] == pytest.approx(1000 + 500 + 1000 + 500)
-    assert inp["window_days"] == risk.MC_WINDOW_DAYS      # NEW's 150 bars did not cut the window
-    assert inp["history_days"][1] == 149 and inp["filled"][1] == risk.MC_WINDOW_DAYS - 149
+    assert inp["window_days"] == mcb.WINDOW_DAYS      # NEW's 150 bars did not cut the window
+    assert inp["history_days"][1] == 149 and inp["filled"][1] == mcb.WINDOW_DAYS - 149
     assert not np.isnan(inp["Z"]).any()
     assert set(inp["groups"]) == {"dime", "finansia"}
     assert inp["groups"]["dime"].tolist() == [1000.0, 500.0, 0.0]
 
 
 def test_nav_counts_what_options_are_worth_not_their_delta(risk_book, monkeypatch):
-    risk, _ = risk_book
     monkeypatch.setattr(risk_inputs, "extras", lambda acc, base, summ=None: (
         500.0, [{"underlying": "OLD", "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
                  "delta": 0.5, "delta_notional_base": 4000.0, "market_value_base": 200.0,
                  "cost_basis_base": 150.0, "cost_basis_native": 150.0}]))
-    inp = risk._mc_inputs(None, "THB")
+    inp = mcb.inputs(None, "THB")
     assert inp["nav"] == pytest.approx(1000 + 500 + 1000 + 500 + 200)   # premium 200, not delta 4000
     assert inp["option_delta_value"] == 4000
     assert inp["exposure"][0] == pytest.approx(1000 + 4000)             # delta is in the exposure
@@ -347,16 +345,15 @@ def _live_call(**kw):
 
 @needs_build
 def test_a_priced_option_leaves_the_linear_book(risk_book, monkeypatch):
-    risk, _ = risk_book
     lots = [_live_call(), _live_call(implied_volatility=None, delta_notional_base=700.0, market_value_base=0.0)]
     monkeypatch.setattr(risk_inputs, "extras", lambda acc, base, summ=None: (500.0, lots))
-    inp = risk._mc_inputs(None, "THB")
+    inp = mcb.inputs(None, "THB")
     assert inp["exposure"][0] == pytest.approx(1000 + 5700)            # ขาลง and the weights: still delta
     assert inp["linear_exposure"][0] == pytest.approx(1000 + 700)      # no IV: goes on as shares
     assert len(inp["options"]["lots"]) == 1 and inp["options"]["lots"][0].units == 100
-    assert inp["options"]["Z"].shape == (risk.MC_WINDOW_DAYS, 1)       # THB in a THB book: no currency column
+    assert inp["options"]["Z"].shape == (mcb.WINDOW_DAYS, 1)       # THB in a THB book: no currency column
     assert inp["groups"]["options Δ"][0] == pytest.approx(700)
-    out = risk.get_monte_carlo(account_id=None, horizon=63, n_paths=2000, vol="current", drift_annual_pct=0.0,
+    out = mcb.monte_carlo(account_id=None, horizon=63, n_paths=2000, vol="current", drift_annual_pct=0.0,
                                base_currency="THB", fresh=False)
     assert out["option_lots"] == 1 and out["option_value"] == 200
     worst = next(g for g in out["groups"] if g["key"] == "options")
@@ -364,34 +361,32 @@ def test_a_priced_option_leaves_the_linear_book(risk_book, monkeypatch):
 
 
 def test_endpoint_scopes_to_one_account(risk_book):
-    risk, _ = risk_book
     kw = dict(horizon=21, n_paths=2000, vol="current", drift_annual_pct=0.0,
               base_currency="THB", fresh=False)
-    book = risk.get_monte_carlo(account_id=None, **kw)
-    dime = risk.get_monte_carlo(account_id="dime", **kw)
+    book = mcb.monte_carlo(account_id=None, **kw)
+    dime = mcb.monte_carlo(account_id="dime", **kw)
     assert {h["symbol"] for h in book["holdings"]} == {"OLD", "NEW", "TH"}
     assert {h["symbol"] for h in dime["holdings"]} == {"OLD", "NEW"}
     assert dime["account_id"] == "dime" and dime["groups"] == []
     assert dime["nav"] == pytest.approx(2000.0)
     assert sum(h["weight_pct"] for h in dime["holdings"]) == pytest.approx(75.0, abs=0.01)
     assert dime["var95_pct"] > book["var95_pct"]          # fewer names, more volatile ones
-    assert risk.get_monte_carlo(account_id="dime", **kw) is dime      # served from cache
+    assert mcb.monte_carlo(account_id="dime", **kw) is dime      # served from cache
     new = next(h for h in dime["holdings"] if h["symbol"] == "NEW")
     assert new["filled_days"] > 0 and new["factor"] == "S&P 500"
 
 
 def test_a_trade_is_in_the_next_run_without_waiting_for_the_cache(risk_book, monkeypatch):
-    risk, _ = risk_book
     kw = dict(horizon=21, n_paths=2000, vol="current", drift_annual_pct=0.0,
               base_currency="THB", fresh=False)
-    before = risk.get_monte_carlo(account_id="dime", **kw)
-    assert risk.get_monte_carlo(account_id="dime", **kw) is before    # same book → cached
+    before = mcb.monte_carlo(account_id="dime", **kw)
+    assert mcb.monte_carlo(account_id="dime", **kw) is before    # same book → cached
     # NEW is sold: the open lots change, and so does the book stamp
-    monkeypatch.setattr(risk, "_mc_book_stamp", lambda acc: "after-the-sell")
+    monkeypatch.setattr(mcb, "book_stamp", lambda acc: "after-the-sell")
     held = risk_inputs.open_positions_priced
     monkeypatch.setattr(risk_inputs, "open_positions_priced",
                         lambda acc: [p for p in held(acc) if p["symbol"] != "NEW"])
-    after = risk.get_monte_carlo(account_id="dime", **kw)
+    after = mcb.monte_carlo(account_id="dime", **kw)
     assert [h["symbol"] for h in after["holdings"]] == ["OLD"]
     assert after["nav"] == pytest.approx(1500.0)
 
@@ -399,8 +394,6 @@ def test_a_trade_is_in_the_next_run_without_waiting_for_the_cache(risk_book, mon
 def test_book_stamp_follows_the_open_lots(tmp_path, monkeypatch):
     import sqlite3
     from contextlib import contextmanager
-
-    from routers import risk
 
     db = sqlite3.connect(tmp_path / "t.db")
     db.execute("CREATE TABLE trades (account_id, symbol, volume, win_loss)")
@@ -412,19 +405,18 @@ def test_book_stamp_follows_the_open_lots(tmp_path, monkeypatch):
     def fake_db():
         yield db
 
-    monkeypatch.setattr(risk, "get_db", fake_db)
-    all0, dime0, fin0 = (risk._mc_book_stamp(a) for a in (None, "dime", "finansia"))
-    assert risk._mc_book_stamp(None) == all0                          # stable while nothing trades
+    monkeypatch.setattr(mcb, "get_db", fake_db)
+    all0, dime0, fin0 = (mcb.book_stamp(a) for a in (None, "dime", "finansia"))
+    assert mcb.book_stamp(None) == all0                          # stable while nothing trades
     db.execute("UPDATE trades SET win_loss = 'W' WHERE symbol = 'MU'")    # MU sold
-    assert risk._mc_book_stamp(None) != all0 and risk._mc_book_stamp("dime") != dime0
-    assert risk._mc_book_stamp("finansia") == fin0                    # another account's trade
+    assert mcb.book_stamp(None) != all0 and mcb.book_stamp("dime") != dime0
+    assert mcb.book_stamp("finansia") == fin0                    # another account's trade
     db.execute("INSERT INTO trades VALUES ('finansia', 'AOT', 50, 'P')")  # bought more AOT
-    assert risk._mc_book_stamp("finansia") != fin0
+    assert mcb.book_stamp("finansia") != fin0
 
 
 def test_endpoint_with_no_positions(risk_book, monkeypatch):
-    risk, _ = risk_book
     monkeypatch.setattr(risk_inputs, "open_positions_priced", lambda acc: [])
-    out = risk.get_monte_carlo(account_id="other", horizon=21, n_paths=2000, vol="current",
+    out = mcb.monte_carlo(account_id="other", horizon=21, n_paths=2000, vol="current",
                                drift_annual_pct=0.0, base_currency="THB", fresh=False)
     assert out["holdings"] == [] and out["note"] == "no open positions"

@@ -20,10 +20,11 @@ from fastapi import APIRouter, Query
 
 import account_scope
 import api_schemas
-import book_returns
+import book_capm
+import book_monte_carlo
+import book_stop_sim
 import book_summary
 import book_var
-import guard_book
 import position_quotes
 import price_frames
 import rebalance_book
@@ -32,13 +33,12 @@ import risk_inputs
 import risk_free
 import var_forecasts
 from analytics import var_stats
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from cache import TTLCache
 from db import get_db
 from portfolio_currency import (
     convert_amount,
-    normalize_currency,
     report_currency,
     trade_currency,
     live_usd_thb,
@@ -601,88 +601,6 @@ def get_position_sigma(
     return out
 
 
-# ── CAPM / Jensen's alpha ────────────────────────────────────────────────────
-
-def _min_regression_days(lookback: int) -> int:
-    """Observations a regression must have before its beta is worth printing.
-
-    Scales with the window so the 1M button still works, with a hard floor at
-    20. The old flat `n < 20` let a 252-day request answer from 23 days (a
-    truncation bug upstream) and print an annualized alpha of −178%.
-    """
-    return max(20, int(lookback * 0.6))
-
-
-def _regress_capm(port_returns, bench_returns, rf_annual: float, lookback: int = 252) -> dict:
-    """Regress current-holdings portfolio returns on a benchmark.
-
-    Both arguments are DATED daily log-return series (`pd.Series`). They are
-    joined on the date — a bare array cannot be, and pairing by row position is
-    what made a crypto account (365 bars/yr) regress against SPY (251 bars/yr)
-    over a different eight months and report a negative beta.
-    """
-    empty = {
-        "beta": None, "alpha_annual_pct": None, "r_squared": None, "n_days": 0,
-        "port_return_annual_pct": None, "bench_return_annual_pct": None,
-        "alpha_t_stat": None, "alpha_significant": None,
-        "excess_vs_benchmark_annual_pct": None,
-    }
-    if port_returns is None or bench_returns is None:
-        return empty
-    if not isinstance(port_returns, pd.Series) or not isinstance(bench_returns, pd.Series):
-        return empty
-    joined = pd.concat(
-        [port_returns.rename("y"), bench_returns.rename("x")], axis=1, join="inner"
-    ).dropna()
-    n = len(joined)
-    if n < _min_regression_days(lookback):
-        return {**empty, "n_days": int(n)}
-    y = joined["y"].to_numpy(dtype=float)
-    x = joined["x"].to_numpy(dtype=float)
-    rf_daily = rf_annual / 252.0
-    ye, xe = y - rf_daily, x - rf_daily      # excess returns
-    var_x = float(xe.var())
-    if var_x <= 0:
-        return {**empty, "n_days": int(n)}
-    beta = float(np.cov(ye, xe, bias=True)[0, 1] / var_x)
-    alpha_daily = float(ye.mean() - beta * xe.mean())
-    corr = float(np.corrcoef(y, x)[0, 1])
-
-    # Annualize BOTH sides geometrically, then take alpha as the difference of
-    # annual figures. Reporting alpha as `alpha_daily * 252` (arithmetic, in log
-    # units) next to a geometric return column put two different units under the
-    # same "%" sign: it read +52.6% where the actual excess over the CAPM
-    # expectation was +94.4%.
-    port_annual = float(np.expm1(y.mean() * 252))
-    bench_annual = float(np.expm1(x.mean() * 252))
-    expected_annual = rf_annual + beta * (bench_annual - rf_annual)
-    alpha_annual = port_annual - expected_annual
-
-    # Is the alpha distinguishable from luck? A concentrated book can post a
-    # huge alpha whose standard error is wider than the alpha itself — Dime's
-    # +94% carried a 95% CI of [-4%, +109%], i.e. zero is inside it.
-    resid = ye - (alpha_daily + beta * xe)
-    se_daily = float(resid.std(ddof=2)) / np.sqrt(n) if n > 2 else float("inf")
-    t_stat = alpha_daily / se_daily if se_daily > 0 else 0.0
-
-    return {
-        "beta": round(beta, 3),
-        "alpha_annual_pct": round(alpha_annual * 100, 2),
-        # Raw lead over the index, before any risk adjustment — the "did I beat
-        # the index" question, which is not the same as beating CAPM.
-        "excess_vs_benchmark_annual_pct": round((port_annual - bench_annual) * 100, 2),
-        "alpha_t_stat": round(float(t_stat), 2),
-        "alpha_significant": bool(abs(t_stat) >= 2.0),
-        "r_squared": round(corr * corr, 3),
-        "n_days": int(n),
-        # Geometric (compounded) annualization from daily log-returns → simple % that
-        # matches realized reality: exp(mean_log * 252) - 1. Arithmetic mean*252 understated it.
-        "port_return_annual_pct": round(port_annual * 100, 2),
-        "bench_return_annual_pct": round(bench_annual * 100, 2),
-        "expected_return_annual_pct": round(expected_annual * 100, 2),
-    }
-
-
 # ── Risk-free rate ───────────────────────────────────────────────────────────
 # `risk_free.short_rate` decides it: same currency as the returns, short horizon.
 # Damodaran's country-premium table is NOT this number: it publishes equity risk
@@ -711,58 +629,7 @@ def get_risk_free(base_currency: Optional[str] = Query(None)):
     }
 
 
-def _portfolio_return_series(
-    positions: list[dict],
-    lookback: int,
-    base_currency: str,
-    fx_adjust: bool,
-    calendar: Optional["pd.DatetimeIndex"] = None,
-) -> tuple[Optional["pd.Series"], list[dict], float]:
-    """Weighted daily log-return series for a set of open positions.
-
-    Deliberately light: CAPM needs the return series only, so this skips the
-    VaR/Monte-Carlo/bootstrap machinery in `book_var.compute` (which
-    would otherwise run once per account on every page load).
-
-    Returns `(series, excluded, covered_weight_pct)`.
-    """
-    value_map: dict[str, float] = {}
-    ccy_map: dict[str, str] = {}
-    for pos in positions:
-        yf_sym = risk_inputs.position_yf_symbol(pos)
-        if not yf_sym:
-            continue
-        price = pos.get("current_price") or pos.get("price_entry", 0)
-        val = convert_amount(
-            float(price or 0) * float(pos.get("volume", 0) or 0),
-            trade_currency(pos), report_currency(base_currency),
-        )
-        if val > 0:
-            value_map[yf_sym] = value_map.get(yf_sym, 0.0) + val
-            ccy_map.setdefault(yf_sym, trade_currency(pos))
-    if not value_map:
-        return None, [], 0.0
-
-    total = sum(value_map.values())
-    symbols = list(value_map)
-    returns_df, excluded = price_frames.aligned_returns(
-        symbols, lookback, calendar=calendar,
-        ccy_map=ccy_map if fx_adjust else None,
-        base_currency=base_currency if fx_adjust else None,
-    )
-    if returns_df.empty:
-        return None, excluded, 0.0
-
-    valid = list(returns_df.columns)
-    w = np.array([value_map[s] for s in valid])
-    covered = float(w.sum() / total * 100)
-    w = w / w.sum()
-    excluded = [
-        {**e, "weight_pct": round(100 * value_map.get(e["symbol"], 0.0) / total, 2)}
-        for e in excluded
-    ]
-    return pd.Series(returns_df.values @ w, index=returns_df.index), excluded, covered
-
+# ── CAPM / Jensen's alpha ────────────────────────────────────────────────────
 
 @router.get("/capm")
 def get_capm(
@@ -789,185 +656,7 @@ def get_capm(
     version rebuilt daily weights from those dates and reported +96% alpha for
     an account that actually returned 3.3%/yr.
     """
-    where_open = ["win_loss = 'P'"]
-    params: list = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where_open.append(_scope_sql)
-    params.extend(_scope_params)
-
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT t.*, a.currency acc_currency, a.name acc_name "
-            "FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(where_open)} ORDER BY t.date_entry DESC",
-            params,
-        ).fetchall()
-    positions = [dict(r) for r in rows]
-
-    # Realized return comes from the RETURNS endpoint (cost-based CAGR/XIRR over
-    # each account's own span) rather than being rebuilt here.
-    try:
-        returns = book_returns.returns(account_id, base_currency)
-    except Exception as exc:
-        logger.warning("portfolio returns missing from CAPM: %s", exc)
-        returns = {}
-
-    # Enrich with live prices (same shape handling as /metrics)
-    try:
-        yf_syms, pos_yf = [], {}
-        for i, pos in enumerate(positions):
-            yf_sym = risk_inputs.position_yf_symbol(pos)
-            if yf_sym:
-                yf_syms.append(yf_sym)
-                pos_yf[i] = yf_sym
-        prices = position_quotes.batch_fetch_prices(list(set(yf_syms)))
-        for i, pos in enumerate(positions):
-            if i in pos_yf:
-                snap = prices.get(pos_yf[i])
-                pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    except Exception as exc:
-        logger.warning("CAPM positions left without a live price: %s", exc)
-
-    base = report_currency(base_currency)
-    bench_ccy = price_frames.benchmark_currency(benchmark)
-
-    # rf must be in the report currency — see risk_free.py.
-    if rf_annual is None:
-        rf_info = risk_free.short_rate(base)
-        rf_annual = float(rf_info["rate"])
-    else:
-        rf_info = {
-            "rate": float(rf_annual), "source": "manual override",
-            "series": None, "as_of": None, "currency": base,
-        }
-
-    # The benchmark's own trading days ARE the regression calendar: every
-    # holding is reindexed onto it, so a Thai holiday reads as a flat day for
-    # that holding instead of shifting its entire history by a row.
-    bench_close = price_frames.fetch_close_frame([benchmark], lookback)
-    bench_local = bench_dated = None
-    bench_last_date = bench_note = None
-    if not bench_close.empty and benchmark in bench_close.columns:
-        series = bench_close[benchmark].dropna()
-        if len(series) >= 20:
-            bench_last_date = str(series.index[-1].date())
-            bench_local = np.log(series / series.shift(1)).dropna()
-            if bench_ccy == base:
-                bench_dated = bench_local
-            else:
-                try:
-                    fx = price_frames.fx_close(bench_ccy, base, lookback)
-                except price_frames.FxHistoryMissing:
-                    bench_note = f"no {bench_ccy}/{base} rate history"
-                else:
-                    fx_ret = 0.0 if fx is None else np.log(fx.reindex(bench_local.index).ffill()).diff()
-                    bench_dated = (bench_local + fx_ret).dropna()
-
-    calendar = bench_local.index if bench_local is not None else None
-
-    def _capm_for(pos_list: list[dict], ret: Optional[dict]) -> dict:
-        # Beta of the book held today. Needs prices only — no trade dates.
-        port_base, excluded, covered = _portfolio_return_series(
-            pos_list, lookback, base, fx_adjust=True, calendar=calendar
-        )
-        row = _regress_capm(port_base, bench_dated, rf_annual, lookback)
-        port_local, _, _ = _portfolio_return_series(
-            pos_list, lookback, base, fx_adjust=False, calendar=calendar
-        )
-        local = _regress_capm(port_local, bench_local, rf_annual, lookback)
-
-        # What a hedge needs: beta x market value = the index notional to short.
-        market_value = sum(
-            convert_amount(
-                float(p.get("current_price") or p.get("price_entry") or 0)
-                * float(p.get("volume") or 0),
-                trade_currency(p), base,
-            )
-            for p in pos_list
-        )
-        beta = row.get("beta")
-        hedge_notional = round(market_value * beta, 2) if beta is not None else None
-
-        # ── The alpha ────────────────────────────────────────────────────────
-        idx = price_frames.index_return(benchmark, (ret or {}).get("first_date"), base)
-        # XIRR, not CAGR: `/returns` divides by the SUM OF EVERY BUY, so an
-        # account that recycles capital is measured against a denominator it
-        # never had. Dime bought 4.70M worth over time on 763k of contributed
-        # capital — its CAGR is diluted 6.2x (3.3% where XIRR says 13.1%).
-        # XIRR discounts the actual dated cashflows, so returned capital does
-        # not double-count.
-        rp_xirr = (ret or {}).get("xirr_pct")
-        rp_cagr = (ret or {}).get("cagr_pct")
-        expected = alpha_xirr = alpha_cagr = None
-        if idx and beta is not None:
-            rf_pct = rf_annual * 100
-            expected = round(rf_pct + beta * (idx["annual_pct"] - rf_pct), 2)
-            if rp_xirr is not None:
-                alpha_xirr = round(rp_xirr - expected, 2)
-            if rp_cagr is not None:
-                alpha_cagr = round(rp_cagr - expected, 2)
-
-        return {
-            **row,
-            "market_value": round(market_value, 2),
-            "hedge_notional": hedge_notional,
-            "beta_local": local["beta"],
-            # Performance side — cost-based, from the RETURNS card.
-            "return_annual_pct": rp_xirr,          # headline: money-weighted
-            "return_cagr_pct": rp_cagr,            # cost-based, turnover-diluted
-            "invested_gross": (ret or {}).get("invested"),
-            "holding_days": (ret or {}).get("holding_days"),
-            "first_date": (ret or {}).get("first_date"),
-            "index_annual_pct": (idx or {}).get("annual_pct"),
-            "index_cumulative_pct": (idx or {}).get("cumulative_pct"),
-            "expected_annual_pct": expected,
-            "alpha_annual_pct": alpha_xirr,
-            "alpha_cagr_annual_pct": alpha_cagr,
-            "excess_vs_index_pct": (
-                round(rp_xirr - idx["annual_pct"], 2)
-                if idx and rp_xirr is not None else None
-            ),
-            "excluded_symbols": excluded,
-            "covered_weight_pct": round(covered, 2),
-            # R² this low means the benchmark is not the market this book trades
-            # in — beta is then a number without a meaning, and so is the alpha
-            # built on top of it.
-            "benchmark_fit": (
-                "WEAK" if (row.get("r_squared") or 0) < 0.10
-                else "MODERATE" if (row.get("r_squared") or 0) < 0.30
-                else "OK"
-            ),
-        }
-
-    result: dict = {
-        "benchmark": benchmark,
-        "benchmark_currency": bench_ccy,
-        "benchmark_last_date": bench_last_date,
-        "base_currency": base,
-        "lookback": lookback,
-        "min_days_required": _min_regression_days(lookback),
-        "min_history_days": price_frames.MIN_HISTORY_DAYS,
-        "rf_annual": rf_annual,
-        "rf_source": rf_info["source"],
-        "rf_series": rf_info["series"],
-        "rf_as_of": rf_info["as_of"],
-        "rf_currency": rf_info["currency"],
-        "benchmark_available": bench_dated is not None,
-        "benchmark_note": bench_note,
-        "portfolio": _capm_for(positions, (returns or {}).get("total")),
-    }
-
-    if not account_scope.account_of(account_id):
-        groups: dict[str, list[dict]] = {}
-        for pos in positions:
-            groups.setdefault(pos["account_id"], []).append(pos)
-        per_acc = (returns or {}).get("accounts") or {}
-        result["accounts"] = {
-            aid: {**_capm_for(g, per_acc.get(aid)), "name": g[0].get("acc_name") or aid}
-            for aid, g in groups.items()
-        }
-
-    return result
+    return book_capm.capm(account_id, lookback, benchmark, rf_annual, base_currency)
 
 
 @router.get("/history")
@@ -1225,7 +914,7 @@ def get_risk_balance(
     scope = None if account_scope.is_all(account_id) else account_id
     budget = _risk_budget_saved(scope)
     saved = budget.of(level)
-    key = (f"{scope or 'all'}:{base}:{lookback}:{cash}:{_mc_book_stamp(scope)}:{level}:{target}:"
+    key = (f"{scope or 'all'}:{base}:{lookback}:{cash}:{book_monte_carlo.book_stamp(scope)}:{level}:{target}:"
            f"{json.dumps(saved, sort_keys=True)}")
     hit = _balance_cache.get(key)
     if hit is not None:
@@ -1450,133 +1139,6 @@ def stress_test(
 
 # ── Stop-discipline simulator ────────────────────────────────────────────────
 
-# Home-market factor per holding. Gold and crypto are their own market.
-# Yahoo serves ^SET.BK as a single bar (2026-09-29), so the SET factor is the
-# SET50 ETF TDEX.BK (THB, Thai calendar); THD (iShares Thailand, USD, US
-# calendar) is the fallback when TDEX has no history.
-_SIM_FACTORS = {"US": "^GSPC", "TH": "TDEX.BK", "CRYPTO": "BTC-USD", "GOLD": "GC=F"}
-_SIM_TH_FALLBACK = "THD"
-_SIM_FACTOR_LABEL = {"^GSPC": "S&P 500", "TDEX.BK": "SET50 (TDEX)", "THD": "Thailand (THD)",
-                     "BTC-USD": "BTC", "GC=F": "GOLD"}
-_sim_cache: TTLCache = TTLCache(ttl=600, maxsize=16)
-
-
-def _sim_factor_for(yf_symbol: str) -> str:
-    s = (yf_symbol or "").upper()
-    if s.endswith(".BK"):
-        return _SIM_FACTORS["TH"]
-    if s.endswith(("-USD", "-THB", "-USDT")):
-        return _SIM_FACTORS["CRYPTO"]
-    if s in ("GC=F", "SI=F", "GLD", "IAU"):
-        return _SIM_FACTORS["GOLD"]
-    return _SIM_FACTORS["US"]
-
-
-def _sim_beta(asset: "pd.Series", factor: "pd.Series") -> tuple[float, float, int]:
-    """(β, residual daily σ, n) from date-joined log returns (last 250)."""
-    df = pd.concat([asset.rename("a"), factor.rename("f")], axis=1).dropna()
-    df = np.log(df / df.shift(1)).dropna().iloc[-250:]
-    n = len(df)
-    if n < price_frames.MIN_HISTORY_DAYS:
-        return 1.0, 0.02, n
-    var = float(df["f"].var())
-    beta = float(df["a"].cov(df["f"]) / var) if var > 0 else 1.0
-    resid = float((df["a"] - beta * df["f"]).std())
-    return beta, max(resid, 0.001), n
-
-
-def _sim_key(row: dict) -> str:
-    return f"{row.get('account_id') or ''}|{row['yf_symbol']}"
-
-
-def _sim_inputs(account_id: Optional[str], fresh: bool = False) -> dict:
-    """Everything the simulator needs that is slow to get: the guard snapshot
-    (positions, stops, flags), β / residual vol per holding and the factor
-    covariance. Cached 10 min — the simulation itself is cheap and re-runs
-    for every what-if the user ticks."""
-    import stop_sim
-
-    key = f"inputs:{account_id or 'all'}"
-    hit = None if fresh else _sim_cache.get(key)
-    if hit is not None:
-        return hit
-
-    snap = guard_book.snapshot(account_id, "THB")
-    rows = snap.get("positions", [])
-    if not rows:
-        return {"rows": [], "holdings": [], "note": "no open positions"}
-
-    factor_of = {r["yf_symbol"]: _sim_factor_for(r["yf_symbol"]) for r in rows}
-    factors = sorted(set(factor_of.values()))
-    close = price_frames.fetch_close_frame(sorted(set(factor_of) | set(factors) | {_SIM_TH_FALLBACK}), 400)
-    th = _SIM_FACTORS["TH"]
-    if th in factors and (th not in close.columns
-                          or close[th].dropna().shape[0] < price_frames.MIN_HISTORY_DAYS):
-        factor_of = {k: (_SIM_TH_FALLBACK if v == th else v) for k, v in factor_of.items()}
-        factors = sorted(set(factor_of.values()))
-
-    holdings, thin = [], []
-    for r in rows:
-        f = factor_of[r["yf_symbol"]]
-        if r["yf_symbol"] in close.columns and f in close.columns:
-            beta, resid, n = _sim_beta(close[r["yf_symbol"]], close[f])
-        else:
-            beta, resid, n = 1.0, 0.02, 0
-        if n < price_frames.MIN_HISTORY_DAYS:
-            thin.append(r["symbol"])
-        holdings.append(stop_sim.Holding(
-            symbol=r["symbol"], value=float(r["market_value"]), price=float(r["price"]),
-            stop=float(r["stop"]) if r.get("stop") else None,
-            factor=f, beta=beta, resid_vol=resid, key=_sim_key(r),
-        ))
-
-    fr, _ = price_frames.aligned_returns([f for f in factors if f in close.columns], 252)
-    usable = list(fr.columns)
-    missing = [f for f in factors if f not in usable]
-    if missing:
-        # A factor with no history: treat it as independent with 1.5%/day.
-        cov = np.eye(len(factors)) * 0.015 ** 2
-        if usable:
-            sub = np.cov(fr[usable].values, rowvar=False).reshape(len(usable), len(usable))
-            ix = [factors.index(u) for u in usable]
-            cov[np.ix_(ix, ix)] = sub
-    else:
-        cov = np.cov(fr[factors].values, rowvar=False).reshape(len(factors), len(factors))
-
-    out = {
-        "rows": rows, "holdings": holdings, "cov": cov, "factors": factors,
-        "missing": missing, "thin": thin,
-        "cash": float(snap.get("cash_value") or 0.0), "as_of": snap.get("as_of"),
-    }
-    _sim_cache.set(key, out)
-    return out
-
-
-def _sim_run(inp: dict, horizon: int, n_paths: int,
-             scale: Optional[list[float]] = None, follow_stops: bool = True,
-             market: str = "sd") -> dict:
-    import stop_sim
-
-    cov, factors = inp["cov"], inp["factors"]
-    out = stop_sim.simulate(
-        inp["holdings"], cov, factors, cash=inp["cash"],
-        horizon=horizon, n_paths=n_paths, scale=scale, follow_stops=follow_stops,
-        market=market,
-    )
-    fvol = np.sqrt(np.diag(cov))
-    out["factors"] = [
-        {"key": f, "label": _SIM_FACTOR_LABEL.get(f, f),
-         "daily_vol_pct": round(float(fvol[i]) * 100, 3),
-         "sd_horizon_pct": round(float(np.expm1(fvol[i] * np.sqrt(horizon))) * 100, 2),
-         "estimated": f not in inp["missing"]}
-        for i, f in enumerate(factors)
-    ]
-    out["thin_history"] = inp["thin"]
-    out["base_currency"] = "THB"
-    out["as_of"] = inp["as_of"]
-    return out
-
-
 @router.get("/stop-sim")
 def get_stop_sim(
     account_id: Optional[str] = Query(None),
@@ -1592,287 +1154,21 @@ def get_stop_sim(
     factor co-movement from their joint history. Model + caveats:
     backend/stop_sim.py. The UI uses POST /what-if-sim, which is this with trades.
     """
-    inp = _sim_inputs(account_id, fresh)
-    if not inp["holdings"]:
-        return {"scenarios": [], "holdings": [], "note": inp.get("note", "no open positions")}
-    return _sim_run(inp, horizon, n_paths)
-
-
-class WhatIfSimIn(BaseModel):
-    account_id: Optional[str] = None
-    horizon: int = Field(20, ge=5, le=120)
-    n_paths: int = Field(1000, ge=100, le=5000)
-    # key (account|yf_symbol) → shares after the trade. Missing = unchanged.
-    target_volume: dict[str, float] = Field(default_factory=dict)
-    follow_stops: bool = True
-    # "sd" = market pinned at +1/0/−1/−2 SD; "random" = market not pinned.
-    market: Literal["sd", "random"] = "sd"
-    fresh: bool = False
-
-
-def _what_if_suggestions(rows: list[dict]) -> list[dict]:
-    """The guard's own advice, as trades: sell what broke its stop, cut what is
-    over the single-name cap back to the cap. ERC trims come from
-    /risk/metrics (`trim_signals`) and are merged in by the UI."""
-    import trade_guard
-
-    total = sum(float(r["market_value"]) for r in rows) or 0.0
-    out = []
-    for r in rows:
-        key, vol = _sim_key(r), float(r["volume"])
-        if "STOP_HIT" in (r.get("flags") or []):
-            out.append({"key": key, "code": "STOP_HIT", "target_volume": 0.0,
-                        "text": f"ขายทั้งหมด — หลุด stop {trade_guard.fmt_px(r['stop'])}",
-                        "overridden": bool(r.get("override"))})
-        if "OVERWEIGHT" in (r.get("flags") or []) and total > 0 and r["market_value"] > 0:
-            cap_value = trade_guard.MAX_WEIGHT * total
-            target = vol * min(1.0, cap_value / float(r["market_value"]))
-            out.append({"key": key, "code": "OVERWEIGHT", "target_volume": round(target, 7),
-                        "text": f"ลดเหลือ {trade_guard.MAX_WEIGHT * 100:g}% ของพอร์ต "
-                                f"(ตอนนี้ {r['weight_pct']:.1f}%)",
-                        "overridden": bool(r.get("override"))})
-    return out
+    return book_stop_sim.stops(account_id, horizon, n_paths, fresh)
 
 
 @router.post("/what-if-sim")
-def post_what_if_sim(body: WhatIfSimIn):
+def post_what_if_sim(body: book_stop_sim.WhatIfSimIn):
     """The real book, two ways, over +1 / 0 / −1 / −2 SD markets:
     DO (`disciplined`) = the trades in `target_volume` filled today at today's
     price (no fees), then stops obeyed if `follow_stops`; DON'T (`hold`) = the
     book exactly as it is, held. Same random draws for both, so the gap
     between them is the decision and nothing else. Model: backend/stop_sim.py.
     """
-    inp = _sim_inputs(body.account_id, body.fresh)
-    if not inp["holdings"]:
-        return {"scenarios": [], "holdings": [], "positions": [], "suggestions": [],
-                "note": inp.get("note", "no open positions")}
-    rows_by_key = {_sim_key(r): r for r in inp["rows"]}
-    scale = []
-    for h in inp["holdings"]:
-        vol = float(rows_by_key[h.key]["volume"])
-        tgt = body.target_volume.get(h.key)
-        scale.append(1.0 if tgt is None or vol <= 0 else max(float(tgt), 0.0) / vol)
-    out = _sim_run(inp, body.horizon, body.n_paths, scale=scale,
-                   follow_stops=body.follow_stops, market=body.market)
-    out["positions"] = [
-        {"key": _sim_key(r), "account_id": r.get("account_id"), "symbol": r["symbol"],
-         "yf_symbol": r["yf_symbol"], "currency": r.get("currency"), "sector": r.get("sector"),
-         "volume": r["volume"], "price": r["price"], "entry_price": r["entry_price"],
-         "stop": r["stop"], "stop_source": r.get("stop_source"), "to_stop_pct": r.get("to_stop_pct"),
-         "market_value": r["market_value"], "weight_pct": r["weight_pct"],
-         "return_pct": r.get("return_pct"), "flags": r.get("flags") or [],
-         "override": bool(r.get("override"))}
-        for r in inp["rows"]
-    ]
-    out["suggestions"] = _what_if_suggestions(inp["rows"])
-    return out
+    return book_stop_sim.what_if(body)
 
 
 # ── Monte Carlo (filtered historical simulation) ─────────────────────────────
-
-MC_WINDOW_DAYS = 750          # ~3y of whole days to draw from
-_mc_cache: TTLCache = TTLCache(ttl=600, maxsize=64)
-
-
-def _mc_book_stamp(account_id: Optional[str]) -> str:
-    """What is held, as a short hash: open stock lots (account, symbol, shares)
-    and open option lots. Part of the cache key, so a buy or a sell is in the
-    next run instead of waiting out the 10 minutes."""
-    import hashlib
-
-    where, params = account_scope.and_where(account_id)
-    with get_db() as conn:
-        rows = [tuple(r) for r in conn.execute(
-            "SELECT account_id, symbol, ROUND(SUM(volume), 7) FROM trades "
-            f"WHERE win_loss = 'P'{where} GROUP BY account_id, symbol ORDER BY 1, 2", params)]
-        try:
-            rows += [tuple(r) for r in conn.execute(
-                "SELECT account_id, occ_symbol, ROUND(SUM(quantity), 7) FROM v_option_open_lots "
-                f"WHERE 1 = 1{where} GROUP BY account_id, occ_symbol ORDER BY 1, 2", params)]
-        except Exception as exc:
-            # no option tables: stocks alone decide
-            warn_unless_absent(logger, exc, "option lots missing from the Monte Carlo stamp")
-    return hashlib.md5(repr(rows).encode()).hexdigest()[:12]
-
-
-def _daily_moves(px: "pd.Series", calendar: "pd.DatetimeIndex") -> np.ndarray:
-    """Simple return of a price series on each day of `calendar`, in its own unit:
-    0 on a day it did not trade, NaN before it was listed."""
-    p = px.dropna().sort_index()
-    p = p.reindex(p.index.union(calendar)).ffill()
-    return (p / p.shift(1) - 1).where(p.shift(1).notna()).reindex(calendar).to_numpy(dtype=float)
-
-
-def _mc_options(lots: list[dict], keep: list[str], close: "pd.DataFrame", calendar: "pd.DatetimeIndex",
-                factor_Z: np.ndarray, base: str, scale: float) -> tuple[Optional[dict], dict[str, float]]:
-    """The open option lots as port_mc prices them along a path, and what stays
-    outside: {symbol: delta notional} of the lots that cannot be priced (no IV, no
-    spot, past expiry), which go on moving like shares.
-
-    Each underlying gets a column in its own currency and each currency one, on the
-    holdings' days."""
-    import option_contract
-    import port_mc
-    import risk_free
-
-    cols: dict[str, int] = {}
-    moves, factors, out = [], [], []
-    linear: dict[str, float] = {}
-    today = date.today()
-
-    def column(key: str, series: "pd.Series", factor: np.ndarray) -> int:
-        if key not in cols:
-            cols[key] = len(moves)
-            moves.append(_daily_moves(series, calendar))
-            factors.append(factor)
-        return cols[key]
-
-    for o in lots:
-        sym = str(o.get("underlying") or "").strip().upper()
-        if sym not in keep:
-            continue
-        ccy = normalize_currency(o.get("currency") or base)
-        try:
-            fx = price_frames.fx_close(ccy, base, MC_WINDOW_DAYS) if ccy != base else None
-        except price_frames.FxHistoryMissing:
-            fx = None                   # not `ok` below: the lot goes by its delta
-        try:
-            expiry = date.fromisoformat(str(o.get("expiry") or "")[:10])
-        except ValueError:
-            expiry = None
-        ok = (expiry is not None and expiry >= today and not o.get("expired") and (ccy == base or fx is not None)
-              and all((o.get(k) or 0) > 0 for k in ("spot", "strike", "implied_volatility", "mark")))
-        if not ok:
-            linear[sym] = linear.get(sym, 0.0) + float(o.get("delta_notional_base") or 0.0)
-            continue
-        j = keep.index(sym)
-        spot_col = column(sym, close[sym], factor_Z[:, j])
-        fx_col = column(f"{ccy}/{base}", fx, np.full(len(calendar), np.nan)) if fx is not None else -1
-        size = float(o["quantity"]) * float(o.get("multiplier") or 100.0)
-        out.append(port_mc.OptionLot(
-            owner=j, spot_col=spot_col, fx_col=fx_col, units=size * convert_amount(1.0, ccy, base) * scale,
-            spot=float(o["spot"]), strike=float(o["strike"]), iv=float(o["implied_volatility"]),
-            mark=float(o["mark"]), is_call=str(o.get("option_type")).lower() == "call",
-            american=option_contract.exercise_style(sym) == option_contract.AMERICAN, expiry=expiry))
-    if not out:
-        return None, linear
-    Z, s2, lr = port_mc.garch_filter(np.column_stack(moves))
-    Z, _ = port_mc.backfill(Z, np.column_stack(factors))
-    return {"lots": out, "Z": Z, "s2": s2, "lr": lr, "rate": risk_free.continuous(), "today": today}, linear
-
-
-def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dict:
-    """The slow half of a Monte Carlo run: the book as held (positions, cash,
-    option deltas) and ~3y of base-currency daily returns filtered into
-    residual days. Cached 10 min per book — a trade changes the book stamp and
-    so builds new inputs at once; prices and cash refresh with the 10 minutes.
-    The simulation itself takes ~0.1 s and re-runs for every horizon / path
-    count / volatility choice."""
-    import port_mc
-
-    key = f"in:{account_id or 'all'}:{base}:{_mc_book_stamp(account_id)}"
-    hit = None if fresh else _mc_cache.get(key)
-    if hit is not None:
-        return hit
-
-    positions = risk_inputs.open_positions_priced(account_id)
-    try:
-        summ = book_summary.summary(base_currency=base, account_id=account_id)
-    except Exception as exc:
-        logger.warning("book summary missing from Monte Carlo: %s", exc)
-        summ = None
-    cash, opt = risk_inputs.extras(account_id, base, summ)
-
-    # Same book as /risk/metrics: one row per market symbol, base-currency value.
-    lot_values, totals, held = risk_inputs.book_of(positions, opt, cash, base)
-    value = {e["key"]: e["net"] for e in held}
-    label = {e["key"]: e["label"] for e in held}
-    ccy = {e["key"]: e["currency"] for e in held}
-    option_value = sum(e["options"] for e in held)
-    nav = totals["risk_nav"]
-    by_account: dict[str, dict[str, float]] = {}
-    for pos, v in zip(positions, lot_values):
-        sym = risk_inputs.position_yf_symbol(pos)
-        if sym and v:
-            acct = by_account.setdefault(str(pos["account_id"]), {})
-            acct[sym] = acct.get(sym, 0.0) + v
-    deltas = {e["key"]: e["options"] for e in held if e["options"]}
-    if deltas:
-        by_account["options Δ"] = deltas
-    if not value or nav <= 0:
-        return {"symbols": [], "note": "no open positions"}
-
-    symbols = list(value)
-    factor_of = {s: _sim_factor_for(s) for s in symbols}
-    extra = sorted(set(factor_of.values()) - set(symbols))
-    # A joint download can come back without one of its symbols (yfinance's
-    # shared result dict, see `price_frames.fetch_close_frame`) and the frame is then cached
-    # for 5 min. Here that would silently drop a holding from the simulation,
-    # so whatever is missing is asked for once more on its own.
-    close = price_frames.fetch_close_frame(symbols + extra, MC_WINDOW_DAYS)
-    lost = [s for s in symbols + extra if s not in close.columns or not close[s].notna().any()]
-    if lost and not close.empty:
-        again = price_frames.fetch_close_frame(lost, MC_WINDOW_DAYS)
-        found = [s for s in lost if s in again.columns and again[s].notna().any()]
-        if found:
-            close = close.drop(columns=[s for s in found if s in close.columns]).join(
-                again[found], how="outer").sort_index()
-    rets, excluded = price_frames.aligned_returns(symbols + extra, MC_WINDOW_DAYS, ccy_map=ccy,
-                                      base_currency=base, common_only=False, close=close)
-    keep = [s for s in symbols if s in rets.columns]
-    excluded = [e for e in excluded if e["symbol"] in value]
-    for e in excluded:
-        e["weight_pct"] = round(100 * value[e["symbol"]] / nav, 2)
-        e["symbol"] = label.get(e["symbol"], e["symbol"])
-    if not keep:
-        why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
-        return {"symbols": [], "note": ", ".join(why) or "no price history", "excluded": excluded}
-
-    cols = keep + [f for f in extra if f in rets.columns]
-    col_of = {c: i for i, c in enumerate(cols)}
-    R = np.expm1(rets[cols].values)             # simple returns — port_mc's unit
-    Z_all, s2_all, lr_all = port_mc.garch_filter(R)
-    n = len(keep)
-    factor_Z = np.column_stack([
-        Z_all[:, col_of[factor_of[s]]] if factor_of[s] in col_of else np.full(len(R), np.nan)
-        for s in keep
-    ])
-    Z, filled = port_mc.backfill(Z_all[:, :n], factor_Z)
-
-    # No history = no simulation: those names lend their exposure to the rest,
-    # as /risk/metrics does, so the invested share of the book stays what it is.
-    exposure = np.array([value[s] for s in keep])
-    scale = sum(value.values()) / exposure.sum() if excluded and abs(exposure.sum()) > 1e-9 else 1.0
-    groups = {
-        acct: np.array([vals.get(s, 0.0) for s in keep]) * scale
-        for acct, vals in by_account.items()
-    } if len(by_account) > 1 else {}
-
-    # The options priced along the paths leave the linear book; `exposure` keeps
-    # them as delta, for the weights shown and for ขาลง (bear_paths).
-    options, linear = _mc_options(opt, keep, close, rets.index, factor_Z, base, scale)
-    delta_of = {e["key"]: e["options"] for e in held}
-    repriced = np.array([(delta_of[s] - linear.get(s, 0.0)) if options else 0.0 for s in keep])
-    if options and "options Δ" in groups:
-        left = groups.pop("options Δ") - repriced * scale
-        if np.abs(left).max() > 0.005:
-            groups["options Δ"] = left
-
-    out = {
-        "symbols": keep, "labels": [label[s] for s in keep],
-        "linear_exposure": (exposure - repriced) * scale, "options": options,
-        "factors": [_SIM_FACTOR_LABEL.get(factor_of[s], factor_of[s]) for s in keep],
-        "exposure": exposure * scale, "nav": float(nav), "cash": float(cash or 0.0),
-        "option_delta_value": float(option_value),
-        "Z": Z, "s2": s2_all[:n], "lr": lr_all[:n], "groups": groups,
-        "history_days": (~np.isnan(R[:, :n])).sum(axis=0).tolist(), "filled": filled.tolist(),
-        "window_days": int(len(R)), "window_from": rets.index[0].strftime("%Y-%m-%d"),
-        "as_of": rets.index[-1].strftime("%Y-%m-%d"),
-        "excluded": excluded, "stamp": time.time(),
-    }
-    _mc_cache.set(key, out)
-    return out
-
 
 @router.get("/monte-carlo")
 def get_monte_carlo(
@@ -1893,58 +1189,7 @@ def get_monte_carlo(
 
     Model + why + speed: backend/port_mc.py (filtered historical simulation).
     """
-    import port_mc
-
-    base = report_currency(base_currency)
-    scope = None if account_scope.is_all(account_id) else account_id
-    inp = _mc_inputs(scope, base, fresh)
-    if not inp.get("symbols"):
-        return {"holdings": [], "note": inp.get("note", "no open positions"),
-                "excluded": inp.get("excluded", [])}
-
-    key = f"out:{scope or 'all'}:{base}:{inp['stamp']}:{horizon}:{n_paths}:{vol}:{drift_annual_pct}"
-    hit = _mc_cache.get(key)
-    if hit is not None:
-        return hit
-
-    t0 = time.perf_counter()
-    book = inp["options"]
-    options = book and port_mc.OptionBook(
-        lots=book["lots"], Z=book["Z"], s2_start=book["s2"] if vol == "current" else book["lr"],
-        lr_var=book["lr"], rate=book["rate"], today=book["today"])
-    out = port_mc.simulate(
-        inp["linear_exposure"], inp["nav"], inp["Z"],
-        inp["s2"] if vol == "current" else inp["lr"], inp["lr"],
-        horizon=horizon, n_paths=n_paths,
-        drift_daily=math.log1p(drift_annual_pct / 100) / 252,
-        groups=inp["groups"], options=options,
-    )
-    elapsed = (time.perf_counter() - t0) * 1000
-
-    nav = inp["nav"]
-    assets = out.pop("assets")
-    out["holdings"] = sorted((
-        {"symbol": inp["labels"][j], "yf_symbol": s,
-         "exposure": round(float(inp["exposure"][j]), 2),
-         "weight_pct": round(float(inp["exposure"][j]) / nav * 100, 2),
-         "vol_now_pct": round(float(np.sqrt(inp["s2"][j] * 252)) * 100, 1),
-         "vol_longrun_pct": round(float(np.sqrt(inp["lr"][j] * 252)) * 100, 1),
-         "history_days": inp["history_days"][j], "filled_days": inp["filled"][j],
-         "factor": inp["factors"][j], **assets[j]}
-        for j, s in enumerate(inp["symbols"])
-    ), key=lambda h: -h["tail_share_pct"])
-    out.update({
-        "model": "FHS", "vol": vol, "drift_annual_pct": drift_annual_pct,
-        "account_id": scope or "all", "base_currency": base,
-        "nav": round(nav, 2), "cash": round(inp["cash"], 2),
-        "option_delta_value": round(inp["option_delta_value"], 2),
-        "option_lots": len(book["lots"]) if book else 0,
-        "option_value": round(sum(o.units * o.mark for o in book["lots"]), 2) if book else 0.0,
-        "window_days": inp["window_days"], "window_from": inp["window_from"], "as_of": inp["as_of"],
-        "excluded": inp["excluded"], "elapsed_ms": round(elapsed, 1),
-    })
-    _mc_cache.set(key, out)
-    return out
+    return book_monte_carlo.monte_carlo(account_id, horizon, n_paths, vol, drift_annual_pct, base_currency, fresh)
 
 
 # ── Take-profit rebalance ────────────────────────────────────────────────────
@@ -2076,38 +1321,8 @@ def get_bear_paths(
     """The book as held, run through random paths that hold MORE losing days
     than winning ones, at 3 / 5 / 7 / 21 / 42 trading days — with a neutral run
     beside each. A stress, not a forecast. Model: backend/bear_paths.py; inputs
-    are the Monte Carlo's (`_mc_inputs`)."""
-    import bear_paths
-
-    base = report_currency(base_currency)
-    scope = None if account_scope.is_all(account_id) else account_id
-    inp = _mc_inputs(scope, base, fresh)
-    if not inp.get("symbols"):
-        return {"horizons": [], "note": inp.get("note", "no open positions"),
-                "excluded": inp.get("excluded", [])}
-
-    key = f"bear:{scope or 'all'}:{base}:{inp['stamp']}:{p_down}:{n_paths}:{vol}"
-    hit = _mc_cache.get(key)
-    if hit is not None:
-        return hit
-
-    t0 = time.perf_counter()
-    try:
-        out = bear_paths.simulate(
-            inp["exposure"], inp["nav"], inp["Z"],
-            inp["s2"] if vol == "current" else inp["lr"], inp["lr"],
-            p_down=p_down, n_paths=n_paths, labels=inp["labels"],
-        )
-    except ValueError as e:
-        return {"horizons": [], "note": str(e), "excluded": inp.get("excluded", [])}
-    out.update({
-        "model": "FHS, down-tilted", "vol": vol, "account_id": scope or "all", "base_currency": base,
-        "nav": round(inp["nav"], 2), "cash": round(inp["cash"], 2),
-        "window_days": inp["window_days"], "window_from": inp["window_from"], "as_of": inp["as_of"],
-        "excluded": inp["excluded"], "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
-    })
-    _mc_cache.set(key, out)
-    return out
+    are the Monte Carlo's (`book_monte_carlo.inputs`)."""
+    return book_monte_carlo.bear(account_id, p_down, n_paths, vol, base_currency, fresh)
 
 
 # ── Factor exposure + risk budget ────────────────────────────────────────────
