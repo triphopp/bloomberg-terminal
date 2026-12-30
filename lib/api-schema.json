@@ -539,6 +539,99 @@
         "title": "BookTotalsOut",
         "type": "object"
       },
+      "BreadthCount": {
+        "additionalProperties": false,
+        "properties": {
+          "down": {
+            "description": "below both the 50-day and the 200-day average",
+            "title": "Down",
+            "type": "integer"
+          },
+          "mixed": {
+            "description": "between the two",
+            "title": "Mixed",
+            "type": "integer"
+          },
+          "up": {
+            "description": "above both",
+            "title": "Up",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "down",
+          "mixed",
+          "up"
+        ],
+        "title": "BreadthCount",
+        "type": "object"
+      },
+      "BreadthDay": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "local": {
+            "description": "markets falling, each in its own currency",
+            "title": "Local",
+            "type": "integer"
+          },
+          "usd": {
+            "description": "markets falling, counted in US dollars",
+            "title": "Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "local",
+          "usd"
+        ],
+        "title": "BreadthDay",
+        "type": "object"
+      },
+      "BreadthMarket": {
+        "additionalProperties": false,
+        "properties": {
+          "local": {
+            "enum": [
+              "down",
+              "mixed",
+              "up"
+            ],
+            "title": "Local",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "the US-listed country fund that stands for the market",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "usd": {
+            "enum": [
+              "down",
+              "mixed",
+              "up"
+            ],
+            "title": "Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "local",
+          "usd"
+        ],
+        "title": "BreadthMarket",
+        "type": "object"
+      },
       "BrokerBalance": {
         "additionalProperties": false,
         "properties": {
@@ -11219,6 +11312,112 @@
           "totals"
         ],
         "title": "SubscriptionsOut",
+        "type": "object"
+      },
+      "WorldBreadth": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "description": "the closed US session the counts are of",
+            "title": "As Of",
+            "type": "string"
+          },
+          "history": {
+            "description": "the last 252 sessions, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/BreadthDay"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "local": {
+            "$ref": "#/components/schemas/BreadthCount"
+          },
+          "markets": {
+            "items": {
+              "$ref": "#/components/schemas/BreadthMarket"
+            },
+            "title": "Markets",
+            "type": "array"
+          },
+          "missing": {
+            "description": "markets without enough prices",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "usd": {
+            "$ref": "#/components/schemas/BreadthCount"
+          }
+        },
+        "required": [
+          "as_of",
+          "total",
+          "local",
+          "usd",
+          "markets",
+          "missing",
+          "history"
+        ],
+        "title": "WorldBreadth",
+        "type": "object"
+      },
+      "WorldBreadthOut": {
+        "additionalProperties": false,
+        "description": "GET /api/world-breadth — our own count, context only: not in the TAIL risk level.",
+        "properties": {
+          "breadth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorldBreadth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until the first pull is in"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pending": {
+            "description": "prices are being read now — ask again shortly",
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          }
+        },
+        "required": [
+          "breadth",
+          "error",
+          "pulled",
+          "pending"
+        ],
+        "title": "WorldBreadthOut",
         "type": "object"
       }
     }

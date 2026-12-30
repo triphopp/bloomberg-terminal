@@ -279,6 +279,59 @@ export interface components {
              */
             unpriced: number;
         };
+        /** BreadthCount */
+        BreadthCount: {
+            /**
+             * Down
+             * @description below both the 50-day and the 200-day average
+             */
+            down: number;
+            /**
+             * Mixed
+             * @description between the two
+             */
+            mixed: number;
+            /**
+             * Up
+             * @description above both
+             */
+            up: number;
+        };
+        /** BreadthDay */
+        BreadthDay: {
+            /** Date */
+            date: string;
+            /**
+             * Local
+             * @description markets falling, each in its own currency
+             */
+            local: number;
+            /**
+             * Usd
+             * @description markets falling, counted in US dollars
+             */
+            usd: number;
+        };
+        /** BreadthMarket */
+        BreadthMarket: {
+            /**
+             * Local
+             * @enum {string}
+             */
+            local: "down" | "mixed" | "up";
+            /** Name */
+            name: string;
+            /**
+             * Symbol
+             * @description the US-listed country fund that stands for the market
+             */
+            symbol: string;
+            /**
+             * Usd
+             * @enum {string}
+             */
+            usd: "down" | "mixed" | "up";
+        };
         /** BrokerBalance */
         BrokerBalance: {
             /**
@@ -4535,6 +4588,47 @@ export interface components {
              */
             items: components["schemas"]["SubscriptionOut"][];
             totals: components["schemas"]["SubscriptionTotalsOut"];
+        };
+        /** WorldBreadth */
+        WorldBreadth: {
+            /**
+             * As Of
+             * @description the closed US session the counts are of
+             */
+            as_of: string;
+            /**
+             * History
+             * @description the last 252 sessions, oldest first
+             */
+            history: components["schemas"]["BreadthDay"][];
+            local: components["schemas"]["BreadthCount"];
+            /** Markets */
+            markets: components["schemas"]["BreadthMarket"][];
+            /**
+             * Missing
+             * @description markets without enough prices
+             */
+            missing: string[];
+            /** Total */
+            total: number;
+            usd: components["schemas"]["BreadthCount"];
+        };
+        /**
+         * WorldBreadthOut
+         * @description GET /api/world-breadth — our own count, context only: not in the TAIL risk level.
+         */
+        WorldBreadthOut: {
+            /** @description null until the first pull is in */
+            breadth: components["schemas"]["WorldBreadth"] | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Pending
+             * @description prices are being read now — ask again shortly
+             */
+            pending: boolean;
+            /** Pulled */
+            pulled: string | null;
         };
     };
     responses: never;

@@ -33,6 +33,8 @@
 //!               shared bars, the heaviest strikes, walls, zero gamma (proxy_levels.py; no twin)
 //!   errlog — logs/errors.jsonl: one group per problem, repeats counted, rotation, and the
 //!            report over it (error_log.py, scripts/error_report.py; no twin)
+//!   breadth — markets below / above both their 50- and 200-day averages, per day, in dollars or
+//!             in their own currency (world_breadth.py; no twin)
 //!   peers — a company's place among others per measure, the middle and quarter marks, the
 //!           companies nearest in size (peers.py; no twin)
 //!
@@ -43,6 +45,7 @@ use pyo3::prelude::*;
 
 mod acct;
 mod book;
+mod breadth;
 mod eps;
 mod errlog;
 mod evstudy;
@@ -128,6 +131,9 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let errlog_mod = PyModule::new(py, "errlog")?;
     errlog::register(&errlog_mod)?;
     m.add_submodule(&errlog_mod)?;
+    let breadth_mod = PyModule::new(py, "breadth")?;
+    breadth::register(&breadth_mod)?;
+    m.add_submodule(&breadth_mod)?;
     let peers_mod = PyModule::new(py, "peers")?;
     peers::register(&peers_mod)?;
     m.add_submodule(&peers_mod)?;

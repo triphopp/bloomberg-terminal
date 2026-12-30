@@ -102,7 +102,7 @@ export interface Card {
   /** Second line: what else sits behind the answer. */
   note: string;
   move: Move;
-  /** What the move is in words, e.g. "+0.10pp ใน 3 เดือน". */
+  /** What the move is in words, e.g. "+0.10pp in 3 months". */
   moveText: string;
   spark: Point[];
   /** What the spark draws. */
@@ -123,7 +123,7 @@ const sgn = (v: number, dp: number, unit = "") => `${v > 0 ? "+" : ""}${v.toFixe
 
 function moveWords(m: Move, dp: number, unit: string): string {
   if (m.delta == null) return "";
-  return `${sgn(m.delta, dp, unit)} ใน 3 เดือน`;
+  return `${sgn(m.delta, dp, unit)} in 3 months`;
 }
 
 export function ruleDistances(ids: Map<string, BriefIndicator>): RuleDistance[] {
@@ -149,15 +149,15 @@ function cardNow(ids: Map<string, BriefIndicator>): Card | null {
   const m = move(nearest.id, ind.history, nearest.id === "sahm" ? 0.02 : 0);
   return {
     key: "now",
-    question: "RECESSION เริ่มแล้วหรือยัง",
-    answer: on === 0 ? "ยังไม่มีสัญญาณ" : on >= 2 ? "กฎหลายตัวติดแล้ว" : "กฎ 1 ตัวติด",
+    question: "Has a recession started?",
+    answer: on === 0 ? "No sign of one" : on >= 2 ? `${on} rules say yes` : "One rule says yes",
     tone: on === 0 ? (nearest.progress >= 0.6 ? "watch" : "good") : "bad",
-    figure: `ใกล้เส้นที่สุด: ${nearest.label} ${sgn(nearest.value, dp, unit)} (เส้น ${RULE_LINES[nearest.id].text})`,
-    note: `กฎ real-time ติด ${on}/${rules.length} · ${Math.round(nearest.progress * 100)}% ของทางถึงเส้น`,
+    figure: `Nearest to its line: ${nearest.label} ${sgn(nearest.value, dp, unit)} (line ${RULE_LINES[nearest.id].text})`,
+    note: `${on}/${rules.length} real-time rules on · ${Math.round(nearest.progress * 100)}% of the way to the line`,
     move: m,
     moveText: moveWords(m, dp, unit),
     spark: (ind.history ?? []).slice(-24),
-    sparkLabel: `${nearest.label} · เส้น ${RULE_LINES[nearest.id].text}`,
+    sparkLabel: `${nearest.label} · line ${RULE_LINES[nearest.id].text}`,
     sparkLine: RULE_LINES[nearest.id].line,
     as_of: ind.as_of ?? "",
     dots: rules.map((r) => ({ label: r.label, on: r.on, progress: r.progress })),
@@ -175,21 +175,27 @@ function cardAhead(ids: Map<string, BriefIndicator>): Card | null {
   const tone: Tone =
     inverted || (p ?? 0) >= 30 ? "bad" : cliBad || (p ?? 0) >= 20 ? "watch" : "good";
   const answer =
-    p == null ? (cli?.state ?? "NO DATA") : p >= 30 ? "เสี่ยงสูง" : p >= 20 ? "เริ่มน่าห่วง" : "ต่ำ";
+    p == null
+      ? (cli?.state ?? "NO DATA")
+      : p >= 30
+        ? "High risk"
+        : p >= 20
+          ? "Rising risk"
+          : "Low risk";
   return {
     key: "ahead",
-    question: "12 เดือนข้างหน้า",
+    question: "Is one coming within 12 months?",
     answer,
     tone,
     figure:
       p == null
         ? "yield curve —"
-        : `P(recession 12M) ${p.toFixed(0)}% · 10Y−3M ${curve?.value == null ? "—" : sgn(curve.value, 2, "pp")}`,
-    note: `${inverted ? "curve กลับหัว" : "curve ไม่กลับหัว"} · OECD CLI ${cli?.state ?? "—"}${cli?.detail ? ` (${cli.detail})` : ""}`,
+        : `Chance ${p.toFixed(0)}% · 10Y−3M ${curve?.value == null ? "—" : sgn(curve.value, 2, "pp")}`,
+    note: `${inverted ? "Curve inverted" : "Curve not inverted"} · OECD CLI ${cli?.state ?? "—"}${cli?.detail ? ` (${cli.detail})` : ""}`,
     move: m,
-    moveText: m.delta == null ? "" : `${sgn(m.delta, 0, "pt")} ใน 3 เดือน`,
+    moveText: m.delta == null ? "" : `${sgn(m.delta, 0, "pt")} in 3 months`,
     spark: (curve?.probability_history ?? []).slice(-24),
-    sparkLabel: "P(12M) 24M · เส้น 30%",
+    sparkLabel: "Chance, 24 months · line 30%",
     sparkLine: 30,
     as_of: curve?.as_of ?? cli?.as_of ?? "",
   };
@@ -206,19 +212,19 @@ function cardPrices(ids: Map<string, BriefIndicator>): Card | null {
     policy?.value == null
       ? ""
       : policy.value > 0
-        ? `ดอกเบี้ยนโยบายสูงกว่าระดับระยะยาวของ FOMC ${sgn(policy.value, 2, "pp")}`
-        : `ดอกเบี้ยนโยบายไม่สูงกว่าระดับระยะยาวของ FOMC (${sgn(policy.value, 2, "pp")})`;
+        ? `Policy rate ${sgn(policy.value, 2, "pp")} above the FOMC's longer-run level`
+        : `Policy rate not above the FOMC's longer-run level (${sgn(policy.value, 2, "pp")})`;
   return {
     key: "prices",
-    question: "เงินเฟ้อ vs เป้า Fed",
-    answer: gap > 0.3 ? `เกินเป้า ${sgn(gap, 2, "pp")}` : gap < -0.3 ? "ต่ำกว่าเป้า" : "ใกล้เป้า",
+    question: "Is inflation at the Fed's goal?",
+    answer: gap > 0.3 ? `Above by ${gap.toFixed(2)}pp` : gap < -0.3 ? "Below goal" : "Near goal",
     tone,
-    figure: `PCE ${pce.value.toFixed(2)}% (เป้า 2%)${pce.detail?.includes("core") ? ` · ${pce.detail.split("· ")[1] ?? ""}` : ""}`,
+    figure: `PCE ${pce.value.toFixed(2)}% (goal 2%)${pce.detail?.includes("core") ? ` · ${pce.detail.split("· ")[1] ?? ""}` : ""}`,
     note: fed,
     move: m,
     moveText: moveWords(m, 2, "pp"),
     spark: (pce.history ?? []).slice(-24),
-    sparkLabel: "PCE y/y 24M · เส้น 2%",
+    sparkLabel: "PCE y/y, 24 months · line 2%",
     sparkLine: 2,
     as_of: pce.as_of ?? "",
   };
@@ -230,15 +236,15 @@ function cardMoney(ids: Map<string, BriefIndicator>): Card | null {
   const m = move("nfci", nfci.history, 0.02);
   return {
     key: "money",
-    question: "ภาวะการเงิน",
-    answer: nfci.value > 0 ? "ตึงกว่าปกติ" : "หลวมกว่าปกติ",
+    question: "Is money tight?",
+    answer: nfci.value > 0 ? "Tighter than usual" : "Looser than usual",
     tone: nfci.value > 0 ? "bad" : m.drift === "toward" && nfci.value > -0.2 ? "watch" : "good",
-    figure: `NFCI ${sgn(nfci.value, 2)} (0 = เฉลี่ย, บวก = ตึง)`,
-    note: "สินเชื่อ ตลาดเงิน ตลาดทุน รวมเป็นตัวเดียว (Chicago Fed)",
+    figure: `NFCI ${sgn(nfci.value, 2)} (0 = average, plus = tight)`,
+    note: "Credit, money and capital markets in one figure (Chicago Fed)",
     move: m,
     moveText: moveWords(m, 2, ""),
     spark: (nfci.history ?? []).slice(-52),
-    sparkLabel: "NFCI 52W · เส้น 0",
+    sparkLabel: "NFCI, 52 weeks · line 0",
     sparkLine: 0,
     as_of: nfci.as_of ?? "",
   };
@@ -249,6 +255,6 @@ export function cycleBrief(data: BriefInput): { cards: Card[]; summary: string }
   const cards = [cardNow(ids), cardAhead(ids), cardPrices(ids), cardMoney(ids)].filter(
     (c): c is Card => c != null
   );
-  const summary = cards.map((c) => `${c.question}: ${c.answer}`).join(" · ");
+  const summary = cards.map((c) => `${c.question} ${c.answer}`).join(" · ");
   return { cards, summary };
 }

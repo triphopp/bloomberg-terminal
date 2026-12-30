@@ -348,6 +348,47 @@ class ResearchOut(_Shape):
     pending: list[str] = Field(description="sources being read now — ask again shortly")
 
 
+# ── /api/world-breadth (backend/world_breadth.py) ───────────────────────────
+
+
+class BreadthCount(_Shape):
+    down: int = Field(description="below both the 50-day and the 200-day average")
+    mixed: int = Field(description="between the two")
+    up: int = Field(description="above both")
+
+
+class BreadthMarket(_Shape):
+    symbol: str = Field(description="the US-listed country fund that stands for the market")
+    name: str
+    local: Literal["down", "mixed", "up"]
+    usd: Literal["down", "mixed", "up"]
+
+
+class BreadthDay(_Shape):
+    date: str
+    local: int = Field(description="markets falling, each in its own currency")
+    usd: int = Field(description="markets falling, counted in US dollars")
+
+
+class WorldBreadth(_Shape):
+    as_of: str = Field(description="the closed US session the counts are of")
+    total: int
+    local: BreadthCount
+    usd: BreadthCount
+    markets: list[BreadthMarket]
+    missing: list[str] = Field(description="markets without enough prices")
+    history: list[BreadthDay] = Field(description="the last 252 sessions, oldest first")
+
+
+class WorldBreadthOut(_Shape):
+    """GET /api/world-breadth — our own count, context only: not in the TAIL risk level."""
+
+    breadth: WorldBreadth | None = Field(description="null until the first pull is in")
+    error: str | None
+    pulled: str | None
+    pending: bool = Field(description="prices are being read now — ask again shortly")
+
+
 # ── /api/tape/{symbol}/phase (backend/analytics/gex_phase.py) ───────────────
 
 
@@ -1844,7 +1885,7 @@ SCHEMAS: list[type[BaseModel]] = [
     EpsSeriesOut,
     PeersOut, CompareOut,
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
-    ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
+    ResearchOut, WorldBreadthOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, ReserveOut, RotationOut, RotationThemesOut,

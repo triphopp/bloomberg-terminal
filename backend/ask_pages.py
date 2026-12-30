@@ -53,15 +53,20 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
     },
     "tail": {
         "signals": ("/api/tail-risk/signals", {},
-                    "composite risk level and its six dimensions, named market events and their inputs, event log"),
+                    "NOW tab: composite risk level and its six dimensions, named market events and their inputs, event log"),
         "macro": ("/api/macro", {},
-                  "MACRO CONTEXT: Fed funds and stance, curve, regime, latest inflation / labour / growth prints"),
+                  "BACKDROP tab, MACRO: Fed funds and stance, curve, regime, latest inflation / labour / growth prints"),
         "cycle": ("/api/cycle", {},
-                  "BUSINESS CYCLE: official indicators by their published definitions — NBER, Sahm rule, recession "
+                  "BACKDROP tab, BUSINESS CYCLE: official indicators by their published definitions — NBER, Sahm rule, recession "
                   "probability, CFNAI, GDP-based index, yield-curve probit, OECD CLI phase, output and unemployment gap, "
                   "PCE against the 2% goal, policy rate against the SEP longer-run median and Taylor (1993), NFCI; each "
                   "with its rule, source, track record against NBER recessions and the S&P 500 after past signals; "
                   "WHAT FOLLOWS lines (know / do / don't)"),
+        "breadth": ("/api/world-breadth", {},
+                    "BACKDROP tab, STOCK MARKETS THAT ARE FALLING: of 42 country funds, how many sit below both their "
+                    "50-day and 200-day averages (down), above both (up) or between (mixed), in each market's own "
+                    "currency (local) and in US dollars (usd), which markets, and the count over the past year. Our own "
+                    "count, not BofA's Global Breadth Rule; context, not in the risk level, never a buy or sell signal"),
     },
     "market": {
         "indices": ("/api/market-data", {}, "MARKET MONITOR board: equity indices by region, last and change"),
@@ -702,6 +707,18 @@ def _rotation_members(data: Any, points: int) -> Any:
     }
 
 
+def _breadth(data: Any, points: int) -> Any:
+    """Names by state instead of 42 rows, and one day in ten of the year."""
+    b = data.get("breadth") if isinstance(data, dict) else None
+    if not b:
+        return data
+    names = {way: {state: ", ".join(m["name"] for m in b["markets"] if m[way] == state)
+                   for state in ("down", "mixed", "up")} for way in ("local", "usd")}
+    return {**{k: b[k] for k in ("as_of", "total", "missing")}, "local": b["local"], "usd": b["usd"],
+            "markets": names, "falling_by_day": {d["date"]: f"local {d['local']}, usd {d['usd']}"
+                                                 for d in b["history"][::-1][::10]}}
+
+
 def _iv_minimum(data: Any, points: int) -> Any:
     """Per expiry one row (fit parameters dropped — the minimum and its quality are the answer)."""
     if not isinstance(data, dict) or not isinstance(data.get("slices"), list):
@@ -765,6 +782,7 @@ def _research(data: Any, points: int) -> Any:
 
 _SHAPES: dict[tuple[str, str], Shape] = {
     ("news", "research"): _research,
+    ("tail", "breadth"): _breadth,
     ("options", "iv-min"): _iv_minimum,
     ("market", "rotation_us"): _rotation,
     ("market", "rotation_th"): _rotation,

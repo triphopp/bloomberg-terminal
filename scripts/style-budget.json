@@ -212,14 +212,8 @@
     "components/ceres/views/stock/rate-stress/ScenarioSubTab.tsx": 1,
     "components/ceres/views/stock/rate-stress/index.tsx": 1,
     "components/ceres/views/strategy-builder.tsx": 30,
-    "components/ceres/views/tail-risk-view.tsx": 103,
-    "components/ceres/views/tail/cycle.tsx": 63,
-    "components/ceres/views/tail/decomposition.tsx": 19,
-    "components/ceres/views/tail/macro-context.tsx": 80,
-    "components/ceres/views/tail/market-events.tsx": 17,
-    "components/ceres/views/tail/positioning.tsx": 28,
-    "components/ceres/views/tail/sector-rotation.tsx": 25,
+    "components/ceres/views/tail/market-events.tsx": 3,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4538
+  "styleTotal": 4256
 }

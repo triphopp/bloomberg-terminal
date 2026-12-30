@@ -52,11 +52,12 @@ export const SHAPE_COLOR: Record<VixTermShape, string> = {
 };
 
 export const SHAPE_HINT: Record<VixTermShape, string> = {
-  BACKWARDATION: "VIX 30D สูงกว่า 3M — ตลาดจ่ายค่าประกันระยะใกล้แพงกว่าระยะยาว = ความเครียดจริง",
-  FRONT_KINK: "VIX9D สูงกว่า 30D แต่ 30D ยังไม่เกิน 3M — กลัวเฉพาะไม่กี่วันข้างหน้า (มักมี event) ไม่ใช่ทั้งเส้น",
-  FLAT: "30D กับ 3M ห่างกันไม่ถึง 1% — เส้นแบน",
-  CONTANGO: "ระยะยาวแพงกว่าระยะใกล้ — ภาวะปกติ",
-  NO_DATA: "ไม่มีข้อมูล term structure",
+  BACKWARDATION: "30-day VIX above 3-month: near protection costs more than far — real stress",
+  FRONT_KINK:
+    "9-day VIX above 30-day, 30-day still below 3-month: fear of the next few days, often one event",
+  FLAT: "30-day and 3-month within 1% of each other",
+  CONTANGO: "Far protection costs more than near: the normal state",
+  NO_DATA: "No term structure data",
 };
 
 /** Smallest y-range the curve is drawn over, in VIX points: a 1-point spread

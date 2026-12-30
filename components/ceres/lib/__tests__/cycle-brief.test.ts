@@ -56,15 +56,15 @@ test("four cards answer the four questions from the 2026-11-30 reading", () => {
   assert.deepEqual(
     cards.map((c) => [c.key, c.answer, c.tone]),
     [
-      ["now", "ยังไม่มีสัญญาณ", "good"],
-      ["ahead", "ต่ำ", "good"],
-      ["prices", "เกินเป้า +1.84pp", "bad"],
-      ["money", "หลวมกว่าปกติ", "good"],
+      ["now", "No sign of one", "good"],
+      ["ahead", "Low risk", "good"],
+      ["prices", "Above by 1.84pp", "bad"],
+      ["money", "Looser than usual", "good"],
     ]
   );
   assert.match(cards[0].note, /0\/4/);
   assert.match(cards[2].figure, /core 3\.10%/);
-  assert.match(summary, /RECESSION เริ่มแล้วหรือยัง: ยังไม่มีสัญญาณ/);
+  assert.match(summary, /Has a recession started\? No sign of one/);
 });
 
 test("the nearest rule is the one closest to its own line, not the biggest number", () => {

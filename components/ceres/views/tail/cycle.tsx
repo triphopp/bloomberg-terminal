@@ -22,9 +22,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { apiGet, errorText } from "../../lib/api";
-import { type Card, type Point, cycleBrief } from "../../lib/cycle-brief";
-
-type Tone = "good" | "watch" | "bad" | "neutral" | "unknown";
+import { type Card as BriefCard, type Point, cycleBrief } from "../../lib/cycle-brief";
+import { Card } from "../portfolio/ui/Section";
+import { Sub, TONE_TEXT, TextButton, type Tone, Waiting, colors, signed } from "./ui";
 
 interface Track {
   from: string;
@@ -129,34 +129,13 @@ export function useCycle() {
   });
 }
 
-const TONE: Record<Tone, string> = {
-  good: "#4CAF50",
-  watch: "#FFCC44",
-  bad: "#FF5252",
-  neutral: "#9a9a9a",
-  unknown: "#333",
+const KIND: Record<Implication["kind"], { label: string; text: string }> = {
+  know: { label: "KNOW", text: "text-bb-blue" },
+  do: { label: "DO", text: "text-bb-up-soft" },
+  dont: { label: "DON'T", text: "text-orange-500" },
 };
 
-const KIND: Record<Implication["kind"], { label: string; color: string }> = {
-  know: { label: "ควรรู้", color: "#4FA3FF" },
-  do: { label: "ควรทำ", color: "#4CAF50" },
-  dont: { label: "ไม่ควรทำ", color: "#FF8800" },
-};
-
-const BASIS: Record<Implication["basis"], string> = {
-  definition: "นิยาม",
-  "track record": "สถิติย้อนหลัง",
-  backtest: "ผลทดสอบ",
-};
-
-const head = { color: "#888", fontSize: 10, letterSpacing: "0.12em" } as const;
-const box = "flex flex-col gap-1 p-2 border";
-
-const signed = (v: number | null | undefined, dp = 2, suffix = "") =>
-  v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(dp)}${suffix}`;
-const pct = (v: number | null | undefined) =>
-  v == null ? "—" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(0)}%`;
-
+const pct = (v: number | null | undefined) => signed(v == null ? null : v * 100, 0, "%");
 const SIGNED = new Set(["output_gap", "trend_10m"]);
 
 function value(ind: Indicator) {
@@ -169,124 +148,57 @@ function value(ind: Indicator) {
     : `${ind.value.toFixed(dp)}${unit}`;
 }
 
-function Chip({ label, text, color }: { label: string; text: string; color: string }) {
-  return (
-    <span style={{ fontSize: 9.5, color: "#6a6a6a" }}>
-      {label} <span style={{ color, fontWeight: "bold" }}>{text}</span>
-    </span>
-  );
-}
+const months = (n: number) => `${n} month${n === 1 ? "" : "s"}`;
 
-function Headline({ data }: { data: CycleData }) {
-  const h = data.headline;
-  const rulesOn = h.recession_rules_on;
-  return (
-    <div className={box} style={{ borderColor: rulesOn ? "#5a1f1f" : "#1e1e1e" }}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <span
-          style={{
-            color: h.nber === "RECESSION" ? TONE.bad : "#CCC",
-            fontSize: 11,
-            fontWeight: "bold",
-            letterSpacing: "0.1em",
-          }}
-          title="NBER ประกาศจุดเปลี่ยนช้า 4–21 เดือน — ค่านี้เป็นค่าย้อนหลัง"
-        >
-          NBER: {h.nber ?? "NO DATA"}
-        </span>
-        {h.months_in_expansion != null && (
-          <span style={{ color: "#6a6a6a", fontSize: 9.5 }}>
-            {h.months_in_expansion} เดือนนับจาก trough ล่าสุด
-          </span>
-        )}
-        <span style={{ color: rulesOn ? TONE.bad : TONE.good, fontSize: 10.5, fontWeight: "bold" }}>
-          กฎ RECESSION ติด {rulesOn}/{h.recession_rules_known}
-        </span>
-        <span className="flex gap-1.5">
-          {h.recession_rules.map((r) => (
-            <span key={r.id} style={{ color: r.on ? TONE.bad : "#4a4a4a", fontSize: 9 }}>
-              {r.on ? "●" : "○"} {r.label}
-            </span>
-          ))}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-        <Chip
-          label="CURVE"
-          text={`${h.curve ?? "—"}${h.probability_12m == null ? "" : ` · P(12M) ${h.probability_12m.toFixed(0)}%`}`}
-          color={h.curve === "INVERTED" ? TONE.bad : "#9a9a9a"}
-        />
-        <Chip label="OECD CLI" text={h.cli_phase ?? "—"} color="#9a9a9a" />
-        <Chip
-          label="OUTPUT GAP"
-          text={signed(h.output_gap, 2, "%")}
-          color={(h.output_gap ?? 0) > 0 ? TONE.watch : "#9a9a9a"}
-        />
-        <Chip
-          label="PCE vs 2%"
-          text={signed(h.inflation_gap, 2, "pp")}
-          color={(h.inflation_gap ?? 0) > 0 ? TONE.watch : TONE.good}
-        />
-        <Chip label="POLICY" text={h.policy ?? "—"} color="#9a9a9a" />
-        <Chip
-          label="NFCI"
-          text={h.financial ?? "—"}
-          color={h.financial?.startsWith("TIGHTER") ? TONE.bad : "#9a9a9a"}
-        />
-      </div>
-    </div>
-  );
-}
-
+/** The rule as its publisher words it, then what counting its history gives. */
 function Evidence({ ind }: { ind: Indicator }) {
   const t = ind.track;
   const m = ind.market;
-  const small = { color: "#777", fontSize: 9, lineHeight: 1.5 } as const;
   return (
-    <div className="flex flex-col gap-1 px-1 pb-1" style={{ borderTop: "1px solid #141414" }}>
-      <span style={{ color: "#9a9a9a", fontSize: 9.5, lineHeight: 1.5 }}>{ind.rule}</span>
-      <span style={small}>
-        ที่มา: {ind.source}
+    <div className="flex max-w-[860px] flex-col gap-1 pb-2 pl-3 text-[9px] leading-relaxed text-bb-text-sec">
+      <span className="text-bb-text">{ind.rule}</span>
+      {ind.detail && <span>{ind.detail}</span>}
+      <span>
+        Source: {ind.source}
         {ind.url && (
           <>
             {" · "}
-            <a href={ind.url} target="_blank" rel="noreferrer" style={{ color: "#4FA3FF" }}>
+            <a href={ind.url} target="_blank" rel="noreferrer" className="text-bb-blue">
               {ind.series}
             </a>
           </>
         )}
-        {ind.revised != null && (ind.revised ? " · ตัวเลขถูก revise ย้อนหลัง" : " · ไม่ถูก revise")}
-        {ind.published_after_months ? ` · ออกช้า ${ind.published_after_months} เดือน` : ""}
+        {ind.revised != null && (ind.revised ? " · past figures are revised" : " · never revised")}
+        {ind.published_after_months ? ` · out ${months(ind.published_after_months)} late` : ""}
       </span>
       {ind.companion && (
-        <span style={small}>
-          {ind.companion.label} {ind.companion.value.toFixed(2)} (เส้น {ind.companion.line}){" "}
-          {ind.companion.on ? "— ติด" : "— ไม่ติด"}
+        <span>
+          {ind.companion.label} {ind.companion.value.toFixed(2)} (line {ind.companion.line}):{" "}
+          {ind.companion.on ? "on" : "off"}
         </span>
       )}
       {t && (
-        <span style={small}>
-          สถิติตั้งแต่ {t.from.slice(0, 4)}: recession {t.recessions} รอบ จับได้{" "}
-          <b style={{ color: "#AAA" }}>{t.caught}</b> พลาด {t.missed}
-          {t.missed_dates.length > 0 && ` (${t.missed_dates.join(", ")})`} · สัญญาณผิด{" "}
-          <b style={{ color: t.false ? TONE.watch : "#AAA" }}>{t.false}</b>
+        <span>
+          Since {t.from.slice(0, 4)}: caught {t.caught} of {t.recessions} recessions
+          {t.missed_dates.length > 0 && `, missed ${t.missed_dates.join(", ")}`} · {t.false} false
+          alarm{t.false === 1 ? "" : "s"}
           {t.false_dates.length > 0 && ` (${t.false_dates.join(", ")})`}
-          {t.undecided > 0 && ` · ยังตัดสินไม่ได้ ${t.undecided}`}
+          {t.undecided > 0 && ` · ${t.undecided} not decided yet`}
           {t.median_lead != null &&
-            ` · median ${t.median_lead > 0 ? "ก่อน" : "หลัง"} recession เริ่ม ${Math.abs(t.median_lead).toFixed(0)} เดือน`}
-          {` · นับว่าจับได้เมื่อ recession เริ่มภายใน ${t.window} เดือนหลังสัญญาณ`}
+            ` · median ${months(Math.round(Math.abs(t.median_lead)))} ${t.median_lead > 0 ? "before" : "after"} the start`}
+          {` · caught = a recession began within ${months(t.window)} of the signal`}
         </span>
       )}
       {m && (
-        <span style={small}>
-          S&P 500 ใน {m.horizon} เดือนหลังรู้สัญญาณ (n={m.n}): median{" "}
-          <b style={{ color: "#AAA" }}>{pct(m.median_return)}</b> · ช่วง {pct(m.worst_return)} ถึง{" "}
-          {pct(m.best_return)} · บวก {(m.up_share * 100).toFixed(0)}% ของครั้ง · จุดต่ำสุดระหว่างทาง
-          median {pct(m.median_low)} แย่สุด {pct(m.worst_low)} — ทุกเดือนในช่วงเดียวกัน: median{" "}
-          {pct(m.all_months_median_return)}, จุดต่ำสุด {pct(m.all_months_median_low)}
+        <span>
+          S&P 500 over the {months(m.horizon)} after the signal was known (n={m.n}): median{" "}
+          {pct(m.median_return)}, from {pct(m.worst_return)} to {pct(m.best_return)}, up{" "}
+          {(m.up_share * 100).toFixed(0)}% of the time; lowest point on the way {pct(m.median_low)}{" "}
+          median, {pct(m.worst_low)} worst. All months: {pct(m.all_months_median_return)} and{" "}
+          {pct(m.all_months_median_low)}
         </span>
       )}
-      {ind.caveat && <span style={{ ...small, color: "#8a6a3a" }}>{ind.caveat}</span>}
+      {ind.caveat && <span className="text-amber-400">{ind.caveat}</span>}
     </div>
   );
 }
@@ -300,41 +212,34 @@ function IndicatorRow({
   open: boolean;
   onToggle: () => void;
 }) {
-  const color = TONE[ind.tone ?? "unknown"];
   return (
-    <div style={{ border: `1px solid ${ind.on ? `${color}55` : "#141414"}` }}>
+    <div>
       <button
         type="button"
-        aria-pressed={open}
+        aria-expanded={open}
         onClick={onToggle}
-        className="w-full text-left px-1 py-0.5"
-        title="กดเพื่อดูนิยาม ที่มา และสถิติย้อนหลัง"
+        className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-[3px] text-left md:grid-cols-[210px_80px_190px_minmax(0,1fr)_auto]"
       >
-        <div className="flex items-baseline justify-between gap-2">
-          <span style={{ color: "#8a8a8a", fontSize: 9.5 }}>
-            {ind.label}
-            {ind.verdict && <span style={{ color: "#B06000" }}> {ind.verdict}</span>}
-          </span>
-          <span style={{ color, fontSize: 10, fontWeight: "bold" }}>{ind.state ?? "NO DATA"}</span>
-        </div>
-        <div className="flex items-baseline justify-between gap-2" style={{ fontSize: 9 }}>
-          <span className="tabular-nums" style={{ color: "#AAA" }}>
-            {value(ind)}
-            {ind.line && <span style={{ color: "#555" }}> · เส้น {ind.line}</span>}
-            {ind.probability_12m != null && (
-              <span style={{ color: "#888" }}> · P(12M) {ind.probability_12m.toFixed(0)}%</span>
-            )}
-          </span>
-          <span style={{ color: "#555" }}>
-            {ind.as_of}
-            {ind.since ? ` · ตั้งแต่ ${ind.since}` : ""}
-          </span>
-        </div>
-        {ind.detail && ind.state != null && (
-          <div className="truncate" style={{ color: "#666", fontSize: 9 }}>
-            {ind.detail}
-          </div>
-        )}
+        <span className="truncate">
+          {ind.label}
+          {ind.verdict && <span className="text-amber-400"> {ind.verdict}</span>}
+        </span>
+        <span className="text-right font-bold tabular-nums">{value(ind)}</span>
+        <span className={`truncate font-bold ${TONE_TEXT[ind.tone ?? "unknown"]}`}>
+          {ind.state ?? "NO DATA"}
+        </span>
+        <span className="hidden truncate text-[9px] text-bb-text-sec md:block">
+          {[
+            ind.line && `line ${ind.line}`,
+            ind.probability_12m != null && `chance in 12 months ${ind.probability_12m.toFixed(0)}%`,
+            ind.since && `since ${ind.since}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        <span className="hidden text-right text-[9px] text-bb-text-sec md:block">
+          {ind.as_of} {open ? "▾" : "▸"}
+        </span>
       </button>
       {open && <Evidence ind={ind} />}
     </div>
@@ -342,84 +247,88 @@ function IndicatorRow({
 }
 
 const DRIFT = {
-  toward: { mark: "▲", color: "#FF8800", text: "แย่ลง" },
-  away: { mark: "▼", color: "#4CAF50", text: "ดีขึ้น" },
-  flat: { mark: "▬", color: "#777", text: "ทรงตัว" },
-  unknown: { mark: "", color: "#555", text: "" },
+  toward: { text: "worse", className: "text-orange-500" },
+  away: { text: "better", className: "text-bb-up-soft" },
+  flat: { text: "steady", className: "text-bb-text-sec" },
+  unknown: { text: "", className: "text-bb-text-sec" },
 } as const;
 
-/** A 24-point line with its reference line dashed. */
-function Spark({ points, line }: { points: Point[]; line: number | null }) {
+const W = 240;
+const H = 40;
+
+/** Two years of the figure, its line dashed. */
+function Spark({ points, line, label }: { points: Point[]; line: number | null; label: string }) {
   if (points.length < 2) return null;
-  const W = 120;
-  const H = 28;
   const vals = points.map((p) => p.value).concat(line == null ? [] : [line]);
-  let lo = Number.POSITIVE_INFINITY;
-  let hi = Number.NEGATIVE_INFINITY;
-  for (const v of vals) {
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  }
-  const span = hi - lo || 1;
-  const y = (v: number) => 2 + (1 - (v - lo) / span) * (H - 4);
-  const d = points
-    .map(
-      (p, i) =>
-        `${i ? "L" : "M"}${((i * W) / (points.length - 1)).toFixed(1)},${y(p.value).toFixed(1)}`
-    )
-    .join(" ");
+  const lo = vals.reduce((a, b) => (b < a ? b : a));
+  const hi = vals.reduce((a, b) => (b > a ? b : a));
+  const y = (v: number) => 2 + (1 - (v - lo) / (hi - lo || 1)) * (H - 4);
   return (
-    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: "block", flexShrink: 0 }}>
-      <title>history</title>
-      {line != null && (
-        <line x1={0} x2={W} y1={y(line)} y2={y(line)} stroke="#5a1f1f" strokeDasharray="3 2" />
-      )}
-      <path d={d} fill="none" stroke="#9a9a9a" strokeWidth={1} />
-    </svg>
+    <div className="mt-auto pt-1">
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+        <title>{label}</title>
+        {line != null && (
+          <line
+            x1={0}
+            x2={W}
+            y1={y(line)}
+            y2={y(line)}
+            stroke={colors.negativeAlt}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        <polyline
+          points={points
+            .map((p, i) => `${((i * W) / (points.length - 1)).toFixed(1)},${y(p.value).toFixed(1)}`)
+            .join(" ")}
+          fill="none"
+          stroke={colors.accentBlue}
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      <div className="pt-0.5 text-[8px] text-bb-text-sec opacity-75">{label}</div>
+    </div>
   );
 }
 
-function BriefCard({ c }: { c: Card }) {
-  const color = TONE[c.tone];
+function Answer({ c }: { c: BriefCard }) {
   const drift = DRIFT[c.move.drift];
   return (
-    <div className={box} style={{ borderColor: c.tone === "bad" ? "#5a1f1f" : "#1e1e1e" }}>
-      <div className="flex items-baseline justify-between gap-2">
-        <span style={head}>{c.question}</span>
-        <span style={{ color: "#555", fontSize: 9 }}>{c.as_of}</span>
-      </div>
-      <span style={{ color, fontSize: 14, fontWeight: "bold", lineHeight: 1.2 }}>{c.answer}</span>
-      <span className="tabular-nums" style={{ color: "#CCC", fontSize: 10 }}>
-        {c.figure}
+    <div className="flex min-w-0 flex-col gap-1 font-mono text-[9px] text-bb-text-sec">
+      <span className="flex items-baseline justify-between gap-2">
+        <span>{c.question}</span>
+        <span className="text-[8px] opacity-75">{c.as_of}</span>
       </span>
+      <span className={`text-[15px] font-bold leading-tight ${TONE_TEXT[c.tone]}`}>{c.answer}</span>
+      <span className="text-[10px] text-bb-text">{c.figure}</span>
       {c.moveText && (
-        <span style={{ fontSize: 9.5, color: drift.color }}>
-          {drift.mark} {c.moveText} · {drift.text}
+        <span>
+          {c.moveText} · <span className={drift.className}>{drift.text}</span>
         </span>
       )}
+      <span>{c.note}</span>
       {c.dots && (
-        <span className="flex flex-wrap gap-x-2" style={{ fontSize: 9 }}>
+        <span className="flex flex-wrap gap-x-3">
           {c.dots.map((d) => (
             <span
               key={d.label}
-              style={{ color: d.on ? TONE.bad : "#6a6a6a" }}
-              title={`${Math.round(d.progress * 100)}% ของทางถึงเส้น`}
+              className={d.on ? "text-bb-down-soft" : ""}
+              title="How far along the way to its line"
             >
-              {d.on ? "●" : "○"} {d.label} {Math.round(d.progress * 100)}%
+              {d.on ? "●" : "○"} {d.label.toLowerCase()} {Math.round(d.progress * 100)}%
             </span>
           ))}
         </span>
       )}
-      <span style={{ color: "#777", fontSize: 9, lineHeight: 1.45 }}>{c.note}</span>
-      <div className="flex items-end justify-between gap-2">
-        <Spark points={c.spark} line={c.sparkLine} />
-        <span style={{ color: "#4a4a4a", fontSize: 8.5 }}>{c.sparkLabel}</span>
-      </div>
+      <Spark points={c.spark} line={c.sparkLine} label={c.sparkLabel} />
     </div>
   );
 }
 
 const DETAIL_KEY = "bloomberg_cycle_detail_open";
+const TITLE = "BUSINESS CYCLE";
 
 export function CyclePanel() {
   const { data, isLoading, error } = useCycle();
@@ -442,122 +351,83 @@ export function CyclePanel() {
   const brief = useMemo(() => (data?.ok && data.groups ? cycleBrief(data) : null), [data]);
 
   if (isLoading || !data) {
-    return (
-      <div className={box} style={{ borderColor: "#1e1e1e" }}>
-        <span style={head}>BUSINESS CYCLE</span>
-        <span style={{ color: error ? "#8a6a3a" : "var(--bb-text-dim)", fontSize: 9.5 }}>
-          {error ? `NO DATA — ${errorText(error)}` : "loading…"}
-        </span>
-      </div>
-    );
+    return <Waiting title={TITLE} error={error ? errorText(error) : null} />;
   }
   if (!data.ok || !data.groups) {
-    return (
-      <div className={box} style={{ borderColor: "#1e1e1e" }}>
-        <span style={head}>BUSINESS CYCLE</span>
-        <span style={{ color: "#8a6a3a", fontSize: 9.5 }}>
-          NO DATA — {data.detail ?? "backend error"}
-        </span>
-      </div>
-    );
+    return <Waiting title={TITLE} error={data.detail ?? "the backend refused"} />;
   }
 
+  const h = data.headline;
+  const count = data.groups.reduce((n, g) => n + g.indicators.length, 0);
   return (
-    <div className="flex flex-col gap-2">
-      {brief && (
-        <div
-          className="grid gap-2 content-start items-stretch"
-          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}
-        >
-          {brief.cards.map((c) => (
-            <BriefCard key={c.key} c={c} />
-          ))}
-        </div>
-      )}
-
-      <button
-        type="button"
-        aria-pressed={detail}
-        onClick={() => setDetail((v) => !v)}
-        className="self-start font-bold hover:opacity-80"
-        style={{ color: detail ? "#FF9800" : "#777", fontSize: 9.5, letterSpacing: "0.08em" }}
-      >
-        {detail ? "▾" : "▸"} ALL INDICATORS (
-        {data.groups.reduce((n, g) => n + g.indicators.length, 0)}) · นิยาม · สถิติย้อนหลัง · WHAT
-        FOLLOWS
-      </button>
-
-      {detail && <CycleDetail data={data} open={open} setOpen={setOpen} />}
-
-      <span style={{ color: "#4a4a4a", fontSize: 8.5, lineHeight: 1.5 }}>
-        {data.note}
-        {data.stale_hours != null && ` · ใช้ข้อมูลที่ดึงไว้ ${data.stale_hours} ชม.ก่อน (FRED ไม่ตอบ)`}
-        {data.missing.length > 0 && ` · ขาด: ${data.missing.join(", ")}`}
-      </span>
-    </div>
-  );
-}
-
-function CycleDetail({
-  data,
-  open,
-  setOpen,
-}: {
-  data: CycleData;
-  open: string | null;
-  setOpen: (id: string | null) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <Headline data={data} />
-
-      <div
-        className="grid gap-2 content-start items-start"
-        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-      >
-        {data.groups.map((g) => (
-          <div key={g.id} className={box} style={{ borderColor: "#1e1e1e" }}>
-            <div className="flex items-baseline justify-between gap-2">
-              <span style={head}>{g.label}</span>
-              <span className="truncate" style={{ color: "#5a5a5a", fontSize: 9 }}>
-                {g.question}
-              </span>
-            </div>
-            {g.indicators.map((ind) => (
-              <IndicatorRow
-                key={ind.id}
-                ind={ind}
-                open={open === ind.id}
-                onToggle={() => setOpen(open === ind.id ? null : ind.id)}
-              />
+    <Card
+      title={TITLE}
+      sub="official indicators, each read by its publisher's own line"
+      note={data.note}
+      colors={colors}
+    >
+      <div className="flex flex-col gap-5 font-mono text-[10px]">
+        {brief && (
+          <div className="grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2 xl:grid-cols-4">
+            {brief.cards.map((c) => (
+              <Answer key={c.key} c={c} />
             ))}
           </div>
-        ))}
-      </div>
-
-      <div className={box} style={{ borderColor: "#1e1e1e" }}>
-        <div className="flex items-baseline justify-between gap-2">
-          <span style={head}>WHAT FOLLOWS</span>
-          <span style={{ color: "#5a5a5a", fontSize: 9 }}>
-            แต่ละบรรทัดอ้างนิยาม สถิติย้อนหลัง หรือผลทดสอบ — ไม่ใช่คำแนะนำซื้อขาย
+        )}
+        {(data.stale_hours != null || data.missing.length > 0) && (
+          <span className="text-[9px] text-amber-400">
+            {data.stale_hours != null &&
+              `FRED did not answer: figures from ${data.stale_hours} hours ago. `}
+            {data.missing.length > 0 && `Missing: ${data.missing.join(", ")}`}
           </span>
-        </div>
-        {data.implications.map((line) => {
-          const kind = KIND[line.kind];
-          return (
-            <div key={line.text} className="flex gap-2" style={{ fontSize: 9.5, lineHeight: 1.55 }}>
-              <span style={{ color: kind.color, fontWeight: "bold", minWidth: 52, flexShrink: 0 }}>
-                {kind.label}
-              </span>
-              <span style={{ color: "#AAA" }}>
-                {line.text} <span style={{ color: "#555" }}>[{BASIS[line.basis]}]</span>
-              </span>
+        )}
+        <TextButton pressed={detail} onClick={() => setDetail((v) => !v)}>
+          {detail ? "▾" : "▸"} ALL {count} INDICATORS AND WHAT FOLLOWS
+        </TextButton>
+        {detail && (
+          <>
+            <span className="text-bb-text-sec">
+              NBER:{" "}
+              <b className={h.nber === "RECESSION" ? "text-bb-down-soft" : "text-bb-text"}>
+                {h.nber ?? "NO DATA"}
+              </b>
+              {h.months_in_expansion != null &&
+                ` · ${months(h.months_in_expansion)} since the last trough`}
+            </span>
+            {data.groups.map((g) => (
+              <div key={g.id}>
+                <Sub>
+                  <b className="tracking-wider text-bb-text">{g.label}</b> · {g.question}
+                </Sub>
+                {g.indicators.map((ind) => (
+                  <IndicatorRow
+                    key={ind.id}
+                    ind={ind}
+                    open={open === ind.id}
+                    onToggle={() => setOpen(open === ind.id ? null : ind.id)}
+                  />
+                ))}
+              </div>
+            ))}
+            <div>
+              <Sub>
+                <b className="tracking-wider text-bb-text">WHAT FOLLOWS</b> · each line rests on a
+                definition, a count from history or a test; none is a trade
+              </Sub>
+              {data.implications.map((line) => (
+                <div key={line.text} className="flex gap-3 py-[3px] leading-relaxed">
+                  <span className={`w-10 shrink-0 font-bold ${KIND[line.kind].text}`}>
+                    {KIND[line.kind].label}
+                  </span>
+                  <span>
+                    {line.text} <span className="text-bb-text-sec opacity-75">[{line.basis}]</span>
+                  </span>
+                </div>
+              ))}
             </div>
-          );
-        })}
+          </>
+        )}
       </div>
-
-      <span style={{ color: "#4a4a4a", fontSize: 8.5 }}>กดแถวเพื่อดูนิยามตามต้นทาง</span>
-    </div>
+    </Card>
   );
 }
