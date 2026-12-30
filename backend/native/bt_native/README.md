@@ -53,10 +53,17 @@ bash scripts/setup.sh                       # step 4 does it (and installs rustu
 python backend/native/bt_native/build.py    # or just this
 ```
 
+Mostly it happens by itself (2026-12-24): `.husky/post-merge` after a pull and
+`dev_server.py` when the backend starts run `build.py --if-needed`, which builds
+only when a kernel is missing or older than its source; `--check` reports. One
+build at a time (a lock in `target/`); never from a linked git worktree, whose
+kernels would replace the main checkout's in the same Python; `NATIVE_BUILD=off`
+turns it off. CI builds it before the tests.
+
 Needs a Rust toolchain (rustup, stable). The script installs maturin when
 missing and runs it as `python -m maturin` (on Windows maturin.exe is often
-not on PATH, which breaks a plain `pip install` of this folder). Restart the
-backend afterwards.
+not on PATH, which breaks a plain `pip install` of this folder). A backend run by
+`dev_server.py` reloads when the new build lands; restart any other.
 
 ## When Python refuses a build (`backend/native_ext.py`, numpy runs instead)
 
@@ -72,15 +79,16 @@ backend afterwards.
 
 Every kernel loaded is reported at `GET /api/health/native`; the status row
 shows a red **NATIVE** light (`components/ceres/layout/native-ribbon.tsx`)
-while any kernel is on numpy with a build installed, or was built from older
+while any kernel is on numpy (no build at all included), or was built from older
 source than the checkout — the hover says which and how to fix it.
 
 ## Adding a kernel
 
 1. `src/<name>.rs` with `pub const KERNEL_VERSION` and `pub fn register(m)`.
 2. One block in `src/lib.rs` adding it as a submodule.
-3. Python: `_native, STATUS = native_ext.load_logged("<name>", VERSION)`, call
-   it when not None, keep the numpy twin for when it is.
-4. A test holding the kernel to its twin; a row in the table above.
-5. Change the kernel → change its twin the same way, bump `KERNEL_VERSION`
+3. Python: `native_ext.require("<name>", VERSION)` where it is used; without a
+   build the route answers 503 with the build command. No new twin
+   (2026-12-24); the ones above go by `memory/plans/rust-migration.md`.
+4. A test with fixed answers; a row in the table above.
+5. Change the kernel → change its twin the same way while it still has one, bump `KERNEL_VERSION`
    when the call changes.

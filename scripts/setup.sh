@@ -274,7 +274,7 @@ native_status() {
 
 setup_rust() {
   step "4/7 rust (backend/native: bt_native kernels, ceres-stream sidecar)"
-  if [ "$NO_RUST" = 1 ]; then info "skipped (--no-rust): the kernels run on numpy, quotes come from the backend"; return; fi
+  if [ "$NO_RUST" = 1 ]; then warn "rust skipped (--no-rust): the backend needs its Rust kernels; the Python copies that stand in today are being removed"; return; fi
   setup_bt_native
   setup_stream
 }
@@ -284,16 +284,16 @@ setup_bt_native() {
   local status; status=$(native_status)
   if [ "$status" = rust ]; then ok "bt_native installed and current"; return; fi
   info "now: $status"
-  if ! have cargo; then warn "cargo missing — the kernels run on numpy (slower, same numbers)"; return; fi
+  if ! have cargo; then fail "cargo missing — bt_native cannot be built (install Rust, step 1), and the backend needs it"; return; fi
   if confirm "Build the Rust kernels (about a minute the first time)?"; then
     if "$BACKEND_PY" backend/native/bt_native/build.py; then
       status=$(native_status)
-      [ "$status" = rust ] && ok "bt_native built — restart the backend to use it" || fail "bt_native built but not in use: $status"
+      [ "$status" = rust ] && ok "bt_native built — a backend with auto-reload picks it up, else restart it" || fail "bt_native built but not in use: $status"
     else
-      fail "bt_native build failed — the kernels stay on numpy"
+      fail "bt_native build failed — see the output above"
     fi
   else
-    warn "bt_native not built — the kernels run on numpy"
+    fail "bt_native not built — run: $BACKEND_PY backend/native/bt_native/build.py"
   fi
 }
 

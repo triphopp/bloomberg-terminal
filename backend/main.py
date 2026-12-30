@@ -95,6 +95,7 @@ from routers import rs_rating as rs_rating_router
 from routers import gcal as gcal_router
 from routers import ledger as ledger_router
 import ledger as ledger_core
+import native_ext
 import sync
 from sync import oplog
 from sources.errors import UpstreamRateLimited, is_rate_limit
@@ -420,6 +421,13 @@ def _rate_limited_response(request: Request, exc: BaseException) -> JSONResponse
     err = UpstreamRateLimited("Yahoo Finance")
     return JSONResponse(status_code=err.status_code, content={"detail": err.detail},
                         headers=err.headers)
+
+
+@app.exception_handler(native_ext.NativeUnavailable)
+async def _native_unavailable_handler(request: Request, exc: native_ext.NativeUnavailable):
+    """A Rust kernel without a Python twin and no current build of it here: say
+    what to run, never answer with another number."""
+    return JSONResponse(status_code=503, content={"code": "rust_build", "detail": str(exc)})
 
 
 @app.exception_handler(ledger_core.LedgerError)

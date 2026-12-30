@@ -3,3 +3,7 @@
 # repo expects without touching what this machine actually has. Report-only —
 # never blocks the merge.
 node scripts/env-doctor.mjs
+# A pull that changed the Rust kernels leaves this machine on an older build:
+# build it now (nothing to do = 0.3 s, a build = about a minute). A backend
+# started by dev_server.py loads the new build by itself. NATIVE_BUILD=off skips.
+sh scripts/native-build.sh --if-needed || true

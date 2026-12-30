@@ -5,6 +5,8 @@ temporary src/ folder.
 """
 import types
 
+import pytest
+
 import native_ext
 
 
@@ -141,6 +143,33 @@ def test_report_names_every_kernel_on_numpy_or_stale(monkeypatch, tmp_path):
     assert {k["kernel"]: k for k in rep["kernels"]}["iv"]["rebuild_needed"] is True
 
 
+def test_a_kernel_without_a_twin_is_given_or_refused_with_the_build_command(monkeypatch, tmp_path):
+    src = write_sources(tmp_path / "src", {"lib.rs": b"x", "iv.rs": b"iv\n"})
+    monkeypatch.setattr(native_ext, "_loaded", {})
+    monkeypatch.setattr(native_ext, "_required", {})
+    use(monkeypatch, None, src)
+    with pytest.raises(native_ext.NativeUnavailable) as err:
+        native_ext.require("iv", 2)
+    assert err.value.kernel == "iv" and native_ext.REBUILD_HINT in str(err.value)
+    assert native_ext.report()["degraded"] == ["iv"]      # not installed counts too
+
+    use(monkeypatch, per_kernel_crate({"iv": native_ext.kernel_hash("iv", src)}, iv=2), src)
+    assert native_ext.require("iv", 2).KERNEL_VERSION == 2
+
+
+def test_the_app_answers_503_with_the_build_command(monkeypatch):
+    import asyncio
+    import json
+
+    import main
+    exc = native_ext.NativeUnavailable("iv", "not installed")
+    handler = main.app.exception_handlers[native_ext.NativeUnavailable]
+    answer = asyncio.run(handler(None, exc))
+    body = json.loads(bytes(answer.body))
+    assert answer.status_code == 503 and body["code"] == "rust_build"
+    assert native_ext.REBUILD_HINT in body["detail"]
+
+
 def test_build_status_covers_every_kernel_in_the_checkout(monkeypatch, tmp_path):
     src = write_sources(tmp_path / "src", {"lib.rs": b"x", "iv.rs": b"iv\n", "gex.rs": b"gex\n"})
     built = {k: native_ext.kernel_hash(k, src) for k in ("iv", "gex")}
@@ -163,7 +192,6 @@ def test_build_status_covers_every_kernel_in_the_checkout(monkeypatch, tmp_path)
 
 
 def test_the_installed_build_stamps_each_kernel_as_python_hashes_it():
-    import pytest
     try:
         crate = native_ext._import_crate()
     except ImportError:

@@ -35,6 +35,31 @@ jobs:
           # CI, which installs only what is declared, fails at collection.
           pip install pytest pytest-anyio httpx2
 
+      # The kernels are the backend's arithmetic, so CI runs the tests on them.
+      # Without this every *_native test skipped itself and the rest ran on the
+      # Python twins. ubuntu-latest carries a Rust toolchain. Only dependencies
+      # are worth caching: a checkout gives our own sources new times.
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            backend/native/bt_core/target
+            backend/native/bt_native/target
+          key: rust-${{ runner.os }}-${{ hashFiles('backend/native/bt_core/Cargo.lock', 'backend/native/bt_native/Cargo.lock') }}
+
+      - name: Rust tests (bt_core, bt_native)
+        run: |
+          rustc --version
+          cargo test --release --locked --manifest-path backend/native/bt_core/Cargo.toml
+          cargo test --release --locked --manifest-path backend/native/bt_native/Cargo.toml
+
+      - name: Build and install the Rust kernels
+        run: python backend/native/bt_native/build.py
+
+      - name: Every kernel is current
+        run: python backend/native/bt_native/build.py --check
+
       - name: Run greeks unit tests
         working-directory: backend
         run: python -m pytest tests/test_greeks.py -v --tb=short

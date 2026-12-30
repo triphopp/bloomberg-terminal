@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * NATIVE light in the shared status row: shown only when a Rust kernel the
- * backend has installed is not in use (refused → numpy twin) or was built from
- * older source than the checkout. Numbers stay right either way — the twins
+ * NATIVE light in the shared status row: shown only when a Rust kernel is not in
+ * use (not built here, or refused → numpy twin) or was built from older source
+ * than the checkout. Numbers stay right either way — the twins
  * are held to Rust by tests — but slower, or from the previous code, and
  * before this light nobody could tell without reading the backend log.
  * Backend: GET /api/health/native (backend/native_ext.py report()).
@@ -50,7 +50,7 @@ export function NativeRibbon() {
     "kernel Rust ไม่ได้ใช้งานเต็มที่ (ผลยังถูก แต่ช้ากว่า หรือมาจากโค้ดเก่า):",
     ...lines,
     "",
-    `แก้: ${data.rebuild_hint} แล้วรีสตาร์ต backend`,
+    `แก้: ${data.rebuild_hint} (backend ที่เปิด auto-reload โหลดเอง ไม่งั้นรีสตาร์ต)`,
   ].join("\n");
 
   return (
@@ -63,10 +63,11 @@ export function NativeRibbon() {
         NATIVE
       </span>
       <span className="font-bold" style={{ color: "#FF4444", fontSize: 9 }}>
-        ● {bad.some((k) => k.engine === "numpy") ? "NUMPY" : "STALE"}
+        ●{" "}
+        {data.installed ? (bad.some((k) => k.engine === "numpy") ? "NUMPY" : "STALE") : "NOT BUILT"}
       </span>
       <span className="text-[8.5px]" style={{ color: "#FF4444" }}>
-        {data.degraded.join(" · ")}
+        {data.installed ? data.degraded.join(" · ") : data.rebuild_hint}
       </span>
     </output>
   );
