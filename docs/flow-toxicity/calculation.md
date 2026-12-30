@@ -138,7 +138,7 @@ $$D = \frac{\lvert N \rvert}{T} \in [0, 1] \qquad (T > 0)$$
 
 $$\frac{\max(B,S)}{T} = \frac{1+D}{2} \qquad\qquad \frac{\max(B,S)}{\min(B,S)} = \frac{1+D}{1-D}$$
 
-$D$ ตอบคำถามว่า *"แรงทั้งหมดที่เกิดขึ้น มีสัดส่วนเท่าไหร่ที่ดึงไปทางเดียวกัน"* — ดูการนำไปใช้ใน [interpretation.md](interpretation.md#directional-efficiency)
+$D$ ตอบคำถามว่า *"แรงทั้งหมดที่เกิดขึ้น มีสัดส่วนเท่าไหร่ที่ดึงไปทางเดียวกัน"* — ดูการนำไปใช้ใน [interpretation.md](interpretation.md#4-directional-efficiency)
 
 > **หมายเหตุ:** $D$ ยังไม่ได้ implement ในโค้ดปัจจุบัน เป็นปริมาณอนุพัทธ์ที่คำนวณได้จากสองชุดที่แสดงอยู่แล้ว
 

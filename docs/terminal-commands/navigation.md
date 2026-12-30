@@ -1,136 +1,98 @@
 # Navigation, Settings & Info Commands
 
+พิมพ์ในช่องค้นหา (`/` หรือ `Ctrl+K`) แล้วกด `Enter`
+
 ---
 
 ## Navigation Commands
 
-เปลี่ยน view ทันที — ไม่ต้องกด Enter หลัง Tab complete (กด Enter เพื่อ execute)
+| Command | ไปที่ | ปุ่มลัด | คู่มือ |
+|---------|------|---------|--------|
+| `MKT` | Watchlist, กราฟ, STRUCTURE, MARKET MONITOR | `1` | [market](../guide/market.md) |
+| `NEWS` | ข่าวรายหุ้น, ข่าวมหภาค, ผลสำรวจ, Polymarket | `2` | [news](../guide/news.md) |
+| `BOND` | Yield, credit, การออกหุ้นกู้ | `3` `b` | [bonds](../guide/bonds.md) |
+| `OPTIONS` · `options(NVDA)` | IV, expected move, gamma, chain | `4` `Shift+O` | [options](../guide/options.md) |
+| `PORT` | พอร์ต, ผลตอบแทน, ความเสี่ยง, งานวิจัย | `5` `p` | [portfolio](../guide/portfolio.md) |
+| `TAIL` | ระดับความเสี่ยงของตลาด | `6` `t` | [tail](../guide/tail.md) |
+| `CAL` | ปฏิทินทุกอย่างที่มีวันที่ | `7` | [calendar](../guide/calendar.md) |
+| `HMAP` · `heatmap(ตลาด, ช่วง)` | แผนที่ตลาดตาม sector | `h` | [market](../guide/market.md#hmap-the-whole-market-on-one-page) |
 
-| Command | View | Description |
-|---------|------|-------------|
-| `MKT` | market-view | Watchlist + chart + global indices ticker |
-| `NEWS` | news-view | Financial news + social feed + Polymarket |
-| `GMOV` | market-movers | Global indices table + heatmap treemap |
-| `CLIP` | clippings-view | Obsidian markdown notes + Ollama AI |
-| `CRDT` | credit-view | 4 tabs: overview, spreads, stress, consumer |
-| `PORT` | portfolio-view | 8 tabs: positions, options, trades, analytics, cash, import, theses, risk |
+`OPT` กับ `HM` ไม่ใช่คำสั่ง เพราะเป็นชื่อย่อหุ้นจริง (Opthea, H&M)
 
-> `CRYP` และ `FX` ถูกลบ 2026-08-01 — FX ย้ายไปอยู่ใน MARKET MONITOR board ของ `MKT`, crypto ใช้ global search (`BTC-USD`) เข้า stock-view แทน
+### heatmap
 
-**ตัวอย่าง:**
 ```
-MKT     → ไป market view
-PORT    → ไป portfolio view
+HMAP                  → เปิดตลาดล่าสุดที่ดู
+heatmap(TH)           → หุ้นไทย
+heatmap(US, 52w)      → หุ้นสหรัฐ สีตามผลตอบแทน 52 สัปดาห์
 ```
+
+ช่วงที่ใช้ได้: `1d` · `52w` (หรือ `1y`) · `50d` · `200d`
 
 ---
 
 ## Settings Commands
 
-### ALERT — Ticker Crawl Control
+| Command | ผล |
+|---------|----|
+| `SETTINGS` | เปิดหน้าต่างตั้งค่า (เฟืองที่หัวจอ) |
+| `STATUS` | แหล่งราคาและการ sync: สถานะ สลับแหล่ง sync ทันที ดูข้อขัดแย้ง |
+| `ALERT ON` · `ALERT OFF` | แสดง / ซ่อนแถบราคาวิ่งด้านล่าง |
+| `ALERT CLEAR` | ล้างรายการแจ้งเตือน regime |
+| `YTD ON` · `YTD OFF` | คอลัมน์ %เปลี่ยนแปลง: ตั้งแต่ต้นปี / รายวัน |
+| `AREA` · `CANDLE` | กราฟเป็นเส้นพื้นที่ / แท่งเทียน |
 
-Ticker crawl = แถบราคาเลื่อนด้านล่างทุก view
+### เปลี่ยนหน่วยของกราฟ
 
-```
-ALERT ON     → เปิด ticker crawl
-ALERT OFF    → ซ่อน ticker crawl
-ALERT CLEAR  → ล้าง watchlist ออกจาก ticker
-```
-
-State เก็บใน Jotai atom `tickerEnabledAtom` — persist ตลอด session
-
-### DARK / LIGHT — Theme
-
-```
-DARK    → เปลี่ยนเป็น dark mode
-LIGHT   → เปลี่ยนเป็น light mode
-```
-
-Toggle ผ่าน `isDarkModeAtom`
-
-### YTD — Year-to-Date Toggle
+`<สกุล>_scaling` แสดงกราฟของ MKT เป็นหน่วยอื่น ด้วยราคาย้อนหลังของสกุลนั้น
 
 ```
-YTD ON     → แสดง YTD column ใน watchlist
-YTD OFF    → ซ่อน YTD column
+thb_scaling     → กราฟเป็นเงินบาท
+btc_scaling     → กราฟเป็น BTC
 ```
+
+กด `×` ข้างหน่วยบนกราฟเพื่อกลับสกุลเดิม
 
 ---
 
 ## Info Commands
 
-### HELP — Command Reference
+| Command | ผล |
+|---------|----|
+| `HELP` | รายการคำสั่งทั้งหมด |
+| `PING` | backend ตอบหรือไม่ และใช้กี่ ms |
+| `REGIME` | ป้าย regime จาก correlation ของ sector สหรัฐ 3 เดือน ([วิธีคิด](../regime-detection/README.md)) |
 
 ```
-HELP
-```
-
-แสดง overlay พร้อมทุก command แบ่งตาม group:
-- **ANALYSIS** — ฟังก์ชันวิเคราะห์ทั้ง 10
-- **NAV** — navigation commands
-- **SETTING** — settings commands
-- **INFO** — info commands
-
-ผลลัพธ์: `{kind: "stay"}` — overlay ยังเปิดอยู่ให้อ่าน HELP
-
-### PING — Health Check
-
-```
-PING
-```
-
-ตรวจสอบ backend alive:
-- ดึงข้อมูลจาก `/api/health` (หรือ timestamp)
-- แสดง latency ms
-- Output: `PONG  42ms`
-
-### REGIME — Market Regime
-
-```
-REGIME
-```
-
-ดึงข้อมูลจาก `/api/regime/calibrated?period=3m`  
-แสดง current market regime: trend strength, vol regime, sector rotation signals
-
-Output format:
-```
-REGIME  [3m]
-TREND   Bullish Momentum  0.72
-VOL     Low               VIX=14.2
-SECTOR  Tech/Growth leading
+PING    → PING  backend
+          OK  42ms
 ```
 
 ---
 
-## Symbol Lookup (Not a Command)
+## Symbol Lookup
 
-พิมพ์ ticker symbol ที่ไม่ match command ใด → เข้า stock analysis view
+พิมพ์ชื่อย่อหรือชื่อบริษัทที่ไม่ตรงคำสั่งใด แล้วเลือกจากรายการ → เปิด[หน้าวิเคราะห์บริษัท](../guide/equity.md)
 
 ```
-AAPL       → เปิด Apple stock analysis (9 tabs)
-^SET.BK    → SET Index
-BTC-USD    → Bitcoin (ใน crypto context)
+AAPL       → Apple
+tesla      → ค้นด้วยชื่อบริษัท
+^SET.BK    → ดัชนี SET
+BTC-USD    → Bitcoin
 ```
 
-Handler: `ctx.setStockSymbol(symbol); ctx.setView("stock")`
+`Ctrl+P` ปักหมุดรายการที่เลือกเข้า watchlist
 
 ---
 
-## คำสั่ง Multi-word
+## บันทึกเงินจากช่องค้นหา
 
-Command ที่มีมากกว่า 1 word — ต้องพิมพ์ทั้งหมด:
+บรรทัดที่ขึ้นต้นด้วยคำว่าฝาก ถอน แลก หรือโอน เปิดฟอร์มบันทึกเงินที่กรอกไว้แล้ว (ฟอร์มเดียวกับปุ่ม `m`)
 
 ```
-ALERT ON     ✓
-ALERT OFF    ✓
-ALERT CLEAR  ✓
-YTD ON       ✓
-YTD OFF      ✓
+ฝาก 50000 <ชื่อบัญชี>
+ถอน 20000 <ชื่อบัญชี> เมื่อวาน
+แลก 2000 usd <ชื่อบัญชี> 67800
 ```
 
-Tab completion ช่วยได้:
-```
-ALERT → Tab → ALERT CLEAR (first match)
-กด Tab อีก → ALERT OFF → ALERT ON
-```
+สิ่งที่บรรทัดไม่ได้บอกจะเว้นว่างไว้ ไม่เดาให้

@@ -118,7 +118,7 @@ Runs after parse. Checks:
 4. Pass through nav/set/lookup unchanged
 
 Variadic detection: `def.args?.some(a => a.name.includes("..."))`  
-Used by: `compare(A, B, C, ...)`, `rank(A, B, ..., METRIC?)`
+Used by: `compare(A, B, C, ...)` (opens a chart), `rank(A, B, ..., METRIC?)` (a table)
 
 ---
 
@@ -255,7 +255,7 @@ type CommandResult =
 // Single value (e.g. corr, beta, sharpe)
 { type: "scalar"; label: string; value: string; sub?: string }
 
-// Multi-row (e.g. compare, rank)
+// Multi-row (e.g. rank, stat)
 { type: "table"; label: string; cols: string[]; rows: RowData[] }
 
 // Text lines (e.g. HELP, REGIME)

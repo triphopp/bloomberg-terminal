@@ -22,13 +22,15 @@
 | `MKT` | Market view — watchlist, chart, regime panel, MARKET MONITOR |
 | `NEWS` | News — watchlist news, MACRO feed, RESEARCH + Polymarket column |
 | `BOND` | Bond Monitor — MARKET (price vs supply) · CONDITIONS (ex-CRDT) |
-| `PORT` | Portfolio — PORTFOLIO · ANALYTICS · RISK · TOOLS · PAPER |
+| `PORT` | Portfolio — PORTFOLIO · ANALYTICS · RISK · TOOLS |
+| `TAIL` | Tail Risk Monitor — NOW · BACKDROP |
 | `CAL` | Calendar — macro, company, thesis and book dates on one grid (2026-10-08) |
+| `OPTIONS(symbol?)` | OPT — smile, term, GEX, chain, e.g. `options(NVDA)`; not `OPT`, a ticker |
 | `HEATMAP(market?, period?)` | HMAP sector treemap, e.g. `heatmap(TH)`, `heatmap(US, 52w)` |
 
-Removed 2026-09-25: `GMOV` (→ HMAP), `CLIP`, `CRDT` (→ BOND → CONDITIONS); earlier `MACRO`, `CRYP`, `FX`. TAIL has no command — use `6` or `t`.
+Removed 2026-09-25: `GMOV` (→ HMAP), `CLIP`, `CRDT` (→ BOND → CONDITIONS); earlier `MACRO`, `CRYP`, `FX`.
 
-Keyboard equivalents: `1` MKT · `2` NEWS · `3`/`b` BOND · `4`/`p` PORT · `5` FUND · `6`/`t` TAIL · `7` CAL · `h` HMAP (no overlay needed).
+Keyboard equivalents: `1` MKT · `2` NEWS · `3`/`b` BOND · `4`/`Shift+O` OPT · `5`/`p` PORT · `6`/`t` TAIL · `7` CAL · `h` HMAP (no overlay needed).
 
 ---
 
@@ -36,8 +38,6 @@ Keyboard equivalents: `1` MKT · `2` NEWS · `3`/`b` BOND · `4`/`p` PORT · `5`
 
 | Command | Action |
 |---------|--------|
-| `DARK` | Switch to dark mode |
-| `LIGHT` | Switch to light mode |
 | `YTD ON` | Show YTD % column in market table |
 | `YTD OFF` | Show Daily % column in market table |
 | `AREA` · `CANDLE` | Draw the chart as an area line or as candles (MKT and the stock page share the setting); leaves a comparison, and AREA also leaves `X_scaling`. MKT has no button for it since 2026-12-19 |
