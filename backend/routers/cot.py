@@ -40,6 +40,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -327,6 +328,7 @@ class _Refresher:
             except Exception as exc:
                 failures += 1
                 self.last_error = f"{meta['key']}: {type(exc).__name__}"
+                logging.getLogger("cot").warning("COT refresh of %s failed: %s", meta["key"], exc)
                 if failures >= 3:
                     self.cooldown_until = time.time() + _FAIL_COOLDOWN_S
                     self.rows_last_run = total

@@ -31,6 +31,7 @@ they can be restored. Only `purge` erases, and only what is already in the trash
 """
 from __future__ import annotations
 
+import logging
 import base64
 import json
 import os
@@ -46,6 +47,9 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from sync import config as sync_config
+from absent import warn_unless_absent
+
+logger = logging.getLogger("ask_sessions")
 
 router = APIRouter()
 
@@ -272,7 +276,8 @@ def save(sid: str, messages: list, page: str | None = None, model: str | None = 
     if path.exists():
         try:
             before = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:      # saved over all the same: only its pin and first day go
+            logger.warning("ask: the saved copy of %s could not be read: %s", sid, exc)
             before = {}
         # The page saves on every reload and every time a conversation is opened.
         # One that has not changed is left alone: its time and its machine are
@@ -346,7 +351,8 @@ def list_sessions(limit: int = _LIST_LIMIT) -> list[dict]:
             opened += 1
             try:
                 meta = _meta(sid, json.loads(path.read_text(encoding="utf-8")))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                warn_unless_absent(logger, exc, "conversation unreadable %s", path.name)
                 continue    # half-synced: it will read on a later look
             if len(out) < limit or meta["pinned"]:
                 out.append(meta)
@@ -423,7 +429,8 @@ def search(query: str, days: int, current: str | None = None) -> dict:
             scanned += 1
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                warn_unless_absent(logger, exc, "conversation unreadable %s", path.name)
                 continue
             if (data.get("updated_at") or "") < cutoff:
                 continue

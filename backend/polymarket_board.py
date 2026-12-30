@@ -29,6 +29,7 @@ at once.
 """
 from __future__ import annotations
 
+import logging
 import json
 import re
 import threading
@@ -40,6 +41,8 @@ import requests
 
 from config import DEFAULT_HTTP_TIMEOUT, POLYMARKET_GAMMA_BASE
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("polymarket_board")
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -370,7 +373,8 @@ def _pull_tag(tag: str) -> list[dict] | None:
             return None
         data = r.json()
         return data if isinstance(data, list) else None
-    except Exception:  # noqa: BLE001 - one tag failing leaves the others
+    except Exception as exc:  # noqa: BLE001 - one tag failing leaves the others
+        logger.warning("tag %s: %s", tag, exc)
         return None
 
 

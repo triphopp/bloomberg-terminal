@@ -36,6 +36,8 @@ import sys
 import threading
 from pathlib import Path
 
+import log_setup
+
 BUILD_KERNELS = Path(__file__).resolve().parent / "native" / "bt_native" / "build.py"
 
 
@@ -100,6 +102,7 @@ def main() -> None:
     parser.add_argument("--app", default="main:app", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    log_setup.install(errors=False)   # the worker alone writes logs/errors.jsonl
     import uvicorn
     from uvicorn._subprocess import get_subprocess
     from uvicorn.supervisors import ChangeReload
@@ -146,6 +149,8 @@ def main() -> None:
         reload_excludes=[str(here / d) for d in ("tests", "scripts") if (here / d).is_dir()],
         # For the stop that IS asked (Ctrl+C in a console): do not wait on open streams.
         timeout_graceful_shutdown=3,
+        # log_setup gives both processes one format (the worker through main.py).
+        log_config=None,
     )
     server = uvicorn.Server(config)
     sock = config.bind_socket()

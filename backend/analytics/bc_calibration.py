@@ -15,6 +15,7 @@ Ref: NBER Business Cycle Dating Committee — https://www.nber.org/research/busi
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -24,6 +25,8 @@ from statistics import mean, stdev
 from typing import Optional
 
 import numpy as np
+
+logger = logging.getLogger("bc_calibration")
 
 # ---------------------------------------------------------------------------
 # NBER recession periods (YYYYMMDD)
@@ -57,7 +60,8 @@ def load_bc_thresholds() -> Optional[dict]:
         return None
     try:
         return json.loads(_BC_THRESHOLDS_PATH.read_text())
-    except Exception:
+    except Exception as exc:
+        logger.warning("thresholds unreadable, uncalibrated values used: %s", exc)
         return None
 
 
@@ -103,10 +107,10 @@ def _fetch_series(series_id: str, days_back: int = 9000) -> dict[str, float]:
                         except ValueError:
                             pass
                 if out:
-                    print(f"  {series_id}: {len(out)} obs from JSON API")
+                    logger.info(f"{series_id}: {len(out)} obs from JSON API")
                     return out
         except Exception as e:
-            print(f"  {series_id} JSON API failed: {e}")
+            logger.warning(f"{series_id} JSON API failed: {e}")
 
     # CSV fallback
     import csv, io, requests
@@ -127,7 +131,7 @@ def _fetch_series(series_id: str, days_back: int = 9000) -> dict[str, float]:
             out[row[0]] = float(row[1])
         except ValueError:
             pass
-    print(f"  {series_id}: {len(out)} obs from CSV")
+    logger.info(f"{series_id}: {len(out)} obs from CSV")
     return out
 
 
@@ -187,7 +191,7 @@ def calibrate() -> dict:
 
     Returns dict with optimal params + validation metrics.
     """
-    print("Fetching FRED data (~25 years)...")
+    logger.info("Fetching FRED data (~25 years)...")
     t10y2y_data = _fetch_series("T10Y2Y",       days_back=9500)   # daily
     cfnai_data  = _fetch_series("CFNAI",         days_back=9500)   # monthly
     hy_data     = _fetch_series("BAMLH0A0HYM2",  days_back=9500)   # daily
@@ -195,7 +199,7 @@ def calibrate() -> dict:
     # Build sorted date list (daily from oldest to newest)
     all_dates_set = set(t10y2y_data) | set(cfnai_data) | set(hy_data)
     dates = sorted(d for d in all_dates_set if d >= "2000-01-01")
-    print(f"Date range: {dates[0]} → {dates[-1]}  ({len(dates)} days)")
+    logger.info(f"Date range: {dates[0]} → {dates[-1]}  ({len(dates)} days)")
 
     # Forward-fill monthly series to daily
     t10y2y_ff  = _forward_fill(t10y2y_data, dates)
@@ -294,9 +298,9 @@ def calibrate() -> dict:
         for d, cs in zip(dates, cycle_scores)
         if cs is not None
     ]
-    print(f"Valid rows for calibration: {len(rows)}")
+    logger.info(f"Valid rows for calibration: {len(rows)}")
     n_rec = sum(1 for _, _, r in rows if r)
-    print(f"  Recession days: {n_rec} ({100*n_rec/len(rows):.1f}%)")
+    logger.info(f"Recession days: {n_rec} ({100*n_rec/len(rows):.1f}%)")
 
     if len(rows) < 500:
         raise RuntimeError("Insufficient valid rows — check FRED data availability")
@@ -338,9 +342,9 @@ def calibrate() -> dict:
                     "recall":                round(rec, 4),
                 }
 
-    print(f"\nBest params (contraction sigmoid):")
+    logger.info(f"Best params (contraction sigmoid):")
     for k, v in best_params.items():
-        print(f"  {k}: {v}")
+        logger.info(f"{k}: {v}")
 
     # Also find expansion center (symmetric: best F1 for non-recession)
     # Expansion predicted when p_expansion >= 0.5
@@ -366,9 +370,9 @@ def calibrate() -> dict:
                     "f1_expansion":        round(f1, 4),
                 }
 
-    print(f"\nBest params (expansion sigmoid):")
+    logger.info(f"Best params (expansion sigmoid):")
     for k, v in best_exp.items():
-        print(f"  {k}: {v}")
+        logger.info(f"{k}: {v}")
 
     # Phase label thresholds: find cycle_score cutoffs that match NBER
     # recession_threshold = cs where p_contraction transitions
@@ -392,7 +396,7 @@ def calibrate() -> dict:
     # Save to disk
     _BC_THRESHOLDS_PATH.parent.mkdir(parents=True, exist_ok=True)
     _BC_THRESHOLDS_PATH.write_text(json.dumps(result, indent=2))
-    print(f"\nSaved to {_BC_THRESHOLDS_PATH}")
+    logger.info(f"Saved to {_BC_THRESHOLDS_PATH}")
 
     return result
 
@@ -413,7 +417,7 @@ def ensure_calibrated(triggered_by: str = "startup") -> None:
 
     def _run():
         try:
-            print(f"[bc_calibration] Auto-calibrating BC thresholds (triggered_by={triggered_by})...")
+            logger.info(f"Auto-calibrating BC thresholds (triggered_by={triggered_by})...")
             calibrate()
             # Reload thresholds into sector_bc module
             try:
@@ -427,11 +431,11 @@ def ensure_calibrated(triggered_by: str = "startup") -> None:
                 _bc._REC_THRESHOLD   = fresh.get("recession_threshold",  -0.8)
                 _bc._EXP_THRESHOLD   = fresh.get("expansion_threshold",  +0.8)
                 _bc.clear_bc_cache()   # force recompute with new thresholds
-                print("[bc_calibration] Thresholds reloaded into sector_bc.")
+                logger.info("Thresholds reloaded into sector_bc.")
             except Exception as e:
-                print(f"[bc_calibration] Reload warning: {e}")
+                logger.warning(f"Reload warning: {e}")
         except Exception as e:
-            print(f"[bc_calibration] Auto-calibration failed: {e}")
+            logger.warning(f"Auto-calibration failed: {e}")
 
     threading.Thread(target=_run, daemon=True, name="bc-calibration").start()
 

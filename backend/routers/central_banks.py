@@ -9,6 +9,7 @@ Sources:
   Group D (Supranational): Eurostat
   (Banco de España and OeNB data is mostly covered by ECB — included as aliases)
 """
+import logging
 import csv
 import io
 import json
@@ -25,6 +26,8 @@ from fastapi import APIRouter, HTTPException, Query
 import circuit_breaker as cb
 
 from config import MEM_CACHE_TTL, DEFAULT_HTTP_TIMEOUT, CENTRAL_BANK_URLS
+
+logger = logging.getLogger("central_banks")
 
 router = APIRouter()
 
@@ -44,8 +47,8 @@ def _load_cache() -> dict:
     try:
         if _CB_CACHE_FILE.exists():
             return json.loads(_CB_CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache unreadable: %s", exc)
     return {}
 
 
@@ -54,8 +57,8 @@ def _save_cache(cache: dict) -> None:
         _CB_CACHE_FILE.write_text(
             json.dumps(cache, separators=(",", ":")), encoding="utf-8"
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not written: %s", exc)
 
 
 def _is_fresh(entry: dict | None, ttl: int | None = None) -> bool:
@@ -218,7 +221,8 @@ def _fetch_ecb_series(flow: str, key: str, start: str = "2020-01-01") -> list[di
                     pass
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("ECB series: %s", exc)
         return []
 
 
@@ -297,8 +301,8 @@ def _boe_policy_rate() -> dict | None:
                 "value": rate, "date": datetime.utcnow().strftime("%Y-%m-%d"),
                 "series": [],
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("BoE policy rate: %s", exc)
     return None
 
 
@@ -325,7 +329,8 @@ def _fetch_boc_series(series_name: str) -> list[dict]:
                     pass
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("BoC series: %s", exc)
         return []
 
 
@@ -388,7 +393,8 @@ def _fetch_norges_series(flow: str, key: str, start: str = "2020-01-01") -> list
                         rows.append({"date": period, "value": round(float(val), 6)})
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("Norges series: %s", exc)
         return []
 
 
@@ -434,7 +440,8 @@ def _fetch_bundesbank_series(flow: str, key: str, start: str = "2020-01") -> lis
                     pass
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("Bundesbank series: %s", exc)
         return []
 
 
@@ -487,7 +494,8 @@ def _fetch_snb_series(cube: str, start: str = "2020-01-01") -> list[dict]:
                     pass
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("SNB series: %s", exc)
         return []
 
 
@@ -521,7 +529,8 @@ def _snb_policy_rate() -> dict | None:
             "value": rows[0]["value"], "date": rows[0]["date"],
             "series": rows[:36],
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning("SNB policy rate: %s", exc)
         return None
 
 
@@ -555,7 +564,8 @@ def _snb_fx(currency: str = "USD") -> dict | None:
             "value": rows[0]["value"], "date": rows[0]["date"],
             "series": rows[:252],
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning("SNB FX: %s", exc)
         return None
 
 
@@ -584,7 +594,8 @@ def _fetch_boj_series(code: str, start: str = "2020-01-01") -> list[dict]:
                     pass
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("BoJ series: %s", exc)
         return []
 
 
@@ -619,8 +630,8 @@ def _sarb_policy_rate() -> dict | None:
                     "date": item.get("Date", ""),
                     "series": [],
                 }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("SARB policy rate: %s", exc)
     return None
 
 
@@ -671,7 +682,8 @@ def _cbr_key_rate() -> dict | None:
             "value": rows[0]["value"], "date": rows[0]["date"],
             "series": rows[:36],
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning("CBR key rate: %s", exc)
         return None
 
 
@@ -695,8 +707,8 @@ def _cbr_fx(currency: str = "USD") -> dict | None:
                     "bank": "cbr", "pair": f"{currency}/RUB",
                     "value": rate, "date": iso, "series": [],
                 }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("CBR FX: %s", exc)
     return None
 
 
@@ -723,8 +735,8 @@ def _rba_cash_rate() -> dict | None:
                 "value": rate, "date": datetime.utcnow().strftime("%Y-%m-%d"),
                 "series": [],
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("RBA cash rate: %s", exc)
     return None
 
 
@@ -753,7 +765,8 @@ def _fetch_eurostat_series(dataset: str, params: dict | None = None) -> list[dic
                 rows.append({"date": period, "value": round(float(val), 4)})
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("Eurostat series: %s", exc)
         return []
 
 
@@ -822,7 +835,8 @@ def _fetch_all_rates() -> tuple[list[dict], dict[str, str]]:
                 else:
                     cb.failure(bank)
                     sources[bank] = "error"
-            except Exception:
+            except Exception as exc:
+                logger.warning("policy rate %s: %s", bank, exc)
                 cb.failure(bank)
                 sources[bank] = "error"
     results.sort(key=lambda x: x.get("value", 0), reverse=True)
@@ -1025,6 +1039,6 @@ def clear_cb_cache():
             if isinstance(entry, dict):
                 entry["ts"] = 0
         _save_cache(cache)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not cleared: %s", exc)
     return {"cleared": True, "circuit_breaker_reset": True}

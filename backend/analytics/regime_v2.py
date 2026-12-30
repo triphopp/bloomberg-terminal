@@ -15,6 +15,7 @@ Validated (walk-forward 2013-2026, purge 63 / embargo 21, one-shot):
 """
 from __future__ import annotations
 
+import logging
 import json
 import os
 import pickle
@@ -24,6 +25,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import numpy as np
+
+logger = logging.getLogger("regime_v2")
 
 # ── Spec constants (frozen: mirror research/regime_v2/PLAN.md) ───────────────
 
@@ -220,6 +223,7 @@ def _train_in_background_v2(triggered_by: str = "auto") -> None:
         try:
             train_v2_model(triggered_by=triggered_by)
         except Exception as e:
+            logger.warning("regime v2 model not trained: %s", e)
             _training_state["last_error"] = str(e)
         finally:
             _training_state["last_finished"] = datetime.now(timezone.utc).isoformat()
@@ -250,8 +254,8 @@ class RegimeV2:
             self.sd = np.array(self.meta["scaler_std"])
             self.inv = np.array(self.meta["state_order"])
             self.ready = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("model not loaded: %s", exc)
 
     def causal_labels(self, f) -> list[int]:
         """Per-day prefix-Viterbi over trailing context + hysteresis smoothing.

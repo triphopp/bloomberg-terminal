@@ -36,6 +36,7 @@ from typing import Any, Optional
 
 import symbol_search
 from config import CRYPTO_LIST, FX_PAIRS, INDICES, VOL_INDICES
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +291,8 @@ def load_file() -> Optional[dict]:
     try:
         doc = json.loads(gzip.decompress(PATH.read_bytes()))
         return doc if isinstance(doc.get("parts"), dict) else None
-    except (OSError, ValueError, EOFError):
+    except (OSError, ValueError, EOFError) as exc:
+        warn_unless_absent(logger, exc, "listing unreadable")
         return None
 
 

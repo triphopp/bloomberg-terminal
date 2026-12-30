@@ -502,7 +502,7 @@ static int symbolsResult(wchar_t *text, int cap)
     return strstr(body, "\"last_error\":null") ? 0 : 2;
 }
 
-/* ── quote feed + cloud sync (backend/system_status.py) ─────────────────── */
+/* ── what the backend says is wrong (backend/system_status.py) ──────────── */
 
 #define STATUS_TICKS 30   /* health timer is 1 s */
 
@@ -552,7 +552,7 @@ static void checkStatus(void)
         msg[ARRAYSIZE(msg) - 1] = 0;
         notifyAs(NIIF_WARNING, APP_NAME, msg);
     } else if (over) {
-        notify(APP_NAME, L"Quote feed and cloud sync are working again.");
+        notify(APP_NAME, L"No problems now.");
     }
 }
 

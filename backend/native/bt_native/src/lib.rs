@@ -29,6 +29,8 @@
 //!   rotation — cap-weighted group index + weekly RRG ratio / momentum (rotation_calc.py)
 //!   riskline — the portfolio risk line: daily exposure, ex-ante σ / CVaR, risk added by trades,
 //!              behaviour after gains and in drawdowns (risk_line.py)
+//!   errlog — logs/errors.jsonl: one group per problem, repeats counted, rotation, and the
+//!            report over it (error_log.py, scripts/error_report.py; no twin)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -37,6 +39,7 @@ use pyo3::prelude::*;
 
 mod acct;
 mod book;
+mod errlog;
 mod evstudy;
 mod gex;
 mod hedgesim;
@@ -112,5 +115,8 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let riskline_mod = PyModule::new(py, "riskline")?;
     riskline::register(&riskline_mod)?;
     m.add_submodule(&riskline_mod)?;
+    let errlog_mod = PyModule::new(py, "errlog")?;
+    errlog::register(&errlog_mod)?;
+    m.add_submodule(&errlog_mod)?;
     Ok(())
 }

@@ -28,6 +28,7 @@ last good answer and is not tried again for RETRY_S. Nothing is a table.
 from __future__ import annotations
 
 import io
+import logging
 import re
 import threading
 import time
@@ -40,6 +41,8 @@ from lxml import html as lxml_html
 
 import rss
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("research_feed")
 
 SPF_INDEX = ("https://www.philadelphiafed.org/surveys-and-data/real-time-data-research/"
              "survey-of-professional-forecasters")
@@ -352,7 +355,7 @@ def _pull(key: str) -> None:
             data = SURVEYS[key](prev.get("data")) if key in SURVEYS else _pull_news(key)
             _store.put(key, {"data": data, "ts": now, "tried": now, "fails": 0, "error": None})
         except Exception as exc:  # noqa: BLE001 - kept with the entry, retried on the clock
-            print(f"[research_feed] {key}: {type(exc).__name__}: {exc}")
+            logger.warning(f"{key}: {type(exc).__name__}: {exc}")
             held = prev.get("data")
             _store.put(key, {"data": held, "ts": prev["ts"] if held else now, "tried": now,
                              "fails": prev.get("fails", 0) + 1, "error": type(exc).__name__})

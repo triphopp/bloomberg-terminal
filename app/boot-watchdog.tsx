@@ -140,7 +140,7 @@ export function BootWatchdog() {
           font: "10px ui-monospace, monospace",
         }}
       >
-        TERMINAL BUNDLE DID NOT LOAD — hard reload (Ctrl+Shift+R), then check the dev-server output
+        TERMINAL BUNDLE DID NOT LOAD — hard reload (Ctrl+Shift+R), then look in logs/frontend.log
       </div>
     </>
   );

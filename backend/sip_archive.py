@@ -109,7 +109,7 @@ def watchlist() -> list[str]:
         with get_db() as conn:
             found |= {str(r[0]).upper() for r in conn.execute("SELECT DISTINCT symbol FROM pinned_assets") if r[0]}
     except Exception as exc:  # noqa: BLE001 — the added names stand without the database
-        logger.info("sip archive: watchlist not read (%s)", type(exc).__name__)
+        logger.warning("sip archive: watchlist not read (%s)", type(exc).__name__)
     return sorted(s for s in found if gex_log.US_SYMBOL.match(s))
 
 
@@ -142,7 +142,7 @@ def held_days(symbol: str) -> set[str]:
         return hit[1]
     try:
         found = {p.name[:10] for p in folder.iterdir() if _FILE.match(p.name)}
-    except OSError:
+    except FileNotFoundError:
         found = set()
     with _lock:
         _listed[str(folder)] = (time.monotonic(), found)
@@ -161,7 +161,7 @@ def put(local: Path, symbol: str, day: date | str) -> bool:
         shutil.copyfile(local, tmp)
         os.replace(tmp, there)
     except OSError as exc:
-        logger.info("sip archive: %s %s not sent (%s)", symbol, day, type(exc).__name__)
+        logger.warning("sip archive: %s %s not sent (%s)", symbol, day, type(exc).__name__)
         return False
     with _lock:
         _listed.pop(str(there.parent), None)
@@ -258,7 +258,7 @@ def _holds_lease() -> bool:
     try:
         ours, lease = tape_drive.hold_lease(base, tape_drive.device())
     except OSError as exc:
-        logger.info("sip archive: lease unreadable (%s)", type(exc).__name__)
+        logger.warning("sip archive: lease unreadable (%s)", type(exc).__name__)
         return False
     _state["lease"] = lease
     return ours
@@ -331,7 +331,7 @@ def record_gex(now: datetime | None = None) -> int:
         try:
             done += gex_log.record(sym, now)
         except Exception as exc:  # noqa: BLE001 — one name must not stop the rest
-            logger.info("gex log %s: %s", sym, exc)
+            logger.warning("gex log %s: %s", sym, exc)
     return done
 
 

@@ -901,7 +901,8 @@ def get_options_surface(symbol: str, saved: Saved = None):
         for exp in target_expirations:
             try:
                 chain = ticker.option_chain(exp)
-            except Exception:
+            except Exception as exc:
+                logger.warning("expiry %s left out of the surface: %s", exp, exc)
                 continue
 
             surface += _surface_points(exp, chain.calls, chain.puts, spot)
@@ -1485,7 +1486,8 @@ def _record_iv_snapshot(
         # which is precisely the moment the user is looking at it.
         _sd_bands_cache.delete_prefix(f"sd:{symbol.upper()}:")
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("IV snapshot not saved %s: %s", symbol, exc)
         return False
 
 
@@ -1684,7 +1686,8 @@ async def get_sd_bands(
                     "SELECT COUNT(*) FROM iv_snapshots WHERE symbol = ? AND iv_mid > 0",
                     (symbol,),  # raw count, deliberately unfiltered
                 ).fetchone()[0]
-        except Exception:
+        except Exception as exc:
+            logger.warning("IV snapshot count %s: %s", symbol, exc)
             raw = 0
 
         base["rawSnapshotCount"] = raw

@@ -1,6 +1,7 @@
 """
 Crypto endpoints — extracted from main.py.
 """
+import logging
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
 
@@ -8,6 +9,8 @@ from cache import TTLCache
 from config import STOCK_CACHE_TTL, MAX_HISTORY_CACHE_TTL, PERIOD_TO_YF, VALID_INTERVALS
 from db import get_symbol_list
 from sources import market_data
+
+logger = logging.getLogger("crypto")
 
 router = APIRouter()
 
@@ -52,8 +55,8 @@ def crypto_overview():
                     "marketCap": mcap,
                     "prevClose": round(prev, 6) if prev else None,
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("row dropped %s: %s", sym, exc)
         data = {"coins": coins}
         _crypto_cache.set(cache_key, data)
         return data
@@ -63,7 +66,7 @@ def crypto_overview():
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[crypto] {exc}")
+        logger.warning(f"{exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -120,5 +123,5 @@ def crypto_history(coin: str, period: str = "3mo", interval: str = ""):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[crypto-history] {sym}: {exc}")
+        logger.warning(f"crypto-history: {sym}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))

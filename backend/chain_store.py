@@ -46,6 +46,7 @@ from typing import Any, Optional
 
 import us_session
 from us_trading_days import is_half_day, is_us_trading_day, last_trading_day
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,8 @@ def read_file(path: Path) -> Optional[dict]:
         if held and held[0] == stamp:
             return held[1]
         doc = json.loads(gzip.decompress(path.read_bytes()))
-    except (OSError, ValueError, EOFError):
+    except (OSError, ValueError, EOFError) as exc:
+        warn_unless_absent(logger, exc, "saved chain unreadable %s", path.name)
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("slices"), list):
         return None
@@ -464,7 +466,7 @@ def _inputs(symbol: str) -> dict:
         import risk_free
         out["rate"] = risk_free.short_rate("USD")
     except Exception as exc:  # noqa: BLE001
-        logger.info("chain store %s: no short rate (%s)", symbol, type(exc).__name__)
+        logger.warning("chain store %s: no short rate (%s)", symbol, type(exc).__name__)
     if not option_market_inputs.is_european(symbol):
         try:
             from routers.stock import stock_dividends
@@ -472,7 +474,7 @@ def _inputs(symbol: str) -> dict:
             out["dividends"] = {"dividends": (d.get("dividends") or [])[-12:],
                                 "upcomingDividends": d.get("upcomingDividends") or []}
         except Exception as exc:  # noqa: BLE001
-            logger.info("chain store %s: no dividends (%s)", symbol, type(exc).__name__)
+            logger.warning("chain store %s: no dividends (%s)", symbol, type(exc).__name__)
     return out
 
 
@@ -620,7 +622,8 @@ def _tries(session: str) -> dict[str, int]:
     again at every backend restart (iv_scheduler learnt that at ~94 symbols a restart)."""
     try:
         data = json.loads(_tries_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "chain store: tries not read")
         return {}
     return data.get("symbols", {}) if data.get("session") == session else {}
 
@@ -684,7 +687,7 @@ def catch_up(now: Optional[datetime] = None) -> list[str]:
         spot, chains, _ = _read_all(probe, probe_only=True)
         blank = not chains or (quoted_share([pack_slice(e, c, now, spot) for e, c in chains.items()]) or 0) < GOOD_QUOTES
     except Exception as exc:  # noqa: BLE001
-        logger.info("chain store: after-close probe %s failed (%s)", probe, type(exc).__name__)
+        logger.warning("chain store: after-close probe %s failed (%s)", probe, type(exc).__name__)
         return []
     if blank:
         return []
@@ -698,7 +701,7 @@ def catch_up(now: Optional[datetime] = None) -> list[str]:
             if record(symbol, spot, chains, failed, now):
                 done.append(symbol)
         except Exception as exc:  # noqa: BLE001 — one symbol must not stop the rest
-            logger.info("chain store: after-close %s failed (%s)", symbol, type(exc).__name__)
+            logger.warning("chain store: after-close %s failed (%s)", symbol, type(exc).__name__)
             if type(exc).__name__ in ("UpstreamRateLimited", "YFRateLimitError"):
                 break
         finally:

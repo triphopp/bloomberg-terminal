@@ -17,6 +17,7 @@ numbers with no backtest behind it. It never touches the composite.
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 from datetime import date, timedelta
@@ -27,6 +28,8 @@ import requests
 
 import last_good
 from cache import TTLCache
+
+logger = logging.getLogger("oil_inventory")
 
 EIA_URL = "https://api.eia.gov/v2/petroleum/sum/sndw/data/"
 
@@ -112,7 +115,7 @@ def weekly_frame(today: Optional[date] = None) -> tuple[Optional[pd.DataFrame], 
             df = _fetch_eia(today)
         except Exception as exc:
             # Type only — never the exception text, which can carry the request.
-            print(f"[oil_inventory] EIA fetch failed: {type(exc).__name__}")
+            logger.warning(f"EIA fetch failed: {type(exc).__name__}")
             df = None
         if df is not None and not df.empty:
             _cache.set("weekly", df)
@@ -137,7 +140,7 @@ def _fred_prices() -> dict[str, pd.Series]:
             if obs:
                 out[k] = pd.Series([o["value"] for o in obs], index=pd.to_datetime([o["date"] for o in obs]))
         except Exception as exc:
-            print(f"[oil_inventory] FRED {sid} failed: {type(exc).__name__}")
+            logger.warning(f"FRED {sid} failed: {type(exc).__name__}")
     # A good pull is kept an hour; an empty one is negative-cached 15 min so a
     # FRED outage is not re-fired on every request.
     _cache.set("prices" if out else "prices_failed", out or True)

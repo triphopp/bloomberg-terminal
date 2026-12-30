@@ -3,11 +3,14 @@ ETF analytics endpoint — extracted from main.py.
 """
 from typing import Any
 
+import logging
 import pandas as pd
 from fastapi import APIRouter, HTTPException
 
 from cache import TTLCache
 from sources import market_data
+
+logger = logging.getLogger("etf")
 
 router = APIRouter()
 
@@ -68,16 +71,16 @@ def etf_info(symbol: str):
                                 "name":    row.get("Name", ""),
                                 "weight":  round(float(row.get("Holding Percent", 0)) * 100, 2),
                             })
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("top holdings: %s", exc)
                 try:
                     sw = fd.sector_weightings
                     if sw:
                         sector_weights = {k: round(float(v) * 100, 2) for k, v in sw.items() if v}
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:
+                    logger.warning("sector weights: %s", exc)
+        except Exception as exc:
+            logger.warning("fund data: %s", exc)
 
         data = {
             "overview":       overview,
@@ -91,5 +94,5 @@ def etf_info(symbol: str):
         # re-raise it so it is not relabelled as an internal error below.
         raise
     except Exception as exc:
-        print(f"[etf] {symbol}: {exc}")
+        logger.warning(f"{symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))

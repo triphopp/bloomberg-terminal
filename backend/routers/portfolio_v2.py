@@ -14,7 +14,7 @@ import uuid
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Depends
 
@@ -172,7 +172,8 @@ def _get_live_price(symbol: str, account_id: str) -> Optional[float]:
         if result:
             _price_cache.set(yf_sym, result)
         return result
-    except Exception:
+    except Exception as exc:
+        logger.warning("live price %s: %s", yf_sym, exc)
         return None
 
 
@@ -231,7 +232,8 @@ def _fetch_one_quote(sym: str) -> dict:
                 "prev_close": _pick_prev_close(info),
                 "timezone": getattr(info, "timezone", None),
                 "exchange": getattr(info, "exchange", None)}
-    except Exception:
+    except Exception as exc:
+        logger.warning("quote %s: %s", sym, exc)
         return {"price": None, "prev_close": None, "timezone": None, "exchange": None}
 
 
@@ -286,8 +288,8 @@ def _fetch_symbols_now(to_fetch: list[str]) -> dict[str, dict]:
             exch = getattr(snap, "exchange", None) if snap else None
             result[sym] = {"price": price, "prev_close": prev, "timezone": tz, "exchange": exch}
             _store_quote(sym, price, prev, tz, exch)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("batch quotes, %d symbols: %s", len(to_fetch), exc)
 
     # Fill missing with individual fallback — parallel, not one-at-a-time.
     # A row needs BOTH price and prev_close: with prev_close missing, day P&L
@@ -1006,7 +1008,8 @@ def _fit_trade_sector(label: Optional[str], account_id: str, account_currency: O
                                   sector=info.get("sector"), industry=info.get("industry"),
                                   name=info.get("longName") or info.get("shortName") or "",
                                   category=info.get("category"))
-        except Exception:
+        except Exception as exc:
+            logger.warning("sector not found for a trade in %s: %s", symbol, exc)
             classified = None
     return fit_sector(label, vocab, classified)
 
@@ -1595,11 +1598,13 @@ def get_trade_audit_log(trade_id: str, limit: int = Query(50)):
         d = dict(r)
         try:
             d["fields_changed"] = json.loads(d["fields_changed"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: fields_changed unreadable: %s", exc)
             d["fields_changed"] = {}
         try:
             d["snapshot"] = json.loads(d["snapshot"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: snapshot unreadable: %s", exc)
             d["snapshot"] = {}
         entries.append(d)
     return {"audit_log": entries}
@@ -1623,11 +1628,13 @@ def get_recent_audit_log(limit: int = Query(100), account_id: Optional[str] = Qu
         d = dict(r)
         try:
             d["fields_changed"] = json.loads(d["fields_changed"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: fields_changed unreadable: %s", exc)
             d["fields_changed"] = {}
         try:
             d["snapshot"] = json.loads(d["snapshot"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: snapshot unreadable: %s", exc)
             d["snapshot"] = {}
         entries.append(d)
     return {"audit_log": entries}
@@ -2863,7 +2870,8 @@ def get_dividend_suggestions(account_id: Optional[str] = Query(None)):
                         "currency": _position_currency(dict(r)),
                         "source": "yfinance",
                     })
-        except Exception:
+        except Exception as exc:
+            logger.warning("dividend suggestion skipped: %s", exc)
             continue
 
     return {"suggestions": suggestions}
@@ -3498,7 +3506,8 @@ def _fetch_session_quote(yf_sym: str) -> dict:
     """
     try:
         raw = market_data.get_info(yf_sym).raw or {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("session quote %s, the last good one used: %s", yf_sym, exc)
         return _session_last_good_get(yf_sym) or {}
     return _session_quote_from(yf_sym, raw)
 

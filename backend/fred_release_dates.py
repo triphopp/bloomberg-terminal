@@ -28,16 +28,19 @@ in `backend/cache/calendar_fred_values.json`.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
-from datetime import date
+from datetime import date, timedelta
 from typing import NamedTuple, Optional
 
 import requests
 
 import event_calendar as ec
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("fred_release_dates")
 
 
 class Release(NamedTuple):
@@ -342,7 +345,7 @@ def _pull(key: str) -> None:
         try:
             entry = {field: fetch(), "ts": now, "tried": now, "fails": 0, "error": None}
         except Exception as exc:  # noqa: BLE001 — recorded, retried on the negative-cache clock
-            print(f"[fred_release_dates] {key} failed: {type(exc).__name__}: {exc}")
+            logger.warning(f"{key} failed: {type(exc).__name__}: {exc}")
             # Keep the last good answer, and its age: a fallback that is never
             # refreshed must still expire.
             entry = {field: prev.get(field) if prev else None,

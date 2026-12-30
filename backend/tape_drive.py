@@ -78,9 +78,14 @@ def _atomic_write(path: Path, data: bytes) -> None:
 # ── the lease ─────────────────────────────────────────────────────────────────
 
 def read_lease(base: Path) -> dict | None:
+    """None = nobody holds it. A lease that cannot be read raises (OSError): taken for
+    free, two machines would pull at once. A broken one is taken over."""
     try:
         return json.loads((base / LEASE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except ValueError as exc:
+        logger.warning("lease in %s is broken, taken over: %s", base.name, exc)
         return None
 
 

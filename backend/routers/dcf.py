@@ -5,6 +5,7 @@ inputs and deterministic valuation outputs from ``analytics.dcf``.
 """
 from __future__ import annotations
 
+import logging
 import re
 from statistics import median, pstdev
 from typing import Any
@@ -16,6 +17,8 @@ from pydantic import BaseModel, Field
 from analytics import dcf
 from cache import TTLCache
 from sources import market_data
+
+logger = logging.getLogger("dcf")
 
 router = APIRouter(prefix="/api/dcf")
 _inputs_cache = TTLCache(ttl=3600, maxsize=256)
@@ -115,8 +118,8 @@ def _latest_risk_free() -> tuple[float, str, str | None]:
             clean = close.dropna()
             if not clean.empty:
                 return float(clean.iloc[-1]) / 100, "market:^TNX", None
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("risk-free from ^TNX: %s", exc)
     return 0.04, "fallback", "10Y Treasury was unavailable; risk-free rate uses an explicit 4.0% fallback."
 
 

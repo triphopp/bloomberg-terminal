@@ -43,6 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import APPEND_ONLY_TABLES, MONEY_TABLES, SYNC_TABLES, TABLE_PK, TOMB_SEP, sync_dir
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -79,11 +80,12 @@ def device_id(db_path: Path | str | None = None) -> str:
         v = f.read_text(encoding="utf-8").strip()
         if v:
             return v
-    except OSError:
+    except FileNotFoundError:
         pass
     host = "".join(ch if ch.isalnum() else "-" for ch in socket.gethostname().lower()).strip("-") or "host"
     v = f"{host}-{uuid.uuid4().hex[:8]}"
     f.write_text(v, encoding="utf-8")
+    logger.info("sync: this machine is %s from now on (%s)", v, f.name)
     return v
 
 
@@ -699,7 +701,8 @@ def status(conn, device: str, root: Path | None) -> dict:
                 continue
             try:
                 st = json.loads(f.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                warn_unless_absent(logger, exc, "status %s", f.name)
                 continue
             same_ops = st.get("vector") == me["vector"]
             peers.append({

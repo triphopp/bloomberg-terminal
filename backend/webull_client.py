@@ -63,6 +63,7 @@ import requests
 import ask_sessions
 import config
 import upstream_health
+from absent import warn_unless_absent
 from sync import config as sync_config
 
 logger = logging.getLogger(__name__)
@@ -252,7 +253,10 @@ def verify_lock() -> dict | None:
     try:
         data = json.loads(_lock_file().read_text(encoding="utf-8"))
         since = float(data["since"])
-    except (OSError, ValueError, KeyError, TypeError, WebullError):
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        warn_unless_absent(logger, exc, "webull: the SMS lock was not read")
+        return None
+    except WebullError:
         return None
     until = since + _VERIFY_LOCK_S
     if time.time() >= until:
@@ -284,8 +288,11 @@ def load_token() -> dict | None:
     try:
         data = json.loads(_token_file().read_text(encoding="utf-8"))
         return data if isinstance(data, dict) and data.get("token") else None
-    except (OSError, ValueError, WebullError):
-        return None
+    except (OSError, ValueError) as exc:        # said: DEPTH then asks for a new SMS code
+        warn_unless_absent(logger, exc, "webull: the saved token was not read")
+    except WebullError:
+        pass
+    return None
 
 
 def _save_token(data: dict) -> dict:

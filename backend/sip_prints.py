@@ -73,6 +73,7 @@ import call_origin
 import config
 import sip_archive
 from native_ext import load_logged
+from absent import warn_unless_absent
 
 log = logging.getLogger(__name__)
 
@@ -478,7 +479,8 @@ def read_header(path: Path) -> dict | None:
     try:
         with np.load(path, allow_pickle=False) as z:
             meta = json.loads(str(z["meta"]))
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as exc:
+        warn_unless_absent(log, exc, "saved session unreadable %s", path)
         return None
     return meta if meta.get("format") == FORMAT else None
 

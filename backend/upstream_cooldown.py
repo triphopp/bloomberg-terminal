@@ -16,6 +16,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import absent
+
 logger = logging.getLogger(__name__)
 
 YAHOO = "yahoo"
@@ -44,8 +46,8 @@ def active(source: str = YAHOO, conn=None) -> Optional[str]:
         from db import get_db
         with get_db() as c:
             return q(c)
-    except Exception:  # noqa: BLE001 — a missing table must not stop a caller
-        logger.debug("cooldown lookup failed", exc_info=True)
+    except Exception as e:  # noqa: BLE001 — a missing table must not stop a caller
+        absent.warn_unless_absent(logger, e, "cooldown of %s (called as if there were none)", source)
         return None
 
 
@@ -71,6 +73,6 @@ def trip(source: str = YAHOO, minutes: int = DEFAULT_MINUTES, reason: str = "",
             with get_db() as c:
                 w(c)
         logger.warning("upstream cooldown %s until %s (%s, by %s)", source, until, reason, set_by)
-    except Exception:  # noqa: BLE001
-        logger.debug("cooldown write failed", exc_info=True)
+    except Exception as e:  # noqa: BLE001
+        absent.warn_unless_absent(logger, e, "write of the %s cooldown", source)
     return until

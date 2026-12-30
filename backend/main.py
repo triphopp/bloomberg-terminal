@@ -2,6 +2,7 @@
 Market Data API — Python/FastAPI backend
 Run: uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
 """ # reload trigger
+import stdio_utf8  # noqa: F401 — UTF-8 log output; a print() of Thai text raised on Windows
 import blas_threads  # noqa: F401 — caps OpenBLAS/OMP pools; must run before numpy loads
 import logging
 import sqlite3
@@ -12,10 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+import log_setup
+
+log_setup.install()  # every line timed, WARNING+ also in logs/errors.jsonl; before the routers
 logger = logging.getLogger("api")
 
 
@@ -394,6 +394,8 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
     """Log 5xx details server-side; return a generic message to the client so
     internal paths / stack info never leak. <500 errors pass through unchanged."""
     if exc.status_code >= 500:
+        # `exc_info` stays out: the line is enough here, and error_log.py finds the
+        # exception (with what it was raised from) and keeps its traceback once.
         logger.error("%s %s -> %s: %s", request.method, request.url.path,
                      exc.status_code, exc.detail)
         return JSONResponse(
@@ -461,7 +463,8 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
     # module exists to remove.
     if is_rate_limit(exc):
         return _rate_limited_response(request, exc)
-    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    setattr(exc, log_setup.LOGGED_MARK, True)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 

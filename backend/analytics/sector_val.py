@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,6 +25,8 @@ import numpy as np
 import requests
 
 from config import FRED_CSV_URL, FRED_API_KEY  # for 10Y yield
+
+logger = logging.getLogger("sector_val")
 
 _FRED_API_BASE = "https://api.stlouisfed.org/fred/series/observations"
 from sources import market_data
@@ -95,8 +98,8 @@ def _get_10y_yield() -> float:
             for row in reader:
                 if len(row) >= 2 and row[1].strip() not in (".", ""):
                     return float(row[1]) / 100.0
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("10-year yield unknown: %s", exc)
     return 0.04  # fallback: 4%
 
 
@@ -122,7 +125,7 @@ def _fetch_one_pe(ticker: str) -> dict:
             "error": None if pe is not None else "PE unavailable or invalid",
         }
     except Exception as e:
-        print(f"[sector_val] {ticker}: {e}")
+        logger.warning(f"{ticker}: {e}")
         return {"ticker": ticker, "pe_current": None, "error": str(e)}
 
 

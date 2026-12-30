@@ -25,8 +25,11 @@ entry premium until it is closed.
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
+
+logger = logging.getLogger("nav_options")
 
 #: Lots and series made here use this prefix. Not PUT_/CALL_: the replay skips
 #: those (legacy option rows of `trades`).
@@ -70,7 +73,8 @@ def mark_session(snapshot_date: str, stamp: Optional[str]) -> str:
         from zoneinfo import ZoneInfo
         t = datetime.fromisoformat(str(stamp).strip().replace(" ", "T")[:19])
         t = t.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York"))
-    except Exception:  # noqa: BLE001 — a bad stamp falls back to the stored date
+    except Exception as exc:  # noqa: BLE001 — a bad stamp falls back to the stored date
+        logger.warning("bad mark stamp %r, the stored date used: %s", stamp, exc)
         return snapshot_date
     d: date = t.date()
     if t.time() < time(9, 30):

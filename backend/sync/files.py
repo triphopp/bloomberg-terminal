@@ -46,6 +46,7 @@ import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,8 @@ def _read_manifest(root: Path) -> dict:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        warn_unless_absent(logger, exc, "manifest unreadable, read as empty")
         return {}
 
 
@@ -98,7 +100,8 @@ def _load(path: Path) -> dict:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        warn_unless_absent(logger, exc, "%s unreadable, read as empty", path.name)
         return {}
 
 
@@ -298,6 +301,7 @@ def live_slugs(conn) -> list[str]:
         rows = conn.execute(
             "SELECT slug FROM graphs WHERE deleted_at IS NULL ORDER BY slug"
         ).fetchall()
-    except Exception:  # table not created yet on an older peer
+    except Exception as exc:  # table not created yet on an older peer
+        warn_unless_absent(logger, exc, "research slugs")
         return []
     return [r["slug"] for r in rows]

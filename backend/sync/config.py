@@ -5,6 +5,7 @@ Intentionally imports nothing from `db` so it can be imported by `db.py` itself
 (the schema migration needs SYNC_TABLES).
 """
 import glob
+import logging
 import os
 import re
 import socket
@@ -316,6 +317,9 @@ def _gdrive_roots() -> list[Path]:
     return out
 
 
+_refused: set[str] = set()      # folders already named in the log: this runs on every ask
+
+
 def _autodetect_dir() -> Path | None:
     """Find (or create) '<Google Drive>/My Drive/<FOLDER_NAME>'. Returns None if
     no Google Drive root is present on this machine."""
@@ -325,8 +329,12 @@ def _autodetect_dir() -> Path | None:
         target = root / FOLDER_NAME
         try:
             target.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except OSError as exc:
+            if str(target) not in _refused:
+                _refused.add(str(target))
+                logging.getLogger(__name__).warning("sync: %s cannot be used: %s", target, exc)
             continue
+        _refused.discard(str(target))
         return target
     return None
 

@@ -149,3 +149,19 @@ def test_keystroke_search_never_asks_the_venue(monkeypatch):
     monkeypatch.setattr(polymarket_perps, "_last_good", {})
     monkeypatch.setattr(polymarket_perps, "instruments", lambda: (_ for _ in ()).throw(AssertionError("fetched")))
     assert polymarket_perps.search("nvda", cached_only=True) == []
+
+
+def test_thai_query_refused_by_yahoo_does_not_raise_on_a_cp1252_log(clean, monkeypatch):
+    """The failure note was a print(): with stdout on cp1252 (Windows, output sent
+    to a file) it raised out of the `except`, and the search answered 500."""
+    import io
+    import sys
+
+    def refused(q, max_results=10):
+        raise RuntimeError(f"400 for {q}")
+
+    monkeypatch.setattr(st.market_data, "search", refused)
+    monkeypatch.setattr(st.requests, "get", lambda *a, **k: _Resp(fail=True))
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    assert st._search_upstream("ทำะ") == []
+    assert st._search_down.get("ทำะ") is True

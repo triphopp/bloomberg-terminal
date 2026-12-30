@@ -10,6 +10,8 @@ All data reused from existing caches — zero extra yfinance calls.
 from __future__ import annotations
 
 import atexit
+import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +22,8 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Query
 
 from cache import TTLCache
+
+logger = logging.getLogger("ticker")
 
 router = APIRouter(prefix="/api/ticker", tags=["ticker"])
 
@@ -223,7 +227,7 @@ def _fetch_indices() -> list[dict]:
                 })
         return sorted(out, key=lambda x: x["_rank"])
     except Exception as e:
-        print(f"[ticker] indices error: {e}")
+        logger.warning(f"indices error: {e}")
         return []
 
 
@@ -253,9 +257,9 @@ def _fetch_commodities_and_vix() -> list[dict]:
                             item["vix_level"] = _vix_level(tile.get("value"))
                         out.append(item)
             except Exception as e:
-                print(f"[ticker] heatmap {grp} error: {e}")
+                logger.warning(f"heatmap {grp} error: {e}")
     except Exception as e:
-        print(f"[ticker] heatmap import error: {e}")
+        logger.warning(f"heatmap import error: {e}")
 
     # VIX first, then commodities ordered
     vix = [x for x in out if x["label"] == "VIX"]
@@ -281,7 +285,7 @@ def _fetch_fx() -> list[dict]:
                 })
         return sorted(out, key=lambda x: x["_rank"])
     except Exception as e:
-        print(f"[ticker] fx error: {e}")
+        logger.warning(f"fx error: {e}")
         return []
 
 
@@ -303,7 +307,7 @@ def _fetch_fear_greed() -> dict | None:
             "fear_greed_label": fg.get("label", "NEUTRAL"),
         }
     except Exception as e:
-        print(f"[ticker] fear-greed error: {e}")
+        logger.warning(f"fear-greed error: {e}")
         return None
 
 
@@ -327,7 +331,7 @@ def _fetch_regime() -> dict | None:
             "regime_score": round(score, 3) if score is not None else None,
         }
     except Exception as e:
-        print(f"[ticker] regime error: {e}")
+        logger.warning(f"regime error: {e}")
         return None
 
 
@@ -338,7 +342,7 @@ def _fetch_alerts() -> list[dict]:
         check_regime_change()
         alerts = _get_active_regime_alerts()
     except Exception as e:
-        print(f"[ticker] alerts error: {e}")
+        logger.warning(f"alerts error: {e}")
 
     # No DCC alert here (removed 2026-09-26): the raw "V1:… HMM:…" codes meant
     # nothing on the strip, and a correlation spike already reaches it as the
@@ -393,7 +397,7 @@ def _build_ticker() -> tuple[dict, bool]:
             try:
                 out[name] = fut.result()
             except Exception as e:  # a fetcher's own except should have caught this
-                print(f"[ticker] {name} fetcher raised: {e}")
+                logger.warning(f"{name} fetcher raised: {e}")
                 out[name] = None
 
     # Per-job timing, not just the total. The jobs run concurrently, so only the
@@ -405,7 +409,7 @@ def _build_ticker() -> tuple[dict, bool]:
         detail = "  ".join(
             f"{n}={timings[n]:.1f}s" for n in sorted(timings, key=timings.get, reverse=True)
         )
-        print(f"[ticker] build {total:.1f}s — {detail}")
+        logger.info(f"build {total:.1f}s — {detail}")
 
     indices    = out.get("indices") or []
     comms_vix  = out.get("comms_vix") or []
@@ -469,7 +473,7 @@ def _spawn_refresh(key: str) -> None:
         try:
             _build_and_store(key)
         except Exception as e:
-            print(f"[ticker] background refresh failed: {e}")
+            logger.warning(f"background refresh failed: {e}")
         finally:
             with _refresh_lock:
                 _inflight.discard(key)
@@ -497,9 +501,9 @@ def prewarm() -> None:
             with _build_lock_for(key):
                 if _cache.get(key) is None:
                     _build_and_store(key)
-            print(f"[ticker] prewarm done in {time.monotonic() - t0:.1f}s")
+            logger.info(f"prewarm done in {time.monotonic() - t0:.1f}s")
         except Exception as e:
-            print(f"[ticker] prewarm failed: {e}")
+            logger.warning(f"prewarm failed: {e}")
         finally:
             with _refresh_lock:
                 _threads.discard(threading.current_thread())

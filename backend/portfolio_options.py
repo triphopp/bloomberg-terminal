@@ -56,8 +56,8 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
-from typing import Iterable, Mapping, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from cache import TTLCache
 import account_scope
@@ -132,8 +132,8 @@ def underlying_spot(symbol: str) -> Optional[float]:
     try:
         info = market_data.get_fast_info(option_contract.yahoo_symbol(sym))
         price = getattr(info, "last_price", None) or getattr(info, "regular_market_price", None)
-    except Exception:
-        logger.debug("spot lookup failed for %s", sym, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 — the lot is held at cost
+        logger.warning("option book: no spot for %s: %s", sym, exc)
         price = None
     if not price or price <= 0:
         return None
@@ -166,8 +166,8 @@ def _load_chain_rows(underlying: str, expiry: str) -> dict:
                         "ask": rec.get("ask"),
                         "iv": rec.get("impliedVolatility"),
                     }
-    except Exception:
-        logger.debug("option chain fetch failed for %s %s", underlying, expiry, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 — the lots of this expiry are held at cost
+        logger.warning("option book: no chain for %s %s: %s", underlying, expiry, exc)
     return table
 
 

@@ -3,11 +3,14 @@ Forex endpoints — extracted from main.py.
 """
 from fastapi import APIRouter, HTTPException, Query
 
+import logging
 import pandas as pd
 from cache import TTLCache
 from config import STOCK_CACHE_TTL, MAX_HISTORY_CACHE_TTL, PERIOD_TO_YF, VALID_INTERVALS
 from db import get_symbol_list
 from sources import market_data
+
+logger = logging.getLogger("fx")
 
 router = APIRouter()
 
@@ -38,7 +41,7 @@ def fx_overview():
                 if not snap or snap.last_price is None:
                     continue
                 price = snap.last_price
-                prev = snap.previous_close
+                prev = snap.previous_close or snap.regular_market_previous_close
                 chg = price - prev if price and prev else 0
                 pct = (chg / prev * 100) if prev else 0
                 pairs.append({
@@ -49,8 +52,8 @@ def fx_overview():
                     "pctChange": round(pct, 3),
                     "prevClose": round(prev, 5) if prev else None,
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("row dropped %s: %s", sym, exc)
         data = {"pairs": pairs}
         _fx_cache.set(cache_key, data)
         return data
@@ -60,7 +63,7 @@ def fx_overview():
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[fx] {exc}")
+        logger.warning(f"{exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -117,5 +120,5 @@ def fx_history(pair: str, period: str = "1mo", interval: str = ""):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[fx-history] {sym}: {exc}")
+        logger.warning(f"fx-history: {sym}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))

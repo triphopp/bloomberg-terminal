@@ -5,12 +5,16 @@ Two engines: the legacy snapshot merge (sync/manager.py) and the op log
 (sync/oplog.py, OPLOG_ENABLED=true). Status keeps the snapshot fields the
 header chip reads and adds the op-log ones when that engine is on.
 """
+import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import sync
 from db import connect
 from sync import oplog
+from absent import warn_unless_absent
+
+logger = logging.getLogger("sync_router")
 
 router = APIRouter()
 
@@ -70,7 +74,8 @@ def sync_conflicts(all: bool = False):
     try:
         try:
             return {"conflicts": oplog.conflicts(conn, open_only=not all)}
-        except Exception:
+        except Exception as exc:
+            warn_unless_absent(logger, exc, "sync conflicts not read")
             return {"conflicts": []}  # op-log tables not installed yet
     finally:
         conn.close()

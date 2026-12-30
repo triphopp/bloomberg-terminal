@@ -17,10 +17,13 @@ simply skipped (`market` = None), never guessed.
 """
 from __future__ import annotations
 
+import logging
 import time
 from typing import Callable, Optional
 
 from portfolio_currency import fx_rate, normalize_currency, trade_currency
+
+logger = logging.getLogger("dividend_check")
 
 # Per-unit within ±35% of the market figure is "the same dividend": brokers
 # report net of withholding (US 15%, TH 10%) and round.

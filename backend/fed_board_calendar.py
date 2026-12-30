@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import html as _html
 import json
+import logging
 import re
 import threading
 import time
@@ -47,6 +48,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("fed_board_calendar")
 
 URL = "https://www.federalreserve.gov/json/calendar.json"
 PAGE_URL = "https://www.federalreserve.gov/newsevents/calendar.htm"
@@ -225,7 +228,7 @@ def _pull() -> None:
                 raise ValueError("no speakers in the file")
             _store.put(_KEY, {"rows": rows, "ts": now, "tried": now, "fails": 0, "error": None})
         except Exception as exc:  # noqa: BLE001 - kept with the entry, retried on the clock
-            print(f"[fed_board_calendar] {type(exc).__name__}: {exc}")
+            logger.warning(f"{type(exc).__name__}: {exc}")
             # The last good rows stay, and so does their `ts`: KEEP_S ages them out.
             _store.put(_KEY, {"rows": prev.get("rows") or [], "ts": prev.get("ts", now) if prev.get("rows") else now,
                               "tried": now, "fails": prev.get("fails", 0) + 1,

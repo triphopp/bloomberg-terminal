@@ -51,6 +51,7 @@ from typing import Optional
 import requests
 
 import ask_sessions
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +129,11 @@ def _read(name: str) -> Optional[dict]:
     try:
         data = json.loads((token_dir() / name).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
-    except (OSError, ValueError, GcalError):
-        return None
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "google calendar: %s not read", name)
+    except GcalError:
+        pass                                    # the folder is refused: status() says why
+    return None
 
 
 def _write(name: str, data: dict, private: bool = False) -> None:

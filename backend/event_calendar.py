@@ -33,9 +33,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
+import logging
 import requests
 
 from cache import TTLCache
+
+logger = logging.getLogger("event_calendar")
 
 # (decision date, has Summary of Economic Projections)
 FOMC_DECISIONS: tuple[tuple[str, bool], ...] = (
@@ -178,7 +181,7 @@ def release_events(start: date, end: date) -> tuple[list[dict], bool]:
         try:
             return rid, _cache.get_or_set(key, lambda: _fetch_release_dates(rid, start, end))
         except Exception as exc:  # fail-soft: FOMC still reported
-            print(f"[event_calendar] FRED release {rid} failed: {exc}")
+            logger.warning(f"FRED release {rid} failed: {exc}")
             return rid, None
 
     events: list[dict] = []

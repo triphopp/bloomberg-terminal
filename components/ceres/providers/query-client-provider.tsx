@@ -1,16 +1,40 @@
 "use client";
 
 import {
+  MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider as ReactQueryClientProvider,
 } from "@tanstack/react-query";
 import { useState } from "react";
+import { toast } from "sonner";
 import { shouldRetry } from "../lib/api";
+import { type MutationMeta, failedText, isOurBug } from "../lib/query-errors";
+import { reportError } from "../lib/report-error";
+
+declare module "@tanstack/react-query" {
+  interface Register {
+    mutationMeta: MutationMeta;
+  }
+}
 
 export function QueryClientProvider({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
+        // Beside what the component shows (lib/query-errors.ts).
+        queryCache: new QueryCache({
+          onError: (error, query) => {
+            if (isOurBug(error)) reportError("error", error, `query ${query.queryKey[0]}`);
+          },
+        }),
+        mutationCache: new MutationCache({
+          onError: (error, _variables, _result, mutation) => {
+            const text = failedText(mutation.meta, error);
+            if (text) toast.error(text);
+            if (isOurBug(error)) reportError("error", error, "write");
+          },
+        }),
         defaultOptions: {
           queries: {
             // Configure default options for all queries

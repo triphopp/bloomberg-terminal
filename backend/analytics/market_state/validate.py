@@ -33,6 +33,7 @@ audit. Numbers that do not separate should retire the label, not be stared at.
 """
 from __future__ import annotations
 
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 
@@ -43,6 +44,8 @@ from analytics import gaussian_hmm
 
 from . import hmm, strategy
 from .features import build_features
+
+logger = logging.getLogger("validate")
 
 # Bars between the end of a training window and the start of the block it
 # labels. Features look back up to 252 bars, so an embargo shorter than that
@@ -152,7 +155,8 @@ def walk_forward(
             post = hmm.filtered_posterior(fm, values[:stop])
             labels = hmm.hard_labels(post)
             return start, stop, [fm.keys[labels[i]] for i in range(start, stop)]
-        except Exception:
+        except Exception as exc:
+            logger.warning("walk-forward block not fitted: %s", exc)
             return False
 
     # Refits are independent (each seeded, each over its own prefix), so they

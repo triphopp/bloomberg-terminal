@@ -26,12 +26,16 @@ Endpoints:
 from __future__ import annotations
 
 import html
+import logging
 import re
+from datetime import date, timedelta
 
 import requests
 from fastapi import APIRouter, HTTPException, Query
 
 from cache import TTLCache
+
+logger = logging.getLogger("company_filings")
 
 router = APIRouter()
 
@@ -74,7 +78,7 @@ def _cik_map() -> dict[str, str]:
         res.raise_for_status()
         data = res.json()
     except Exception as exc:
-        print(f"[company] cik map: {exc}")
+        logger.warning(f"company: cik map: {exc}")
         return {}
     mapping = {
         str(row["ticker"]).upper(): str(row["cik_str"]).zfill(10)
@@ -103,7 +107,7 @@ def _recent_filings(cik: str, limit: int = 40) -> list[dict]:
             res.raise_for_status()
             recent = res.json()["filings"]["recent"]
         except Exception as exc:
-            print(f"[company] submissions {cik}: {exc}")
+            logger.warning(f"company: submissions {cik}: {exc}")
             return []
 
         no_zero = cik.lstrip("0")
@@ -138,7 +142,7 @@ def _fetch_doc(url: str) -> str:
             return ""
         return _to_text(res.text)
     except Exception as exc:
-        print(f"[company] doc {url}: {exc}")
+        logger.warning(f"company: doc {url}: {exc}")
         return ""
 
 
@@ -159,7 +163,7 @@ def _release_candidates(cik: str, folder: str, cover_doc: str = "") -> list[str]
             return []
         items = res.json().get("directory", {}).get("item", [])
     except Exception as exc:
-        print(f"[company] index {folder}: {exc}")
+        logger.warning(f"company: index {folder}: {exc}")
         return []
 
     names = [
@@ -348,7 +352,8 @@ def _concept_series(cik: str, tag: str) -> list[dict]:
         if not res.ok:
             return []
         units = res.json().get("units", {})
-    except Exception:
+    except Exception as exc:
+        logger.warning("SEC concept %s: %s", tag, exc)
         return []
 
     values = units.get("USD") or units.get("USD/shares") or []

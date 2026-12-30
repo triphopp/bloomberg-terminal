@@ -3,10 +3,13 @@ Layer 4 — Circuit Breaker simulator.
 Individual stock halt tiers, market-wide index halt levels,
 and countercyclical margin requirement calculations.
 """
+import logging
 from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Query
+
+logger = logging.getLogger("circuit_breaker")
 
 router = APIRouter()
 
@@ -210,8 +213,8 @@ def circuit_breaker_margin(
                 cape = cache["cape"].get("v")
             if vix is None and cache.get("vix"):
                 vix = cache["vix"].get("v")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("CAPE / VIX cache: %s", exc)
 
     margin = _margin_calculation(cape, vix)
     return {

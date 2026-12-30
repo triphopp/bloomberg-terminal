@@ -221,6 +221,81 @@
         "title": "AccountStatOut",
         "type": "object"
       },
+      "AppError": {
+        "additionalProperties": false,
+        "description": "One problem of ours in logs/errors.jsonl, however often it happened.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first": {
+            "description": "first time in the window, this machine's clock",
+            "title": "First",
+            "type": "string"
+          },
+          "group": {
+            "description": "logger, our deepest frame and the exception, or the page's panel",
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last": {
+            "title": "Last",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "CRITICAL",
+              "ERROR",
+              "WARNING"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "level",
+          "count",
+          "first",
+          "last",
+          "message"
+        ],
+        "title": "AppError",
+        "type": "object"
+      },
+      "AppErrorsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/health/errors — newest problem first.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/AppError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "hours",
+          "errors"
+        ],
+        "title": "AppErrorsOut",
+        "type": "object"
+      },
       "BookExposureOut": {
         "additionalProperties": false,
         "properties": {

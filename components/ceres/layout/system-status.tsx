@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * SYSTEM STATUS — the quote provider and the cloud sync, with their controls.
+ * SYSTEM STATUS — what is wrong now, our own errors of the last 24 h, and the quote
+ * provider and the cloud sync with their controls.
  *
  * Both were status lights in the header until 2026-12-19. A problem is now
  * announced by the launcher's tray balloon and the backend log
@@ -12,12 +13,15 @@
  * the book after another machine's edits came in.
  */
 
+import type { components } from "@/lib/api-types.gen";
+import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { systemStatusOpenAtom } from "../atoms/system-status";
 import { useProviders } from "../hooks/useProviders";
 import { useSync } from "../hooks/useSync";
+import { apiGet, errorText } from "../lib/api";
 import { type ThemeColors, ceresColors } from "../lib/theme-config";
 import { SyncConflicts } from "./sync-conflicts";
 
@@ -62,6 +66,76 @@ function Action({
     >
       {children}
     </button>
+  );
+}
+
+type AppErrors = components["schemas"]["AppErrorsOut"];
+
+/** What the tray's balloon says, in full (backend/system_status.py). */
+function ProblemList() {
+  const q = useQuery({
+    queryKey: ["system-problems"],
+    queryFn: ({ signal }) =>
+      apiGet<{ ready: boolean; problems: { id: string; text: string }[] }>(
+        "/api/health/status",
+        signal
+      ),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+  const problems = q.data?.problems ?? [];
+  return (
+    <section>
+      <div className="pb-1 font-bold">PROBLEMS NOW</div>
+      {q.error && (
+        <div className="text-bb-down-soft">Could not read them — {errorText(q.error)}</div>
+      )}
+      {problems.map((p) => (
+        <div key={p.id} className="break-words py-0.5 text-bb-warn">
+          {p.text}
+        </div>
+      ))}
+      {q.data && problems.length === 0 && (
+        <div className="opacity-60">{q.data.ready ? "None." : "Not checked yet."}</div>
+      )}
+    </section>
+  );
+}
+
+/** Problems of ours in logs/errors.jsonl — the tray says there are some, this says which. */
+function ErrorList() {
+  const q = useQuery({
+    queryKey: ["app-errors"],
+    queryFn: ({ signal }) => apiGet<AppErrors>("/api/health/errors?hours=24", signal),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const errors = q.data?.errors ?? [];
+  return (
+    <section>
+      <div className="flex justify-between pb-1 font-bold">
+        <span>APP ERRORS · 24H</span>
+        {q.data && (
+          <span className={errors.length ? "text-bb-down-soft" : "text-bb-up-soft"}>
+            {errors.length || "NONE"}
+          </span>
+        )}
+      </div>
+      {q.error && (
+        <div className="text-bb-down-soft">Could not read them — {errorText(q.error)}</div>
+      )}
+      {errors.map((e) => (
+        <div key={e.id} className="py-0.5" title={e.message}>
+          <div className="break-words">{e.group}</div>
+          <div className="opacity-60">
+            {e.level} ×{e.count} · last {e.last}
+          </div>
+        </div>
+      ))}
+      {errors.length > 0 && (
+        <div className="pt-1 opacity-60">python backend/scripts/error_report.py --trace</div>
+      )}
+    </section>
   );
 }
 
@@ -120,6 +194,10 @@ export function SystemStatus({ isDarkMode }: { isDarkMode: boolean }) {
             CLOSE
           </Action>
         </div>
+
+        <ProblemList />
+
+        <ErrorList />
 
         <section>
           <div className="pb-1 font-bold">QUOTE PROVIDER</div>

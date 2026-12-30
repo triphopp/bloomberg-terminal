@@ -13,6 +13,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
@@ -22,6 +23,8 @@ from fastapi.responses import StreamingResponse
 
 from db import get_db, get_sectors_by_country, get_stocks_in_sector, upsert_sector_classification
 from sources import market_data
+
+logger = logging.getLogger("sectors")
 
 router = APIRouter()
 
@@ -91,7 +94,7 @@ def _fetch_index_universe(country: str, index: str) -> list[dict]:
         try:
             tables = pd.read_html(url)
         except Exception as e:
-            print(f"[sectors] Wikipedia fetch failed for {index}: {e}")
+            logger.warning(f"Wikipedia fetch failed for {index}: {e}")
             return []
 
     suffix = COUNTRY_EXCHANGE_SUFFIX.get(country, "")
@@ -142,7 +145,7 @@ def _fetch_index_universe(country: str, index: str) -> list[dict]:
         if results:
             return results
 
-    print(f"[sectors] No usable table found for {index} on Wikipedia")
+    logger.warning(f"No usable table found for {index} on Wikipedia")
     return []
 
 

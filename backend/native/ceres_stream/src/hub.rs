@@ -386,7 +386,7 @@ impl Refs for Hub {
 fn record(sh: &Shard, what: &str) {
     sh.drops.fetch_add(1, Ordering::Relaxed);
     *sh.last_error.lock().unwrap() = Some(what.to_string());
-    eprintln!("ceres-stream: shard {} dropped: {}", sh.id, what);
+    crate::logline::logln!("ceres-stream: shard {} dropped: {}", sh.id, what);
 }
 
 /// Error text without anything that could carry a URL (the upstream-log rule).

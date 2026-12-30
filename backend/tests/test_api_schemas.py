@@ -143,3 +143,24 @@ def test_the_book_totals_match_their_model(monkeypatch):
         assert out.nav == 1600 and out.leverage and out.option_totals.net_delta
     route = next(r for r in portfolio_v2.router.routes if r.path.endswith("/open-positions"))
     assert route.responses[200]["model"] is api_schemas.OpenPositionsOut
+
+
+def test_app_errors_answer_matches_its_model(monkeypatch, tmp_path):
+    # GET /api/health/errors over a file of its own: one of ours, one of a vendor's.
+    import logging
+
+    import error_log
+    from routers import health
+
+    path = tmp_path / "errors.jsonl"
+    handler = error_log.ErrorLogHandler(path)
+    for i, (level, group) in enumerate(((logging.ERROR, "web crash PORT"), (logging.WARNING, "once"))):
+        rec = logging.LogRecord("web", level, __file__, i, "it broke", None, None)
+        rec.group = group
+        handler.handle(rec)
+    monkeypatch.setattr(error_log, "LOG_PATH", path)
+    app = FastAPI()
+    app.include_router(health.router)
+    body = TestClient(app).get("/api/health/errors").json()
+    api_schemas.AppErrorsOut.model_validate(body)
+    assert [e["group"] for e in body["errors"]] == ["web crash PORT"]

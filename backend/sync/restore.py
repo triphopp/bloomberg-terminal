@@ -9,10 +9,14 @@ The `_sync_guard` flag is raised for the whole restore so the per-row
 updated_at / tombstone triggers stay silent — otherwise the act of restoring
 would re-stamp updated_at (breaking LWW) and manufacture false tombstones.
 """
+import logging
 import sqlite3
 from contextlib import contextmanager
 
 from .config import APPEND_ONLY_TABLES, SYNC_TABLES, TABLE_PK, TOMB_SEP
+from absent import warn_unless_absent
+
+logger = logging.getLogger("sync.restore")
 
 
 @contextmanager
@@ -27,7 +31,8 @@ def _guarded(conn: sqlite3.Connection):
 def _upsert(conn: sqlite3.Connection, table: str, pk: list[str], rows: list[dict]) -> int:
     if not rows:
         return 0
-    applied = 0
+    applied = skipped = 0
+    why = ""
     for row in rows:
         # A surrogate `id` must never cross devices. When the merge key is
         # something else (trade_audit_log keys on the uuid `event_id`, not on
@@ -62,7 +67,7 @@ def _upsert(conn: sqlite3.Connection, table: str, pk: list[str], rows: list[dict
         try:
             cur = conn.execute(sql, [row[c] for c in cols])
             applied += cur.rowcount or 0
-        except (sqlite3.OperationalError, sqlite3.IntegrityError):
+        except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
             # OperationalError = column/shape drift between schema versions.
             # IntegrityError = this row cannot be placed (a constraint the merge
             # key does not cover). Both are per-ROW problems, but `restore` wraps
@@ -70,7 +75,11 @@ def _upsert(conn: sqlite3.Connection, table: str, pk: list[str], rows: list[dict
             # the whole merge — which is how one bad audit-log row silently
             # stopped every option trade from ever arriving. Skip the row; the
             # rest of the snapshot still lands.
+            skipped += 1
+            why = str(exc)
             continue
+    if skipped:
+        logger.warning("%s: %d row(s) of the merge not stored: %s", table, skipped, why)
     return applied
 
 
@@ -86,7 +95,8 @@ def _apply_tombstone(conn: sqlite3.Connection, table: str, pk: list[str],
             f"AND (updated_at IS NULL OR updated_at < ?)",
             [*parts, deleted_at],
         )
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "delete not applied, %s", table)
         return
     conn.execute(
         "INSERT INTO sync_tombstones (table_name, row_id, deleted_at) VALUES (?, ?, ?) "

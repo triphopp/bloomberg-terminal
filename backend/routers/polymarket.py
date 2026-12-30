@@ -33,6 +33,7 @@ Signal types:
   election     — Presidential/parliamentary elections
 """
 import json
+import logging
 import re
 import threading
 import time
@@ -47,6 +48,8 @@ from cache import TTLCache
 from db import get_db
 from persist_cache import PersistentStore
 from config import MEM_CACHE_TTL, DEFAULT_HTTP_TIMEOUT, POLYMARKET_GAMMA_BASE, GAMMA_POOL_MAX, GAMMA_PAGE_SIZE
+
+logger = logging.getLogger("polymarket")
 
 router = APIRouter()
 
@@ -92,7 +95,7 @@ def _write_behind(fn, *args) -> None:
         try:
             fn(*args)
         except Exception as exc:  # noqa: BLE001 - history is a by-product of the request
-            print(f"[polymarket] {fn.__name__}: {exc}")
+            logger.warning(f"{fn.__name__}: {exc}")
 
     _db_writer.submit(run)
 
@@ -292,7 +295,7 @@ def _refresh_pool_locked() -> None:
     try:
         _load_pool()
     except Exception as exc:  # noqa: BLE001 - the stale pool stays in use
-        print(f"[polymarket] pool refresh: {exc}")
+        logger.warning(f"pool refresh: {exc}")
     finally:
         _pool_lock.release()
 
@@ -326,7 +329,8 @@ def _fetch_pool_page(offset: int) -> list[dict] | None:
             return None
         batch = r.json()
         return batch if isinstance(batch, list) else None
-    except Exception:
+    except Exception as exc:
+        logger.warning("page at %s: %s", offset, exc)
         return None
 
 
@@ -513,8 +517,8 @@ def _fetch_market_detail(slug: str) -> dict | None:
             data = r.json()
             if isinstance(data, list) and data:
                 return data[0]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("market %s: %s", slug, exc)
     return None
 
 
@@ -596,8 +600,8 @@ def _get_24h_delta(signal_type: str, current_prob: float) -> float | None:
             """, (signal_type,)).fetchone()
         if row:
             return round(current_prob - row[0], 4)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("24h change %s: %s", signal_type, exc)
     return None
 
 
@@ -655,8 +659,8 @@ def _extract_all_signals() -> list[dict]:
                     data["label"] = cfg["label"]
                     data["color"] = cfg["color"]
                     results.append(data)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("signal %s: %s", st, exc)
     # Stable order: follow SIGNAL_TYPES key order
     order = list(SIGNAL_TYPES.keys())
     results.sort(key=lambda d: order.index(d["signal_type"]) if d["signal_type"] in order else 99)

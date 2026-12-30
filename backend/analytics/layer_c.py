@@ -10,6 +10,7 @@ References:
   Campbell & Shiller (1988) — The Dividend-Price Ratio
   Federal Reserve Z.1 Financial Accounts of the United States
 """
+import logging
 import csv
 import io
 from statistics import mean, stdev
@@ -18,6 +19,8 @@ from typing import Any
 import requests
 
 from config import FRED_API_KEY, FRED_JSON_URL, FRED_CSV_URL
+
+logger = logging.getLogger("layer_c")
 
 # Z.1 Flow of Funds — Household sector
 # FL153064476.Q = Corporate Equities + Mutual Fund Shares held by Households & Nonprofits
@@ -80,8 +83,8 @@ def _fetch_fred_series(series_id: str) -> list[dict]:
                     continue
             rows.sort(key=lambda x: x["date"], reverse=True)
             return rows
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("FRED %s: %s", series_id, exc)
 
     return []
 

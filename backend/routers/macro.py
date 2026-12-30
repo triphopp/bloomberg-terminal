@@ -4,6 +4,7 @@ Macro Economics router — FRED primary, Alpha Vantage fallback, yfinance real-t
 import csv
 import io
 import json
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -16,6 +17,8 @@ from fastapi import APIRouter, Query
 from config import ALPHA_VANTAGE_KEY, FRED_API_KEY, MEM_CACHE_TTL
 from event_calendar import calendar_payload, next_fomc
 from sources import market_data
+
+logger = logging.getLogger("macro")
 
 router = APIRouter()
 
@@ -157,7 +160,8 @@ def _fetch_fred_api(series_id: str, limit: int = 80) -> list[dict]:
             except ValueError:
                 continue
         return rows   # already desc from API (sort_order=desc)
-    except Exception:
+    except Exception as exc:
+        logger.warning("FRED API %s: %s", series_id, exc)
         return []
 
 
@@ -189,7 +193,8 @@ def _fetch_fred_raw(series_id: str) -> list[dict]:
                 continue
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("FRED CSV %s: %s", series_id, exc)
         return []
 
 
@@ -267,7 +272,8 @@ def _fetch_av_raw(av_fn: str, av_interval: str, av_maturity: str | None = None) 
                 for d in raw if d.get("value") not in (".", "", None)]
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows[:60]
-    except Exception:
+    except Exception as exc:
+        logger.warning("Alpha Vantage: %s", exc)
         return []
 
 
@@ -324,7 +330,8 @@ def _fetch_ism_proxy() -> tuple[list[dict], dict]:
         for k, f in futs.items():
             try:
                 raw[k] = f.result() or []
-            except Exception:
+            except Exception as exc:
+                logger.warning("ISM proxy part %s: %s", k, exc)
                 raw[k] = []
 
     scaled: dict[str, dict[str, float]] = {}   # part -> {YYYY-MM: value / sd}
@@ -362,7 +369,8 @@ def _fetch_ism_proxy() -> tuple[list[dict], dict]:
 def _get_yield_realtime(sym: str) -> float | None:
     try:
         return round(market_data.get_fast_info(sym).last_price or 0, 3) or None
-    except Exception:
+    except Exception as exc:
+        logger.warning("live yield %s: %s", sym, exc)
         return None
 
 
@@ -397,8 +405,8 @@ def _load_series_cache() -> dict:
     try:
         if _SERIES_CACHE_FILE.exists():
             return json.loads(_SERIES_CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("series cache unreadable: %s", exc)
     return {}
 
 
@@ -408,8 +416,8 @@ def _save_series_cache(cache: dict) -> None:
         _SERIES_CACHE_FILE.write_text(
             json.dumps(cache, separators=(",", ":")), encoding="utf-8"
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("series cache not written: %s", exc)
 
 
 def _is_fresh(entry: dict | None) -> bool:
@@ -448,7 +456,7 @@ def _last_release_moments(now: float) -> dict[str, float]:
     try:
         events, _ok = release_events(today - timedelta(days=45), today)
     except Exception as exc:
-        print(f"[Macro] release calendar unavailable: {type(exc).__name__}")
+        logger.warning(f"release calendar unavailable: {type(exc).__name__}")
         return {}
     out: dict[str, float] = {}
     for e in events:
@@ -554,7 +562,8 @@ def _refresh_series(cache: dict) -> bool:
     if not _is_fresh(cache.get("ism_proxy")):
         try:
             ism, parts = _fetch_ism_proxy()
-        except Exception:
+        except Exception as exc:
+            logger.warning("ISM proxy: %s", exc)
             ism, parts = [], {}
         if ism:
             cache["ism_proxy"] = {
@@ -709,8 +718,8 @@ def clear_macro_cache():
             if isinstance(entry, dict):
                 entry["ts"] = 0
         _save_series_cache(cache)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not cleared: %s", exc)
     # Remove legacy monolithic cache file if it exists
     for legacy in ["macro_cache.json"]:
         try:

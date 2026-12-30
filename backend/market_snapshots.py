@@ -6,6 +6,7 @@ is never silently substituted. Consumers must not mutate cached DataFrames.
 """
 from datetime import datetime, timezone
 from typing import Any
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -19,6 +20,8 @@ from market_requests import market_requests, as_http_error, collect
 from sources import market_data
 import overnight_quotes
 import symbol_names
+
+logger = logging.getLogger("market_snapshots")
 
 
 def _safe_float(val: Any):
@@ -95,7 +98,7 @@ def _v7_load(chunk: list[str]) -> None:
                 got[sym] = q
     except Exception as exc:  # noqa: BLE001 — callers fall back per symbol
         ok = False
-        print(f"[v7-quote] batch of {len(chunk)} failed: {exc}")
+        logger.warning(f"v7-quote: batch of {len(chunk)} failed: {exc}")
     now = time.monotonic()
     with _v7_lock:
         for s in chunk:
@@ -290,8 +293,8 @@ def _load_quote(symbol: str, lite: bool = False):
         except HTTPException as exc:
             if exc.status_code == 429:
                 raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("quote info %s: %s", symbol, exc)
 
         fi = _FastInfoFallback(symbol)
 
@@ -412,7 +415,7 @@ def _load_quote(symbol: str, lite: bool = False):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[quote] {symbol}: {exc}")
+        logger.warning(f"quote: {symbol}: {exc}")
         raise as_http_error(exc) from exc
 
 

@@ -16,6 +16,7 @@ reload does not reset it. Successes are cached 12 h, failures 10 min.
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 import threading
@@ -27,6 +28,9 @@ from fastapi import APIRouter, HTTPException, Query
 
 import config
 from cache import TTLCache
+from absent import warn_unless_absent
+
+logger = logging.getLogger("fiscal_ai")
 
 router = APIRouter()
 
@@ -65,7 +69,8 @@ def _load_usage() -> dict:
     try:
         u = json.loads(_USAGE_FILE.read_text(encoding="utf-8"))
         return u if u.get("date") == _today() else {"date": _today(), "calls": 0}
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "usage file unreadable, 0 calls assumed")
         return {"date": _today(), "calls": 0}
 
 
@@ -80,8 +85,8 @@ def _spend_one() -> int:
         try:
             _USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
             _USAGE_FILE.write_text(json.dumps(u), encoding="utf-8")
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.warning("usage not saved: %s", exc)
         return u["calls"]
 
 

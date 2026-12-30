@@ -53,6 +53,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ def record(items: list[dict], *, origin: str, symbol: str, via: str,
             _buf["raw"].extend(rows)
         return len(rows)
     except Exception as exc:  # noqa: BLE001
-        logger.info("news archive: record failed (%s)", error_label(exc))
+        logger.warning("news archive: record failed (%s)", error_label(exc))
         return 0
 
 
@@ -224,7 +225,7 @@ def record_pull(*, origin: str, symbol: str, via: str, ok: bool, n: int = 0, new
         if ok and new:
             _last_new[(origin, symbol, via)] = time.time()
     except Exception as exc:  # noqa: BLE001
-        logger.info("news archive: record_pull failed (%s)", error_label(exc))
+        logger.warning("news archive: record_pull failed (%s)", error_label(exc))
 
 
 def record_and_cover(items: list[dict], *, origin: str, symbol: str, via: str,
@@ -255,7 +256,7 @@ def _read_file(path: Path) -> list[dict]:
     try:
         text = gzip.decompress(path.read_bytes()).decode("utf-8")
     except (OSError, EOFError, gzip.BadGzipFile, UnicodeDecodeError) as exc:
-        logger.info("news archive: unreadable %s (%s)", path.name, error_label(exc))
+        logger.warning("news archive: unreadable %s (%s)", path.name, error_label(exc))
         return []
     out = []
     for line in text.splitlines():
@@ -276,7 +277,8 @@ def _pieces(folder: Path) -> list[Path]:
 def _meta(base: Path, kind: str, day: str) -> dict:
     try:
         return json.loads((base / kind / f"{day}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "news archive: index of %s %s not read", kind, day)
         return {}
 
 
@@ -335,7 +337,7 @@ def _quotes(symbols: set[str]) -> dict[str, tuple[float, float | None]]:
         from sources import registry
         res = registry.get_quotes(sorted(symbols))
     except Exception as exc:  # noqa: BLE001
-        logger.info("news archive: quotes failed (%s)", error_label(exc))
+        logger.warning("news archive: quotes failed (%s)", error_label(exc))
         return {}
     out = {}
     for sym, q in (res.quotes or {}).items():
@@ -420,7 +422,7 @@ def upload() -> int:
                 try:
                     _atomic_write(target, path.read_bytes())
                 except OSError as exc:
-                    logger.info("news archive: upload %s failed (%s)", tag, error_label(exc))
+                    logger.warning("news archive: upload %s failed (%s)", tag, error_label(exc))
                     return copied
                 _uploaded.add(tag)
                 copied += 1
@@ -599,7 +601,7 @@ def _holds_lease() -> bool:
         ours, _ = tape_drive.hold_lease(base, _device())
         return ours
     except Exception as exc:  # noqa: BLE001
-        logger.info("news archive: lease failed (%s)", error_label(exc))
+        logger.warning("news archive: lease failed (%s)", error_label(exc))
         return False
 
 
@@ -723,7 +725,8 @@ def _flush_loop() -> None:
             # Renewed every tick: the lease goes stale after tape_drive.LEASE_STALE_S
             # (180 s), far less than the pull interval.
             _state["lease"] = _holds_lease()
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("lease check failed: %s", exc)
             _state["lease"] = False
         time.sleep(FLUSH_S)
         try:
@@ -749,7 +752,7 @@ def _pull_loop(interval: int) -> None:
     try:
         _load_last_new()
     except Exception as exc:  # noqa: BLE001 - then every pair starts as quiet
-        logger.info("news archive: quiet pairs not read (%s)", error_label(exc))
+        logger.warning("news archive: quiet pairs not read (%s)", error_label(exc))
     while True:
         started = time.time()
         try:
@@ -781,8 +784,8 @@ def start_background_recorder() -> None:
 def _flush_at_exit() -> None:
     try:
         flush()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("headlines lost at exit: %s", exc)
 
 
 # ── status ────────────────────────────────────────────────────────────────────

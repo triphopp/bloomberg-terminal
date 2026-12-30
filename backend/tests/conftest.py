@@ -37,6 +37,8 @@ os.environ["OPTIONS_CHAIN_STORE"] = "off"
 os.environ["FEED_ENGINE"] = "python"
 # No test searches this machine's saved listing, or reads Yahoo's screener (symbol_listing.py).
 os.environ["SYMBOL_LISTING"] = "off"
+# No test files its staged failures among this machine's real ones (error_log.py).
+os.environ["ERROR_LOG"] = "off"
 
 
 import pytest

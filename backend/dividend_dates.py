@@ -202,7 +202,8 @@ def _from_yahoo_calendar(yf_symbol: str, ex_date: str) -> Optional[str]:
         from sources import market_data
 
         cal = market_data.get_ticker(yf_symbol).calendar or {}
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Yahoo calendar %s: %s", yf_symbol, exc)
         return None
     if not isinstance(cal, dict):
         return None

@@ -13,6 +13,7 @@ References:
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import datetime
@@ -26,6 +27,8 @@ from .sector_bc import SECTOR_ETFS, SECTOR_NAMES, compute_bc, clear_bc_cache
 from .sector_mom import compute_momentum, clear_momentum_cache
 from .sector_val import compute_valuation, clear_valuation_cache
 from .sector_factor import compute_factor, clear_factor_cache
+
+logger = logging.getLogger("sector_confluence")
 
 # ── Weights ────────────────────────────────────────────────────────────────────
 
@@ -46,7 +49,8 @@ def _get_vix() -> float | None:
     try:
         detail = market_data.get_info("^VIX")
         return detail.regular_market_price
-    except Exception:
+    except Exception as exc:
+        logger.warning("VIX unknown: %s", exc)
         return None
 
 

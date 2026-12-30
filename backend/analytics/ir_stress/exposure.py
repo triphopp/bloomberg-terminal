@@ -20,11 +20,15 @@ phi in [0, 1] instead of a point estimate.
 """
 from __future__ import annotations
 
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from typing import Any
 
 from cache import TTLCache
+
+logger = logging.getLogger("exposure")
 
 _cache = TTLCache(ttl=21600, maxsize=256)  # 6h: filings move quarterly at most
 _TIMEOUT = 20
@@ -67,7 +71,7 @@ def _sec_get(url: str) -> dict | None:
             return None
         return r.json()
     except Exception as exc:  # noqa: BLE001
-        print(f"[ir_stress.exposure] {url}: {exc}")
+        logger.warning(f"ir_stress.exposure: {url}: {exc}")
         return None
 
 
@@ -136,7 +140,8 @@ def get_exposure(symbol: str) -> dict:
     # the statements is the fallback — that one cannot be rate-limited away.
     try:
         reporting_ccy = (ticker.info or {}).get("financialCurrency")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("reporting currency unknown: %s", exc)
         reporting_ccy = None
 
     debt = _safe(bs, "Total Debt")

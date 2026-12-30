@@ -11,6 +11,7 @@ costs one Yahoo call a minute per symbol.
 """
 from __future__ import annotations
 
+import logging
 from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
@@ -21,6 +22,8 @@ import alpaca_client
 import day_profile
 import sip_prints
 from market_snapshots import get_history
+
+logger = logging.getLogger("volume_profile")
 
 _US = re.compile(r"^[A-Z]{1,5}(-[A-Z])?$")
 
@@ -35,7 +38,8 @@ def _sip_profile(sym: str, day: str) -> dict | None:
         return None
     try:
         held, _ = sip_prints.sessions(sym, [date.fromisoformat(day)])
-    except Exception:  # noqa: BLE001 — Yahoo's profile is always there to fall back on
+    except Exception as exc:  # noqa: BLE001 — Yahoo's profile is always there to fall back on
+        logger.warning("SIP profile %s, Yahoo's used: %s", sym, exc)
         return None
     if not held or not (held[-1].complete or alpaca_client.realtime()):
         return None

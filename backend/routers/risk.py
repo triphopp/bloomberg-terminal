@@ -8,6 +8,7 @@ All covariance uses Ledoit-Wolf shrinkage (O(n^2*T)) — no matrix inversion nee
 import json
 import logging
 import math
+import sqlite3
 import threading
 import time
 import uuid
@@ -34,6 +35,7 @@ from portfolio_currency import (
     report_currency,
     trade_currency,
 )
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/portfolio/risk")
@@ -78,7 +80,8 @@ def _get_market_regime() -> dict:
         avg_wedge = float(np.mean(off_wedge))
         label = "CONVERGENT" if avg_corr >= 0.65 else ("NEUTRAL" if avg_corr >= 0.45 else "DIVERGENT")
         result = {"label": label, "avg_corr": round(avg_corr, 4), "avg_wedge": round(avg_wedge, 4)}
-    except Exception:
+    except Exception as exc:
+        logger.warning("market regime UNKNOWN: %s", exc)
         result = {"label": "UNKNOWN", "avg_corr": 0.0, "avg_wedge": 0.5}
     with _regime_cache_lock:
         _regime_cache = result
@@ -174,7 +177,8 @@ def _fetch_close_frame(symbols: list[str], days: int = 252) -> "pd.DataFrame":
         if close.shape[1] > 0:
             _returns_cache.set(cache_key, close)
         return close
-    except Exception:
+    except Exception as exc:
+        logger.warning("price history: %s", exc)
         return pd.DataFrame()
 
 
@@ -1300,7 +1304,8 @@ def _build_sector_regime_history() -> dict:
             except Exception:
                 continue
         return result
-    except Exception:
+    except Exception as exc:
+        logger.warning("sector regime history: %s", exc)
         return {}
 
 
@@ -1437,8 +1442,8 @@ def _backfill_ews_history(port_returns: np.ndarray, account_id: str, confidence:
                         THEN excluded.ews
                         ELSE risk_snapshots.ews END
             """, rows)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("EWS history not filled: %s", exc)
 
 
 # ── API Endpoints ────────────────────────────────────────────────────────────
@@ -1478,8 +1483,8 @@ def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
                 # _batch_fetch_prices returns {"price": ..., "prev_close": ...}
                 snap = prices.get(pos_yf[i])
                 pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("positions left without a live price: %s", exc)
     return positions
 
 
@@ -1488,7 +1493,7 @@ def _option_lots(account_id: Optional[str], base: str) -> list[dict]:
     try:
         from portfolio_options import open_option_positions
         return open_option_positions(account_id, base)
-    except Exception:
+    except Exception as exc:
         logger.warning("risk: option lots unavailable for %s", account_id or "all", exc_info=True)
         return []
 
@@ -1513,7 +1518,8 @@ def get_risk_metrics(
     try:
         from routers.portfolio_v2 import get_summary
         summ = get_summary(base_currency=base_currency, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("book summary missing from the risk metrics: %s", exc)
         summ = None
     cash, opt = _risk_extras(account_id, base_currency, summ)
     metrics = _compute_portfolio_risk(positions, lookback, confidence, base_currency,
@@ -2651,7 +2657,8 @@ def _summary_value(account_id: Optional[str], base: str, field: str,
         try:
             from routers.portfolio_v2 import get_summary
             summ = get_summary(base_currency=base, account_id=account_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("book summary missing: %s", exc)
             return None
     if not account_scope.account_of(account_id):
         v = summ.get(f"total_{field}")
@@ -3272,8 +3279,9 @@ def _mc_book_stamp(account_id: Optional[str]) -> str:
             rows += [tuple(r) for r in conn.execute(
                 "SELECT account_id, occ_symbol, ROUND(SUM(quantity), 7) FROM v_option_open_lots "
                 f"WHERE 1 = 1{where} GROUP BY account_id, occ_symbol ORDER BY 1, 2", params)]
-        except Exception:
-            pass                                   # no option tables: stocks alone decide
+        except Exception as exc:
+            # no option tables: stocks alone decide
+            warn_unless_absent(logger, exc, "option lots missing from the Monte Carlo stamp")
     return hashlib.md5(repr(rows).encode()).hexdigest()[:12]
 
 
@@ -3295,7 +3303,8 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     try:
         from routers.portfolio_v2 import get_summary
         summ = get_summary(base_currency=base, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("book summary missing from Monte Carlo: %s", exc)
         summ = None
     cash, opt = _risk_extras(account_id, base, summ)
 
@@ -3748,7 +3757,8 @@ def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
     try:
         from routers.portfolio_v2 import get_summary
         summ = get_summary(base_currency=base, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("book summary missing from the risk book: %s", exc)
         summ = None
     cash, opt = _risk_extras(account_id, base, summ)
     lot_values, totals, held = _book_of(positions, opt, cash, base)
@@ -3864,7 +3874,8 @@ def _budget_theses(book: dict) -> dict[str, tuple[str, str, Optional[int]]]:
                 "SELECT id, symbol, title, conviction, status FROM theses "
                 "WHERE deleted_at IS NULL ORDER BY COALESCE(updated_at, created_at) DESC").fetchall()]
             links = conn.execute("SELECT thesis_id, trade_id FROM thesis_links").fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "theses for the risk budget")
         theses, links = [], []
     by_id = {t["id"]: t for t in theses}
     by_symbol: dict[str, dict] = {}

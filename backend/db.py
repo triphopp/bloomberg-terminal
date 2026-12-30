@@ -2,6 +2,7 @@
 SQLite database connection and schema initialization.
 """
 import json
+import logging
 import sqlite3
 import sys
 from contextlib import contextmanager
@@ -12,6 +13,9 @@ from typing import Optional
 import request_latency
 from config import DB_MODE, DB_PATH
 from option_contract import exercise_style
+from absent import warn_unless_absent
+
+logger = logging.getLogger("db")
 
 DB_MODES = ("local",)
 
@@ -240,7 +244,8 @@ def _ledger_mark(conn: sqlite3.Connection) -> Optional[int]:
     """Highest ledger_dirty id before this connection writes (None = no table)."""
     try:
         return conn.execute("SELECT COALESCE(MAX(id), 0) FROM ledger_dirty").fetchone()[0]
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "ledger mark")
         return None
 
 
@@ -370,8 +375,9 @@ def init_db() -> None:
         # Migration: add sort_order to existing DBs that don't have it yet
         try:
             conn.execute("ALTER TABLE pinned_assets ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
-        except Exception:
-            pass  # column already exists
+        except Exception as exc:
+            # column already exists
+            warn_unless_absent(logger, exc, "pinned_assets.sort_order")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS pin_tags (
                 id    TEXT PRIMARY KEY,
@@ -609,7 +615,7 @@ def _migrate_option_positions(conn: sqlite3.Connection) -> None:
 
     conn.execute("DROP TABLE option_positions")
     logger_msg = f"[option-migration] moved {len(rows)} row(s) into the normalized schema"
-    print(logger_msg)
+    logger.info(logger_msg)
 
 
 def init_portfolio_v2() -> None:
@@ -1252,12 +1258,12 @@ def init_portfolio_v2() -> None:
         # Migrations for columns added after initial schema
         try:
             conn.execute("ALTER TABLE risk_snapshots ADD COLUMN regime_label TEXT DEFAULT 'UNKNOWN'")
-        except Exception:
-            pass
+        except Exception as exc:
+            warn_unless_absent(logger, exc, "risk_snapshots.regime_label")
         try:
             conn.execute("ALTER TABLE risk_snapshots ADD COLUMN avg_wedge REAL DEFAULT 0.5")
-        except Exception:
-            pass
+        except Exception as exc:
+            warn_unless_absent(logger, exc, "risk_snapshots.avg_wedge")
 
         # ── Portfolio NAV snapshots (daily mark-to-market, THB base) ──────
         conn.execute("""
@@ -2131,7 +2137,7 @@ def _init_zettel_fts(conn) -> None:
     except sqlite3.OperationalError as exc:
         # An SQLite built without FTS5: search degrades to LIKE in the router
         # rather than taking the whole app down.
-        print(f"[zettel] FTS5 unavailable, falling back to LIKE search: {exc}")
+        logger.warning(f"zettel: FTS5 unavailable, falling back to LIKE search: {exc}")
         return
 
     conn.execute("""
@@ -3294,13 +3300,14 @@ def init_sync_layer() -> None:
             # 1) updated_at column (skip if table absent or column exists)
             try:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN updated_at TEXT")
-            except Exception:
-                pass
+            except Exception as exc:
+                warn_unless_absent(logger, exc, "%s.updated_at", table)
             try:
                 conn.execute(
                     f"UPDATE {table} SET updated_at = {now_ms} WHERE updated_at IS NULL"
                 )
-            except Exception:
+            except Exception as exc:
+                warn_unless_absent(logger, exc, "%s: updated_at not stamped, no sync triggers", table)
                 continue  # table not present in this DB
 
             # Triggers are recreated, not IF NOT EXISTS'd: an install from

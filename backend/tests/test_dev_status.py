@@ -64,10 +64,18 @@ def test_reload_mode_waits_for_the_reloader(tree, monkeypatch):
     assert dev_status.status()["stale"] is True
 
 
+class _AtOnce:
+    """threading.Timer without the wait that lets the response out."""
+
+    def __init__(self, _seconds, function, args=()):
+        self.start = lambda: function(*args)
+
+
 def test_restart_modes(tree, monkeypatch):
     assert dev_status.request_restart() is None  # started by hand: cannot
     monkeypatch.setenv("BT_BACKEND_RELOAD", "1")
     before = os.stat(tree / "main.py").st_mtime
     _age(tree / "main.py", 60)
+    monkeypatch.setattr(dev_status.threading, "Timer", _AtOnce)
     assert dev_status.request_restart() == "reload"
     assert os.stat(tree / "main.py").st_mtime > before - 1  # touched → reloader fires

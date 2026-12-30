@@ -33,6 +33,7 @@ three failures in a row), and its last good answer stays on screen meanwhile.
 """
 from __future__ import annotations
 
+import logging
 import hashlib
 import sqlite3
 import threading
@@ -50,6 +51,9 @@ import loans
 import subscriptions
 from db import get_db
 from persist_cache import PersistentStore
+from absent import warn_unless_absent
+
+logger = logging.getLogger("calendar_feed")
 
 CATEGORIES = ("MACRO", "COMPANY", "THESIS", "PORT")
 _CAT_ORDER = {c: i for i, c in enumerate(CATEGORIES)}
@@ -201,7 +205,8 @@ def load_theses(conn) -> tuple[dict[str, dict], dict[str, list[dict]]]:
         rows = conn.execute(
             "SELECT id, symbol, resolved_symbol, title, status, kind, category "
             "FROM theses WHERE deleted_at IS NULL ORDER BY created_at").fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "theses")
         return by_id, by_symbol
     for r in rows:
         t = dict(r)
@@ -241,8 +246,8 @@ def company_universe(conn, by_symbol: dict[str, list[dict]]) -> dict[str, dict]:
         for r in conn.execute("SELECT DISTINCT symbol, resolved_symbol FROM trades "
                               "WHERE COALESCE(resolved_symbol, '') != ''").fetchall():
             traded.setdefault(str(r["symbol"]).upper(), r["resolved_symbol"])
-    except sqlite3.OperationalError:
-        pass
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "traded symbols")
     for rows in by_symbol.values():
         for t in rows:
             if t["instrument"] and t["status"] not in ("closed", "invalidated"):
@@ -260,7 +265,8 @@ def company_universe(conn, by_symbol: dict[str, list[dict]]) -> dict[str, dict]:
         try:
             for r in conn.execute(sql).fetchall():
                 add(r["resolved_symbol"], r["symbol"], True)
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            warn_unless_absent(logger, exc, "company universe")
             continue
     return out
 
@@ -507,7 +513,8 @@ def question_date_events(conn, by_id: dict[str, dict], by_symbol: dict[str, list
                                (start.isoformat(), end.isoformat()))
     try:
         metrics = tracking._load(conn)
-    except sqlite3.OperationalError:  # tracking tables not created yet
+    except sqlite3.OperationalError as exc:  # tracking tables not created yet
+        warn_unless_absent(logger, exc, "tracked numbers")
         metrics = []
     waits: dict[str, list[tuple[dict, dict]]] = {}
     for m in metrics:
@@ -579,7 +586,8 @@ def port_events(conn, by_symbol: dict[str, list[dict]], start: date, end: date) 
             "SELECT underlying, SUBSTR(expiry, 1, 10) AS expiry, option_type, strike, quantity "
             "FROM v_option_open_lots WHERE quantity != 0 AND SUBSTR(expiry, 1, 10) BETWEEN ? AND ? "
             f"AND {personal} ORDER BY expiry, underlying, strike", (lo, hi)).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "option expiries")
         lots = []
     groups: dict[tuple[str, str], list[str]] = {}
     for r in lots:
@@ -597,7 +605,8 @@ def port_events(conn, by_symbol: dict[str, list[dict]], start: date, end: date) 
             "WHERE decision = 'HOLD' AND cleared_at IS NULL AND COALESCE(review_on, '') != '' "
             f"AND SUBSTR(review_on, 1, 10) BETWEEN ? AND ? AND {personal} "
             "AND COALESCE(account_id, '') NOT LIKE 'fund:%'", (lo, hi)).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "HOLD reviews")
         holds = []
     for r in holds:
         out.append(_event(
@@ -613,7 +622,8 @@ def subscription_events(conn, start: date, end: date) -> list[dict]:
     and the day one taken for a number of months has to be renewed."""
     try:
         rows = {r["id"]: r for r in subscriptions.rows(conn)}
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "subscriptions")
         return []
     if not rows:
         return []
@@ -644,7 +654,8 @@ def loan_events(conn, start: date, end: date) -> list[dict]:
     paid later is a guess, so only its agreed days are here."""
     try:
         rows = loans.rows(conn)
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "loans")
         return []
     if not rows:
         return []

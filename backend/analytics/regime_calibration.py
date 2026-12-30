@@ -6,6 +6,7 @@ MRS ref  : Hamilton (1989) Econometrica; Ang & Bekaert (2002) RFS
 """
 from __future__ import annotations
 
+import logging
 import json
 import os
 import pickle
@@ -15,6 +16,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import numpy as np
+
+logger = logging.getLogger("regime_calibration")
 
 # ---------------------------------------------------------------------------
 # RMT — Marchenko-Pastur calibration for GEOM (det-based) regime score
@@ -87,7 +90,8 @@ class RMTCalibrator:
             eigenvalues = sorted(
                 np.linalg.eigvalsh(corr_matrix).tolist(), reverse=True
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("eigenvalues, all 1.0 used: %s", exc)
             eigenvalues = [1.0] * N
 
         k = int(sum(1 for e in eigenvalues if e > lambda_max))
@@ -95,7 +99,8 @@ class RMTCalibrator:
         try:
             det = float(np.linalg.det(corr_matrix))
             score = max(0.0, det) ** (1.0 / N) if det > 0 else 0.0
-        except Exception:
+        except Exception as exc:
+            logger.warning("determinant, score 0 used: %s", exc)
             score = 0.0
 
         label, color = RMTCalibrator.label_from_score(score)
@@ -164,8 +169,8 @@ class MRSCalibrator:
                 self.thresholds = json.load(f)
             self.A = np.array(self.thresholds["transition_matrix"])
             self.ready = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("model not loaded: %s", exc)
 
     def label_from_score(self, score: float) -> tuple[str, str]:
         """
@@ -211,7 +216,8 @@ class MRSCalibrator:
                 "state_means": self.thresholds["state_means"],
                 "method": "MRS",
             }
-        except Exception:
+        except Exception as exc:
+            logger.warning("prediction failed: %s", exc)
             return None
 
     def get_thresholds(self) -> Optional[dict]:
@@ -404,6 +410,7 @@ def _train_in_background(triggered_by: str = "auto") -> None:
             train_mrs_model(triggered_by=triggered_by)
             _training_state["last_finished"] = datetime.now(timezone.utc).isoformat()
         except Exception as e:
+            logger.warning("regime model not trained: %s", e)
             _training_state["last_error"]    = str(e)
             _training_state["last_finished"] = datetime.now(timezone.utc).isoformat()
         finally:
@@ -597,6 +604,7 @@ def _validate_in_background() -> None:
             walk_forward_validate()
             _validation_state["last_finished"] = datetime.now(timezone.utc).isoformat()
         except Exception as e:
+            logger.warning("regime model not validated: %s", e)
             _validation_state["last_error"]    = str(e)
             _validation_state["last_finished"] = datetime.now(timezone.utc).isoformat()
         finally:

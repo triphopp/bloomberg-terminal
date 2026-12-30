@@ -281,8 +281,8 @@ def _push_sync() -> None:
 
         sync.request_push()
         oplog.request_sync()
-    except Exception:  # noqa: BLE001 — sync is optional on a machine without it
-        logger.debug("auto dividend: sync push not requested", exc_info=True)
+    except Exception as e:  # noqa: BLE001 — the dividend is booked; the next push takes it along
+        logger.warning("auto dividend: sync push not requested: %s", e)
 
 
 def _wait_for_sync_pull(timeout: float = 600) -> None:

@@ -64,6 +64,7 @@ from pathlib import Path
 import chain_store
 import option_flow
 import us_session
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,8 @@ def _path(symbol: str) -> Path:
 def load(symbol: str) -> dict | None:
     try:
         return json.loads(_path(symbol.upper()).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "OI snapshot unreadable %s", symbol)
         return None
 
 
@@ -200,7 +202,7 @@ def _read_chains(ticker, symbol: str, expiries: list[str]) -> tuple[dict, dict]:
         try:
             return ticker.option_chain(exp)
         except Exception as exc:  # noqa: BLE001
-            logger.info("oi snapshot %s %s: %s", symbol, exp, exc)
+            logger.warning("oi snapshot %s %s not read: %s", symbol, exp, exc)
             return None
 
     workers = min(fetch_workers(), len(expiries) + 1)

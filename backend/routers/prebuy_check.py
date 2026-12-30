@@ -30,6 +30,7 @@ from fastapi import APIRouter, Query
 import prebuy_check
 from cache import TTLCache
 from db import get_db
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/prebuy-check", tags=["prebuy-check"])
@@ -264,13 +265,15 @@ def _thesis_fact(symbol: str) -> tuple[dict, set[str]]:
                     f"SELECT COUNT(*) FROM track_metrics WHERE thesis_id IN ({marks}) AND role = 'KILLER' "
                     "AND kill_op IS NOT NULL AND kill_value IS NOT NULL AND retired_at IS NULL "
                     "AND deleted_at IS NULL", ids).fetchone()[0]
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                warn_unless_absent(logger, exc, "kill lines, 0 assumed")
                 kill = 0
             try:
                 rules = conn.execute(
                     f"SELECT COUNT(*) FROM thesis_notes WHERE thesis_id IN ({marks}) AND deleted_at IS NULL "
                     "AND title LIKE 'กติกาการถือ%'", ids).fetchone()[0]
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                warn_unless_absent(logger, exc, "holding rules, 0 assumed")
                 rules = 0
     theses = [{"id": t["id"], "title": t["title"], "status": t["status"]} for t in seen.values()]
     return {"theses": theses, "kill_lines": int(kill), "holding_rules": bool(rules)}, set(ids)

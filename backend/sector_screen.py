@@ -24,6 +24,7 @@ A screen, not advice: the rows are an ordering by the rules above.
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -33,6 +34,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 import yfinance as yf
+
+logger = logging.getLogger("sector_screen")
 
 RULES_SET = "2026-10-23"
 
@@ -223,7 +226,8 @@ def build(market: str, group: str, top: int = 15) -> dict:
     def ratios(sym):
         try:
             return sym, stock.stock_ratios(ysyms[sym])
-        except Exception:
+        except Exception as exc:
+            logger.warning("ratios %s: %s", sym, exc)
             return sym, {}
     with ThreadPoolExecutor(max_workers=6) as pool:
         fund = dict(pool.map(ratios, ysyms))

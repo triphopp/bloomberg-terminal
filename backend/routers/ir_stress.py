@@ -12,6 +12,7 @@ to the harness, which writes its results to a table this router will later read.
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,8 @@ from fastapi import APIRouter, HTTPException, Query
 from analytics import ir_stress
 from analytics.ir_stress import curve, ear, empirical, exposure, valuation
 from cache import TTLCache
+
+logger = logging.getLogger("ir_stress")
 
 router = APIRouter(prefix="/api/ir-stress")
 _cache = TTLCache(ttl=900, maxsize=128)
@@ -84,8 +87,8 @@ def get_duration(symbol: str):
         from routers import market as _market
 
         sector = (_market.market_data.get_ticker(sym).info or {}).get("sector")
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sector %s: %s", sym, exc)
 
     profile = valuation.valuation_profile(
         sym, beta.get("market_beta") if beta.get("status") == "ok" else None, sector

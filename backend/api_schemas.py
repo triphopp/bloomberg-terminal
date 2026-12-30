@@ -1347,6 +1347,28 @@ class DividendTotalsOut(_Shape):
     years: list[DividendPeriod]
 
 
+
+
+# ── /api/health/errors ──────────────────────────────────────────────────────
+
+
+class AppError(_Shape):
+    """One problem of ours in logs/errors.jsonl, however often it happened."""
+
+    id: str
+    group: str = Field(description="logger, our deepest frame and the exception, or the page's panel")
+    level: Literal["CRITICAL", "ERROR", "WARNING"]
+    count: int
+    first: str = Field(description="first time in the window, this machine's clock")
+    last: str
+    message: str
+
+
+class AppErrorsOut(_Shape):
+    """GET /api/health/errors — newest problem first."""
+
+    hours: float
+    errors: list[AppError]
 SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
     ResearchOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
@@ -1354,4 +1376,5 @@ SCHEMAS: list[type[BaseModel]] = [
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, RotationOut, RotationThemesOut,
     DividendTotalsOut,
+    AppErrorsOut,
 ]

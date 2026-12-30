@@ -20,6 +20,7 @@ shared Drive (tape_drive.py).
 """
 from __future__ import annotations
 
+import logging
 import json
 from datetime import date
 from pathlib import Path
@@ -27,6 +28,9 @@ from pathlib import Path
 import numpy as np
 
 import gex_log
+from absent import warn_unless_absent
+
+logger = logging.getLogger("tape_store")
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache" / "tape"
 RECORD = np.dtype([("t", "<i8"), ("price", "<f8"), ("size", "<f8"), ("side", "u1"), ("session", "u1")])
@@ -68,7 +72,8 @@ def _recorded_meta(symbol: str, day: date | str) -> dict | None:
     import tape_drive
     try:
         local = json.loads(meta_path(symbol, day).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "recorded day unreadable %s %s", symbol, day)
         local = None
     remote = tape_drive.read_meta(symbol, str(day))
     if remote and (local is None or int(remote.get("driveRecords") or 0) > int(local.get("prints") or 0)):

@@ -14,6 +14,7 @@ and does emit one.
 Markdown in THESES_DIR (Obsidian on Google Drive) is import/export only — the DB
 is the source of truth once a thesis has been imported.
 """
+import logging
 import json
 import re
 import sqlite3
@@ -32,6 +33,9 @@ from config import THESES_DIR
 from db import get_db
 from sync.config import device_id
 from routers.reads import mark_if_user
+from absent import warn_unless_absent
+
+logger = logging.getLogger("theses")
 
 router = APIRouter(prefix="/api/v2/theses", dependencies=[Depends(capture_actor)])
 
@@ -87,7 +91,8 @@ def _sector_lookup(conn) -> dict[str, str]:
                 g = to_gics(r["s"])
                 if g in GICS_SECTORS and r["symbol"]:
                     out[str(r["symbol"]).upper()] = g
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            warn_unless_absent(logger, exc, "sectors")
             continue
     return out
 
@@ -258,7 +263,8 @@ def _count_map(conn, sql: str) -> dict[str, int]:
     """thesis_id → n, tolerant of a table that a migration has not created yet."""
     try:
         return {r["thesis_id"]: r["n"] for r in conn.execute(sql).fetchall()}
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "counts")
         return {}
 
 

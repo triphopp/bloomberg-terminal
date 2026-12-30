@@ -2,6 +2,7 @@
 Bank of Thailand (BOT) API router.
 Auth: static token in Authorization header (no Bearer prefix) — IBM API Connect format.
 """
+import logging
 import json
 import time
 from datetime import datetime
@@ -12,6 +13,8 @@ import requests
 from fastapi import APIRouter, HTTPException, Query
 
 from config import BOT_API_TOKEN, BOT_IR_TOKEN, BOT_FX_TOKEN, BOT_STATS_TOKEN, BOT_BASE_URL, MEM_CACHE_TTL, DEFAULT_HTTP_TIMEOUT
+
+logger = logging.getLogger("bot")
 
 router = APIRouter()
 
@@ -34,8 +37,8 @@ def _load_cache() -> dict:
     try:
         if _BOT_CACHE_FILE.exists():
             return json.loads(_BOT_CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache unreadable: %s", exc)
     return {}
 
 
@@ -44,8 +47,8 @@ def _save_cache(cache: dict) -> None:
         _BOT_CACHE_FILE.write_text(
             json.dumps(cache, separators=(",", ":")), encoding="utf-8"
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not written: %s", exc)
 
 
 def _is_fresh(entry: dict | None, ttl: int = _DISK_TTL) -> bool:
@@ -632,6 +635,6 @@ def clear_bot_cache():
             if isinstance(entry, dict):
                 entry["ts"] = 0
         _save_cache(cache)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not cleared: %s", exc)
     return {"cleared": True}

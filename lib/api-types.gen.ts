@@ -122,6 +122,45 @@ export interface components {
             /** Ytd Realized Native */
             ytd_realized_native: number;
         };
+        /**
+         * AppError
+         * @description One problem of ours in logs/errors.jsonl, however often it happened.
+         */
+        AppError: {
+            /** Count */
+            count: number;
+            /**
+             * First
+             * @description first time in the window, this machine's clock
+             */
+            first: string;
+            /**
+             * Group
+             * @description logger, our deepest frame and the exception, or the page's panel
+             */
+            group: string;
+            /** Id */
+            id: string;
+            /** Last */
+            last: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "CRITICAL" | "ERROR" | "WARNING";
+            /** Message */
+            message: string;
+        };
+        /**
+         * AppErrorsOut
+         * @description GET /api/health/errors — newest problem first.
+         */
+        AppErrorsOut: {
+            /** Errors */
+            errors: components["schemas"]["AppError"][];
+            /** Hours */
+            hours: number;
+        };
         /** BookExposureOut */
         BookExposureOut: {
             /** Currency */

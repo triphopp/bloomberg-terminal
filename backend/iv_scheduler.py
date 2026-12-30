@@ -55,6 +55,7 @@ from pathlib import Path
 import request_latency
 
 import us_session
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,8 @@ def _tried(session: str) -> dict[str, dict]:
     if _attempts is None:
         try:
             _attempts = json.loads(ATTEMPTS_PATH.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            warn_unless_absent(logger, exc, "attempts file unreadable")
             _attempts = {}
     if (not isinstance(_attempts, dict) or _attempts.get("session") != session
             or not isinstance(_attempts.get("symbols"), dict)):
@@ -315,7 +317,7 @@ def run_once() -> dict:
         except Exception as e:  # noqa: BLE001 — one bad symbol must not stop the pass
             _note_failure(today, sym, 500, after_close)
             failed += 1
-            logger.debug("iv snapshot: %s failed: %s", sym, e)
+            logger.warning("iv snapshot: %s failed: %s", sym, e)
 
     logger.info(
         "iv snapshot: recorded=%d failed=%d no_chain=%d (of %d needing, %d tracked, afterClose=%s)",

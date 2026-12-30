@@ -2,6 +2,7 @@
 News feed endpoints — Facebook social feed + multi-source financial newswire.
 """
 import datetime
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,6 +17,8 @@ from cache import TTLCache
 from config import FACEBOOK_TOKEN, RSSHUB_URL, FB_CACHE_TTL
 from rss import fetch_feed, fetch_items
 from sources import market_data
+
+logger = logging.getLogger("news")
 
 router = APIRouter()
 
@@ -246,7 +249,7 @@ def _fetch_yfinance_topic(topic: str, count: int) -> list[dict]:
                     "summary":  ni.summary or "",
                 })
         except Exception as e:
-            print(f"[news/yfinance] '{topic}': {e}")
+            logger.warning(f"news/yfinance: '{topic}': {e}")
             _archive_failed(f"topic:{topic}", e)
             return []
     out = []
@@ -298,7 +301,7 @@ def _fetch_rss(name: str, url: str, limit: int) -> list[dict]:
                 "tickers":      [],
             })
     except Exception as e:
-        print(f"[news/rss] '{name}': {e}")
+        logger.warning(f"news/rss: '{name}': {e}")
         _archive_failed(f"rss:{name}", e)
         return []
     _archive(out, f"rss:{name}")
@@ -355,7 +358,7 @@ def _build_feed(topic_list: list[str], limit: int, fresh: bool = False) -> dict:
         try:
             items = future.result() or []
         except Exception as e:
-            print(f"[news/feed] {e}")
+            logger.warning(f"news/feed: {e}")
             continue
         for item in items[:cap]:
             u = item["url"]
@@ -380,7 +383,7 @@ def _refresh_feed_behind(cache_key: str, topic_list: list[str], limit: int) -> N
         try:
             _feed_cache.set(cache_key, {"data": _build_feed(topic_list, limit), "ts": time.time()})
         except Exception as exc:  # noqa: BLE001 - the stale copy stays in place
-            print(f"[news/feed] refresh: {exc}")
+            logger.warning(f"news/feed: refresh: {exc}")
         finally:
             with _feed_refresh_lock:
                 _feed_refreshing.discard(cache_key)

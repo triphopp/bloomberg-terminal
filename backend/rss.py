@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime
 import html
+import logging
 import os
 import threading
 import time
@@ -40,6 +41,8 @@ from requests.adapters import HTTPAdapter
 
 import feed_gate
 import upstream_health
+
+logger = logging.getLogger("rss")
 
 #: (connect, read) seconds. A healthy feed answers in < 2.5 s (measured 2026-09-30).
 FEED_TIMEOUT = (4, 8)
@@ -117,7 +120,7 @@ def _sidecar_down(reason: str) -> None:
     with _engine_lock:
         _engine["down_until"] = time.time() + _SIDECAR_RETRY_S
         if _engine["reason"] is None:  # once, not at every retry
-            print(f"[feeds] ceres-stream: {reason} — fetching from Python")
+            logger.warning(f"feeds: ceres-stream: {reason} — fetching from Python")
         _engine["reason"] = reason
 
 
