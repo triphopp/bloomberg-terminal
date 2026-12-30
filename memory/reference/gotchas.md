@@ -477,7 +477,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | SEC old portal routes | `backend/routers/sec.py` | — |
 | SEC new portal routes | `backend/routers/sec_v2.py` | 52 routes |
 | Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` · NAV, returns, analytics: `backend/nav_history.py`, `nav_capture.py`, `book_returns.py`, `book_analytics.py` (routes `routers/performance.py`) · open lots, summary, allocation: `backend/open_positions.py`, `book_summary.py`, `book_allocation.py` (routes `routers/positions.py`) · quotes of held lots: `backend/position_quotes.py`, `session_quotes.py` |
-| Risk metrics (VaR/CVaR) | `backend/routers/risk.py` | — |
+| Risk metrics (VaR/CVaR) | `backend/book_var.py` | statistics: `backend/analytics/var_stats.py`, `dcc_ewma.py` · daily forecast: `backend/var_forecasts.py` · inputs: `backend/risk_inputs.py` · routes: `backend/routers/risk.py` |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 
 ---
@@ -2754,7 +2754,7 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 
 ## A joint `yf.download` can lose ONE symbol and the partial frame is cached 5 min (`fetch_close_frame`, seen 2026-10-02)
 - Symptom: `/risk/monte-carlo` (ALL) listed COST — 11.8% of the book — as `no data` while the DIME scope, a different symbol set, had it. Nothing in `logs/upstream.jsonl` (no failure is recorded).
-- Cause: the existing whole-frame guard only retries a frame with NO columns; a frame missing one column is kept and cached under the joined-symbols key. `_compute_portfolio_risk` then drops that holding and re-spreads its weight — visible only in `excluded_symbols`.
+- Cause: the existing whole-frame guard only retries a frame with NO columns; a frame missing one column is kept and cached under the joined-symbols key. `book_var.compute` then drops that holding and re-spreads its weight — visible only in `excluded_symbols`.
 - Monte Carlo handles it itself (`_mc_inputs` asks for the lost symbols once more on their own and merges). `/risk/metrics`, CAPM and risk-parity do not — see `memory/reports/risk-close-frame-lost-symbol-risk-report.md`.
 
 ## New thesis columns / `read_marks` and a peer on old code (2026-10-02)

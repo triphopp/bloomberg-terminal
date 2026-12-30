@@ -3166,7 +3166,7 @@ def init_guard_schema() -> None:
         # fires on the TRANSITION into a flag, not every scan it stays there.
         # Machine-local like alert_rule_state: a scan cursor, not user data.
         # One VaR forecast per day per book, written BEFORE the day it is judged
-        # on (guard_scheduler → routers.risk._record_var_forecast). The only
+        # on (guard_scheduler → var_forecasts.record). The only
         # honest test of the VaR numbers: a forecast cannot be re-made after the
         # fact. Machine-local (Windows is the sole writer until the Postgres
         # cutover); `holdings` = {yf_symbol: {"w": weight, "ccy": currency}}.

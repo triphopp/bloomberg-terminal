@@ -5,10 +5,13 @@ import pytest
 from fastapi import HTTPException
 
 import book_summary
+import book_var
 import guard_book
-import risk_inputs
-import price_frames
 import position_quotes
+import price_frames
+import risk_inputs
+import var_forecasts
+from analytics import var_stats
 
 
 @pytest.fixture()
@@ -130,7 +133,7 @@ def test_evaluate_var_forecasts_scores_next_day_only(risk):
     f = lambda d, var: {"forecast_date": d, "confidence": 0.95, "var_hist_pct": var,
                         "cvar_pct": 3.0, "var_cf_pct": var, "ensemble_pct": 3.0,
                         "holdings": json.dumps({"A.BK": {"w": 0.5}, "B": {"w": 0.5}})}
-    out = risk._evaluate_var_forecasts([f("2026-09-01", 0.5), f("2026-09-02", 0.5), f("2026-09-03", 0.5)], rets)
+    out = var_forecasts.evaluate([f("2026-09-01", 0.5), f("2026-09-02", 0.5), f("2026-09-03", 0.5)], rets)
     rows = {r["forecast_date"]: r for r in out["rows"]}
     # 09-01 is judged on 09-02: 0.5×−3% + 0.5×+1% = −1% → exception vs 0.5%, not vs cvar 3%
     assert rows["2026-09-01"]["return_date"] == "2026-09-02"
@@ -148,10 +151,10 @@ def test_rolling_oos_backtest_is_not_tautological(risk):
 
     rng = np.random.default_rng(1)
     calm_then_wild = np.r_[rng.normal(0, 0.005, 150), rng.normal(0, 0.03, 100)]
-    exc, n, rate, signal = risk._var_backtest_oos(calm_then_wild, 0.95, window=100)
+    exc, n, rate, signal = var_stats.var_backtest_oos(calm_then_wild, 0.95, window=100)
     assert n == 150 and signal == "RED"          # a vol jump must be caught
     steady = rng.normal(0, 0.01, 400)
-    assert risk._var_backtest_oos(steady, 0.95, window=126)[3] in ("GREEN", "YELLOW")
+    assert var_stats.var_backtest_oos(steady, 0.95, window=126)[3] in ("GREEN", "YELLOW")
 
 
 def _opt(underlying, delta_notional, worth):
@@ -175,12 +178,12 @@ def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
         return {"symbol": sym, "resolved_symbol": sym, "account_id": "x", "currency": "THB",
                 "current_price": 100.0, "price_entry": 100.0, "volume": vol}
 
-    base = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB")
-    diluted = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
-    hedged = risk._compute_portfolio_risk([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
+    base, _ = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB")
+    diluted, _ = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
+    hedged, _ = book_var.compute([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
     # An option worth 100 that moves like 1,000 of BBB
-    with_opt = risk._compute_portfolio_risk([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
-                                           option_lots=[_opt("BBB", 1000.0, 100.0)])
+    with_opt, _ = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
+                                   option_lots=[_opt("BBB", 1000.0, 100.0)])
 
     assert diluted["nav_value"] == 2000 and diluted["cash_value"] == 1000
     assert diluted["var_historical_pct"] == pytest.approx(base["var_historical_pct"] / 2, rel=0.02)
@@ -213,8 +216,8 @@ def test_a_leveraged_option_book_survives_a_day_worse_than_minus_100pct(risk, mo
     monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
     lot = {"symbol": "AAA", "resolved_symbol": "AAA", "account_id": "x", "currency": "THB",
            "current_price": 100.0, "price_entry": 100.0, "volume": 1}
-    m = risk._compute_portfolio_risk([lot], 252, 0.95, "THB", cash_base=800.0,
-                                     option_lots=[_opt("AAA", 9900.0, 100.0)])
+    m, _ = book_var.compute([lot], 252, 0.95, "THB", cash_base=800.0,
+                            option_lots=[_opt("AAA", 9900.0, 100.0)])
     assert m["nav_value"] == 1000 and m["gross_exposure_pct"] == 1000
     bad = [k for k, v in m.items() if isinstance(v, float) and not math.isfinite(v)]
     assert not bad
@@ -280,13 +283,13 @@ def test_backtest_series_is_the_same_days_the_count_is_made_of(risk):
     rng = np.random.default_rng(5)
     vals = np.concatenate([rng.normal(0, 0.01, 200), rng.normal(0, 0.03, 60)])
     dated = pd.Series(vals, index=pd.bdate_range("2025-10-01", periods=len(vals)))
-    exc, n, _, _ = risk._var_backtest_oos(vals, 0.95)
-    rows = risk._var_backtest_series(dated, 0.95)
+    exc, n, _, _ = var_stats.var_backtest_oos(vals, 0.95)
+    rows = var_stats.var_backtest_series(dated, 0.95)
     assert len(rows) == n and sum(r["x"] for r in rows) == exc
     assert rows[-1]["d"] == dated.index[-1].strftime("%Y-%m-%d")
     assert all(r["v"] < 0 for r in rows)                      # the line is a loss
     assert all((r["r"] < r["v"]) == r["x"] for r in rows if abs(r["r"] - r["v"]) > 0.002)
-    assert risk._var_backtest_series(dated.iloc[:50], 0.95) == []   # too short to judge
+    assert var_stats.var_backtest_series(dated.iloc[:50], 0.95) == []   # too short to judge
 
 
 def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):

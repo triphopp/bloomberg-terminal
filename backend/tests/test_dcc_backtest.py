@@ -22,7 +22,7 @@ import yfinance as yf
 from datetime import datetime, timedelta
 
 # Import the function we want to test
-from routers.risk import _dcc_ewma_correlation, _dcc_empty
+from analytics import dcc_ewma
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -63,7 +63,7 @@ def run_dcc_rolling(R: np.ndarray, dates: list, event_date: str,
             continue
 
         window_R = R[max(0, i - lookback):i]
-        dcc = _dcc_ewma_correlation(window_R)
+        dcc = dcc_ewma.correlation(window_R)
         results[str(d)[:10]] = {
             "signal": dcc["signal"],
             "z_score": dcc["corr_z_score"],
@@ -139,7 +139,7 @@ EVENTS = [
 def test_dcc_empty_on_insufficient_data():
     """DCC returns empty result when fewer than 30 observations."""
     R = np.random.randn(20, 3) * 0.01
-    result = _dcc_ewma_correlation(R)
+    result = dcc_ewma.correlation(R)
     assert result["signal"] == "NORMAL"
     assert result["ews_contrib"] == 0
     assert result["corr_spike"] is False
@@ -160,7 +160,7 @@ def test_dcc_spike_on_correlated_data():
     R_high = np.random.multivariate_normal(np.zeros(n_assets), cov_high, 50)
 
     R_combined = np.vstack([R_low, R_high])
-    result = _dcc_ewma_correlation(R_combined)
+    result = dcc_ewma.correlation(R_combined)
 
     assert result["signal"] in ("CAUTION", "SPIKE", "EXTREME"), \
         f"Expected spike signal, got {result['signal']}"
@@ -174,7 +174,7 @@ def test_dcc_normal_on_independent_data():
     np.random.seed(0)
     n_assets = 4
     R = np.random.randn(300, n_assets) * 0.01  # independent
-    result = _dcc_ewma_correlation(R)
+    result = dcc_ewma.correlation(R)
     assert result["signal"] in ("NORMAL", "CAUTION"), \
         f"Expected NORMAL/CAUTION on independent data, got {result['signal']}"
     print(f"test_dcc_normal_on_independent_data: PASS  (signal={result['signal']})")
@@ -199,7 +199,7 @@ def test_dcc_rising_trend():
             cov += np.eye(n_assets) * abs(eigvals.min()) * 1.1
         R_list.append(np.random.multivariate_normal(np.zeros(n_assets), cov))
     R = np.array(R_list)
-    result = _dcc_ewma_correlation(R)
+    result = dcc_ewma.correlation(R)
     assert result["corr_trend"] == "RISING", \
         f"Expected RISING trend, got {result['corr_trend']}"
     print(f"test_dcc_rising_trend: PASS  (trend={result['corr_trend']}, signal={result['signal']})")
@@ -209,7 +209,7 @@ def test_dcc_series_length():
     """avg_corr_series should be capped at 90 days."""
     np.random.seed(1)
     R = np.random.randn(500, 3) * 0.01
-    result = _dcc_ewma_correlation(R)
+    result = dcc_ewma.correlation(R)
     assert len(result["avg_corr_series"]) <= 90, \
         f"Series too long: {len(result['avg_corr_series'])}"
     assert len(result["avg_corr_series"]) > 0

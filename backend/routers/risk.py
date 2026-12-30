@@ -14,7 +14,6 @@ from datetime import date, datetime
 from typing import Literal, Optional
 
 import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 import yfinance as yf
 from fastapi import APIRouter, Query
@@ -23,6 +22,7 @@ import account_scope
 import api_schemas
 import book_returns
 import book_summary
+import book_var
 import guard_book
 import position_quotes
 import price_frames
@@ -30,6 +30,8 @@ import rebalance_book
 import rebalance_rules
 import risk_inputs
 import risk_free
+import var_forecasts
+from analytics import var_stats
 from pydantic import BaseModel, Field
 
 from cache import TTLCache
@@ -92,755 +94,6 @@ def _get_market_regime() -> dict:
         _regime_cache = result
         _regime_cache_ts = now
     return result.copy()
-
-
-# ── Helpers ──────────────────────────────────────────────────────────────────
-
-
-def _ledoit_wolf_shrinkage(returns: np.ndarray) -> np.ndarray:
-    """Ledoit-Wolf linear shrinkage to identity * mean_variance.
-    O(n^2 * T) — no matrix inversion.
-    """
-    T, n = returns.shape
-    if T < 2 or n < 2:
-        return np.eye(n) * np.var(returns)
-
-    # Sample covariance
-    X = returns - returns.mean(axis=0)
-    S = (X.T @ X) / T
-
-    # Shrinkage target: scaled identity
-    mu = np.trace(S) / n
-    F = mu * np.eye(n)
-
-    # Optimal shrinkage intensity (Ledoit-Wolf 2004 formula)
-    d2 = np.sum((S - F) ** 2) / n
-    # Estimate variance of off-diagonal elements
-    b2 = 0.0
-    for t in range(T):
-        xt = X[t:t+1].T @ X[t:t+1]
-        b2 += np.sum((xt - S) ** 2)
-    b2 = b2 / (T * T * n)
-
-    delta = max(0.0, min(1.0, b2 / d2)) if d2 > 0 else 1.0
-
-    return (1 - delta) * S + delta * F
-
-
-# ── Ensemble Risk Helpers ────────────────────────────────────────────────────
-
-def _cornish_fisher_var(port_returns: np.ndarray, confidence: float) -> float:
-    """Parametric VaR adjusted for skew + excess kurtosis (Cornish-Fisher expansion)."""
-    from scipy.stats import norm
-    import pandas as pd
-    z = norm.ppf(1 - confidence)
-    s = float(pd.Series(port_returns).skew())
-    k = float(pd.Series(port_returns).kurtosis())  # excess kurtosis
-    z_cf = (z
-            + (z**2 - 1) * s / 6
-            + (z**3 - 3 * z) * k / 24
-            - (2 * z**3 - 5 * z) * s**2 / 36)
-    return float(-(port_returns.mean() + z_cf * port_returns.std(ddof=1)))
-
-
-def _monte_carlo_cvar(
-    port_returns: np.ndarray, cov: np.ndarray, weights: np.ndarray,
-    confidence: float, n_sim: int = 10_000, seed: int = 42,
-) -> tuple[float, float]:
-    """Monte Carlo VaR + CVaR via Cholesky decomposition of supplied covariance."""
-    rng = np.random.default_rng(seed)
-    n = len(weights)
-    try:
-        L = np.linalg.cholesky(cov + np.eye(n) * 1e-8)
-    except np.linalg.LinAlgError:
-        L = np.diag(np.sqrt(np.maximum(np.diag(cov), 1e-10)))
-    mu = port_returns.mean()
-    Z = rng.standard_normal((n_sim, n))
-    # `mu` is already the BOOK's mean: added once, not through the weights,
-    # which sum to more than 1 when options carry exposure past NAV.
-    port_sim = (Z @ L.T) @ weights + mu
-    threshold = float(np.percentile(port_sim, (1 - confidence) * 100))
-    var_mc = -threshold
-    tail = port_sim[port_sim <= threshold]
-    cvar_mc = float(-tail.mean()) if len(tail) > 0 else var_mc
-    return float(var_mc), float(cvar_mc)
-
-
-def _bootstrap_cvar_ci(
-    port_returns: np.ndarray, confidence: float, n_boot: int = 300,
-) -> tuple[float, float]:
-    """Bootstrap 90% CI for historical CVaR. Returns (lo_5pct, hi_95pct).
-
-    All resamples are drawn in one call: Generator.choice(size=(n_boot, n)) gives
-    exactly the rows that n_boot calls of size n would (same seed, same stream),
-    so the CI is unchanged — tests/test_risk_vectorized.py holds it to the loop.
-    """
-    rng = np.random.default_rng(0)
-    port_returns = np.asarray(port_returns, dtype=float)
-    n = len(port_returns)
-    if n == 0:
-        return 0.0, 0.0
-    samples = rng.choice(port_returns, size=(n_boot, n), replace=True)
-    thresh = np.percentile(samples, (1 - confidence) * 100, axis=1)
-    in_tail = samples <= thresh[:, None]
-    count = in_tail.sum(axis=1)
-    sums = np.where(in_tail, samples, 0.0).sum(axis=1)
-    ok = count > 0
-    cvar_samples = -(sums[ok] / count[ok])
-    if len(cvar_samples) < 10:
-        return 0.0, 0.0
-    return float(np.percentile(cvar_samples, 5)), float(np.percentile(cvar_samples, 95))
-
-
-def _vol_regime(port_returns: np.ndarray) -> str:
-    """Classify current vol regime from rolling 21-day vol percentile."""
-    if len(port_returns) < 42:
-        return "UNKNOWN"
-    x = np.asarray(port_returns, dtype=float)
-    # Windows [i-21, i) for i = 21 .. len-1, one std each (the last day is not in any).
-    vols = sliding_window_view(x, 21)[: len(x) - 21].std(axis=1, ddof=1)
-    current = float(vols[-1])
-    p75 = float(np.percentile(vols, 75))
-    p90 = float(np.percentile(vols, 90))
-    if current >= p90:
-        return "STRESSED"
-    if current >= p75:
-        return "ELEVATED"
-    return "CALM"
-
-
-def _stressed_cov(cov: np.ndarray) -> np.ndarray:
-    """Stress-scenario covariance: vol ×1.3, off-diagonal correlations pulled 50% toward 1."""
-    std = np.sqrt(np.diag(cov))
-    corr = cov / np.outer(std + 1e-10, std + 1e-10)
-    np.fill_diagonal(corr, 1.0)
-    stressed_corr = corr + (1.0 - corr) * 0.5
-    np.fill_diagonal(stressed_corr, 1.0)
-    stressed_std = std * 1.3
-    return np.outer(stressed_std, stressed_std) * stressed_corr
-
-
-def _var_backtest(
-    port_returns: np.ndarray, var_pct: float, confidence: float,
-) -> tuple[int, float, str]:
-    """Count VaR exceptions (actual loss > VaR threshold).
-    Returns (exception_count, exception_rate, signal: GREEN|YELLOW|RED).
-    Basel traffic light: ≤expected_rate=GREEN, ≤1.6×=YELLOW, >1.6×=RED.
-    """
-    n = len(port_returns)
-    if n < 30:
-        return 0, 0.0, "INSUFFICIENT_DATA"
-    exceptions = int(np.sum(port_returns < -var_pct))
-    rate = exceptions / n
-    expected = 1.0 - confidence
-    signal = "GREEN" if rate <= expected else ("YELLOW" if rate <= expected * 1.6 else "RED")
-    return exceptions, float(rate), signal
-
-
-def _rolling_var_line(vals: np.ndarray, w: int, confidence: float) -> np.ndarray:
-    """Historical VaR line for each day t >= w from the `w` days before it:
-    percentile of vals[t-w:t], one row per day, in one call (same numbers as a
-    per-day np.percentile — each row is the same 1-D computation)."""
-    windows = sliding_window_view(vals, w)[: len(vals) - w]
-    return np.percentile(windows, (1 - confidence) * 100, axis=1)
-
-
-def _var_backtest_oos(
-    port_returns: np.ndarray, confidence: float, window: Optional[int] = None,
-) -> tuple[int, int, float, str]:
-    """Rolling OUT-OF-SAMPLE historical-VaR backtest.
-
-    Day t is judged against the VaR estimated from the `window` days BEFORE it,
-    never from a sample that contains day t. The in-sample count (_var_backtest)
-    scores a percentile against its own sample and lands on 1−confidence by
-    construction — it could not fail. Returns (exceptions, n_obs, rate, signal).
-    Still the CURRENT basket replayed backwards: the live forecast log
-    (`var_forecasts`, GET /risk/var-backtest) is the test of the real book.
-    """
-    T = len(port_returns)
-    w = window or max(60, min(126, T // 2))
-    if T - w < 30:
-        return 0, max(T - w, 0), 0.0, "INSUFFICIENT_DATA"
-    vals = np.asarray(port_returns, dtype=float)
-    exc = int(np.sum(vals[w:] < _rolling_var_line(vals, w, confidence)))
-    n = T - w
-    rate = exc / n
-    expected = 1.0 - confidence
-    signal = "GREEN" if rate <= expected else ("YELLOW" if rate <= expected * 1.6 else "RED")
-    return exc, n, float(rate), signal
-
-
-def _var_backtest_series(
-    port_returns: "pd.Series", confidence: float, window: Optional[int] = None,
-) -> list[dict]:
-    """The days behind `_var_backtest_oos`, one row each, for the chart that
-    shows WHEN the line was crossed (clustered = a regime the window had not
-    seen; scattered = a line that is simply too tight).
-
-    Same rule: day t against the VaR of the `window` days before it. → rows
-    {d: date, r: that day's return %, v: the VaR line that day % (negative),
-    x: crossed}. Empty when there are too few days to judge.
-    """
-    vals = np.asarray(port_returns.values, dtype=float)
-    T = len(vals)
-    w = window or max(60, min(126, T // 2))
-    if T - w < 30:
-        return []
-    lines = _rolling_var_line(vals, w, confidence)
-    days = port_returns.index[w:].strftime("%Y-%m-%d")
-    return [
-        {"d": d, "r": round(float(r) * 100, 3), "v": round(float(line) * 100, 3), "x": bool(r < line)}
-        for d, r, line in zip(days, vals[w:], lines)
-    ]
-
-
-def _kupiec_pvalue(n_exceptions: int, n_obs: int, confidence: float) -> float:
-    """Kupiec POF test: H0 = VaR exception rate equals 1-confidence.
-    Returns p-value; p > 0.05 means model is adequate (fail to reject H0).
-    """
-    from scipy.stats import chi2
-    if n_obs < 30 or n_exceptions == 0:
-        return 1.0
-    p = 1.0 - confidence
-    hat_p = n_exceptions / n_obs
-    if hat_p >= 1.0:
-        return 0.0
-    lr = -2.0 * (
-        n_exceptions * np.log(p / hat_p)
-        + (n_obs - n_exceptions) * np.log((1.0 - p) / (1.0 - hat_p))
-    )
-    return float(1.0 - chi2.cdf(max(lr, 0.0), df=1))
-
-
-# ── Core Risk Computations ───────────────────────────────────────────────────
-
-
-# A linear delta can take a leveraged book below zero on a bad day of the past;
-# the real option stops at its premium, and log(1 + r) needs r > -1.
-_WORST_DAY = -0.99
-
-
-def _compute_portfolio_risk(
-    positions: list[dict], lookback: int, confidence: float, base_currency: str = "THB",
-    cash_base: Optional[float] = 0.0,
-    option_lots: Optional[list[dict]] = None,
-):
-    """
-    Compute full risk metrics for a set of positions.
-    Returns dict with all metrics.
-
-    Weights are on a NAV basis (`risk_inputs.book_of`): cash dilutes risk instead of being
-    ignored, a short lot (negative volume) is a negative weight instead of being
-    dropped, and `option_lots` (portfolio_options rows) add delta-equivalent
-    underlying exposure — linear, no gamma — while only their premium is in NAV,
-    so the weights of a book holding calls add up to more than 100%.
-    """
-    if not positions and not option_lots:
-        return _empty_metrics()
-
-    # One row per market symbol: the same symbol in two lots or accounts must
-    # not become two columns — their sample correlation of 1.0 shrinks to < 1.0
-    # and the matrix shows e.g. MSFT/MSFT = 0.89.
-    _, totals, held = risk_inputs.book_of(positions, option_lots or [], cash_base, base_currency)
-    if not held:
-        return _empty_metrics()
-    symbols = [e["key"] for e in held]
-    sym_value_map = {e["key"]: e["net"] for e in held}
-    sym_price_map = {e["key"]: e["price"] for e in held if e["price"]}
-    sym_entry_value_map = {e["key"]: e["entry_value"] for e in held}
-    sym_volume_map = {e["key"]: e["shares"] for e in held}
-    sym_to_yf = {e["key"]: e["label"] for e in held}       # yf_sym → display name
-    sym_ccy_map = {e["key"]: e["currency"] for e in held}  # yf_sym → instrument currency
-
-    net_value, gross_value, short_value = totals["net"], totals["gross"], totals["short"]
-    option_value = sum(e["options"] for e in held)
-    total_value = totals["risk_nav"]
-    weights = np.array([e["net"] for e in held]) / total_value
-
-    # Date-aligned, base-currency return matrix. Symbols without enough history
-    # are dropped and their weight redistributed — the old code instead cut every
-    # symbol's series down to the shortest one, so a single new listing could
-    # leave a 252-day request with 23 usable days.
-    returns_df, excluded = price_frames.aligned_returns(
-        symbols, lookback, ccy_map=sym_ccy_map, base_currency=base_currency
-    )
-    valid_syms = list(returns_df.columns) if not returns_df.empty else []
-    if len(valid_syms) < 1:
-        return {**_empty_metrics(), "excluded_symbols": [
-            {**e, "symbol": sym_to_yf.get(e["symbol"], e["symbol"])} for e in excluded]}
-
-    R = returns_df.values
-    w = np.array([weights[symbols.index(s)] for s in valid_syms])
-    # Symbols without history lend their weight to the rest, keeping the book's
-    # net invested share (cash stays cash).
-    if abs(w.sum()) > 1e-12:
-        w = w * (weights.sum() / w.sum())
-
-    T, n = R.shape
-
-    # Portfolio returns series (dated — CAPM regresses this against a benchmark
-    # and must join on the date, not on the row number).
-    #
-    # Log returns add across TIME, not across ASSETS: a portfolio's return is the
-    # weighted mean of its holdings' SIMPLE returns. Weighting log returns
-    # directly (`R @ w`) understates by the Jensen gap — small per day, but it
-    # compounds: it put the annualized figure 53 percentage points low on this
-    # book, and pushed Jensen's alpha down by 16.
-    port_simple = np.maximum(np.expm1(R) @ w, _WORST_DAY)
-    port_returns = np.log1p(port_simple)
-    port_returns_dated = pd.Series(port_returns, index=returns_df.index)
-
-    # Covariance (Ledoit-Wolf)
-    cov = _ledoit_wolf_shrinkage(R)
-
-    # Portfolio volatility (annualized)
-    port_vol_daily = float(np.sqrt(w @ cov @ w))
-    port_vol_annual = port_vol_daily * np.sqrt(252)
-
-    # VaR (parametric, Gaussian) — legacy, shown for reference
-    from scipy.stats import norm
-    z = norm.ppf(1 - confidence)
-    var_pct = -(port_returns.mean() + z * port_returns.std())
-    var_amount = float(var_pct * total_value)
-
-    # Historical VaR
-    var_hist_pct = float(-np.percentile(port_returns, (1 - confidence) * 100))
-    var_hist_amount = var_hist_pct * total_value
-
-    # Historical CVaR (Expected Shortfall) — Basel IV standard
-    threshold = np.percentile(port_returns, (1 - confidence) * 100)
-    tail = port_returns[port_returns <= threshold]
-    cvar_pct = float(-tail.mean()) if len(tail) > 0 else var_pct
-    cvar_amount = cvar_pct * total_value
-
-    # ── Ensemble Layer 1: Cornish-Fisher VaR (fat-tail adjusted) ─────────────
-    var_cf_pct = _cornish_fisher_var(port_returns, confidence)
-    var_cf_amount = float(var_cf_pct * total_value)
-
-    # ── Ensemble Layer 2: Monte Carlo CVaR ───────────────────────────────────
-    vol_regime_label = _vol_regime(port_returns)
-    mc_cov = _stressed_cov(cov) if vol_regime_label == "STRESSED" else cov
-    var_mc_pct, cvar_mc_pct = _monte_carlo_cvar(port_returns, mc_cov, w, confidence)
-    cvar_mc_amount = float(cvar_mc_pct * total_value)
-
-    # Stressed VaR (always computed with stressed cov, useful in ELEVATED too)
-    _, cvar_stressed_pct = _monte_carlo_cvar(port_returns, _stressed_cov(cov), w, confidence)
-    cvar_stressed_amount = float(cvar_stressed_pct * total_value)
-
-    # ── Ensemble Layer 3: Bootstrap CI on historical CVaR ────────────────────
-    cvar_ci_lo, cvar_ci_hi = _bootstrap_cvar_ci(port_returns, confidence, n_boot=300)
-    cvar_ci_width_ratio = float(cvar_ci_hi / cvar_ci_lo) if cvar_ci_lo > 1e-6 else 99.0
-
-    # ── Ensemble Signal (divergence detection) ────────────────────────────────
-    cf_vs_hist = var_cf_pct / max(var_hist_pct, 1e-6)
-    mc_vs_hist = cvar_mc_pct / max(cvar_pct, 1e-6)
-    if mc_vs_hist > 1.3:
-        ensemble_signal = "CORRELATION_RISK"
-    elif cf_vs_hist > 1.2:
-        ensemble_signal = "FAT_TAIL_RISK"
-    else:
-        ensemble_signal = "STABLE"
-
-    ensemble_conservative_pct = float(max(cvar_pct, var_cf_pct, cvar_mc_pct))
-    ensemble_conservative_amount = ensemble_conservative_pct * total_value
-
-    # ── Ensemble Layer 4: VaR Backtest (exception counting) ──────────────────
-    # Out-of-sample (rolling): the in-sample count could never fail.
-    bt_exceptions, bt_obs, bt_rate, bt_signal = _var_backtest_oos(port_returns, confidence)
-
-    # ── Breach detection: most-recent return vs each VaR threshold ────────────
-    # NOT the live day. It is the last COMPLETED daily bar of the history the
-    # model is fitted on: today's basket at today's weights, close to close, in
-    # the base currency (FX included). While a session is open that is
-    # yesterday's move — `last_return_date` says which day, and the screen
-    # shows the live day (TRADE GUARD's price vs previous close) beside it.
-    today_return = float(port_returns[-1]) if len(port_returns) > 0 else 0.0
-    last_return_date = returns_df.index[-1].strftime("%Y-%m-%d") if len(returns_df.index) else None
-    breach_hist = today_return < -var_hist_pct
-    breach_cf   = today_return < -var_cf_pct
-    breach_mc   = today_return < -cvar_mc_pct
-
-    # Kupiec POF test p-value
-    kupiec_pvalue = _kupiec_pvalue(bt_exceptions, bt_obs, confidence)
-    kupiec_pass   = kupiec_pvalue > 0.05
-
-    # Max Drawdown
-    cum = np.cumsum(port_returns)
-    peak = np.maximum.accumulate(cum)
-    dd = cum - peak
-    max_dd = float(-dd.min()) if len(dd) > 0 else 0.0
-
-    # Current Drawdown
-    current_dd = float(-dd[-1]) if len(dd) > 0 else 0.0
-
-    # Sharpe (annualized, rf=0 for simplicity)
-    sharpe = float(port_returns.mean() / port_returns.std() * np.sqrt(252)) if port_returns.std() > 0 else 0.0
-
-    # Sortino (downside deviation)
-    downside = port_returns[port_returns < 0]
-    downside_std = float(np.sqrt(np.mean(downside**2))) if len(downside) > 0 else port_returns.std()
-    sortino = float(port_returns.mean() / downside_std * np.sqrt(252)) if downside_std > 0 else 0.0
-
-    # Calmar
-    calmar = float((port_returns.mean() * 252) / max_dd) if max_dd > 0 else 0.0
-
-    # Risk Contribution per asset
-    marginal_risk = cov @ w
-    rc = w * marginal_risk / port_vol_daily
-    rc_pct = rc / rc.sum() * 100
-
-    # Concentration (Herfindahl of risk contributions)
-    hhi = float(np.sum((rc / rc.sum())**2))
-    effective_n = 1.0 / hhi if hhi > 0 else n
-
-    # Diversification ratio
-    individual_vols = np.sqrt(np.diag(cov))
-    div_ratio = float(np.sum(np.abs(w) * individual_vols) / port_vol_daily)
-
-    # Correlation matrix
-    std_diag = np.diag(1.0 / (individual_vols + 1e-10))
-    corr = std_diag @ cov @ std_diag
-
-    # Per-asset details
-    asset_details = []
-    for i, sym in enumerate(valid_syms):
-        asset_details.append({
-            "symbol": sym_to_yf.get(sym, sym),
-            "yf_symbol": sym,
-            "weight_pct": round(float(w[i]) * 100, 2),
-            "risk_contribution_pct": round(float(rc_pct[i]), 2),
-            "volatility_annual": round(float(individual_vols[i] * np.sqrt(252)) * 100, 2),
-            "var_contribution": round(float(rc_pct[i] / 100 * var_amount), 0),
-        })
-
-    # Risk score (0-100): composite — uses ensemble conservative bound (not plain Normal VaR)
-    var_score = min(ensemble_conservative_pct / 0.05, 1.0) * 30
-    dd_score = min(current_dd / 0.10, 1.0) * 25
-    conc_score = min(hhi / 0.5, 1.0) * 25
-    vol_score = min(port_vol_annual / 0.40, 1.0) * 20
-    risk_score = round(var_score + dd_score + conc_score + vol_score, 1)
-
-    return {
-        "portfolio_value": round(total_value, 2),
-        "base_currency": report_currency(base_currency),
-        # NAV = stocks (shorts negative) + cash + option premium; the exposure
-        # percentages count options by delta, so they can pass 100
-        "nav_value": round(total_value, 2),
-        "cash_value": round(float(cash_base or 0.0), 2),
-        "gross_exposure_pct": round(gross_value / total_value * 100, 2) if total_value else None,
-        "net_exposure_pct": round(net_value / total_value * 100, 2) if total_value else None,
-        "short_value": round(short_value, 2),
-        "option_delta_value": round(option_value, 2),
-        "option_market_value": round(totals["options"], 2),
-        "n_positions": len(valid_syms),
-        "lookback_days": int(T),
-        "confidence": confidence,
-        # VaR — legacy Gaussian (reference only)
-        "var_parametric_pct": round(float(var_pct) * 100, 3),
-        "var_parametric_amount": round(var_amount, 0),
-        "var_historical_pct": round(float(var_hist_pct) * 100, 3),
-        "var_historical_amount": round(var_hist_amount, 0),
-        # CVaR — Historical ES (Basel IV standard)
-        "cvar_pct": round(float(cvar_pct) * 100, 3),
-        "cvar_amount": round(cvar_amount, 0),
-        # Cornish-Fisher VaR (fat-tail adjusted)
-        "var_cf_pct": round(float(var_cf_pct) * 100, 3),
-        "var_cf_amount": round(var_cf_amount, 0),
-        # Monte Carlo CVaR
-        "cvar_mc_pct": round(float(cvar_mc_pct) * 100, 3),
-        "cvar_mc_amount": round(cvar_mc_amount, 0),
-        # Stressed CVaR (stressed covariance, always)
-        "cvar_stressed_pct": round(float(cvar_stressed_pct) * 100, 3),
-        "cvar_stressed_amount": round(cvar_stressed_amount, 0),
-        # Bootstrap CI on historical CVaR (90%)
-        "cvar_ci_lo": round(float(cvar_ci_lo) * 100, 3),
-        "cvar_ci_hi": round(float(cvar_ci_hi) * 100, 3),
-        "cvar_ci_width_ratio": round(cvar_ci_width_ratio, 2),
-        # Ensemble
-        "ensemble_signal": ensemble_signal,            # STABLE | FAT_TAIL_RISK | CORRELATION_RISK
-        "ensemble_conservative_pct": round(ensemble_conservative_pct * 100, 3),
-        "ensemble_conservative_amount": round(ensemble_conservative_amount, 0),
-        # Backtest
-        "var_backtest_exceptions": bt_exceptions,
-        "var_backtest_rate": round(bt_rate * 100, 2),
-        "var_backtest_signal": bt_signal,              # GREEN | YELLOW | RED | INSUFFICIENT_DATA
-        "var_backtest_obs": bt_obs,
-        "var_backtest_method": "rolling_oos_current_basket",
-        "var_backtest_series": _var_backtest_series(port_returns_dated, confidence),
-        # Breach checker
-        "today_return_pct": round(today_return * 100, 3),
-        "last_return_date": last_return_date,
-        "breach_hist": breach_hist,
-        "breach_cf": breach_cf,
-        "breach_mc": breach_mc,
-        "kupiec_pvalue": round(kupiec_pvalue, 4),
-        "kupiec_pass": kupiec_pass,
-        # Vol regime
-        "vol_regime": vol_regime_label,               # CALM | ELEVATED | STRESSED | UNKNOWN
-        # Volatility
-        "volatility_daily_pct": round(port_vol_daily * 100, 3),
-        "volatility_annual_pct": round(port_vol_annual * 100, 2),
-        # Drawdown
-        "max_drawdown_pct": round(max_dd * 100, 2),
-        "current_drawdown_pct": round(current_dd * 100, 2),
-        # Ratios
-        "sharpe_ratio": round(sharpe, 3),
-        "sortino_ratio": round(sortino, 3),
-        "calmar_ratio": round(calmar, 3),
-        # Diversification
-        "diversification_ratio": round(div_ratio, 3),
-        "effective_n": round(effective_n, 2),
-        "herfindahl_index": round(hhi, 4),
-        # Score
-        "risk_score": min(risk_score, 100),
-        # Per-asset
-        "assets": sorted(asset_details, key=lambda x: -x["risk_contribution_pct"]),
-        # Correlation matrix
-        "correlation_matrix": {
-            "symbols": [sym_to_yf.get(s, s) for s in valid_syms],
-            "matrix": [[round(float(corr[i][j]), 3) for j in range(n)] for i in range(n)],
-        },
-        # Trim signals
-        "trim_signals": _compute_trim_signals(
-            asset_details, w, cov, valid_syms, sym_to_yf, port_vol_daily,
-            sym_value_map, sym_price_map, sym_entry_value_map, sym_volume_map,
-        ),
-        # DCC-EWMA correlation monitor
-        "dcc": _dcc_ewma_correlation(R),
-        # Holdings left out of the risk math for want of price history, with
-        # their book weight — a silent exclusion is how a number lies.
-        "excluded_symbols": [
-            {**e, "weight_pct": round(
-                100 * sym_value_map.get(e["symbol"], 0.0) / total_value, 2
-            )}
-            for e in excluded
-        ],
-        "return_days": int(T),
-        # Internal: popped before JSON serialization, used for backfill
-        "_port_returns": port_returns,
-        "_port_returns_dated": port_returns_dated,
-    }
-
-
-def _compute_trim_signals(
-    assets: list, weights: np.ndarray, cov: np.ndarray,
-    symbols: list, sym_map: dict, port_vol: float,
-    sym_value_map: dict | None = None,
-    sym_price_map: dict | None = None,
-    sym_entry_value_map: dict | None = None,
-    sym_volume_map: dict | None = None,
-) -> list:
-    """Generate TRIM + BUY recommendations based on ERC deviation."""
-    n = len(weights)
-    target_rc = 1.0 / n  # equal risk contribution target
-    signals = []
-
-    marginal = cov @ weights
-    rc = weights * marginal / port_vol
-    rc_norm = rc / rc.sum()
-
-    _val = sym_value_map or {}
-    _price = sym_price_map or {}
-    _entry_val = sym_entry_value_map or {}
-    _vol = sym_volume_map or {}
-
-    for i, sym in enumerate(symbols):
-        rc_i = float(rc_norm[i])
-        excess = rc_i - target_rc  # positive = overweight, negative = underweight
-
-        current_value = _val.get(sym, 0.0)
-        current_price = _price.get(sym, 0.0)
-        total_vol = _vol.get(sym, 0.0)
-        entry_total = _entry_val.get(sym, 0.0)
-        avg_entry_price = entry_total / total_vol if total_vol > 0 else 0.0
-        current_shares = round(total_vol, 4) if total_vol > 0 else None
-
-        if excess > 0.05:  # TRIM: >5pp above ERC target
-            trim_fraction = min(excess / rc_i, 0.5)
-            trim_pct = trim_fraction * 100
-            trim_value = current_value * trim_fraction
-            shares_to_trim = round(total_vol * trim_fraction, 4) if total_vol > 0 else None
-
-            # P&L if sold at current price vs avg cost
-            trim_pnl: float | None = None
-            trim_pnl_pct: float | None = None
-            if shares_to_trim is not None and avg_entry_price > 0 and current_price > 0:
-                trim_pnl = round((current_price - avg_entry_price) * shares_to_trim, 2)
-                trim_pnl_pct = round((current_price / avg_entry_price - 1) * 100, 2)
-
-            signals.append({
-                "symbol": sym_map.get(sym, sym),
-                "action": "TRIM",
-                "reason": f"Risk contribution {rc_i*100:.1f}% vs target {target_rc*100:.1f}%",
-                "excess_rc_pct": round(excess * 100, 2),
-                "suggested_trim_pct": round(trim_pct, 1),
-                "current_shares": current_shares,
-                "shares_to_trim": shares_to_trim,
-                "current_price": round(current_price, 4) if current_price > 0 else None,
-                "avg_entry_price": round(avg_entry_price, 4) if avg_entry_price > 0 else None,
-                "trim_value": round(trim_value, 2) if current_value > 0 else None,
-                "trim_pnl": trim_pnl,
-                "trim_pnl_pct": trim_pnl_pct,
-                # BUY-only fields
-                "shares_to_buy": None,
-                "buy_value": None,
-            })
-
-        elif excess < -0.05:  # BUY: >5pp below ERC target
-            deficit = -excess  # how far below target
-            # Fraction of current position value to add to reach target
-            buy_fraction = min(deficit / target_rc, 1.0)
-            buy_value = current_value * buy_fraction
-            shares_to_buy = round(total_vol * buy_fraction, 4) if total_vol > 0 else None
-
-            signals.append({
-                "symbol": sym_map.get(sym, sym),
-                "action": "BUY",
-                "reason": f"Risk contribution {rc_i*100:.1f}% vs target {target_rc*100:.1f}%",
-                "excess_rc_pct": round(excess * 100, 2),  # negative for BUY
-                "suggested_trim_pct": 0.0,
-                "current_shares": current_shares,
-                "shares_to_trim": None,
-                "current_price": round(current_price, 4) if current_price > 0 else None,
-                "avg_entry_price": round(avg_entry_price, 4) if avg_entry_price > 0 else None,
-                "trim_value": None,
-                "trim_pnl": None,
-                "trim_pnl_pct": None,
-                "shares_to_buy": shares_to_buy,
-                "buy_value": round(buy_value, 2) if current_value > 0 else None,
-            })
-
-    # Sort: TRIM (excess > 0) first by severity, then BUY (excess < 0) by severity
-    return sorted(signals, key=lambda x: -abs(x["excess_rc_pct"]))
-
-
-def _dcc_empty() -> dict:
-    return {
-        "avg_corr_series": [],
-        "current_avg_corr": 0.0,
-        "corr_z_score": 0.0,
-        "corr_spike": False,
-        "corr_trend": "STABLE",
-        "corr_pctile": 50.0,
-        "signal": "NORMAL",
-        "ews_contrib": 0,
-        "model": "EWMA-DCC",
-    }
-
-
-def _dcc_ewma_correlation(R: np.ndarray, lambda_: float = 0.94) -> dict:
-    """EWMA Dynamic Conditional Correlation (RiskMetrics 1994).
-
-    Tracks time-varying cross-asset correlation to detect pre-crash
-    correlation spikes that static Ledoit-Wolf snapshots miss.
-
-    Backtest note (2026-06-06): Symmetric EWMA-DCC outperforms hand-tuned A-DCC (8/9 vs 5/9).
-    A-DCC requires MLE calibration of alpha/gamma to outperform symmetric baseline.
-    HMM regime adds orthogonal signal — see D:/Agents/Claude/backtest-idea/02_dcc_correlation_monitor/run.py
-    (the backtest suite lives outside this repo).
-
-    lambda_=0.94 is the RiskMetrics daily decay constant.
-    Returns last-90-day series + spike/trend/signal for EWS integration.
-    """
-    T, n = R.shape
-    if T < 30 or n < 2:
-        return _dcc_empty()
-
-    # Step 1: EWMA conditional variance per asset
-    H = np.zeros((T, n))
-    H[0] = np.maximum(np.var(R[:min(20, T)], axis=0), 1e-12)
-    for t in range(1, T):
-        H[t] = lambda_ * H[t - 1] + (1.0 - lambda_) * R[t - 1] ** 2
-    H = np.maximum(H, 1e-12)
-
-    # Step 2: Standardize returns
-    eps = R / np.sqrt(H)  # (T, n)
-
-    # Step 3: EWMA covariance of standardized returns (Q matrix)
-    Q = np.zeros((T, n, n))
-    Q[0] = np.eye(n)
-    for t in range(1, T):
-        Q[t] = lambda_ * Q[t - 1] + (1.0 - lambda_) * np.outer(eps[t - 1], eps[t - 1])
-
-    # Step 4: Normalize Q_t → correlation; extract avg off-diagonal
-    q_diag = np.sqrt(np.maximum(np.diagonal(Q, axis1=1, axis2=2), 1e-10))   # (T, n)
-    corr = Q / (q_diag[:, :, None] * q_diag[:, None, :])
-    iu, ju = np.triu_indices(n, 1)
-    avg_corr_series: list[float] = np.abs(corr[:, iu, ju]).mean(axis=1).tolist()
-
-    current = avg_corr_series[-1]
-    hist_arr = np.array(avg_corr_series)
-    hist_mean = float(hist_arr.mean())
-    hist_std = float(hist_arr.std()) + 1e-8
-
-    z_score = (current - hist_mean) / hist_std
-    corr_spike = z_score > 2.0
-
-    # 10-day trend slope
-    recent = np.array(avg_corr_series[-10:])
-    slope = float(np.polyfit(range(len(recent)), recent, 1)[0])
-    if slope > 0.003:
-        trend = "RISING"
-    elif slope < -0.003:
-        trend = "FALLING"
-    else:
-        trend = "STABLE"
-
-    pctile = float(np.mean(hist_arr <= current) * 100)
-
-    if z_score > 3.0 or pctile > 95:
-        signal = "EXTREME"
-        ews = 3
-    elif z_score > 2.0 or pctile > 85:
-        signal = "SPIKE"
-        ews = 2
-    elif z_score > 1.0 or pctile > 70 or trend == "RISING":
-        signal = "CAUTION"
-        ews = 1
-    else:
-        signal = "NORMAL"
-        ews = 0
-
-    return {
-        "avg_corr_series": [round(x, 4) for x in avg_corr_series[-90:]],
-        "current_avg_corr": round(current, 4),
-        "corr_z_score": round(z_score, 3),
-        "corr_spike": corr_spike,
-        "corr_trend": trend,
-        "corr_pctile": round(pctile, 1),
-        "signal": signal,
-        "ews_contrib": ews,
-        "model": "EWMA-DCC",
-    }
-
-
-def _empty_metrics():
-    return {
-        "portfolio_value": 0, "n_positions": 0, "lookback_days": 0,
-        "confidence": 0.95,
-        "var_parametric_pct": 0, "var_parametric_amount": 0,
-        "var_historical_pct": 0, "var_historical_amount": 0,
-        "cvar_pct": 0, "cvar_amount": 0,
-        "var_cf_pct": 0, "var_cf_amount": 0,
-        "cvar_mc_pct": 0, "cvar_mc_amount": 0,
-        "cvar_stressed_pct": 0, "cvar_stressed_amount": 0,
-        "cvar_ci_lo": 0, "cvar_ci_hi": 0, "cvar_ci_width_ratio": 0,
-        "ensemble_signal": "STABLE",
-        "ensemble_conservative_pct": 0, "ensemble_conservative_amount": 0,
-        "var_backtest_exceptions": 0, "var_backtest_rate": 0,
-        "var_backtest_signal": "INSUFFICIENT_DATA",
-        "today_return_pct": 0, "breach_hist": False, "breach_cf": False, "breach_mc": False,
-        "kupiec_pvalue": 1.0, "kupiec_pass": True,
-        "vol_regime": "UNKNOWN",
-        "volatility_daily_pct": 0, "volatility_annual_pct": 0,
-        "max_drawdown_pct": 0, "current_drawdown_pct": 0,
-        "sharpe_ratio": 0, "sortino_ratio": 0, "calmar_ratio": 0,
-        "diversification_ratio": 0, "effective_n": 0, "herfindahl_index": 0,
-        "risk_score": 0, "assets": [], "correlation_matrix": {"symbols": [], "matrix": []},
-        "trim_signals": [],
-        "dcc": _dcc_empty(),
-        "excluded_symbols": [], "return_days": 0,
-    }
 
 
 # ── Position Sizing (Kelly) ──────────────────────────────────────────────────
@@ -1208,31 +461,9 @@ def _backfill_ews_history(port_returns: np.ndarray, account_id: str, confidence:
 
 # ── API Endpoints ────────────────────────────────────────────────────────────
 
-
-@router.get("/metrics")
-def get_risk_metrics(
-    account_id: Optional[str] = Query(None),
-    confidence: float = Query(0.95),
-    lookback: int = Query(252),
-    base_currency: str = Query("THB"),
-):
-    """Full risk analysis for portfolio. Supports per-account or all."""
-    base_currency = report_currency(base_currency)
-    positions = risk_inputs.open_positions_priced(account_id)
-
-    try:
-        summ = book_summary.summary(base_currency=base_currency, account_id=account_id)
-    except Exception as exc:
-        logger.warning("book summary missing from the risk metrics: %s", exc)
-        summ = None
-    cash, opt = risk_inputs.extras(account_id, base_currency, summ)
-    metrics = _compute_portfolio_risk(positions, lookback, confidence, base_currency,
-                                      cash_base=cash, option_lots=opt)
-
-    # Pop internal numpy/pandas series before JSON serialization
-    port_returns_arr = metrics.pop("_port_returns", None)
-    metrics.pop("_port_returns_dated", None)
-
+def _keep_history(metrics: dict, returns: Optional[pd.Series], account_id: Optional[str],
+                  confidence: float, base_currency: str) -> None:
+    """File today's figures for /history, and the first time a scope is asked about, its past days."""
     # Fetch market regime (cached 5min, thread-safe)
     regime = _get_market_regime()
 
@@ -1253,43 +484,25 @@ def get_risk_metrics(
         _save_risk_snapshot(snapshot_metrics, account_id or "all", regime=regime)
 
     # One-time backfill of historical EWS from existing return series (background thread)
-    if port_returns_arr is not None and len(port_returns_arr) > 42:
+    if returns is not None and len(returns) > 42:
         threading.Thread(
             target=_backfill_ews_history,
-            args=(port_returns_arr, account_id or "all", confidence),
+            args=(returns.values, account_id or "all", confidence),
             daemon=True,
         ).start()
 
-    # Add account breakdown for a whole book (the personal book or a fund)
-    if not account_scope.account_of(account_id):
-        account_breakdown = {}
-        acct_groups = {}
-        for pos in positions:
-            aid = pos["account_id"]
-            if aid not in acct_groups:
-                acct_groups[aid] = []
-            acct_groups[aid].append(pos)
 
-        for aid, group in acct_groups.items():
-            a_cash, a_opt = risk_inputs.extras(aid, base_currency, summ)
-            acct_metrics = _compute_portfolio_risk(
-                group, lookback, confidence, base_currency,
-                cash_base=a_cash, option_lots=a_opt,
-            )
-            account_breakdown[aid] = {
-                "portfolio_value": acct_metrics["portfolio_value"],
-                "var_parametric_pct": acct_metrics["var_parametric_pct"],
-                "cvar_pct": acct_metrics["cvar_pct"],
-                "volatility_daily_pct": acct_metrics["volatility_daily_pct"],
-                "volatility_annual_pct": acct_metrics["volatility_annual_pct"],
-                "vol_regime": acct_metrics["vol_regime"],
-                "max_drawdown_pct": acct_metrics["max_drawdown_pct"],
-                "sharpe_ratio": acct_metrics["sharpe_ratio"],
-                "risk_score": acct_metrics["risk_score"],
-                "n_positions": acct_metrics["n_positions"],
-            }
-        metrics["account_breakdown"] = account_breakdown
-
+@router.get("/metrics")
+def get_risk_metrics(
+    account_id: Optional[str] = Query(None),
+    confidence: float = Query(0.95),
+    lookback: int = Query(252),
+    base_currency: str = Query("THB"),
+):
+    """Full risk analysis for portfolio. Supports per-account or all."""
+    base_currency = report_currency(base_currency)
+    metrics, returns = book_var.of_scope(account_id, lookback, confidence, base_currency)
+    _keep_history(metrics, returns, account_id, confidence, base_currency)
     return metrics
 
 
@@ -1508,7 +721,7 @@ def _portfolio_return_series(
     """Weighted daily log-return series for a set of open positions.
 
     Deliberately light: CAPM needs the return series only, so this skips the
-    VaR/Monte-Carlo/bootstrap machinery in `_compute_portfolio_risk` (which
+    VaR/Monte-Carlo/bootstrap machinery in `book_var.compute` (which
     would otherwise run once per account on every page load).
 
     Returns `(series, excluded, covered_weight_pct)`.
@@ -1923,7 +1136,7 @@ def get_risk_parity_allocation(
     valid_syms = [symbols[i] for i in valid_idx]
     R = returns_df[valid_syms].values
 
-    cov = _ledoit_wolf_shrinkage(R)
+    cov = var_stats.ledoit_wolf(R)
     optimal_w = _risk_parity_weights(cov)
 
     current_valid = np.array([current_w[i] for i in valid_idx])
@@ -2058,7 +1271,7 @@ def get_risk_balance(
         why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
         return {**empty, "note": ", ".join(why)} if why else empty
     # Two units of one symbol share its return series: perfectly correlated, as they are.
-    cov = _ledoit_wolf_shrinkage(returns_df[[u[1] for u in units]].values)
+    cov = var_stats.ledoit_wolf(returns_df[[u[1] for u in units]].values)
     v0 = np.array([value[u] for u in units])
     total = float(v0.sum())
 
@@ -2904,7 +2117,7 @@ _FACTOR_COL = "F:"       # factor legs ride in the close frame under this prefix
 
 
 def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
-    """The open book on the NAV basis `_compute_portfolio_risk` uses: value per
+    """The open book on the NAV basis `book_var.compute` uses: value per
     yf symbol in `base_currency` (lots summed, shorts negative, options as
     delta-equivalent underlying) over the engine's NAV (`risk_inputs.book_of`)."""
     base = report_currency(base_currency)
@@ -2933,7 +2146,7 @@ def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
 
 def _book_weights(book: dict, valid: list[str]) -> np.ndarray:
     """NAV weights of `valid`; symbols without history lend theirs to the rest
-    (as `_compute_portfolio_risk` does), so cash stays cash."""
+    (as `book_var.compute` does), so cash stays cash."""
     nav = book["nav"] or 1.0
     w = np.array([book["value"][s] / nav for s in valid], dtype=float)
     total = sum(book["value"].values()) / nav
@@ -3086,7 +2299,7 @@ def get_risk_budget(
     if not valid:
         return {**out, **risk_budget.plan([], np.zeros((0, 0)), budget, scope, book["nav"])}
 
-    cov = _ledoit_wolf_shrinkage(rets.values)
+    cov = var_stats.ledoit_wolf(rets.values)
     w = _book_weights(book, valid)
     theses = _budget_theses(book) if scope == "thesis" else {}
     items = []
@@ -3159,129 +2372,12 @@ def delete_risk_budget(account_id: Optional[str] = Query(None)):
 
 # ── VaR forecast log (live out-of-sample test) ───────────────────────────────
 
-def _record_var_forecast(account_id: str = "all", confidence: float = 0.95) -> Optional[dict]:
-    """Write today's VaR forecast for the book once (no-op if already written).
-
-    Judged later against the NEXT trading day's return of exactly these
-    holdings (GET /risk/var-backtest), so it can never see its own outcome.
-    """
-    today = datetime.now().date().isoformat()
-    with get_db() as conn:
-        if conn.execute(
-            "SELECT 1 FROM var_forecasts WHERE forecast_date = ? AND account_id = ?",
-            (today, account_id),
-        ).fetchone():
-            return None
-    positions = risk_inputs.open_positions_priced(account_id)
-    cash, opt = risk_inputs.extras(account_id, "THB")
-    m = _compute_portfolio_risk(positions, 252, confidence, "THB",
-                                cash_base=cash, option_lots=opt)
-    assets = m.get("assets") or []
-    if not assets:
-        return None
-    ccy = {}
-    for p in positions:
-        y = risk_inputs.position_yf_symbol(p)
-        if y:
-            ccy.setdefault(y, trade_currency(p))
-    holdings = {a["yf_symbol"]: {"w": a["weight_pct"] / 100, "ccy": ccy.get(a["yf_symbol"], "THB")}
-                for a in assets}
-    row = {
-        "forecast_date": today, "account_id": account_id, "confidence": confidence,
-        "var_hist_pct": m.get("var_historical_pct"), "cvar_pct": m.get("cvar_pct"),
-        "var_cf_pct": m.get("var_cf_pct"), "cvar_mc_pct": m.get("cvar_mc_pct"),
-        "ensemble_pct": m.get("ensemble_conservative_pct"),
-        "portfolio_value": m.get("portfolio_value"),
-    }
-    with get_db() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO var_forecasts (forecast_date, account_id, confidence, var_hist_pct, "
-            "cvar_pct, var_cf_pct, cvar_mc_pct, ensemble_pct, portfolio_value, holdings) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (*row.values(), json.dumps(holdings)),
-        )
-        conn.commit()
-    return row
-
-
-def _evaluate_var_forecasts(forecasts: list[dict], returns: "pd.DataFrame") -> dict:
-    """Pure: score each forecast against the first return dated AFTER it.
-
-    `returns` = date-indexed base-currency LOG returns per yf symbol. A
-    forecast's realized loss is the next trading day's simple return of its
-    own weights (renormalised over the symbols that have a return that day).
-    """
-    methods = {"hist": "var_hist_pct", "cvar": "cvar_pct", "cf": "var_cf_pct", "ensemble": "ensemble_pct"}
-    rows, pending = [], 0
-    idx = returns.index if not returns.empty else pd.DatetimeIndex([])
-    for f in sorted(forecasts, key=lambda r: r["forecast_date"]):
-        d = pd.Timestamp(f["forecast_date"])
-        later = idx[idx > d]
-        if not len(later):
-            pending += 1
-            continue
-        day = later[0]
-        h = json.loads(f["holdings"]) if isinstance(f["holdings"], str) else f["holdings"]
-        r = returns.loc[day]
-        w = {s: v["w"] for s, v in h.items() if s in r.index and pd.notna(r[s])}
-        tot = sum(w.values())
-        w_all = sum(v["w"] for v in h.values())
-        if tot <= 0:
-            pending += 1
-            continue
-        # Weights are NAV-basis (cash = the missing part), so the book's return
-        # is Σ w·r; only a symbol with no return that day is spread over the rest.
-        realized = sum(wi * float(np.expm1(r[s])) for s, wi in w.items()) * (w_all / tot) * 100
-        row = {"forecast_date": f["forecast_date"], "return_date": day.date().isoformat(),
-               "realized_pct": round(realized, 3),
-               "coverage_pct": round(tot / w_all * 100, 1) if w_all else 0.0}
-        for k, col in methods.items():
-            v = f.get(col)
-            row[k] = v
-            row[f"{k}_exception"] = bool(v is not None and realized < -float(v))
-        rows.append(row)
-
-    conf = float(forecasts[0]["confidence"]) if forecasts else 0.95
-    summary = {}
-    for k in methods:
-        n = sum(1 for r in rows if r.get(k) is not None)
-        e = sum(1 for r in rows if r.get(f"{k}_exception"))
-        rate = e / n if n else 0.0
-        exp = 1 - conf
-        summary[k] = {
-            "n": n, "exceptions": e, "rate_pct": round(rate * 100, 2),
-            "expected_pct": round(exp * 100, 2),
-            "kupiec_p": round(_kupiec_pvalue(e, n, conf), 4) if n >= 30 else None,
-            "signal": ("INSUFFICIENT_DATA" if n < 30 else
-                       "GREEN" if rate <= exp else "YELLOW" if rate <= exp * 1.6 else "RED"),
-        }
-    return {"rows": list(reversed(rows)), "summary": summary, "pending": pending,
-            "confidence": conf, "first_forecast": forecasts[0]["forecast_date"] if forecasts else None}
-
-
 @router.get("/var-backtest")
 def get_var_backtest(account_id: str = Query("all")):
     """Live VaR test: each day's logged forecast vs the next trading day's
     return of the holdings it was made for. Needs ~30 days before Kupiec means
     anything; until then `signal` = INSUFFICIENT_DATA."""
-    with get_db() as conn:
-        forecasts = [dict(r) for r in conn.execute(
-            "SELECT * FROM var_forecasts WHERE account_id = ? ORDER BY forecast_date",
-            (account_id,),
-        ).fetchall()]
-    if not forecasts:
-        return {"rows": [], "summary": {}, "pending": 0, "first_forecast": None,
-                "note": "no forecasts logged yet — the guard notifier writes one per day"}
-    ccy: dict[str, str] = {}
-    for f in forecasts:
-        for s, v in json.loads(f["holdings"]).items():
-            ccy.setdefault(s, v.get("ccy") or "THB")
-    first = pd.Timestamp(forecasts[0]["forecast_date"])
-    days = max(30, int((pd.Timestamp.now() - first).days * 0.8) + 15)
-    rets, _ = price_frames.aligned_returns(sorted(ccy), days, ccy_map=ccy, base_currency="THB", min_history=1)
-    out = _evaluate_var_forecasts(forecasts, rets)
-    out["account_id"] = account_id
-    return out
+    return var_forecasts.backtest(account_id)
 
 
 # ── Risk line: the risk the book carried on each past day ───────────────────

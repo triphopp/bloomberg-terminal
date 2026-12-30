@@ -122,11 +122,11 @@ def run_once() -> dict:
         logger.info("trade guard: %d new flag(s): %s", len(written),
                     ", ".join(f"{e['symbol']}:{e['code']}" for e in written))
     # Once a day: log the VaR forecast the next trading day will be judged
-    # against (routers.risk GET /var-backtest). Never fails the guard tick.
+    # against (var_forecasts.py, GET /risk/var-backtest). Never fails the guard tick.
     forecast = None
     try:
-        from routers.risk import _record_var_forecast
-        forecast = _record_var_forecast("all")
+        import var_forecasts
+        forecast = var_forecasts.record("all")
         if forecast:
             logger.info("var forecast logged for %s: hist %.3f%%", forecast["forecast_date"],
                         forecast["var_hist_pct"] or 0)
