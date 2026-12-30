@@ -46,12 +46,17 @@ static FX_CACHE: Mutex<Option<(String, FxTable)>> = Mutex::new(None);
 /// The table a payload names: built from its rows (kept under its key when
 /// it has one), or the kept table when only the key came.
 fn fx_table(fx: FxIn) -> Result<FxTable, String> {
-    let FxIn { fx_rows, fx_key, live_usd_thb } = fx;
+    let FxIn {
+        fx_rows,
+        fx_key,
+        live_usd_thb,
+    } = fx;
     match (fx_rows, fx_key) {
         (Some(rows), key) => {
             let t = FxTable::new(rows, live_usd_thb);
             if let Some(k) = key {
-                *FX_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((k, t.with_live(live_usd_thb)));
+                *FX_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((k, t.with_live(live_usd_thb)));
             }
             Ok(t)
         }
@@ -121,9 +126,21 @@ pub fn replay_json(payload: &str) -> Result<String, String> {
         .books
         .iter()
         .map(|b| {
-            let lots: Vec<Lot> =
-                inp.lots.iter().filter(|l| b.accounts.contains(&l.account_id)).cloned().collect();
-            let r = replay_nav(&b.accounts, &lots, &inp.closes, &inp.usd_thb_close, &days, &fx, &b.book);
+            let lots: Vec<Lot> = inp
+                .lots
+                .iter()
+                .filter(|l| b.accounts.contains(&l.account_id))
+                .cloned()
+                .collect();
+            let r = replay_nav(
+                &b.accounts,
+                &lots,
+                &inp.closes,
+                &inp.usd_thb_close,
+                &days,
+                &fx,
+                &b.book,
+            );
             (b.book.clone(), r)
         })
         .collect();
@@ -167,7 +184,12 @@ struct NavIndexIn {
 pub fn nav_index_json(payload: &str) -> Result<String, String> {
     let inp: NavIndexIn = serde_json::from_str(payload).map_err(err)?;
     let fx = fx_table(inp.fx)?;
-    let out = nav_index(&inp.rows, inp.base_currency.as_deref(), inp.gap_flag_pct, &fx);
+    let out = nav_index(
+        &inp.rows,
+        inp.base_currency.as_deref(),
+        inp.gap_flag_pct,
+        &fx,
+    );
     serde_json::to_string(&out).map_err(err)
 }
 
@@ -289,19 +311,31 @@ mod tests {
     use super::*;
 
     fn fx(rows: Option<Vec<FxRow>>, key: Option<&str>, live: f64) -> FxIn {
-        FxIn { fx_rows: rows, fx_key: key.map(str::to_string), live_usd_thb: live }
+        FxIn {
+            fx_rows: rows,
+            fx_key: key.map(str::to_string),
+            live_usd_thb: live,
+        }
     }
 
     #[test]
     fn the_table_is_kept_under_its_key_and_the_live_rate_is_per_call() {
-        let rows = vec![FxRow("2026-01-05".into(), "USD".into(), "THB".into(), Some(34.0))];
+        let rows = vec![FxRow(
+            "2026-01-05".into(),
+            "USD".into(),
+            "THB".into(),
+            Some(34.0),
+        )];
         let usd = crate::Ccy::USD;
         let thb = crate::Ccy::THB;
         fx_table(fx(Some(rows), Some("k1"), 30.0)).unwrap();
         let t = fx_table(fx(None, Some("k1"), 40.0)).unwrap();
         assert_eq!(t.fx_rate(usd, thb, Some("2026-01-06")), 34.0); // kept row
         assert_eq!(t.fx_rate(usd, thb, None), 40.0); // this call's live rate
-        assert_eq!(fx_table(fx(None, Some("k2"), 40.0)).unwrap_err(), FX_CACHE_MISS);
+        assert_eq!(
+            fx_table(fx(None, Some("k2"), 40.0)).unwrap_err(),
+            FX_CACHE_MISS
+        );
         // rows without a key do not replace the kept table
         fx_table(fx(Some(Vec::new()), None, 1.0)).unwrap();
         assert!(fx_table(fx(None, Some("k1"), 1.0)).is_ok());

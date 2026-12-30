@@ -110,12 +110,20 @@ pub fn cash_days(inp: &CashDaysInput, fx: &FxTable) -> Vec<CashDay> {
                     fx.trade_value_in_report(t, t.cost_native(), thb, When::Entry)
                 },
                 fx.entry_fee_in_report(t, thb),
-                if t.is_closed_flag() { fx.realized_pnl_in_report(t, thb) } else { 0.0 },
+                if t.is_closed_flag() {
+                    fx.realized_pnl_in_report(t, thb)
+                } else {
+                    0.0
+                },
             )
         })
         .collect();
     // Dated THB amounts, in input order.
-    let dividends: Vec<(&Dividend, f64)> = inp.dividends.iter().map(|d| (d, d.value_in(thb, fx))).collect();
+    let dividends: Vec<(&Dividend, f64)> = inp
+        .dividends
+        .iter()
+        .map(|d| (d, d.value_in(thb, fx)))
+        .collect();
     let adjustments: Vec<(&str, f64)> = inp
         .adjustments
         .iter()

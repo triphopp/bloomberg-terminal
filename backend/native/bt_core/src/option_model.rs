@@ -26,7 +26,15 @@ impl Lattice<'_> {
     /// `s_star * exp(step_vol * (2j - l)) + pv_divs[l]`; the American value is
     /// floored at the exercise value at every node.
     #[allow(clippy::too_many_arguments)]
-    pub fn price(&self, s_star: f64, strike: f64, is_call: bool, sigma: f64, am: &mut Vec<f64>, eu: &mut Vec<f64>) -> (f64, f64) {
+    pub fn price(
+        &self,
+        s_star: f64,
+        strike: f64,
+        is_call: bool,
+        sigma: f64,
+        am: &mut Vec<f64>,
+        eu: &mut Vec<f64>,
+    ) -> (f64, f64) {
         let steps = self.steps;
         let step_vol = sigma * self.dt.sqrt();
         let u = step_vol.exp();
@@ -91,8 +99,20 @@ pub fn black76(forward: f64, strike: f64, t: f64, sigma: f64, is_call: bool) -> 
 }
 
 /// Black-76 IV by bisection; NaN on or outside the no-arbitrage bounds.
-pub fn black76_iv(price: f64, forward: f64, strike: f64, t: f64, is_call: bool, iters: usize) -> f64 {
-    let intrinsic = (if is_call { forward - strike } else { strike - forward }).max(0.0);
+pub fn black76_iv(
+    price: f64,
+    forward: f64,
+    strike: f64,
+    t: f64,
+    is_call: bool,
+    iters: usize,
+) -> f64 {
+    let intrinsic = (if is_call {
+        forward - strike
+    } else {
+        strike - forward
+    })
+    .max(0.0);
     let upper = if is_call { forward } else { strike };
     let ok = price.is_finite()
         && price > intrinsic * (1.0 + 1e-12)
@@ -187,17 +207,24 @@ impl Contract<'_> {
     }
 
     fn time_years(&self) -> f64 {
-        self.pricing.and_then(|p| p.time_years).unwrap_or(self.calendar_years)
+        self.pricing
+            .and_then(|p| p.time_years)
+            .unwrap_or(self.calendar_years)
     }
 
     /// `option_payoff._leg_prices`: the price at every spot, `horizon` years on.
     fn prices(&self, spots: &[f64], horizon: f64, iv_shift: f64, rate_shift: f64) -> Vec<f64> {
         let t = self.time_years() - horizon;
         if t <= EPS || (horizon > 0.0 && horizon >= self.calendar_years - EPS) {
-            return spots.iter().map(|&s| intrinsic(self.is_call, self.strike, s)).collect();
+            return spots
+                .iter()
+                .map(|&s| intrinsic(self.is_call, self.strike, s))
+                .collect();
         }
         let sigma = (self.iv + iv_shift).max(0.01);
-        let tree = self.pricing.filter(|p| p.model == CRR && self.strike > 0.0 && p.steps > 0);
+        let tree = self
+            .pricing
+            .filter(|p| p.model == CRR && self.strike > 0.0 && p.steps > 0);
         let Some(p) = tree else {
             let r = self.pricing.map_or(self.fallback_rate, |p| p.rate) + rate_shift;
             let grow = (r * t).exp();
@@ -228,7 +255,13 @@ impl Contract<'_> {
             }
         }
         let sigma = sigma.clamp(SIGMA_LO, SIGMA_HI);
-        let lat = Lattice { rate, q: p.q, dt, steps: p.steps, pv_divs: &pv_divs };
+        let lat = Lattice {
+            rate,
+            q: p.q,
+            dt,
+            steps: p.steps,
+            pv_divs: &pv_divs,
+        };
         let grow = ((rate - p.q) * t).exp();
         let disc = (-rate * t).exp();
         let mut am = Vec::with_capacity(p.steps + 1);
@@ -238,7 +271,8 @@ impl Contract<'_> {
             .map(|&s| {
                 let s_star = (s - pv_divs[0]).max(s * 1e-6);
                 let (a, e) = lat.price(s_star, self.strike, self.is_call, sigma, &mut am, &mut eu);
-                disc * black76(s_star * grow, self.strike, t, sigma, self.is_call) + (a - e).max(0.0)
+                disc * black76(s_star * grow, self.strike, t, sigma, self.is_call)
+                    + (a - e).max(0.0)
             })
             .collect()
     }
@@ -309,7 +343,10 @@ mod tests {
     #[test]
     fn a_cubic_gives_back_its_own_slopes() {
         let ts: Vec<f64> = (0..13).map(|i| (i as f64 - 6.0) / 6.0).collect();
-        let ys: Vec<f64> = ts.iter().map(|t| 7.0 + 3.0 * t - 2.0 * t * t + 0.5 * t * t * t).collect();
+        let ys: Vec<f64> = ts
+            .iter()
+            .map(|t| 7.0 + 3.0 * t - 2.0 * t * t + 0.5 * t * t * t)
+            .collect();
         let (c1, c2) = cubic_slopes(&ts, &ys);
         assert!((c1 - 3.0).abs() < 1e-12 && (c2 + 2.0).abs() < 1e-12);
     }

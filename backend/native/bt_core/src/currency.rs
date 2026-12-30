@@ -147,12 +147,18 @@ impl FxTable {
             // SQLite compares TEXT byte-wise, as `str` Ord does.
             s.sort_by(|a, b| a.0.cmp(&b.0));
         }
-        FxTable { series: Arc::new(series), live_usd_thb }
+        FxTable {
+            series: Arc::new(series),
+            live_usd_thb,
+        }
     }
 
     /// The same rows with another live fallback rate (no copy of the rows).
     pub fn with_live(&self, live_usd_thb: f64) -> Self {
-        FxTable { series: Arc::clone(&self.series), live_usd_thb }
+        FxTable {
+            series: Arc::clone(&self.series),
+            live_usd_thb,
+        }
     }
 
     /// `_lookup_dated_rate`: `WHERE date <= ? ORDER BY date DESC LIMIT 1`,
@@ -274,7 +280,12 @@ mod tests {
                 FxRow("2026-01-02".into(), "USD".into(), "THB".into(), Some(34.0)),
                 FxRow("2026-01-05".into(), "USD".into(), "THB".into(), Some(35.0)),
                 FxRow("2026-01-06".into(), "USD".into(), "THB".into(), None),
-                FxRow("2026-01-02".into(), "THB".into(), "USD".into(), Some(1.0 / 34.0)),
+                FxRow(
+                    "2026-01-02".into(),
+                    "THB".into(),
+                    "USD".into(),
+                    Some(1.0 / 34.0),
+                ),
             ],
             33.5,
         )
@@ -284,7 +295,10 @@ mod tests {
     fn dated_lookup_takes_newest_row_on_or_before() {
         let t = table();
         assert_eq!(t.fx_rate(Ccy::USD, Ccy::THB, Some("2026-01-04")), 34.0);
-        assert_eq!(t.fx_rate(Ccy::USD, Ccy::THB, Some("2026-01-05 09:00")), 35.0);
+        assert_eq!(
+            t.fx_rate(Ccy::USD, Ccy::THB, Some("2026-01-05 09:00")),
+            35.0
+        );
         // the newest row is bad: no step back to an older one — live fallback
         assert_eq!(t.fx_rate(Ccy::USD, Ccy::THB, Some("2026-01-07")), 33.5);
         assert_eq!(t.fx_rate(Ccy::USD, Ccy::THB, Some("2025-12-31")), 33.5);
@@ -296,18 +310,42 @@ mod tests {
     #[test]
     fn stored_rate_wins_only_above_one_and_never_for_usdt() {
         let t = table();
-        assert_eq!(t.convert_amount(10.0, Ccy::USD, Ccy::THB, None, Some(32.0)), 320.0);
-        assert_eq!(t.convert_amount(320.0, Ccy::THB, Ccy::USD, None, Some(32.0)), 10.0);
-        assert_eq!(t.convert_amount(10.0, Ccy::USD, Ccy::THB, None, Some(0.9)), 335.0);
-        assert_eq!(t.convert_amount(10.0, Ccy::USDT, Ccy::THB, None, Some(32.0)), 335.0);
+        assert_eq!(
+            t.convert_amount(10.0, Ccy::USD, Ccy::THB, None, Some(32.0)),
+            320.0
+        );
+        assert_eq!(
+            t.convert_amount(320.0, Ccy::THB, Ccy::USD, None, Some(32.0)),
+            10.0
+        );
+        assert_eq!(
+            t.convert_amount(10.0, Ccy::USD, Ccy::THB, None, Some(0.9)),
+            335.0
+        );
+        assert_eq!(
+            t.convert_amount(10.0, Ccy::USDT, Ccy::THB, None, Some(32.0)),
+            335.0
+        );
     }
 
     #[test]
     fn inference_order() {
-        assert_eq!(infer_instrument_currency(Some(" th "), None, Some("AAPL"), None), Some(Ccy::THB));
-        assert_eq!(infer_instrument_currency(None, Some("ptt.bk"), None, None), Some(Ccy::THB));
-        assert_eq!(infer_instrument_currency(None, Some(""), Some("BTC-USDT"), None), Some(Ccy::USDT));
-        assert_eq!(infer_instrument_currency(None, Some("BRK-B"), None, Some("usd")), Some(Ccy::USD));
+        assert_eq!(
+            infer_instrument_currency(Some(" th "), None, Some("AAPL"), None),
+            Some(Ccy::THB)
+        );
+        assert_eq!(
+            infer_instrument_currency(None, Some("ptt.bk"), None, None),
+            Some(Ccy::THB)
+        );
+        assert_eq!(
+            infer_instrument_currency(None, Some(""), Some("BTC-USDT"), None),
+            Some(Ccy::USDT)
+        );
+        assert_eq!(
+            infer_instrument_currency(None, Some("BRK-B"), None, Some("usd")),
+            Some(Ccy::USD)
+        );
         assert_eq!(infer_instrument_currency(None, None, None, None), None);
         assert_eq!(report_currency(Some("usdt")), Ccy::THB);
         assert_eq!(report_currency(Some(" usd ")), Ccy::USD);

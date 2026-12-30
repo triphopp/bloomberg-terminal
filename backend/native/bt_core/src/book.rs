@@ -118,7 +118,10 @@ pub struct OptionOut {
 /// the last, the ask, and the entry cost — never zero for want of a quote.
 fn mark_for(lot: &OptionLot, expired: bool) -> (f64, &'static str) {
     if expired {
-        let v = lot.spot.filter(|s| *s != 0.0).map_or(0.0, |s| intrinsic(lot.is_call, lot.strike, s));
+        let v = lot
+            .spot
+            .filter(|s| *s != 0.0)
+            .map_or(0.0, |s| intrinsic(lot.is_call, lot.strike, s));
         return (v, "intrinsic_expired");
     }
     if let Some(q) = &lot.quote {
@@ -143,7 +146,13 @@ fn mark_for(lot: &OptionLot, expired: bool) -> (f64, &'static str) {
 
 /// The IV to price the greeks at, and its source: the tree's own, else the one
 /// the mark implies when the contract has no two-sided quote, else Yahoo's.
-fn iv_for(lot: &OptionLot, mark: f64, days: Option<i64>, expired: bool, with_greeks: bool) -> (Option<f64>, Option<&'static str>) {
+fn iv_for(
+    lot: &OptionLot,
+    mark: f64,
+    days: Option<i64>,
+    expired: bool,
+    with_greeks: bool,
+) -> (Option<f64>, Option<&'static str>) {
     if let Some(v) = lot.american_iv.filter(|v| *v != 0.0) {
         return (Some(v), Some(CRR));
     }
@@ -165,7 +174,13 @@ fn iv_for(lot: &OptionLot, mark: f64, days: Option<i64>, expired: bool, with_gre
     }
 }
 
-fn value_option(lot: &OptionLot, inp: &OptionsInput, today: Option<i64>, base: Ccy, fx: &FxTable) -> OptionOut {
+fn value_option(
+    lot: &OptionLot,
+    inp: &OptionsInput,
+    today: Option<i64>,
+    base: Ccy,
+    fx: &FxTable,
+) -> OptionOut {
     let days = match (parse_iso(&lot.expiry), today) {
         (Some(e), Some(t)) => Some(e - t),
         _ => None,
@@ -173,7 +188,11 @@ fn value_option(lot: &OptionLot, inp: &OptionsInput, today: Option<i64>, base: C
     let expired = days.is_some_and(|d| d < 0);
     let ccy = normalize_currency(Some(lot.currency.as_str())).unwrap_or(Ccy::USD);
     let size = lot.quantity * lot.multiplier;
-    let entry_day = lot.entry_date.as_deref().map(first10).filter(|d| !d.is_empty());
+    let entry_day = lot
+        .entry_date
+        .as_deref()
+        .map(first10)
+        .filter(|d| !d.is_empty());
     let live = |v: f64, to: Ccy| fx.convert_amount(v, ccy, to, None, None);
 
     let (mark, mark_source) = mark_for(lot, expired);
@@ -198,7 +217,8 @@ fn value_option(lot: &OptionLot, inp: &OptionsInput, today: Option<i64>, base: C
             fallback_rate: inp.fallback_rate,
         };
         if let Some((g, m)) = contract.greeks(s) {
-            (delta, gamma, theta, vega) = (Some(g.delta), Some(g.gamma), Some(g.theta), Some(g.vega));
+            (delta, gamma, theta, vega) =
+                (Some(g.delta), Some(g.gamma), Some(g.theta), Some(g.vega));
             rho = Some(g.rho);
             model = Some(m);
         }
@@ -293,7 +313,10 @@ pub struct OptionsInput {
 pub fn value_options(inp: &OptionsInput, fx: &FxTable) -> Vec<OptionOut> {
     let base = report_currency(Some(inp.base_currency.as_str()));
     let today = parse_iso(&inp.today);
-    inp.options.iter().map(|o| value_option(o, inp, today, base, fx)).collect()
+    inp.options
+        .iter()
+        .map(|o| value_option(o, inp, today, base, fx))
+        .collect()
 }
 
 // -- stock lots -----------------------------------------------------------------
@@ -486,10 +509,17 @@ pub struct Totals {
 }
 
 fn sum_known(vals: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-    vals.flatten().fold(None, |a: Option<f64>, v| Some(a.unwrap_or(0.0) + v))
+    vals.flatten()
+        .fold(None, |a: Option<f64>, v| Some(a.unwrap_or(0.0) + v))
 }
 
-fn slot<'a>(rows: &'a mut Vec<Exposure>, key: String, label: String, quoted: bool, ccy: Ccy) -> &'a mut Exposure {
+fn slot<'a>(
+    rows: &'a mut Vec<Exposure>,
+    key: String,
+    label: String,
+    quoted: bool,
+    ccy: Ccy,
+) -> &'a mut Exposure {
     let i = rows.iter().position(|e| e.key == key).unwrap_or_else(|| {
         rows.push(Exposure {
             key,
@@ -509,7 +539,10 @@ fn slot<'a>(rows: &'a mut Vec<Exposure>, key: String, label: String, quoted: boo
 }
 
 fn option_totals(lots: &[ValuedOption]) -> OptionTotals {
-    let mut t = OptionTotals { lots: lots.len(), ..Default::default() };
+    let mut t = OptionTotals {
+        lots: lots.len(),
+        ..Default::default()
+    };
     for l in lots {
         if l.quantity > 0.0 {
             t.longs += 1;
@@ -527,10 +560,18 @@ fn option_totals(lots: &[ValuedOption]) -> OptionTotals {
             t.known_value += l.market_value_base;
         }
         let name = l.underlying.to_uppercase();
-        let i = t.net_delta.iter().position(|n| n.underlying == name).unwrap_or_else(|| {
-            t.net_delta.push(NetDelta { underlying: name, shares: 0.0, usd: 0.0 });
-            t.net_delta.len() - 1
-        });
+        let i = t
+            .net_delta
+            .iter()
+            .position(|n| n.underlying == name)
+            .unwrap_or_else(|| {
+                t.net_delta.push(NetDelta {
+                    underlying: name,
+                    shares: 0.0,
+                    usd: 0.0,
+                });
+                t.net_delta.len() - 1
+            });
         t.net_delta[i].shares += delta * l.quantity * l.multiplier;
         t.net_delta[i].usd += l.delta_exp_usd.unwrap_or(0.0);
     }
@@ -541,13 +582,16 @@ fn option_totals(lots: &[ValuedOption]) -> OptionTotals {
     t.vega_usd = sum_known(lots.iter().map(|l| l.vega_exp_usd));
     if let (1, 0, Some(dn)) = (t.net_delta.len(), t.no_greeks, t.delta_notional) {
         let usd = t.net_delta[0].usd;
-        let gamma: Option<f64> = lots.iter().try_fold(0.0, |a, l| l.gamma_exp_usd.map(|g| a + g));
+        let gamma: Option<f64> = lots
+            .iter()
+            .try_fold(0.0, |a, l| l.gamma_exp_usd.map(|g| a + g));
         if let Some(g) = gamma.filter(|_| usd != 0.0) {
             t.delta_notional_up1 = Some(dn * (1.01 + g / usd));
         }
     }
     // Largest exposure first; equal ones keep their order.
-    t.net_delta.sort_by(|a, b| b.usd.abs().total_cmp(&a.usd.abs()));
+    t.net_delta
+        .sort_by(|a, b| b.usd.abs().total_cmp(&a.usd.abs()));
     t
 }
 
@@ -650,9 +694,17 @@ pub struct BookOutput {
 
 pub fn value_book(inp: &BookInput, fx: &FxTable) -> BookOutput {
     let base = report_currency(Some(inp.base_currency.as_str()));
-    let stocks = inp.stocks.iter().map(|s| value_stock(s, base, fx.live_usd_thb, fx)).collect();
+    let stocks = inp
+        .stocks
+        .iter()
+        .map(|s| value_stock(s, base, fx.live_usd_thb, fx))
+        .collect();
     let (stock_values, totals) = totals(inp, base, fx);
-    BookOutput { stocks, stock_values, totals }
+    BookOutput {
+        stocks,
+        stock_values,
+        totals,
+    }
 }
 
 #[cfg(test)]

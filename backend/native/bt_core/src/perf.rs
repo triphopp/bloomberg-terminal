@@ -110,7 +110,10 @@ struct Ordered<K, V> {
 
 impl<K: std::hash::Hash + Eq + Clone, V: Default> Ordered<K, V> {
     fn new() -> Self {
-        Self { index: HashMap::new(), items: Vec::new() }
+        Self {
+            index: HashMap::new(),
+            items: Vec::new(),
+        }
     }
     fn entry(&mut self, k: K) -> &mut V {
         let i = match self.index.get(&k) {
@@ -249,7 +252,11 @@ fn aggregate(rows: &[StatRow], f: Field, fx: &FxTable, base: Ccy) -> Vec<GroupRo
     match f {
         Field::Month | Field::Day => out.sort_by(|a, b| a.key.cmp(&b.key)),
         // sorted(key=-pnl) is stable: ties keep first-seen order.
-        _ => out.sort_by(|a, b| b.pnl.partial_cmp(&a.pnl).unwrap_or(std::cmp::Ordering::Equal)),
+        _ => out.sort_by(|a, b| {
+            b.pnl
+                .partial_cmp(&a.pnl)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }),
     }
     out
 }
@@ -278,12 +285,26 @@ fn r2(x: Option<f64>) -> Option<f64> {
 /// `_trade_stats(rows)`.
 fn trade_stats(rows: &[&StatRow], fx: &FxTable, base: Ccy) -> TradeStats {
     let is = |r: &StatRow, w: &str| r.lot.win_loss.as_deref() == Some(w);
-    let win_pcts: Vec<f64> = rows.iter().filter(|r| is(r, "W")).filter_map(|r| return_pct(&r.lot)).collect();
-    let loss_pcts: Vec<f64> = rows.iter().filter(|r| is(r, "L")).filter_map(|r| return_pct(&r.lot)).collect();
-    let win_pnls: Vec<f64> =
-        rows.iter().filter(|r| is(r, "W")).map(|r| fx.realized_pnl_in_report(&r.lot, base)).collect();
-    let loss_pnls: Vec<f64> =
-        rows.iter().filter(|r| is(r, "L")).map(|r| fx.realized_pnl_in_report(&r.lot, base)).collect();
+    let win_pcts: Vec<f64> = rows
+        .iter()
+        .filter(|r| is(r, "W"))
+        .filter_map(|r| return_pct(&r.lot))
+        .collect();
+    let loss_pcts: Vec<f64> = rows
+        .iter()
+        .filter(|r| is(r, "L"))
+        .filter_map(|r| return_pct(&r.lot))
+        .collect();
+    let win_pnls: Vec<f64> = rows
+        .iter()
+        .filter(|r| is(r, "W"))
+        .map(|r| fx.realized_pnl_in_report(&r.lot, base))
+        .collect();
+    let loss_pnls: Vec<f64> = rows
+        .iter()
+        .filter(|r| is(r, "L"))
+        .map(|r| fx.realized_pnl_in_report(&r.lot, base))
+        .collect();
     let (wins, losses) = (win_pnls.len() as i64, loss_pnls.len() as i64);
     let closed = wins + losses;
     let avg_win = mean(&win_pnls);
@@ -334,7 +355,12 @@ fn trade_stats(rows: &[&StatRow], fx: &FxTable, base: Ccy) -> TradeStats {
 
 /// The arithmetic of GET /analytics. `base` is the requested currency
 /// (normalized here with `report_currency`).
-pub fn trade_analytics(closed: &[StatRow], open: &[StatRow], base: Option<&str>, fx: &FxTable) -> Analytics {
+pub fn trade_analytics(
+    closed: &[StatRow],
+    open: &[StatRow],
+    base: Option<&str>,
+    fx: &FxTable,
+) -> Analytics {
     let base = report_currency(base);
     let by_sector = aggregate(closed, Field::Sector, fx, base);
     let by_strategy = aggregate(closed, Field::Strategy, fx, base);
@@ -347,7 +373,11 @@ pub fn trade_analytics(closed: &[StatRow], open: &[StatRow], base: Option<&str>,
     let mut sp: Ordered<Option<String>, Bucket> = Ordered::new();
     for r in closed {
         let label = match truthy_str(&r.subport) {
-            Some(sub) => Some(format!("{} ({})", r.acc_label.as_deref().unwrap_or("None"), sub)),
+            Some(sub) => Some(format!(
+                "{} ({})",
+                r.acc_label.as_deref().unwrap_or("None"),
+                sub
+            )),
             None => r.acc_label.clone(),
         };
         let pnl = fx.realized_pnl_in_report(&r.lot, base);
@@ -367,7 +397,11 @@ pub fn trade_analytics(closed: &[StatRow], open: &[StatRow], base: Option<&str>,
             win_rate: win_rate(v.wins, v.cnt),
         })
         .collect();
-    by_subport.sort_by(|a, b| b.pnl.partial_cmp(&a.pnl).unwrap_or(std::cmp::Ordering::Equal));
+    by_subport.sort_by(|a, b| {
+        b.pnl
+            .partial_cmp(&a.pnl)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     // open positions at entry cost, by sector
     let mut totals: Ordered<String, f64> = Ordered::new();
@@ -380,7 +414,11 @@ pub fn trade_analytics(closed: &[StatRow], open: &[StatRow], base: Option<&str>,
         syms.entry(sector).push(OpenSymbol {
             symbol: r.symbol_raw.clone(),
             volume: r.volume_raw.clone(),
-            value: if cost_base == 0.0 { 0.0 } else { py_round(cost_base, 0) },
+            value: if cost_base == 0.0 {
+                0.0
+            } else {
+                py_round(cost_base, 0)
+            },
         });
     }
     let mut sectors: Vec<(String, f64)> = totals.items;
@@ -399,12 +437,18 @@ pub fn trade_analytics(closed: &[StatRow], open: &[StatRow], base: Option<&str>,
     let all: Vec<&StatRow> = closed.iter().collect();
     let mut by_account: BTreeMap<String, Vec<&StatRow>> = BTreeMap::new();
     for r in closed {
-        by_account.entry(r.lot.account_id.clone()).or_default().push(r);
+        by_account
+            .entry(r.lot.account_id.clone())
+            .or_default()
+            .push(r);
     }
     Analytics {
         base_currency: base.as_str(),
         trade_stats: trade_stats(&all, fx, base),
-        trade_stats_by_account: by_account.into_iter().map(|(k, v)| (k, trade_stats(&v, fx, base))).collect(),
+        trade_stats_by_account: by_account
+            .into_iter()
+            .map(|(k, v)| (k, trade_stats(&v, fx, base)))
+            .collect(),
         by_sector,
         by_strategy,
         by_month,
@@ -468,11 +512,19 @@ pub struct NavIndex {
 
 /// The TWR loop of GET /nav-index. Rows are in THB; each is converted to
 /// `base` at its own date.
-pub fn nav_index(rows: &[NavIndexRow], base: Option<&str>, gap_flag_pct: f64, fx: &FxTable) -> NavIndex {
+pub fn nav_index(
+    rows: &[NavIndexRow],
+    base: Option<&str>,
+    gap_flag_pct: f64,
+    fx: &FxTable,
+) -> NavIndex {
     let base = report_currency(base);
-    let thb = |v: f64, day: &str| fx.convert_amount(v, Ccy::THB, base, Some(day).filter(|d| !d.is_empty()), None);
+    let thb = |v: f64, day: &str| {
+        fx.convert_amount(v, Ccy::THB, base, Some(day).filter(|d| !d.is_empty()), None)
+    };
     let mut points: Vec<IndexPoint> = Vec::new();
-    let (mut prev_nav, mut prev_flow, mut prev_cap): (Option<f64>, Option<f64>, Option<f64>) = (None, None, None);
+    let (mut prev_nav, mut prev_flow, mut prev_cap): (Option<f64>, Option<f64>, Option<f64>) =
+        (None, None, None);
     let mut index = 100.0_f64;
     let mut suspect = 0usize;
     for r in rows {
@@ -490,7 +542,11 @@ pub fn nav_index(rows: &[NavIndexRow], base: Option<&str>, gap_flag_pct: f64, fx
                 let flow = cum_flow - prev_flow.unwrap_or(0.0);
                 let capital_flow = cum_capital - prev_cap.unwrap_or(0.0);
                 let before = thb(r.invested_before_day, &day) - prev_cap.unwrap_or(0.0);
-                let before = if before.abs() > 0.005 && pn + before > 0.0 { before } else { 0.0 };
+                let before = if before.abs() > 0.005 && pn + before > 0.0 {
+                    before
+                } else {
+                    0.0
+                };
                 let ret = (nav - flow - pn) / (pn + before);
                 index *= 1.0 + ret;
                 (ret, flow, capital_flow)
@@ -524,11 +580,18 @@ pub fn nav_index(rows: &[NavIndexRow], base: Option<&str>, gap_flag_pct: f64, fx
         end: points.last().map(|p| p.date.clone()),
         port_twr_pct: (!points.is_empty()).then(|| py_round(index - 100.0, 2)),
         net_flow: sum(|p| p.flow),
-        estimated_until: points.iter().filter(|p| p.estimated).map(|p| p.date.clone()).max(),
+        estimated_until: points
+            .iter()
+            .filter(|p| p.estimated)
+            .map(|p| p.date.clone())
+            .max(),
         net_capital_flow: sum(|p| p.capital_flow),
         net_adjustment_flow: sum(|p| p.adjustment_flow),
         observed_days: points.iter().filter(|p| truthy(&p.observed)).count(),
-        gap_days: points.iter().filter(|p| p.restate_gap_pct.unwrap_or(0.0).abs() > gap_flag_pct).count(),
+        gap_days: points
+            .iter()
+            .filter(|p| p.restate_gap_pct.unwrap_or(0.0).abs() > gap_flag_pct)
+            .count(),
         points,
     }
 }
@@ -555,8 +618,10 @@ pub fn bench_rebase(
     let series: Vec<(&str, f64)> = match fx {
         None => closes.iter().map(|(d, v)| (d.as_str(), *v)).collect(),
         Some(fx) => {
-            let m: HashMap<&str, f64> =
-                fx.iter().filter_map(|(d, v)| v.filter(|x| !x.is_nan()).map(|x| (d.as_str(), x))).collect();
+            let m: HashMap<&str, f64> = fx
+                .iter()
+                .filter_map(|(d, v)| v.filter(|x| !x.is_nan()).map(|x| (d.as_str(), x)))
+                .collect();
             let mut last: Option<f64> = None;
             let mut out = Vec::with_capacity(closes.len());
             for (d, v) in closes {
@@ -582,7 +647,10 @@ pub fn bench_rebase(
         })
         .collect();
     let first: Vec<f64> = aligned.iter().flatten().copied().collect();
-    let mut out = Bench { bench_index: vec![None; dates.len()], ..Default::default() };
+    let mut out = Bench {
+        bench_index: vec![None; dates.len()],
+        ..Default::default()
+    };
     if first.len() >= 2 {
         let base_px = first[0];
         if base_px != 0.0 {
