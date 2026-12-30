@@ -39,6 +39,7 @@ from portfolio_currency import (
     live_usd_thb,
 )
 from absent import warn_unless_absent
+from trade_symbol import yf_symbol
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/portfolio/risk")
@@ -94,28 +95,11 @@ def _get_market_regime() -> dict:
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-def _get_yf_symbol(symbol: str, account_id: str) -> Optional[str]:
-    if not symbol:
-        return None
-    sym = symbol.strip().upper()
-    if sym.startswith(("PUT_", "CALL_")):
-        return None
-    if account_id == "finansia":
-        return f"{sym}.BK"
-    if account_id == "innovestx":
-        if "-" in sym:
-            return sym
-        if sym.endswith("THB") and len(sym) > 3:
-            return f"{sym[:-3]}-THB"
-        return None
-    return sym
-
-
 def _position_yf_symbol(row: dict) -> Optional[str]:
     resolved = str(row.get("resolved_symbol") or "").strip().upper()
     if resolved:
         return resolved
-    return _get_yf_symbol(str(row.get("symbol") or ""), str(row.get("account_id") or ""))
+    return yf_symbol(str(row.get("symbol") or ""), str(row.get("account_id") or ""))
 
 
 # Minimum price history a holding needs before it may enter a regression or a
@@ -1141,7 +1125,7 @@ def _kelly_size(symbol: str, account_id: str, portfolio_value: float,
                 max_risk_pct: float = 0.02, kelly_fraction: float = 0.3,
                 lookback: int = 252) -> dict:
     """Fractional Kelly position sizing."""
-    yf_sym = _get_yf_symbol(symbol, account_id)
+    yf_sym = yf_symbol(symbol, account_id)
     if not yf_sym:
         return {"error": "Cannot resolve symbol"}
 

@@ -91,10 +91,10 @@ def _need_rust(env):
 def test_replay_rust_equals_python_twin(env):
     _need_rust(env)
     nc, pipe = env["nav_core"], env["pipe"]
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
     with env["db"].get_db() as conn:
         books, lots = pipe._books(conn), pipe._lots(conn)
-        ysym = {str(t["id"]): _trade_yf_symbol(t) for t in lots}
+        ysym = {str(t["id"]): trade_yf_symbol(t) for t in lots}
         closes = env["bars"].closes_for(conn, [s for s in ysym.values() if s], "2025-12-20")
         usd = [(r[0], r[1]) for r in conn.execute(
             "SELECT date, rate FROM fx_rates WHERE base='USD' AND quote='THB' ORDER BY date")]

@@ -23,7 +23,6 @@ def env(tmp_path, monkeypatch):
     importlib.reload(db)
     db.init_db(); db.init_portfolio_v2(); db.init_thesis_schema()
     db.init_alerts_schema(); db.init_sync_layer(); db.init_audit_layer()
-    import routers.portfolio_v2  # noqa: F401 — _trade_yf_symbol
     import dividend_auto
     importlib.reload(dividend_auto)
     market = {
@@ -150,8 +149,8 @@ def test_id_is_deterministic_per_account_asset_exdate(env):
 
 def test_suggestions_treat_an_xd_a_day_off_as_already_booked(env, monkeypatch):
     # OR was booked by hand with XD 2026-11-04; Yahoo says 2026-11-03.
-    import routers.portfolio_v2 as mod
-    monkeypatch.setattr(mod.market_data, "get_dividends", lambda s: {
+    from routers import dividends as mod
+    monkeypatch.setattr(mod.dividend_entries.market_data, "get_dividends", lambda s: {
         "OR.BK": [SimpleNamespace(ex_date="2026-11-03", amount=0.3),
                   SimpleNamespace(ex_date="2026-05-20", amount=0.3)],
     }.get(s, []))

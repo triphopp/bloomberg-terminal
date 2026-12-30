@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi import HTTPException
 
+from routers import dividends
 from tests.test_cash_flows import pv2  # noqa: F401 — the fixture
 
 RID = "0f0e0d0c-0b0a-4908-8706-050403020100"
@@ -58,7 +59,7 @@ def _transfer(mod, **kw):
 
 
 def _dividend(mod, **kw):
-    return mod.DividendIn(**{"account_id": "a", "asset": "SCB", "ex_date": "2026-12-01",
+    return dividends.DividendIn(**{"account_id": "a", "asset": "SCB", "ex_date": "2026-12-01",
                              "pay_date": DAY, "amount_per_unit": 2, "total_received": 200,
                              "currency": "THB", **kw})
 
@@ -87,8 +88,8 @@ def test_a_transfer_sent_again_is_the_same_pair(book):
 
 def test_a_dividend_sent_again_is_the_same_row(book):
     mod, db = book
-    first = mod.add_dividend(_dividend(mod, request_id=RID))
-    again = mod.add_dividend(_dividend(mod, request_id=RID))
+    first = dividends.add_dividend(_dividend(mod, request_id=RID))
+    again = dividends.add_dividend(_dividend(mod, request_id=RID))
     assert first["id"] == again["id"] == RID and again["replayed"] is True
     assert len(_rows(db, "dividends")) == 1
 
@@ -96,11 +97,11 @@ def test_a_dividend_sent_again_is_the_same_row(book):
 def test_a_dividend_sent_again_is_not_stopped_by_the_unit_check(book, monkeypatch):
     """The check would call the row already booked a duplicate of itself."""
     mod, _ = book
-    mod.add_dividend(_dividend(mod, request_id=RID))
+    dividends.add_dividend(_dividend(mod, request_id=RID))
     import dividend_check
     monkeypatch.setattr(dividend_check, "check", lambda *a, **k: {
         "issues": [{"level": "error", "code": "X", "message": "no"}]})
-    assert mod.add_dividend(_dividend(mod, request_id=RID))["replayed"] is True
+    assert dividends.add_dividend(_dividend(mod, request_id=RID))["replayed"] is True
 
 
 @pytest.mark.parametrize("change", [
@@ -119,9 +120,9 @@ def test_other_numbers_under_a_used_id_transfer_and_dividend(book):
     mod.transfer_cash(_transfer(mod, request_id=RID))
     for change in ({"amount": 1}, {"date": "2026-12-17"}, {"to_account_id": "acc"}, {"note": "x"}):
         _refused(lambda c=change: mod.transfer_cash(_transfer(mod, request_id=RID, **c)), 409)
-    mod.add_dividend(_dividend(mod, request_id=RID))
+    dividends.add_dividend(_dividend(mod, request_id=RID))
     for change in ({"total_received": 1}, {"pay_date": "2026-12-17"}, {"asset": "KTB"}, {"reinvested_amount": 5}):
-        _refused(lambda c=change: mod.add_dividend(_dividend(mod, request_id=RID, **c)), 409)
+        _refused(lambda c=change: dividends.add_dividend(_dividend(mod, request_id=RID, **c)), 409)
     assert len(_rows(db)) == 2 and len(_rows(db, "dividends")) == 1
 
 
@@ -166,8 +167,8 @@ def test_a_date_that_is_not_a_day_is_refused(book, bad):
     _refused(lambda: mod.add_cash(_deposit(mod, date=bad)), 422)
     _refused(lambda: mod.transfer_cash(_transfer(mod, date=bad)), 422)
     if bad:
-        _refused(lambda: mod.add_dividend(_dividend(mod, pay_date=bad)), 422)
-        _refused(lambda: mod.add_dividend(_dividend(mod, ex_date=bad)), 422)
+        _refused(lambda: dividends.add_dividend(_dividend(mod, pay_date=bad)), 422)
+        _refused(lambda: dividends.add_dividend(_dividend(mod, ex_date=bad)), 422)
     if bad and "T" not in bad:      # reconcile has always read the day off a timestamp
         _refused(lambda: mod.reconcile_cash(mod.CashReconcileIn(
             account_id="a", actual_balance=5, date=bad)), 422)
@@ -178,8 +179,8 @@ def test_a_date_that_is_not_a_day_is_refused(book, bad):
 
 def test_a_dividend_may_still_leave_one_date_blank(book):
     mod, db = book
-    mod.add_dividend(_dividend(mod, ex_date=""))
-    mod.add_dividend(_dividend(mod, pay_date=None))
+    dividends.add_dividend(_dividend(mod, ex_date=""))
+    dividends.add_dividend(_dividend(mod, pay_date=None))
     assert len(_rows(db, "dividends")) == 2
 
 
@@ -228,19 +229,19 @@ def test_a_dividend_moved_takes_the_new_wallet_and_stays_put_otherwise(book):
                      "VALUES ('a','SIDE','THB',0)")
         conn.execute("INSERT INTO ledger_wallets (account_id, wallet, currency, is_default) "
                      "VALUES ('a','DOLLAR','USD',1)")
-    r = mod.add_dividend(_dividend(mod, wallet="SIDE"))
-    mod.update_dividend(r["id"], _dividend(mod, total_received=210))
+    r = dividends.add_dividend(_dividend(mod, wallet="SIDE"))
+    dividends.update_dividend(r["id"], _dividend(mod, total_received=210))
     assert _rows(db, "dividends")[0]["wallet"] == "SIDE"
-    mod.update_dividend(r["id"], _dividend(mod, currency="USD"))
+    dividends.update_dividend(r["id"], _dividend(mod, currency="USD"))
     assert _rows(db, "dividends")[0]["wallet"] == "DOLLAR"
-    mod.update_dividend(r["id"], _dividend(mod, account_id="b"))
+    dividends.update_dividend(r["id"], _dividend(mod, account_id="b"))
     assert _rows(db, "dividends")[0]["wallet"] == "BANK"
 
 
 def test_a_dividend_cannot_be_moved_to_an_account_that_does_not_exist(book):
     mod, db = book
-    r = mod.add_dividend(_dividend(mod))
-    _refused(lambda: mod.update_dividend(r["id"], _dividend(mod, account_id="ghost")), 404)
+    r = dividends.add_dividend(_dividend(mod))
+    _refused(lambda: dividends.update_dividend(r["id"], _dividend(mod, account_id="ghost")), 404)
     assert _rows(db, "dividends")[0]["account_id"] == "a"
 
 
@@ -272,7 +273,7 @@ def test_a_funds_cash_row_is_not_touched_from_the_cash_page(book):
         conn.execute("INSERT INTO dividends (id, account_id, asset, pay_date, total_received, currency) "
                      "VALUES ('fd','fa','SCB',?,10,'THB')", (DAY,))
     assert _refused(lambda: mod.update_cash("fc", _deposit(mod)), 409)["code"] == "cross_book"
-    assert _refused(lambda: mod.update_dividend("fd", _dividend(mod)), 409)["code"] == "cross_book"
+    assert _refused(lambda: dividends.update_dividend("fd", _dividend(mod)), 409)["code"] == "cross_book"
     assert {r["account_id"] for r in _rows(db)} == {"fa"}
 
 

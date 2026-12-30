@@ -20,7 +20,7 @@ was fed in (the trades on record, the prices).
 | `dates` | — | ISO date ↔ day number, weekday, Python's `[:10]` |
 
 Inputs that are *data*, not arithmetic, stay in Python and are passed in: the
-provider symbol of a lot (`_trade_yf_symbol`), live quotes, option values, the
+provider symbol of a lot (`trade_symbol.trade_yf_symbol`), live quotes, option values, the
 live USD/THB fallback rate, the `fx_rates` rows, the daily closes.
 
 ## How Python reaches it

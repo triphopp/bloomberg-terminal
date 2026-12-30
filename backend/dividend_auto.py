@@ -136,7 +136,7 @@ def plan(
     Reads only."""
     from dividend_check import held_on
     from portfolio_currency import trade_currency
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
 
     today = today or date.today()
     lookback = lookback_days() if lookback is None else lookback
@@ -169,7 +169,7 @@ def plan(
     to_book: list[dict] = []
     skipped: list[dict] = []
     for (acct, sym), sym_lots in groups.items():
-        yf = _trade_yf_symbol(sym_lots[0])
+        yf = trade_yf_symbol(sym_lots[0])
         if not yf:
             continue
         try:

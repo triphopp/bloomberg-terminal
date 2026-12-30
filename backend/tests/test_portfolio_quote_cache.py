@@ -163,7 +163,7 @@ def _book(monkeypatch, symbols, underlyings=()):
         yield _Conn()
 
     monkeypatch.setattr(pv2, "get_db", fake_db)
-    monkeypatch.setattr(pv2, "_trade_yf_symbol", lambda pos: pos["symbol"])
+    monkeypatch.setattr(pv2, "trade_yf_symbol", lambda pos: pos["symbol"])
     monkeypatch.setattr(pv2.overnight_quotes, "quotes", lambda _syms: {})
     monkeypatch.setattr(pv2.portfolio_options, "open_underlyings", lambda _acc=None: list(underlyings))
 
@@ -219,7 +219,7 @@ def test_premarket_carries_the_stocks_behind_the_options(monkeypatch):
 
     monkeypatch.setattr(ms, "_v7_fetch", fetch)
     _book(monkeypatch, ["OR"], underlyings=["OR", "ZZZ"])
-    monkeypatch.setattr(pv2, "_trade_yf_symbol", lambda pos: pos["symbol"] + ".BK")
+    monkeypatch.setattr(pv2, "trade_yf_symbol", lambda pos: pos["symbol"] + ".BK")
     monkeypatch.setattr(pv2.overnight_quotes, "quotes",
                         lambda _s: {"ZZZ": {"overnightPrice": 103.0, "overnightChange": 3.0,
                                             "overnightChangePercent": 3.0}})

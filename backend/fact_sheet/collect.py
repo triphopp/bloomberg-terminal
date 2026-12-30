@@ -76,7 +76,7 @@ def holdings_at(conn, account_id: Optional[str], as_of: date) -> dict:
     import nav_core
     import price_bars
     from portfolio_currency import trade_currency
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
 
     day = as_of.isoformat()
     scope_sql, scope_params = account_scope.where(account_id, "t.account_id")
@@ -86,7 +86,7 @@ def holdings_at(conn, account_id: Optional[str], as_of: date) -> dict:
               AND (t.date_exit IS NULL OR t.date_exit = '' OR t.date_exit > ?)""",
         [*scope_params, day, day])]
     lots = [t for t in lots if not str(t["symbol"]).upper().startswith(("PUT_", "CALL_"))]
-    ysym = {t["id"]: _trade_yf_symbol(t) for t in lots}
+    ysym = {t["id"]: trade_yf_symbol(t) for t in lots}
     splits = price_bars.splits_for(conn, {s for s in ysym.values() if s})
     usd_thb = _usd_thb(conn, day)
     rows, missing, stale = [], [], []

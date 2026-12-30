@@ -305,7 +305,7 @@ def main() -> int:
         pc.live_usd_thb = lambda: LIVE_USD_THB
         pc._ensure_history_once = lambda conn=None: None
 
-        from routers.portfolio_v2 import _trade_yf_symbol
+        from trade_symbol import trade_yf_symbol
         from scripts.backfill_nav import build, trading_days
         from db import connect
 
@@ -324,7 +324,7 @@ def main() -> int:
         conn.close()
 
         # Synthetic closes for every held provider symbol except the "no price" ones.
-        ysym = {t["id"]: _trade_yf_symbol(t) for t in trades}
+        ysym = {t["id"]: trade_yf_symbol(t) for t in trades}
         bases: dict[str, float] = {}
         for t in trades:
             s = ysym[t["id"]]

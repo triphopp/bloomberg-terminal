@@ -237,7 +237,7 @@ def for_entry(*, account_id: str, asset: str, ex_date: Optional[str], market=Non
     import dividend_check
     from db import get_db
     from dividend_auto import _already_booked
-    from routers.portfolio_v2 import _trade_yf_symbol
+    from trade_symbol import trade_yf_symbol
 
     asset = (asset or "").strip().upper()
     with get_db() as conn:      # closed before anything goes out to the network
@@ -246,7 +246,7 @@ def for_entry(*, account_id: str, asset: str, ex_date: Optional[str], market=Non
         booked = [dict(r) for r in conn.execute(
             "SELECT id, ex_date, pay_date FROM dividends WHERE account_id = ? AND upper(asset) = ?",
             (account_id, asset)).fetchall()]
-    yf_symbol = _trade_yf_symbol(lots[0]) if lots else None
+    yf_symbol = trade_yf_symbol(lots[0]) if lots else None
     if not yf_symbol:
         return None
     recs = [r for r in (market or dividend_check._market_dividends)(yf_symbol) if r.ex_date and r.amount]

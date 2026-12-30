@@ -110,8 +110,8 @@ def build(accounts, trades, closes, fx, days: list[str]) -> tuple[list[tuple], d
     fee_thb = {t["id"]: entry_fee_in_report(t, "THB") for t in trades if t.get("fee_entry")}
     cost_thb = {t["id"]: dated_cost_thb(t) for t in trades}  # (held, from its sale on)
 
-    from routers.portfolio_v2 import _trade_yf_symbol
-    ysym = {t["id"]: _trade_yf_symbol(t) for t in trades}
+    from trade_symbol import trade_yf_symbol
+    ysym = {t["id"]: trade_yf_symbol(t) for t in trades}
 
     rows = []
     for ds in days:
@@ -196,8 +196,8 @@ def main() -> int:
     end = args.end or (date.fromisoformat(first_live) - timedelta(days=1)).isoformat()
     span_end = max(end, max((d for (a, d) in live if a == "all"), default=end)) if args.validate else end
 
-    from routers.portfolio_v2 import _trade_yf_symbol
-    symbols = sorted({s for t in trades if (s := _trade_yf_symbol(t))
+    from trade_symbol import trade_yf_symbol
+    symbols = sorted({s for t in trades if (s := trade_yf_symbol(t))
                       and not str(t["symbol"]).upper().startswith(("PUT_", "CALL_"))})
     fetch_from = (date.fromisoformat(args.start) - timedelta(days=10)).isoformat()
     print(f"== NAV backfill {'APPLY' if args.apply else 'DRY RUN'} — {args.start} → {end}"

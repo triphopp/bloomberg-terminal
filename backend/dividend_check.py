@@ -134,9 +134,9 @@ def check(
 
     # ── 1. per-unit vs the market's dividend ────────────────────────────────
     if lots and when and amount_per_unit > 0:
-        from routers.portfolio_v2 import _trade_yf_symbol
+        from trade_symbol import trade_yf_symbol
 
-        yf_sym = _trade_yf_symbol(lots[0])
+        yf_sym = trade_yf_symbol(lots[0])
         try:
             recs = market(yf_sym) if yf_sym else []
         except MarketUnread:

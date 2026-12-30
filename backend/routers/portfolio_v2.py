@@ -34,11 +34,13 @@ import call_origin
 from cache import TTLCache
 from db import audit_reason, get_db
 import ledger
+from entry_rules import entry_day, given_id, moved_wallet, require_account, same_book, same_request
 import market_snapshots
 import period_lock
 import perf_core
 import sub_cash
 import trade_dates
+from trade_symbol import trade_yf_symbol
 from sub_port import (account_sub_ports, account_tags, cash_note, is_own_tag, pool_of, split_cash_note,
                       sub_port_of, sub_port_segment)
 from market_session import is_current_session, is_today_at, local_date_of, session_date_for
@@ -116,42 +118,6 @@ def _fmt_date(v) -> Optional[str]:
         return v.strftime("%Y-%m-%d")
     s = str(v).strip()
     return s[:10] if len(s) >= 10 else s
-
-
-def _get_yf_symbol(symbol: str, account_id: str) -> Optional[str]:
-    """Convert trade symbol to yfinance-compatible format."""
-    if not symbol:
-        return None
-    sym = symbol.strip().upper()
-    # Options never resolve to an equity quote — they are valued from the
-    # option chain in portfolio_options.py, not from this symbol path.
-    if sym.startswith(("PUT_", "CALL_")):
-        return None
-    if account_id == "finansia":
-        return f"{sym}.BK"
-    if account_id == "innovestx":
-        # Already yf-compatible: BTC-USD, BTC-THB, SOL-USD etc.
-        if "-" in sym:
-            return sym
-        # BTCTHB → BTC-THB, SOLTHB → SOL-THB
-        if sym.endswith("THB") and len(sym) > 3:
-            base = sym[:-3]
-            return f"{base}-THB"
-        return None
-    return sym  # Dime: US symbols as-is
-
-
-def _trade_yf_symbol(row: dict) -> Optional[str]:
-    """Provider symbol for a trade row.
-
-    Prefer the resolved_symbol persisted at entry time (symbol resolver,
-    plans/port-redesign.md); fall back to the legacy account-id heuristic
-    for rows created before the resolver existed (F06 transition path).
-    """
-    rs = row.get("resolved_symbol")
-    if rs:
-        return str(rs).strip().upper()
-    return _get_yf_symbol(row.get("symbol") or "", row.get("account_id") or "")
 
 
 def _position_currency(row: dict) -> str:
@@ -553,7 +519,7 @@ class CashIn(BaseModel):
     exchange_rate: Optional[float] = None   # blank = 1 on a new row, as stored on an edit
     note: str = ""
     wallet: Optional[str] = None   # ledger v2: THB wallet it lands in (blank = default)
-    request_id: Optional[str] = None   # see _request_id
+    request_id: Optional[str] = None   # entry_rules.given_id
 
 
 CASH_FLOW_TYPES = ("DEPOSIT", "WITHDRAW")
@@ -606,7 +572,7 @@ class CashTransferIn(BaseModel):
     # Sub-port tags ("Finansia (1000002)"): between two of them the account may be the same.
     from_sub_port: str = ""
     to_sub_port: str = ""
-    request_id: Optional[str] = None   # see _request_id
+    request_id: Optional[str] = None   # entry_rules.given_id
 
 
 class CashReconcileIn(BaseModel):
@@ -620,25 +586,6 @@ class CashReconcileIn(BaseModel):
     category: str = "UNKNOWN"
     # {sub-port id: its balance}, every sub-port of the account; adds up to `actual_balance`.
     sub_balances: Optional[dict[str, float]] = None
-
-
-class DividendIn(BaseModel):
-    account_id: str
-    asset: str
-    ex_date: Optional[str] = None
-    pay_date: Optional[str] = None
-    amount_per_unit: float = 0
-    total_received: float = 0
-    reinvested_amount: float = 0
-    reinvest_asset: str = ""
-    reinvest_price: float = 0
-    reinvest_units: float = 0
-    currency: Optional[str] = None
-    # Save even though dividend_check found an error-level problem (the user
-    # saw the warning and confirmed).
-    force: bool = False
-    wallet: Optional[str] = None   # ledger v2: wallet the dividend is paid into
-    request_id: Optional[str] = None   # see _request_id
 
 
 # ── Symbol Resolver (plans/port-redesign.md Step 1) ──────────────────────────
@@ -2296,81 +2243,14 @@ def list_cash(account_id: Optional[str] = Query(None)):
     return out
 
 
-def _require_account(conn, account_id: str) -> None:
-    if not conn.execute(
-        "SELECT 1 FROM portfolio_accounts WHERE id = ?", (account_id,)
-    ).fetchone():
-        raise HTTPException(status_code=404, detail=f"Account not found: {account_id!r}")
-
-
-# The Next.js proxy gives up on a slow answer while the write may still commit
-# here, and the form then shows an error over a row that exists: pressing SAVE
-# again booked it twice (2026-12-18). So the form names its entry once, when it
-# opens, and sends that name with every press; the name is the row's id. No
-# column, no table — a peer on older code sees an ordinary row.
-
-def _request_id(value: Optional[str]) -> Optional[str]:
-    """The id a form gave its entry, as a row id; None when it gave none."""
-    if not value:
-        return None
-    try:
-        return str(uuid.UUID(value))
-    except ValueError:
-        raise HTTPException(status_code=422, detail="request_id must be a UUID")
-
-
-def _same_request(stored, sent: dict) -> None:
-    """The row already booked under this id says what was sent — or 409: the
-    first press was saved, and other numbers must not be dropped in silence."""
-    def plain(v):
-        return float(v) if isinstance(v, (int, float)) else (v or "")
-    if any(plain(stored[k]) != plain(v) for k, v in sent.items()):
-        raise HTTPException(status_code=409, detail={
-            "code": "request_id_used",
-            "message": "Already saved with the earlier figures. Close this form and edit the entry in the list."})
-
-
-def _entry_day(value: Optional[str], field: str = "date") -> str:
-    """`value` when it is a calendar day written YYYY-MM-DD, else 422. Every
-    total by date compares these as text, so "18/12/2026" sorts as year 18."""
-    text = value or ""
-    try:
-        ok = datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d") == text
-    except ValueError:
-        ok = False
-    if not ok:
-        raise HTTPException(status_code=422, detail=f"{field} must be a date written YYYY-MM-DD, got {text!r}")
-    return text
-
-
-def _same_book(conn, old_account: str, new_account: str) -> None:
-    """An edit never moves a row between the personal book and a fund's.
-    (book_guard reads the request only: it cannot see where the row was.)"""
-    funds = account_scope.fund_account_ids(conn)
-    if funds.get(old_account) != funds.get(new_account):
-        raise HTTPException(status_code=409, detail={
-            "code": "cross_book",
-            "message": "A fund's entry and a personal one are never moved into each other."})
-
-
-def _moved_wallet(conn, row, account_id: str, currency: str, symbol: Optional[str],
-                  given: Optional[str]) -> Optional[str]:
-    """The wallet of an edited row: the one it has, unless another was typed or
-    the row now settles in another account or currency."""
-    moved = row["account_id"] != account_id or (row["currency"] or "THB").upper() != currency.upper()
-    if not given and not moved:
-        return row["wallet"]
-    return ledger.entry_wallet(conn, account_id, currency, symbol, given)
-
-
 @router.post("/cash", status_code=201)
 def add_cash(body: CashIn):
     entry_type, income, investment = _cash_values(body)
-    day = _entry_day(body.date)
-    request_id = _request_id(body.request_id)
+    day = entry_day(body.date)
+    request_id = given_id(body.request_id)
     entry_id = request_id or str(uuid.uuid4())
     with get_db() as conn:
-        _require_account(conn, body.account_id)
+        require_account(conn, body.account_id)
         # cash_ledger amounts are THB (ledger_backfill posts them as THB)
         wallet = ledger.entry_wallet(conn, body.account_id, "THB", None, body.wallet)
         # DO NOTHING rather than look first: two presses at one moment both see no row.
@@ -2382,7 +2262,7 @@ def add_cash(body: CashIn):
               1 if body.exchange_rate is None else body.exchange_rate,
               body.note, entry_type, wallet)).rowcount
         if not new:
-            _same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (entry_id,)).fetchone(),
+            same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (entry_id,)).fetchone(),
                           {"account_id": body.account_id, "date": day, "income": income,
                            "investment": investment, "note": body.note, "entry_type": entry_type})
     return {"ok": True, "id": entry_id, "entry_type": entry_type, "investment": investment,
@@ -2402,8 +2282,8 @@ def transfer_cash(body: CashTransferIn):
         raise HTTPException(status_code=400, detail="from/to account must differ")
     if not (math.isfinite(body.amount) and body.amount > 0):
         raise HTTPException(status_code=400, detail="amount must be positive")
-    day = _entry_day(body.date)
-    link_id = _request_id(body.request_id) or str(uuid.uuid4())
+    day = entry_day(body.date)
+    link_id = given_id(body.request_id) or str(uuid.uuid4())
     # Both legs are named from the link, so a second press finds both of them.
     legs = [
         (str(uuid.uuid5(uuid.UUID(link_id), "out")), body.from_account_id, -body.amount,
@@ -2414,7 +2294,7 @@ def transfer_cash(body: CashTransferIn):
     new = 0
     with get_db() as conn:
         for _, account_id, _, _ in legs:
-            _require_account(conn, account_id)
+            require_account(conn, account_id)
         for account_id, tag in zip((body.from_account_id, body.to_account_id), subs):
             if tag and tag not in account_tags(conn, account_id) and not is_own_tag(conn, account_id, tag):
                 raise HTTPException(status_code=422, detail=f"{tag} is not a sub-account of {account_id}")
@@ -2427,7 +2307,7 @@ def transfer_cash(body: CashTransferIn):
             ).rowcount
             new += wrote
             if not wrote:
-                _same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (leg_id,)).fetchone(),
+                same_request(conn.execute("SELECT * FROM cash_ledger WHERE id = ?", (leg_id,)).fetchone(),
                               {"account_id": account_id, "date": day, "investment": investment, "note": note})
     return {"ok": True, "linked_id": link_id, "ids": [leg[0] for leg in legs], "replayed": not new}
 
@@ -2435,7 +2315,7 @@ def transfer_cash(body: CashTransferIn):
 @router.put("/cash/{entry_id}")
 def update_cash(entry_id: str, body: CashIn):
     entry_type, income, investment = _cash_values(body)
-    day = _entry_day(body.date)
+    day = entry_day(body.date)
     with get_db() as conn:
         row = conn.execute(
             "SELECT entry_type, account_id, wallet, exchange_rate, 'THB' AS currency "
@@ -2447,11 +2327,11 @@ def update_cash(entry_id: str, body: CashIn):
         # created or destroyed between accounts. Delete and re-enter instead.
         if row["entry_type"] == "TRANSFER":
             raise HTTPException(status_code=409, detail="Transfer legs cannot be edited; delete and re-enter")
-        _require_account(conn, body.account_id)
-        _same_book(conn, row["account_id"], body.account_id)
+        require_account(conn, body.account_id)
+        same_book(conn, row["account_id"], body.account_id)
         _not_fund_capital(conn, entry_id)
         _not_loan_money(conn, entry_id)
-        wallet = _moved_wallet(conn, row, body.account_id, "THB", None, body.wallet)
+        wallet = moved_wallet(conn, row, body.account_id, "THB", None, body.wallet)
         conn.execute("""
             UPDATE cash_ledger SET account_id=?, date=?, income=?, investment=?,
                 exchange_rate=?, note=?, entry_type=?, wallet=?
@@ -2538,9 +2418,9 @@ def reconcile_cash(body: CashReconcileIn):
     if not math.isfinite(body.actual_balance):
         raise HTTPException(status_code=400, detail="actual_balance must be a number")
     ccy = report_currency(body.currency)
-    date = _entry_day((body.date or datetime.now().strftime("%Y-%m-%d"))[:10])
+    date = entry_day((body.date or datetime.now().strftime("%Y-%m-%d"))[:10])
     with get_db() as conn:
-        _require_account(conn, body.account_id)
+        require_account(conn, body.account_id)
         if body.sub_balances is not None:
             _check_sub_balances(conn, body)
     # Current cash INCLUDING earlier adjustments, so a second reconcile stacks
@@ -2604,332 +2484,6 @@ def _cash_adjustment_rows(conn) -> list[dict]:
     ).fetchall()] + broker_opening.journal_flows(conn)
 
 
-# ── Dividends ─────────────────────────────────────────────────────────────────
-
-# Which of them are money yet, what they are worth and every total: dividend_core.py.
-
-def _dividend_rows(conn, account_id: Optional[str], *, active_only: bool = False) -> list[dict]:
-    sql, params = account_scope.where(account_id, "d.account_id")
-    if active_only:  # the accounts /summary and /nav-history count
-        sql = f"a.is_active = 1 AND {sql}"
-    return [dict(r) for r in conn.execute(
-        f"{dividend_core.ROWS_SQL} WHERE {sql} ORDER BY d.pay_date DESC", params)]
-
-
-@router.get("/dividends")
-def list_dividends(
-    account_id: Optional[str] = Query(None),
-    base_currency: Optional[str] = Query(None),
-):
-    """The rows, newest first. `day` = when the money arrives, `received` = it has."""
-    with get_db() as conn:
-        rows = _dividend_rows(conn, account_id)
-    out = dividend_core.compute(rows, base_currency=base_currency or "THB")["rows"]
-    for row, got in zip(rows, out):
-        del row["acc_currency"]
-        row["day"], row["received"] = got["day"], got["received"]
-        if base_currency:
-            row["amount_per_unit_base"] = round(got["per_unit_base"], 6)
-            row["total_received_base"] = round(got["total_base"], 2)
-            row["reinvested_amount_base"] = round(got["reinvested_base"], 2)
-    return rows
-
-
-@router.get("/dividends/totals", responses={200: {"model": api_schemas.DividendTotalsOut}})
-def get_dividend_totals(account_id: Optional[str] = Query(None), base_currency: str = Query("THB")):
-    """What the dividends add up to: received and still to come, per account, and
-    per month / quarter / year split by asset. PORT → CASH and ANALYTICS show these."""
-    base, today = report_currency(base_currency), datetime.now().date().isoformat()
-    with get_db() as conn:
-        rows = _dividend_rows(conn, account_id, active_only=True)
-    out = dividend_core.compute(rows, base_currency=base, today=today)
-    return {"base_currency": base, "today": today,
-            **{k: out[k] for k in ("total", "accounts", "months", "quarters", "years")}}
-
-
-def _dividend_currency(conn, body: DividendIn) -> str:
-    """The currency the amounts were TYPED in.
-
-    Two opposite mistakes both happened:
-    * a form still carrying the ACCOUNT's currency (USD in Dime) for a Thai
-      stock — the asset's own currency must win (test_portfolio_currency);
-    * a baht figure deliberately typed for a US stock and labelled THB — the
-      old rule (a matching trade always wins) stored it as USD, multiplied it
-      by USD/THB again on every report, and silently undid the fix on the next
-      edit (2026-07-28, Dime JEPQ/UNH/…).
-    So: a currency that differs from the account's is a choice and is kept; one
-    equal to the account's is treated as a possibly stale default and yields to
-    the asset's currency. dividend_check catches whatever slips through."""
-    acc = conn.execute(
-        "SELECT currency FROM portfolio_accounts WHERE id = ?", (body.account_id,)
-    ).fetchone()
-    acc_ccy = normalize_currency(acc["currency"] if acc else None, "THB") or "THB"
-    trade = conn.execute(
-        """SELECT currency, market, resolved_symbol, symbol FROM trades
-           WHERE account_id = ? AND upper(symbol) = upper(?)
-           ORDER BY date_entry DESC LIMIT 1""",
-        (body.account_id, body.asset),
-    ).fetchone()
-    asset_ccy = (
-        _position_currency({**dict(trade), "acc_currency": acc_ccy}) if trade else None
-    )
-    explicit = normalize_currency(body.currency)
-    if explicit and (explicit != acc_ccy or not asset_ccy):
-        return explicit
-    return asset_ccy or explicit or acc_ccy
-
-
-def _run_dividend_check(body: DividendIn, currency: str, dividend_id: Optional[str] = None) -> dict:
-    import dividend_check
-
-    try:
-        with get_db() as conn:
-            return dividend_check.check(
-                conn, account_id=body.account_id, asset=body.asset,
-                ex_date=body.ex_date, pay_date=body.pay_date,
-                amount_per_unit=float(body.amount_per_unit or 0),
-                total_received=float(body.total_received or 0), currency=currency,
-                dividend_id=dividend_id,
-            )
-    except Exception:
-        logger.exception("dividend check failed for %s", body.asset)
-        return {"issues": [{"level": "warn", "code": "not_checked",
-                            "message": "Not checked: the check itself failed. "
-                                       "Compare the amounts with the broker's statement."}]}
-
-
-def _guard_dividend(body: DividendIn, currency: str, dividend_id: Optional[str] = None) -> dict:
-    """422 on an error-level unit problem unless body.force."""
-    import dividend_check
-
-    result = _run_dividend_check(body, currency, dividend_id)
-    if dividend_check.blocking(result) and not body.force:
-        raise HTTPException(status_code=422, detail={
-            "message": dividend_check.blocking(result)[0]["message"],
-            "check": result,
-        })
-    return result
-
-
-@router.post("/dividends/check")
-def check_dividend(body: DividendIn):
-    """Dry check of a dividend entry: per-unit vs the market's dividend for
-    that ex-date, total vs units held then. Never writes.
-
-    `market_dividend` = the dividend the entry is about, with its announced pay
-    date (dividend_dates.for_entry) — what the form fills its dates from."""
-    import dividend_dates
-
-    with get_db() as conn:
-        currency = _dividend_currency(conn, body)
-    result = _run_dividend_check(body, currency)
-    try:
-        result["market_dividend"] = dividend_dates.for_entry(
-            account_id=body.account_id, asset=body.asset, ex_date=body.ex_date)
-    except Exception:
-        logger.exception("dividend dates failed for %s", body.asset)
-        result["market_dividend"] = None
-    return result
-
-
-def _dividend_days(body: DividendIn) -> None:
-    """Either date may be blank; one that is given is a calendar day."""
-    for field in ("ex_date", "pay_date"):
-        if getattr(body, field):
-            _entry_day(getattr(body, field), field)
-
-
-_DIVIDEND_FIELDS = ("account_id", "asset", "ex_date", "pay_date", "amount_per_unit", "total_received",
-                    "reinvested_amount", "reinvest_asset", "reinvest_price", "reinvest_units")
-
-
-@router.post("/dividends", status_code=201)
-def add_dividend(body: DividendIn):
-    _dividend_days(body)
-    request_id = _request_id(body.request_id)
-    div_id = request_id or str(uuid.uuid4())
-    sent = {k: getattr(body, k) for k in _DIVIDEND_FIELDS}
-
-    def replayed(conn) -> Optional[dict]:
-        row = conn.execute("SELECT * FROM dividends WHERE id = ?", (div_id,)).fetchone()
-        if row is None:
-            return None
-        _same_request(row, {**sent, "currency": currency})
-        return {"ok": True, "id": div_id, "currency": currency, "check": {"issues": []}, "replayed": True}
-
-    with get_db() as conn:
-        _require_account(conn, body.account_id)
-        currency = _dividend_currency(conn, body)
-        # Before the check: it would call the row already booked a duplicate.
-        if request_id and (done := replayed(conn)):
-            return done
-    check = _guard_dividend(body, currency)
-    with get_db() as conn:
-        wallet = ledger.entry_wallet(conn, body.account_id, currency or "THB", body.asset, body.wallet)
-        new = conn.execute("""
-            INSERT INTO dividends (id, account_id, asset, ex_date, pay_date,
-                amount_per_unit, total_received, reinvested_amount,
-                reinvest_asset, reinvest_price, reinvest_units, currency, wallet)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
-        """, (div_id, *sent.values(), currency, wallet)).rowcount
-        if not new:
-            return replayed(conn)
-    return {"ok": True, "id": div_id, "currency": currency, "check": check, "replayed": False}
-
-
-@router.put("/dividends/{div_id}")
-def update_dividend(div_id: str, body: DividendIn):
-    _dividend_days(body)
-    with get_db() as conn:
-        row = conn.execute("SELECT account_id, currency, wallet FROM dividends WHERE id = ?",
-                           (div_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Dividend entry not found")
-        _require_account(conn, body.account_id)
-        _same_book(conn, row["account_id"], body.account_id)
-        currency = _dividend_currency(conn, body)
-    check = _guard_dividend(body, currency, div_id)
-    with get_db() as conn:
-        wallet = _moved_wallet(conn, row, body.account_id, currency or "THB", body.asset, body.wallet)
-        cur = conn.execute("""
-            UPDATE dividends SET account_id=?, asset=?, ex_date=?, pay_date=?,
-                amount_per_unit=?, total_received=?, reinvested_amount=?,
-                reinvest_asset=?, reinvest_price=?, reinvest_units=?, currency=?, wallet=?
-            WHERE id = ?
-        """, (body.account_id, body.asset, body.ex_date, body.pay_date,
-              body.amount_per_unit, body.total_received, body.reinvested_amount,
-              body.reinvest_asset, body.reinvest_price, body.reinvest_units,
-              currency, wallet, div_id))
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Dividend entry not found")
-    return {"ok": True, "currency": currency, "check": check}
-
-
-@router.delete("/dividends/{div_id}")
-def delete_dividend(div_id: str):
-    with get_db() as conn:
-        cur = conn.execute("DELETE FROM dividends WHERE id = ?", (div_id,))
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Dividend entry not found")
-    return {"ok": True}
-
-
-# ── Auto dividends (backend/dividend_auto.py) ─────────────────────────────────
-# Static paths: no GET /dividends/{id} exists, and POST /dividends/auto/run has
-# one more segment than PUT/DELETE /dividends/{id}, so neither is shadowed.
-
-@router.get("/dividends/auto")
-def dividends_auto_status():
-    """Is the automatic booking on, what did the last pass do, and what would a
-    pass book now (dry run, reads only)."""
-    import dividend_auto
-
-    try:
-        preview = dividend_auto.run_once(dry_run=True)
-    except Exception as exc:  # noqa: BLE001 — status must answer even when Yahoo does not
-        logger.exception("dividend auto preview failed")
-        preview = {"to_book": [], "skipped": [], "error": type(exc).__name__}
-    return {**dividend_auto.status(), "preview": preview}
-
-
-class DividendAutoRun(BaseModel):
-    dry_run: bool = False
-
-
-@router.post("/dividends/auto/run")
-def dividends_auto_run(body: DividendAutoRun = DividendAutoRun()):
-    """Run one pass now (the scheduler runs it every DIVIDEND_AUTO_INTERVAL)."""
-    import dividend_auto
-
-    return dividend_auto.run_once(dry_run=body.dry_run)
-
-
-# ── Reinvested dividends (backend/dividend_reinvest.py) ───────────────────────
-# PORT → ANALYTICS → DIVIDEND GROWTH → REINVEST. Static path, same reason as above.
-
-@router.get("/dividends/reinvest")
-def get_dividend_reinvest(account_id: Optional[str] = Query(None)):
-    """What the lots tagged REINVEST cost, are worth, paid since, and what the
-    same money in a benchmark would be — per lot, per currency, per year."""
-    import dividend_reinvest
-
-    with get_db() as conn:
-        return dividend_reinvest.build(conn, account_id)
-
-
-# ── Dividend Suggestions (from yfinance) ─────────────────────────────────────
-
-@router.get("/dividend-suggestions")
-def get_dividend_suggestions(account_id: Optional[str] = Query(None)):
-    """Fetch dividend data from yfinance for open positions, from the date each
-    position was entered onward — never dividends predating the purchase.
-
-    Returns one suggestion per symbol with: asset, amount_per_unit, ex_date, pay_date.
-    Skips ex-dates already recorded in the dividends table (no duplicate suggestions).
-    """
-    where = ["win_loss = 'P'"]
-    params = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT symbol, account_id, MIN(date_entry) date_entry, "
-            "MAX(resolved_symbol) resolved_symbol, MAX(market) market, "
-            "MAX(currency) currency FROM trades t "
-            f"WHERE {' AND '.join(where)} GROUP BY symbol, account_id ORDER BY symbol",
-            params,
-        ).fetchall()
-
-        # Booked rows per (account, asset). A dividend typed with the record or
-        # announcement date as its XD (a day or two off Yahoo's) is still the
-        # same dividend — matched the way dividend_auto matches, not by exact date.
-        existing: dict[tuple[str, str], list[dict]] = {}
-        for r in conn.execute("SELECT account_id, asset, ex_date, pay_date, id FROM dividends").fetchall():
-            existing.setdefault((r["account_id"], str(r["asset"] or "").upper()), []).append(dict(r))
-    from dividend_auto import _already_booked
-
-    if not rows:
-        return {"suggestions": []}
-
-    suggestions = []
-    for r in rows:
-        symbol = r["symbol"]
-        acct = r["account_id"]
-        held_since = r["date_entry"]
-        try:
-            yf_sym = _trade_yf_symbol(dict(r))
-            if not yf_sym:
-                continue
-            # Typed dividend access via market_data contract
-            div_records = market_data.get_dividends(yf_sym)
-            if not div_records:
-                continue
-            # Only dividends paid while the position was actually held
-            eligible = [d for d in div_records if d.ex_date >= held_since]
-            booked = existing.get((acct, str(symbol).upper()), [])
-            eligible = [d for d in eligible if not _already_booked(booked, d.ex_date)]
-            if not eligible:
-                continue
-            for d in sorted(eligible, key=lambda d: d.ex_date):
-                if d.amount > 0:
-                    suggestions.append({
-                        "asset": symbol,
-                        "account_id": acct,
-                        "amount_per_unit": round(d.amount, 6),
-                        "ex_date": d.ex_date,
-                        "pay_date": "",  # the form asks /dividends/check for the announced one
-                        "currency": _position_currency(dict(r)),
-                        "source": "yfinance",
-                    })
-        except Exception as exc:
-            logger.warning("dividend suggestion skipped: %s", exc)
-            continue
-
-    return {"suggestions": suggestions}
-
-
 # ── Open Positions (with live prices) ────────────────────────────────────────
 
 @router.get("/open-positions", responses={200: {"model": api_schemas.OpenPositionsOut}})
@@ -2986,7 +2540,7 @@ def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> d
     pos_yf_map: dict[int, str] = {}   # position index → yf_symbol
 
     for i, pos in enumerate(positions):
-        yf_sym = _trade_yf_symbol(pos)
+        yf_sym = trade_yf_symbol(pos)
         if yf_sym:
             yf_sym_map[yf_sym] = yf_sym
             pos_yf_map[i] = yf_sym
@@ -3629,7 +3183,7 @@ def get_premarket(account_id: Optional[str] = Query(None)):
     # bare symbol → yf symbol (dedup: one fetch per instrument)
     sym_map: dict[str, str] = {}
     for pos in (dict(r) for r in rows):
-        yf_sym = _trade_yf_symbol(pos)
+        yf_sym = trade_yf_symbol(pos)
         if yf_sym:
             sym_map[str(pos["symbol"]).upper()] = yf_sym
     under = {u: option_contract.yahoo_symbol(u) for u in portfolio_options.open_underlyings(account_id)}
@@ -4070,7 +3624,7 @@ def get_portfolio_returns(
     open_trades = [t for t in trades if (t.get("win_loss") or "P") == "P"]
     idx_yf: dict[int, str] = {}
     for i, t in enumerate(open_trades):
-        s = _trade_yf_symbol(t)
+        s = trade_yf_symbol(t)
         if s:
             idx_yf[i] = s
     price_lookup = _batch_fetch_prices(list({s for s in idx_yf.values()}))
@@ -4333,7 +3887,7 @@ def _maybe_capture_nav() -> None:
         yf_map: dict[int, Optional[str]] = {}
         wanted: set[str] = set()
         for i, p in enumerate(open_rows):
-            ys = _trade_yf_symbol(p)
+            ys = trade_yf_symbol(p)
             yf_map[i] = ys
             if ys:
                 wanted.add(ys)

@@ -11,7 +11,7 @@ from portfolio_currency import (
     realized_pnl_in_report,
     trade_currency,
 )
-from routers import portfolio_v2
+from routers import dividends, portfolio_v2
 
 
 def _conn() -> sqlite3.Connection:
@@ -176,8 +176,8 @@ def test_create_and_partial_sell_persist_instrument_and_exit_fx(tmp_path, monkey
     assert closed["volume"] == 4
     assert opened["volume"] == 6
 
-    dividend = portfolio_v2.add_dividend(
-        portfolio_v2.DividendIn(
+    dividend = dividends.add_dividend(
+        dividends.DividendIn(
             account_id="dime",
             asset="BH",
             pay_date="2026-07-14",
