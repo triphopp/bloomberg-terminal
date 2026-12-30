@@ -38,14 +38,3 @@ export type MarketData = {
   dataSource?: string;
   [key: string]: MarketItem[] | string | boolean | undefined; // Type-safe index signature for dynamic access
 };
-
-export interface FilterState {
-  showMovers: boolean;
-  showVolatility: boolean;
-  showRatios: boolean;
-  showFutures: boolean;
-  showAvat: boolean;
-  show10D: boolean;
-  showYTD: boolean;
-  showCAD: boolean;
-}

@@ -906,11 +906,6 @@ export const NAV_NAMES = new Set([
 /** Canonical names of setting commands (multi-word) */
 export const SETTING_NAMES = new Set(SETTINGS.map((c) => c.name));
 
-/** Canonical names of analysis functions */
-export const FUNC_NAMES = new Set(
-  [...VIEWS, ...ANALYSIS].flatMap((c) => [c.name, ...(c.aliases ?? [])])
-);
-
 /** Master lookup map: name/alias → CommandDef */
 export const CMD_MAP = new Map<string, CommandDef>(
   ALL_COMMANDS.flatMap((c) => [

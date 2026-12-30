@@ -16,17 +16,9 @@ import {
 } from "../atoms";
 import { quickCashAtom } from "../atoms/quick-cash";
 import { settingsAtom } from "../atoms/settings";
-import {
-  addWatchlistAtom,
-  closeConfirmModalAtom,
-  confirmAndCloseModalAtom,
-  confirmModalPropsAtom,
-  isConfirmModalOpenAtom,
-  isWatchlistOpenAtom,
-} from "../atoms/terminal-ui";
+import { addWatchlistAtom, isWatchlistOpenAtom } from "../atoms/terminal-ui";
 import { ChartWindowLayer } from "../chart/ChartWindowLayer";
 import { BackendStatusBanner } from "../core/backend-status-banner";
-import { ConfirmationModal } from "../core/confirmation-modal";
 import { ShortcutsHelp } from "../core/keyboard-shortcuts";
 import { TickFlash } from "../core/tick-flash";
 import { ViewSkeleton } from "../core/view-skeleton";
@@ -214,11 +206,7 @@ function CeresTerminal() {
   useChangeFeed();
 
   // Jotai atoms
-  const [isConfirmModalOpen] = useAtom(isConfirmModalOpenAtom);
-  const [confirmModalProps] = useAtom(confirmModalPropsAtom);
   const [isWatchlistOpen, setIsWatchlistOpen] = useAtom(isWatchlistOpenAtom);
-  const [, closeConfirmModal] = useAtom(closeConfirmModalAtom);
-  const [, confirmAndCloseModal] = useAtom(confirmAndCloseModalAtom);
   const [, addWatchlist] = useAtom(addWatchlistAtom);
   const [, setIsGlobalSearchOpen] = useAtom(isGlobalSearchOpenAtom);
   const setQuickCash = useSetAtom(quickCashAtom);
@@ -477,14 +465,6 @@ function CeresTerminal() {
   // ── Shared modals ──────────────────────────────────────────────────────────
   const modals = (
     <>
-      <ConfirmationModal
-        isOpen={isConfirmModalOpen}
-        onClose={closeConfirmModal}
-        onConfirm={confirmAndCloseModal}
-        title={confirmModalProps.title}
-        message={confirmModalProps.message}
-        isDarkMode={isDarkMode}
-      />
       <Watchlist
         isOpen={isWatchlistOpen}
         onClose={() => setIsWatchlistOpen(false)}

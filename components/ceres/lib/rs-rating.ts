@@ -12,7 +12,6 @@ export type RsRow = components["schemas"]["RsRow"];
 export type RsListItem = components["schemas"]["RsListItem"];
 export type RsListOut = components["schemas"]["RsListOut"];
 export type RsSymbolOut = components["schemas"]["RsSymbolOut"];
-export type RsIndustry = components["schemas"]["RsIndustry"];
 export type RsStatusOut = components["schemas"]["RsStatusOut"];
 
 export type RsMarket = "US" | "TH";

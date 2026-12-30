@@ -70,11 +70,6 @@ def _font_face_css() -> str:
     return "".join(rules)
 
 
-def font_is_bundled() -> bool:
-    """True when at least one weight ships as a data: URI."""
-    return any((ASSETS_DIR / n).exists() for n in FONT_FILES.values())
-
-
 SHELL_CSS = """
 :root{
   --paper:#FBFAF7; --ink:#14171A; --ink-2:#39424A; --muted:#6B7680;

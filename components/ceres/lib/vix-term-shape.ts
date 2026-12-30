@@ -43,14 +43,6 @@ export const SHAPE_LABEL: Record<VixTermShape, string> = {
   NO_DATA: "NO DATA",
 };
 
-export const SHAPE_COLOR: Record<VixTermShape, string> = {
-  BACKWARDATION: "#FF4444",
-  FRONT_KINK: "#FFB300",
-  FLAT: "#AAAAAA",
-  CONTANGO: "#44AA66",
-  NO_DATA: "#555555",
-};
-
 export const SHAPE_HINT: Record<VixTermShape, string> = {
   BACKWARDATION: "30-day VIX above 3-month: near protection costs more than far — real stress",
   FRONT_KINK:

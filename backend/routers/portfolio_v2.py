@@ -164,25 +164,6 @@ def _conv(amount: float, ccy: str, base: str, thb_per_usd: float) -> float:
     return convert_amount(amount, ccy, base, stored_thb_rate=thb_per_usd)
 
 
-def _get_live_price(symbol: str, account_id: str) -> Optional[float]:
-    yf_sym = _get_yf_symbol(symbol, account_id)
-    if not yf_sym:
-        return None
-    cached = _price_cache.get(yf_sym)
-    if cached is not None:
-        return cached
-    try:
-        info = market_data.get_fast_info(yf_sym)
-        price = getattr(info, "last_price", None) or getattr(info, "regular_market_price", None)
-        result = float(price) if price else None
-        if result:
-            _price_cache.set(yf_sym, result)
-        return result
-    except Exception as exc:
-        logger.warning("live price %s: %s", yf_sym, exc)
-        return None
-
-
 _prev_cache: TTLCache = TTLCache(ttl=300, maxsize=300)
 
 # Stale-while-revalidate layer: last known good quote per symbol.

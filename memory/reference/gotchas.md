@@ -7,6 +7,14 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### "No caller in the code" is not "dead" (2026-12-30)
+
+A search for unused routes listed 13 routers. Nine of them are read by agents over plain REST on port 9317, or are kept on purpose:
+`central_banks`, `sec`, `sec_v2`, `sovereign`, `country_rotation`, `allocation`, `sector`, `sectors`, `etf` (also `bot`). No line of
+code names them. Before removing a route, look in this order: `data-sources.md` §2 · `data-catalog.md` · the "Backend … stays" lines of
+`CLAUDE.md` · `logs/backend.log*` for real calls. In Git Bash a pattern that starts with `/` (`git grep "/api/x"`) is rewritten to
+a Windows path and finds nothing: set `MSYS_NO_PATHCONV=1`.
+
 ### A screen says "none", or a figure looks normal, while the read behind it failed (audit 2026-12-28, all but one fixed the same day)
 
 Five shapes of one mistake:

@@ -469,36 +469,6 @@ def _bundesbank_inflation() -> dict | None:
 
 # ── Swiss National Bank (JSON) ──────────────────────────────────────────────
 
-def _fetch_snb_series(cube: str, start: str = "2020-01-01") -> list[dict]:
-    url = f"https://data.snb.ch/api/cube/{cube}/data/csv/en"
-    try:
-        r = _SESSION.get(url, params={"startDate": start}, timeout=_TIMEOUT)
-        if not r.ok:
-            return []
-        reader = csv.reader(io.StringIO(r.text), delimiter=";")
-        header = next(reader, None)
-        if not header:
-            return []
-        date_col = 0
-        val_col = len(header) - 1
-        rows = []
-        for row in reader:
-            if len(row) <= val_col:
-                continue
-            date_str = row[date_col].strip()
-            val_str = row[val_col].strip()
-            if date_str and val_str:
-                try:
-                    rows.append({"date": date_str, "value": round(float(val_str), 6)})
-                except ValueError:
-                    pass
-        rows.sort(key=lambda x: x["date"], reverse=True)
-        return rows
-    except Exception as exc:
-        logger.warning("SNB series: %s", exc)
-        return []
-
-
 def _snb_policy_rate() -> dict | None:
     """SNB policy rate from snboffzisa cube. D0='LZ' = Leitzins (policy rate)."""
     url = "https://data.snb.ch/api/cube/snboffzisa/data/csv/en"
@@ -567,47 +537,6 @@ def _snb_fx(currency: str = "USD") -> dict | None:
     except Exception as exc:
         logger.warning("SNB FX: %s", exc)
         return None
-
-
-# ── Bank of Japan (JSON) ────────────────────────────────────────────────────
-
-def _fetch_boj_series(code: str, start: str = "2020-01-01") -> list[dict]:
-    url = "https://www.stat-search.boj.or.jp/ssi/mtshtml/api/data"
-    try:
-        r = _SESSION.get(
-            url,
-            params={"code": code, "format": "json", "startDate": start.replace("-", "")},
-            timeout=_TIMEOUT,
-        )
-        if not r.ok:
-            return []
-        body = r.json()
-        rows = []
-        for item in body if isinstance(body, list) else body.get("data", []):
-            date = item.get("date", "")
-            val = item.get("value")
-            if date and val is not None:
-                try:
-                    d = f"{date[:4]}-{date[4:6]}-{date[6:8]}" if len(date) == 8 else date
-                    rows.append({"date": d, "value": round(float(val), 6)})
-                except (ValueError, IndexError):
-                    pass
-        rows.sort(key=lambda x: x["date"], reverse=True)
-        return rows
-    except Exception as exc:
-        logger.warning("BoJ series: %s", exc)
-        return []
-
-
-def _boj_policy_rate() -> dict | None:
-    series = _fetch_boj_series("IR01'MADR1Z@D")
-    if not series:
-        return None
-    return {
-        "bank": "boj", "name": "BOJ Basic Discount Rate",
-        "value": series[0]["value"], "date": series[0]["date"],
-        "series": series[:36],
-    }
 
 
 # ── SARB (JSON) ─────────────────────────────────────────────────────────────
@@ -709,34 +638,6 @@ def _cbr_fx(currency: str = "USD") -> dict | None:
                 }
     except Exception as exc:
         logger.warning("CBR FX: %s", exc)
-    return None
-
-
-# ── RBA (CSV download) ──────────────────────────────────────────────────────
-
-def _rba_cash_rate() -> dict | None:
-    """Fetch RBA cash rate from their RSS/JSON feed."""
-    import re
-    url = "https://www.rba.gov.au/statistics/cash-rate/"
-    try:
-        r = _SESSION.get(url, timeout=_TIMEOUT, headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept": "text/html",
-        })
-        if not r.ok:
-            return None
-        match = re.search(r"cash rate target.*?([\d.]+)\s*per\s*cent", r.text, re.IGNORECASE | re.DOTALL)
-        if not match:
-            match = re.search(r"([\d.]+)\s*%", r.text[:5000])
-        if match:
-            rate = round(float(match.group(1)), 4)
-            return {
-                "bank": "rba", "name": "RBA Cash Rate Target",
-                "value": rate, "date": datetime.utcnow().strftime("%Y-%m-%d"),
-                "series": [],
-            }
-    except Exception as exc:
-        logger.warning("RBA cash rate: %s", exc)
     return None
 
 

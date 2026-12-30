@@ -24,16 +24,7 @@ import {
  * testable without a store.
  */
 
-export {
-  MAX_CHART_WINDOWS,
-  DEFAULT_WINDOW_W,
-  DEFAULT_WINDOW_H,
-  MIN_WINDOW_W,
-  MIN_WINDOW_H,
-  TITLE_BAR_H,
-  clampWindow,
-  canOpenWindow,
-} from "../chart/window-geometry";
+export { MAX_CHART_WINDOWS, DEFAULT_WINDOW_W, DEFAULT_WINDOW_H } from "../chart/window-geometry";
 
 export interface ChartWindowState {
   id: string;

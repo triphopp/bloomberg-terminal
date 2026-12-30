@@ -372,18 +372,6 @@ export interface IndicatorRegistryEntry {
   alertLabels?: AlertLabel[];
 }
 
-// ── Chart State ──────────────────────────────────────────────────────────────
-
-export interface ChartState {
-  /** Active indicator instances */
-  indicators: ChartIndicator[];
-  /** Chart type */
-  chartType: "candle" | "area";
-  /** Current timeframe settings */
-  timePeriod: TimePeriod;
-  barInterval: BarInterval;
-}
-
 // ── Chart Event Markers (Dividends, Earnings, Splits) ───────────────────────
 
 export type ChartEventType = "dividend" | "earnings" | "split" | "macro";

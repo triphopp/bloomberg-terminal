@@ -337,10 +337,7 @@ US listings only (EDGAR ไม่มี `.BK`/`.KS` → ใช้ `routers/sec_v
 ## Portfolio v1 (`routers/portfolio.py`)
 - ~~`GET /api/portfolio/theses`, `GET /api/portfolio/thesis/{symbol}`~~ — **removed 2026-09-18** (read .md straight from THESES_DIR; the THESES tab uses `/api/v2/theses`)
 - `POST /api/portfolio/research` — SSE condition-killer analysis (Ollama/Claude); reads the latest non-deleted thesis for `symbol` **from the DB** (`body` → `## Condition Killers` / `## Claim`, falls back to the whole body) + SOURCES_DIR notes
-- `GET/POST /api/portfolio/db/transactions` — list / add transactions
-- `PATCH/DELETE /api/portfolio/db/transactions/{id}` — update / delete
-- `GET /api/portfolio/db/holdings` — computed holdings (avg cost method)
-- `POST /api/portfolio/db/import` — bulk import CSV
+- ~~`/api/portfolio/db/*`, `/api/portfolio/export`~~ — **removed 2026-12-30** (the first journal; nothing called them). Table `transactions` stays. Trades = `/api/v2/portfolio/*`, `/api/v2/trade-history/*`
 
 ## Ledger v2 (`routers/ledger.py`, core `backend/ledger.py`) — 2026-09-29
 
@@ -1239,10 +1236,6 @@ Per symbol: `trend` (EMA20/50/200 stack), `rsi` (Wilder 14), `rvol` (vs 20d avg)
 |--------|--------|------------|
 | `changes.py` | `GET /api/changes` → `{tables: {<table>: seq}}` — change feed; triggers on `change_feed.WATCHED` (today `chart_drawings`) bump `table_versions` | asked by the 15 s heartbeat |
 | `ir_stress.py` (prefix `/api/ir-stress`) | `GET /curve` · `/scenarios` · `/{symbol}` · `/{symbol}/exposure` · `/{symbol}/duration` · `/{symbol}/scenario` · `/screen/rank` — CIRST, US listings only (EDGAR XBRL + FRED) | stock view → RATE STRESS; `app/api/ir-stress/*` |
-| `circuit_breaker.py` | `GET /api/circuit-breaker/check` · `/market` · `/margin` — halt tiers per stock, market-wide halt levels, countercyclical margin | `app/api/circuit-breaker/*` |
-| `listing_gate.py` | `POST /api/listing-gate/screen` — IPO quality gate from a JSON body (hard filters + weighted score) | `app/api/listing-gate/*` |
-| `config_router.py` | `GET /api/config/symbols` · `GET/POST /api/config/symbols/{list_id}` · `PATCH/DELETE /api/config/symbols/{list_id}/{symbol_id}` — CRUD on `symbol_lists` | no proxy, no UI |
-| `screener.py` | `GET /api/screener/sp500` · `/sp500/sectors` · `/sp500/{sector}` — S&P 500 constituents + GICS from Wikipedia | no proxy, no UI |
 | `paper_trading.py` (prefix `/api/paper`) | accounts (`GET/POST /accounts`, `DELETE /accounts/{id}`, `/accounts/{id}/summary` · `/orders` · `/positions` · `/fills` · `/equity-curve` · `/options` · `/options/closed`), `POST /orders`, `POST /orders/{id}/cancel`, `POST /execute-pending`, `POST /options/order`, `POST /options/{id}/close` · `/expire` | no proxy, no UI since 2026-10-02 (`margin.py` still uses its valuation) |
 | `backtest_v2.py` (prefix `/api/v2/portfolio/backtest`) | `GET /equity` · `/holdings-timeline` · `/distribution` | no proxy, no UI since 2026-10-02 |
 
@@ -1295,6 +1288,10 @@ endpoint whose compute takes seconds; `peek()` reads without evicting the stale 
 
 ## Next.js Proxy Routes (`app/api/`)
 
+Proxies no page called were removed 2026-12-30 (allocation, bot, country-rotation, crisis/composite, macro/global-yields, sector,
+sectors, sovereign, sync/status, portfolio/sources, v2/portfolio/history-review · sell · sell-all-lots). Their **backend routes
+stay**: agents read them on port 9317 (`data-sources.md` §2).
+
 ```
 app/api/
 ├── boot-diag/route.ts (POST — sendBeacon sink for the boot watchdog; logs "[boot-diag] {...}" into logs/frontend.log. In production too since 2026-12-27; also filed in logs/errors.jsonl. NOT a backend proxy)
@@ -1316,11 +1313,8 @@ app/api/
 ├── options/positions/[id]/greeks/route.ts
 ├── macro/route.ts
 ├── crisis/route.ts
-├── sovereign/list + [code]/route.ts
-├── portfolio/research|export|sources
-├── portfolio/db/transactions + [id]
-├── portfolio/db/holdings|import|backtest
-├── v2/portfolio/accounts|trades|open-positions|sell
+├── portfolio/research
+├── v2/portfolio/accounts|trades|open-positions|sell-lots
 ├── v2/portfolio/trades/[id] + bulk-patch-sector
 ├── v2/portfolio/dividends + [id]
 ├── v2/portfolio/import
@@ -1335,16 +1329,8 @@ app/api/
 ├── crypto/route.ts
 ├── crypto/footprint/route.ts
 ├── polymarket/route.ts  ← GET → board (`?force=1`), GET/?q= → search, POST → board force, DELETE
-├── bot/auctions/route.ts
-├── bot/rates/route.ts  ← ?type=policy|interbank|thb-implied|swap-point
-├── bot/fx/route.ts  ← ?type=daily|monthly
-├── bot/statistics/route.ts
-├── sectors/ (multiple routes)
 ├── sec/ (legacy routes)
 ├── sec/v2/ (52 routes)
-├── allocation/route.ts
-├── country-rotation/route.ts
-├── sector/route.ts
 ├── ai/route.ts
 └── watchlist/{quotes,signals,sparklines}/route.ts
 ```
@@ -1403,4 +1389,4 @@ Two engines. Legacy snapshot merge (`sync/manager.py`, `SYNC_ENABLED`) or the **
 - `POST /api/sync/now` — op log only: flush → export → pull/apply → publish state. 409 when the op log is off.
 - `GET /api/sync/conflicts?all=` — op-log conflicts (open only unless `all=true`): `{conflicts:[{id, table_name, row_key, kept_op, kept_device, kept_row, other_op, other_device, other_row, reason, detected_at, resolved_at, resolution}]}`. `other_*` is always the losing side.
 - `POST /api/sync/conflicts/{id}/resolve` body `{choice:"kept"|"other"}` — writes a new op carrying `resolves=id`, so every device closes the same conflict and ends on the same row. 404 unknown id, 400 bad choice.
-- Next.js proxies: `app/api/sync/{status,pull,push}/route.ts`, `app/api/sync/conflicts/route.ts`, `app/api/sync/conflicts/[id]/resolve/route.ts`.
+- Next.js proxies: `app/api/sync/{pull,push}/route.ts`, `app/api/sync/conflicts/route.ts`, `app/api/sync/conflicts/[id]/resolve/route.ts`.

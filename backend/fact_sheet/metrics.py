@@ -227,9 +227,5 @@ def compute(points: list[dict], rf: float) -> dict:
     }
 
 
-def ytd_window(as_of: date) -> tuple[str, str]:
-    return date(as_of.year, 1, 1).isoformat(), as_of.isoformat()
-
-
 def last_month_end(today: date) -> date:
     return date(today.year, today.month, 1) - timedelta(days=1)

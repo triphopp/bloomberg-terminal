@@ -36,7 +36,6 @@ logger = logging.getLogger("stock")
 # ── Module-level cache ────────────────────────────────────────────────────────
 _stock_cache = TTLCache(ttl=STOCK_CACHE_TTL, maxsize=500)
 
-_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 
 
 # ── Helper functions ──────────────────────────────────────────────────────────
@@ -619,10 +618,6 @@ def get_stock_quality(symbol: str):
         # ── 2C Piotroski F-Score ──────────────────────────────────────────────
         ni_1   = _g(inc, "Net Income", 1)
         ta_2   = _g(bs,  "Total Assets", 2)
-        cfo_1  = _g(cf,  "Operating Cash Flow", 1) or _g(cf, "Cash Flow From Continuing Operating Activities", 1)
-        cl_2   = _g(bs,  "Current Liabilities", 2)
-        ca_2   = _g(bs,  "Current Assets", 2)
-        ltd_2  = _g(bs,  "Long Term Debt", 2)
         shares_0 = _g(bs, "Ordinary Shares Number", 0) or _g(bs, "Share Issued", 0)
         shares_1 = _g(bs, "Ordinary Shares Number", 1) or _g(bs, "Share Issued", 1)
         gp_0   = _g(inc, "Gross Profit", 0)

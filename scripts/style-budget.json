@@ -24,7 +24,7 @@
     "components/ceres/chart/FloatingChartWindow.tsx": 1,
     "components/ceres/chart/ModularChart.tsx": 7,
     "components/ceres/chart/RegressionControls.tsx": 2,
-    "components/ceres/chart/TimeframeRow.tsx": 2,
+    "components/ceres/chart/TimeframeRow.tsx": 1,
     "components/ceres/chart/ValuationStrip.tsx": 15,
     "components/ceres/chart/VolumeEventPanel.tsx": 1,
     "components/ceres/chart/bb-volume-overlay.ts": 22,
@@ -81,7 +81,6 @@
     "components/ceres/lib/iv-minimum.ts": 15,
     "components/ceres/lib/rrg-quadrant.ts": 4,
     "components/ceres/lib/style-constants.ts": 4,
-    "components/ceres/lib/vix-term-shape.ts": 5,
     "components/ceres/pins/PinGroupPicker.tsx": 1,
     "components/ceres/pins/usePinActions.ts": 1,
     "components/ceres/views/bonds/charts.tsx": 19,
@@ -213,5 +212,5 @@
     "components/ceres/views/tail/market-events.tsx": 3,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4167
+  "styleTotal": 4161
 }

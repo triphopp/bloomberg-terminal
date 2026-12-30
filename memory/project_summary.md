@@ -90,7 +90,7 @@ This Windows box denies the system temp dir to pytest — pass `--basetemp` to a
 | Styling | Tailwind CSS, `ceresColors` theme; text-only controls (`styles/globals.css`) |
 | Compute (Rust) | `backend/native/bt_native` — one PyO3 crate, 11 kernels as submodules, loaded only by `backend/native_ext.py`; `backend/native/bt_core` — portfolio accounting and the open book, reached as `bt_native.acct` / `bt_native.book`. Optional on every machine: the Python twin runs without the build. Kernel table: `backend/native/bt_native/README.md` |
 | Network service (Rust) | `backend/native/ceres_stream` (port 9319) — live-quote SSE + news-feed fetcher; optional, Python is the fallback |
-| HTTP shell (Python) | FastAPI (port 9317) — 96 routers, `main.py` mounts them; `dev_server.py` = auto-reload runner. Routes, SQLite and fetching; new compute does not go here |
+| HTTP shell (Python) | FastAPI (port 9317) — 93 routers, `main.py` mounts them; `dev_server.py` = auto-reload runner. Routes, SQLite and fetching; new compute does not go here |
 | Data | yfinance through a provider registry (`sources/`) + app-wide Yahoo gate (`yahoo_gate.py`, 6 concurrent, pages before background jobs: `request_lane.py`) + shared request coordinator (`market_requests.py`) |
 | Macro / rates | FRED (+ Alpha Vantage fallback), Japan MOF JGB CSV, CBOE vol CSVs, Treasury fiscaldata |
 | Filings / positioning | SEC EDGAR (submissions, 8-K EX-99.1, XBRL, EFTS 424B2/424B5), CFTC Socrata (TFF + Disaggregated) |
@@ -249,7 +249,7 @@ Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo
 | `risk.py` | `/api/v2/portfolio/risk/*` (VaR/CVaR/Parity/Stress/Sizing + `/guard`, `/guard/override`, `/guard/size`, `/guard/report` TRADE GUARD via `trade_guard.py`, `/stop-sim` + `/what-if-sim` via `stop_sim.py`, `/monte-carlo` via `port_mc.py`, `/var-backtest`, `/factors` via `factor_exposure.py`, `/budget` via `risk_budget.py`, `/bear-paths` via `bear_paths.py` — down-tilted paths 3/5/7/21/42 days, `/decisions` via `risk_journal.py` — journal of stop / rebalance decisions + REBALANCE HOLD, 2026-10-07; `/sigma` via `port_sigma.py` — daily sigma + 1-day VaR / CVaR per symbol / account / sub-port / book for POSITIONS, 2026-10-09; `/line` via `risk_line.py` + Rust `bt_native.riskline` — risk line: ex-ante σ / CVaR / exposure of every past day, risk added by trades after gains and in drawdowns, 2026-12-21) | Ledoit-Wolf |
 | `margin.py` | `/api/v2/portfolio/margin/{status,overview,settings}` — IBKR Reg T per account (PORT + PAPER): NLV/ELV/IM/MM/EL/AF/cushion, level SAFE→LIQUIDATION, drop-to-call per account + per underlying; model `backend/margin.py`, PAPER order checks | in-process portfolio_v2 / paper_trading valuation |
 | `backtest_v2.py` | `/api/v2/portfolio/backtest/*` (no UI / proxy since 2026-10-02) | SQLite trades + yfinance |
-| `portfolio.py` | `/api/portfolio/*` (legacy research: thesis files, transactions, backtest) | filesystem + SQLite |
+| `portfolio.py` | `/api/portfolio/*` (legacy research notes) | filesystem + SQLite |
 | `reads.py` | `/api/v2/reads/{unread,(POST),unmark}` — read marks for thesis / note / zettel / answer / graph / reading. Stores only `seen_at`; unread is derived on read (never marked and not written by the user, or changed since). Agents get 403; `mark_if_user` is called by the thesis and note writers. PORT → TOOLS dots + "ยังไม่อ่าน" filter (2026-10-02) | SQLite `read_marks` (synced LWW) |
 | `theses.py` / `zettel.py` / `graphs.py` | `/api/v2/theses/*`, `/api/v2/zettel/*`, `/api/v2/graphs/*` | SQLite + `THESES_DIR` / `OBSIDIAN_WIKI_DIR` / `GRAPHS_DIR` |
 | `questions.py` | `/api/v2/questions/*` — open questions per thesis as a tree (child → parent with `if_a` / `if_b`), evidence-gated answers (CONFIRMED / INFERRED / UNCLEAR / UNANSWERABLE, 422 lists what is missing), signals, testable assumptions, user review, agent queue + claim, `/counts` for the PORT badge. Status is derived on read. PORT → TOOLS → QUESTIONS; MCP `question_*` (2026-10-01) | SQLite + zettel as evidence |
@@ -260,10 +260,10 @@ Import order matters: `dev_status` (source mtimes), `upstream_health` and `yahoo
 | `paper_trading.py` | `/api/paper/*` (no UI / proxy since 2026-10-02; `margin.py` still uses its valuation) | yfinance + SQLite |
 | `alerts.py` / `alert_rules.py` / `ticker.py` | `/api/alerts*`, `/api/ticker` | regime + SQLite rule engine |
 | `regime.py` / `market_state.py` / `rotation.py` / `analytics.py` / `fear_greed.py` | regime correlation, per-symbol HMM state, RRG rotation (`/api/rotation/{table,map,tilt}`), analytics, F&G | yfinance |
-| `allocation.py` / `country_rotation.py` / `sector.py` / `sectors.py` / `screener.py` | signal engines + sector classification + S&P screener (no MACRO view; kept for TAIL/API) | FRED + yfinance + SQLite |
+| `allocation.py` / `country_rotation.py` / `sector.py` / `sectors.py` | signal engines + sector classification (no MACRO view; kept for TAIL/API) | FRED + yfinance + SQLite |
 | `fx.py` / `crypto.py` / `footprint.py` / `etf.py` | FX, crypto (footprint powers Order Footprint), ETF | yfinance / Binance |
 | `central_banks.py` / `sovereign.py` / `bot.py` / `sec.py` / `sec_v2.py` | central banks, World Bank, BOT, SEC Thailand | SDMX, World Bank, BOT, SEC TH |
-| `circuit_breaker.py` / `listing_gate.py` / `config_router.py` / `providers.py` / `sync_router.py` | market circuit breaker, IPO gate, symbol lists, quote providers, cloud sync | mixed |
+| `providers.py` / `sync_router.py` | quote providers, cloud sync | mixed |
 | `clippings.py` | `/api/clippings/*` — kept, **no UI** since CLIP removal 2026-09-25 | filesystem + Ollama |
 
 ### Agent access — what another agent can call (counted 2026-10-09)
@@ -290,7 +290,7 @@ Prompts: `fundamental_analysis` · `review_thesis` · `triage_conflicts` · `inv
 
 **2. ASK — the chat inside the terminal, 30 tools, all read-only** (`routers/news_ai.py`): news `get_watchlist_news` · `get_topic_news` · `get_rotation_news` · `get_rotation_stock_news` · `get_sector_screen` · `search_web_news` · `web_search` · `read_page`; the page `read_screen` · `get_page_data` (sections for 8 pages in `backend/ask_pages.py`: market, news, bonds, portfolio, tail, calendar, heatmap, stock); market `get_quote` · `get_price_history` · `get_market_overview` · `get_macro_snapshot` · `get_macro_calendar` · `search_prediction_markets` · `get_filings` · `get_company_data`; research `list_theses` · `get_thesis` · `list_questions` · `get_question` · `list_tracked` · `get_tracked` · `get_antithesis` · `search_zettel` · `get_zettel` · `list_conflicts`; saved chats `search_sessions` · `read_session`. Never give ASK a tool that writes.
 
-**3. REST** — every route in [`reference/api-endpoints.md`](reference/api-endpoints.md) (93 routers; 265 Next.js proxies under `app/api/`). An agent without MCP sends `X-Thesis-Actor: agent:<name>` on writes.
+**3. REST** — every route in [`reference/api-endpoints.md`](reference/api-endpoints.md) (93 routers; 239 Next.js proxies under `app/api/`). An agent without MCP sends `X-Thesis-Actor: agent:<name>` on writes.
 
 Re-count before quoting a number: `grep -c "@mcp.tool" backend/mcp_server.py` · `grep -c "include_router" backend/main.py` · `grep -cE '^\s*"name": "' backend/routers/news_ai.py` · `find app/api -name route.ts | wc -l`.
 
@@ -631,7 +631,7 @@ sync_oplog_meta     (key PK, value)  -- key/value state of the op-log layer
 sync_conflicts      (id PK, table_name, row_key, kept_op, kept_device, kept_row, other_op, other_device, other_row, …)  -- command STATUS → REVIEW
 table_versions      (table_name PK, seq)  -- change feed (backend/change_feed.py): triggers bump seq; GET /api/changes
 ```
-Holdings computed via **average-cost method** in `db.compute_holdings()`.
+`transactions` (the first journal) has no reader since 2026-12-30; the table stays.
 
 series_meta         (id TEXT PK 'dx.spot.dram.<item>', group_key ('memory' — the board in the UI),
                      section, label, unit, source, source_url, freq, symbol, tags, sort_order,

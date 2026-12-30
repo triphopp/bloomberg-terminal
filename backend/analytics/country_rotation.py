@@ -124,7 +124,6 @@ def compute_momentum() -> dict[str, dict]:
             m1  = closes[-21]   if len(closes) > 21   else closes[0]
             m3  = closes[-63]   if len(closes) > 63   else closes[0]
             m6  = closes[-126]  if len(closes) > 126  else closes[0]
-            m13 = closes[-273]  if len(closes) > 273  else closes[0]
 
             r_12m_1m = float(current / m1 - 1)   if m1 > 0  else 0.0
             r_6m     = float(current / m6 - 1)   if m6 > 0  else 0.0

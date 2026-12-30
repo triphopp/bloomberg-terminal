@@ -242,13 +242,6 @@ backend/
 |--------|------|-------------|
 | POST | `/api/portfolio/research` | Stream AI research analysis (Ollama/Claude SSE) |
 | GET | `/api/portfolio/sources/{symbol}` | List relevant Obsidian source notes |
-| POST | `/api/portfolio/export` | Export holdings to Obsidian markdown |
-| GET | `/api/portfolio/db/transactions` | List all transactions |
-| POST | `/api/portfolio/db/transactions` | Add buy/sell transaction |
-| DELETE | `/api/portfolio/db/transactions/{id}` | Delete transaction |
-| GET | `/api/portfolio/db/holdings` | Computed current holdings (average-cost) |
-| POST | `/api/portfolio/db/import` | Import holdings from localStorage |
-| GET | `/api/portfolio/db/backtest?benchmark=SPY` | Full portfolio backtest with metrics |
 
 **Research streaming:** Analyzes condition-killers from thesis using Ollama or Claude API. Injects relevant Obsidian source notes as primary evidence. Saves results to Obsidian vault.
 

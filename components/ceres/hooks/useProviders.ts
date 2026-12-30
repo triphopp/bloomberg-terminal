@@ -4,9 +4,6 @@ import type { components } from "@/lib/api-types.gen";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiSend } from "../lib/api";
 import { HEARTBEAT_KEY, type Heartbeat, useHeartbeat } from "./useHeartbeat";
-
-// Generated from backend/api_schemas.py (ProvidersOut) — never hand-written.
-export type ProviderStatus = components["schemas"]["ProviderStatus"];
 type ProvidersResponse = components["schemas"]["ProvidersOut"];
 
 const selectProviders = (h: Heartbeat) => (h.providers ?? null) as ProvidersResponse | null;

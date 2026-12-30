@@ -91,7 +91,6 @@ THEMES: list[dict] = [
               "world-elections", "global-elections", "supreme-court", "scotus"},
      "broad": {"politics", "trump"}},
 ]
-THEME_IDS = [t["id"] for t in THEMES]
 #: Movers come from these: a crypto price ladder moves with the coin's price,
 #: which the quote board already shows.
 MOVER_THEMES = {"RATES", "TRADE", "MACRO", "GEO", "COMPANIES", "AI", "POLITICS"}

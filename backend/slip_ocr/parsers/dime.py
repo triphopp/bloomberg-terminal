@@ -24,7 +24,6 @@ The price shown is rounded; value = qty × true price. See validate.py.
 """
 from __future__ import annotations
 
-from decimal import Decimal
 import re
 
 from ..layout import (Token, below, find_label, is_money, next_row, norm, parse_money,
@@ -216,8 +215,3 @@ def parse(tokens: list[Token]) -> dict:
             "order_ref": order_ref, "settlement": settlement,
         },
     }
-
-
-def as_decimal(field: dict) -> Decimal | None:
-    v = field.get("value")
-    return Decimal(v) if isinstance(v, str) and v else None

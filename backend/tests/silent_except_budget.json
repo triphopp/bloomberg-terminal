@@ -34,7 +34,6 @@
  "request_latency.py": 5,
  "research_figures.py": 3,
  "routers/backtest_v2.py": 1,
- "routers/circuit_breaker.py": 1,
  "routers/clippings.py": 3,
  "routers/etf.py": 1,
  "routers/fear_greed.py": 1,

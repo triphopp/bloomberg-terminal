@@ -123,9 +123,6 @@ export interface Dividend {
   received?: boolean;
 }
 
-/** One account of `/summary` — generated from backend/api_schemas.py. */
-export type AccountStat = components["schemas"]["AccountStatOut"];
-
 /** One row-level change from `/audit-events` (trigger-written, every money table). */
 export interface AuditEvent {
   event_id: string;

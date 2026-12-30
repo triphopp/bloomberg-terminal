@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 import logging
-import numpy as np
 import pandas as pd
 import requests
 
@@ -222,15 +221,6 @@ class VolFrame:
             return None
         tail = s.tail(window)
         return round(float((tail <= float(s.iloc[-1])).mean() * 100), 1)
-
-    def series_zscore(self, name: str, window: int = 63) -> pd.Series | None:
-        """Full rolling z-score series — for history reconstruction."""
-        s = self.get(name)
-        if s is None or len(s) < window:
-            return None
-        mu = s.rolling(window, min_periods=window).mean()
-        sd = s.rolling(window, min_periods=window).std()
-        return (s - mu) / sd.replace(0, np.nan)
 
     def health_payload(self) -> dict:
         entries = [h.as_dict() for h in self.health.values()]

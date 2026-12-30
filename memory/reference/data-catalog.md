@@ -85,14 +85,6 @@ strongBuy, buy, hold, sell, strongSell counts
 targetPriceMean, targetPriceHigh, targetPriceLow
 ```
 
-### 3e. S&P 500 Screener
-**Endpoint:** `GET /api/screener/sp500`
-```
-symbol, name, sector, price, pctChange, ytd,
-marketCap, pe, forwardPE, dividendYield
-(~500 stocks)
-```
-
 ---
 
 ## หมวดที่ 4 — Options Market
@@ -335,14 +327,7 @@ countryWeights: [{country, weight}]
 ## หมวดที่ 14 — Portfolio (Personal)
 
 **Source:** SQLite `portfolio.db`
-**Endpoint:** `/api/portfolio/db/*`
-
-```
-transactions: symbol, type, shares, price, date, commission, notes
-holdings (computed): symbol, avg_cost, shares, current_price,
-                     market_value, unrealized_pnl, pnl_pct
-backtest: cumulative returns vs benchmark (any symbol)
-```
+**Read it through:** MCP `get_positions` · `get_trades` · `get_trade_stats` (`/api/v2/trade-history/*`)
 
 ---
 

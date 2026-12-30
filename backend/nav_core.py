@@ -19,7 +19,7 @@ import json
 import logging
 import math
 from collections import defaultdict
-from typing import Any, Iterable, Optional
+from typing import Iterable, Optional
 
 from native_ext import load_logged
 
@@ -299,7 +299,3 @@ def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, opti
                      "invested_capital": g["inv"], "dividends": g["div"]})
     return {"rows": rows, "positions": positions,
             "engine": f"python ({ENGINE})" if _native is None else "python (forced)"}
-
-
-def as_dicts(rows: Any) -> list[dict]:
-    return [dict(r) for r in rows]

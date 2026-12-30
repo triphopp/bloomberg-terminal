@@ -177,7 +177,6 @@ def get_equity_curve(
             day_ret = daily_pnl[d] / total_invested
             daily_returns.append(day_ret)
 
-        prev_cum = cum_pnl
 
     # Compute metrics
     total_pnl = cum_pnl

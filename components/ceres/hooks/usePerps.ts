@@ -65,7 +65,7 @@ export interface PerpSymbols {
   symbols: Record<string, { perp: string; perp_symbol: string; category: string }>;
 }
 
-export { PERP_MATCH_TOLERANCE_PCT, perpMatchesPrice } from "../lib/perp-match";
+export { perpMatchesPrice } from "../lib/perp-match";
 
 export function usePerpSymbols(enabled = true) {
   return useQuery<PerpSymbols>({

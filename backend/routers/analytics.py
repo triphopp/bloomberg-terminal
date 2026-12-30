@@ -99,7 +99,6 @@ def _total_return(closes: pd.Series) -> float:
 def _max_drawdown(closes: pd.Series) -> tuple[float, str]:
     """Returns (max_drawdown_fraction, trough_date_str)."""
     arr = closes.values.astype(float)
-    peak = arr[0]
     max_dd = 0.0
     trough_idx = 0
     peak_run = arr[0]
