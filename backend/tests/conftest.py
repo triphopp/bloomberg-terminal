@@ -76,6 +76,14 @@ def _no_v7_quote_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_position_quotes():
+    """A price one test stubbed must not answer the next one (position_quotes.py)."""
+    import position_quotes
+    for kept in (position_quotes._price_cache, position_quotes._prev_cache, position_quotes._stale_quotes):
+        kept.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_dividend_dates(monkeypatch):
     """No test asks SETTRADE, Alpaca or Yahoo for a pay date (dividend_dates.py)."""
     import dividend_dates

@@ -10,6 +10,10 @@ import uuid
 
 import pytest
 
+import book_analytics
+import portfolio_options
+import position_quotes
+
 SYM = "AAA"
 
 
@@ -26,8 +30,10 @@ def pf(tmp_path, monkeypatch):
     importlib.reload(portfolio_currency)
     import routers.portfolio_v2 as mod
     importlib.reload(mod)
-    mod._batch_fetch_prices = lambda syms, *a, **k: {s: {"price": 12.0, "prev_close": 12.0} for s in syms}
-    mod.open_option_positions = lambda *a, **k: []
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices",
+                        lambda syms, *a, **k: {s: {"price": 12.0, "prev_close": 12.0} for s in syms})
+    for module in (mod, portfolio_options):
+        monkeypatch.setattr(module, "open_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, broker, country, currency, account_type) "
                      "VALUES ('th','TH','','TH','THB','equity')")
@@ -67,7 +73,7 @@ def costs(pf):
     book = pf.get_open_positions(account_id="th", base_currency="THB")
     acc = next(a for a in pf.get_summary(base_currency="THB", account_id="th")["accounts"]
                if a["account"]["id"] == "th")
-    _, open_rows = pf.analytics_rows("th", "THB")
+    _, open_rows = book_analytics.analytics_rows("th", "THB")
     from portfolio_currency import lot_cost
     return {
         "book": book["book"]["held"]["total"]["cost"],
@@ -170,11 +176,11 @@ def test_a_past_day_costs_what_had_been_paid_by_then(takeover, twin):
 
 
 def test_an_open_option_costs_its_premium_times_the_contract_size(pf, monkeypatch):
-    monkeypatch.setattr(pf, "open_option_positions", lambda *a, **k: [{
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [{
         "underlying": "NVDA", "account_id": "th", "currency": "USD", "quantity": -2, "multiplier": 100,
         "entry_price": 4.2, "entry_date": "2026-02-09", "cost_basis_native": -840.0}])
     from portfolio_currency import lot_cost
-    _, open_rows = pf.analytics_rows("th", "THB")
+    _, open_rows = book_analytics.analytics_rows("th", "THB")
     assert [lot_cost(r) for r in open_rows if r.get("instrument") == "option"] == [-840.0]
 
 

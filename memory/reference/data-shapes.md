@@ -532,7 +532,7 @@ already in the total, not a second term.
 
 **This is an ESTIMATE, not a balance.** Nothing posts to `cash_ledger` when a position closes —
 that table is hand-entered deposits and withdrawals, and NAV is deliberately independent of it
-(`_maybe_capture_nav`: "cash_ledger deposits are often incomplete"). The figure cannot see
+(`nav_capture.capture_today`: "cash_ledger deposits are often incomplete"). The figure cannot see
 commissions, taxes or margin interest that were never recorded.
 
 Computed in `/summary` rather than in the browser, because ANALYTICS, the header chip and the CASH

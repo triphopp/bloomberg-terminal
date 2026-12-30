@@ -87,17 +87,17 @@ def test_routes_refuse(api, method, path, body):
 @pytest.mark.parametrize("group", ["theme", "sector", "account"])
 def test_the_chart_answer_matches_its_model(book, group):  # noqa: F811
     app = FastAPI()
-    app.include_router(book["pv2"].router)
+    app.include_router(book["performance"].router)
     body = TestClient(app).get(f"/api/v2/portfolio/rotation?group={group}").json()
     out = api_schemas.RotationOut.model_validate(body)
     assert out.series, "empty answer — the contract checks nothing"
-    route = next(r for r in book["pv2"].router.routes if r.path.endswith("/rotation"))
+    route = next(r for r in book["performance"].router.routes if r.path.endswith("/rotation"))
     assert route.responses[200]["model"].__name__ == "RotationOut"
 
 
 def test_the_chart_names_what_is_held_and_not_placed(book):  # noqa: F811
     app = FastAPI()
-    app.include_router(book["pv2"].router)
+    app.include_router(book["performance"].router)
 
     def read():
         body = TestClient(app).get("/api/v2/portfolio/rotation?group=theme").json()

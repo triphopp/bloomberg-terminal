@@ -15,7 +15,7 @@ import uuid
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Optional
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Depends
 
@@ -24,7 +24,6 @@ import api_schemas
 import book_core
 import book_last
 import cash_entries
-import dividend_core
 from book_guard import book_guard
 from pydantic import BaseModel
 
@@ -36,7 +35,7 @@ from db import audit_reason, get_db
 import ledger
 import market_snapshots
 import period_lock
-import perf_core
+import position_quotes
 import sub_cash
 import trade_dates
 from trade_symbol import trade_yf_symbol
@@ -46,11 +45,6 @@ from portfolio_options import (
     capture_daily_greeks,
     closed_option_positions,
     open_option_positions,
-    option_cost_base,
-    option_currency,
-    option_multiplier,
-    option_pnl_attribution,
-    realized_option_pnl,
 )
 from portfolio_currency import (
     booked_thb_rate,
@@ -62,14 +56,11 @@ from portfolio_currency import (
     lot_cost,
     normalize_currency,
     realized_pnl_in_report,
-    entry_fee_in_report,
     report_currency,
+    to_float_or_zero,
     trade_currency,
     trade_value_in_report,
 )
-
-# ── Price cache — TTL 60s per symbol, THB rate TTL 120s ──────────────────────
-_price_cache: TTLCache = TTLCache(ttl=60,  maxsize=300)
 
 router = APIRouter(prefix="/api/v2/portfolio", dependencies=[Depends(book_guard)])
 
@@ -102,13 +93,6 @@ def _to_float(v) -> Optional[float]:
         return None
 
 
-def _to_float_or_zero(v) -> float:
-    try:
-        return float(v or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _fmt_date(v) -> Optional[str]:
     if v is None:
         return None
@@ -121,210 +105,6 @@ def _fmt_date(v) -> Optional[str]:
 def _position_currency(row: dict) -> str:
     """Compatibility alias; stored currency wins, inference is NULL-only."""
     return trade_currency(row)
-
-
-def _conv(amount: float, ccy: str, base: str, thb_per_usd: float) -> float:
-    """Compatibility wrapper for live THB/USD conversions."""
-    return convert_amount(amount, ccy, base, stored_thb_rate=thb_per_usd)
-
-
-_prev_cache: TTLCache = TTLCache(ttl=300, maxsize=300)
-
-# Stale-while-revalidate layer: last known good quote per symbol.
-# When the 60s TTL cache misses but a stale value exists, we serve the stale
-# value immediately and refresh in a background thread — so page loads never
-# block on yfinance after the very first fetch of a symbol.
-#
-# Entries carry the local date they were captured on. Serving a quote across a
-# date boundary is NOT acceptable: day P&L is (price - prev_close), and a
-# yesterday-stamped pair yields yesterday's move, which then sits on screen
-# looking like today's. Past midnight the stale value is dropped and the caller
-# blocks on a real fetch instead. Within a day, stale-serving is still free.
-_stale_quotes: dict[str, dict] = {}
-_stale_lock = threading.Lock()
-_refresh_inflight: set[str] = set()
-
-
-def _today_key() -> str:
-    """Local calendar date, the granularity at which prev_close rolls over."""
-    return datetime.now().strftime("%Y-%m-%d")
-
-
-def _pick_prev_close(snap) -> Optional[float]:
-    """Previous REGULAR close, preferring Yahoo's own field.
-
-    ``previous_close`` is derived by yfinance from its price history and can
-    disagree with the real prior close (AAPL 2026-07-31: 312.33 vs 333.43),
-    which silently skews every day-change figure. Prefer
-    ``regular_market_previous_close`` and keep the derived one as the fallback
-    for symbols where Yahoo leaves it empty (many indices report NaN).
-    """
-    for attr in ("regular_market_previous_close", "previous_close"):
-        val = getattr(snap, attr, None)
-        try:
-            num = float(val) if val is not None else None
-        except (TypeError, ValueError):
-            num = None
-        # NaN != NaN — the cheapest way to reject the NaN yfinance hands back.
-        if num is not None and num == num and num > 0:
-            return num
-    return None
-
-
-def _fetch_one_quote(sym: str) -> dict:
-    """Fetch a single symbol's quote via fast_info.
-
-    Returns {"price", "prev_close", "timezone"}.
-    """
-    try:
-        info = market_data.get_fast_info(sym)
-        price = getattr(info, "last_price", None) or getattr(info, "regular_market_price", None)
-        return {"price": float(price) if price else None,
-                "prev_close": _pick_prev_close(info),
-                "timezone": getattr(info, "timezone", None),
-                "exchange": getattr(info, "exchange", None)}
-    except Exception as exc:
-        logger.warning("quote %s: %s", sym, exc)
-        return {"price": None, "prev_close": None, "timezone": None, "exchange": None}
-
-
-def _store_quote(sym: str, price, prev, tz=None, exchange=None) -> None:
-    if price:
-        _price_cache.set(sym, price)
-    if prev:
-        _prev_cache.set(sym, prev)
-    if price or prev:
-        with _stale_lock:
-            prior = _stale_quotes.get(sym) or {}
-            _stale_quotes[sym] = {
-                "price": price,
-                "prev_close": prev,
-                # Venue and its timezone never change for a symbol, so keep the
-                # last known ones when a refresh happens not to carry them.
-                "timezone": tz or prior.get("timezone"),
-                "exchange": exchange or prior.get("exchange"),
-                "day": _today_key(),
-            }
-
-
-def _get_fresh_stale(sym: str) -> Optional[dict]:
-    """Last-known quote, but only if captured today. None once the date rolls."""
-    with _stale_lock:
-        entry = _stale_quotes.get(sym)
-        if entry is None:
-            return None
-        if entry.get("day") != _today_key():
-            # Yesterday's pair would render as yesterday's day move. Drop it so
-            # the caller does a blocking fetch and the row is right immediately.
-            _stale_quotes.pop(sym, None)
-            return None
-        return {
-            "price": entry.get("price"),
-            "prev_close": entry.get("prev_close"),
-            "timezone": entry.get("timezone"),
-            "exchange": entry.get("exchange"),
-        }
-
-
-def _fetch_symbols_now(to_fetch: list[str]) -> dict[str, dict]:
-    """Blocking fetch: batch download, then parallel per-symbol fallback."""
-    result: dict[str, dict] = {}
-    try:
-        batch = market_data.download_quotes(to_fetch)
-        for sym in to_fetch:
-            snap = batch.quotes.get(sym) if hasattr(batch, "quotes") else None
-            price = snap.last_price if snap else None
-            prev = _pick_prev_close(snap) if snap else None
-            tz = getattr(snap, "timezone", None) if snap else None
-            exch = getattr(snap, "exchange", None) if snap else None
-            result[sym] = {"price": price, "prev_close": prev, "timezone": tz, "exchange": exch}
-            _store_quote(sym, price, prev, tz, exch)
-    except Exception as exc:
-        logger.warning("batch quotes, %d symbols: %s", len(to_fetch), exc)
-
-    # Fill missing with individual fallback — parallel, not one-at-a-time.
-    # A row needs BOTH price and prev_close: with prev_close missing, day P&L
-    # silently renders as "—" even though the price came through fine.
-    missing = [
-        s
-        for s in to_fetch
-        if result.get(s, {}).get("price") is None or result.get(s, {}).get("prev_close") is None
-    ]
-    if missing:
-        with ThreadPoolExecutor(max_workers=min(8, len(missing))) as ex:
-            for sym, q in zip(missing, ex.map(call_origin.carry(_fetch_one_quote), missing)):
-                # Merge, never replace: the batch may have supplied one of the
-                # two fields, and a failed fallback returns None for both.
-                prior = result.get(sym) or {}
-                merged = {
-                    "price": q.get("price") if q.get("price") is not None else prior.get("price"),
-                    "prev_close": (
-                        q.get("prev_close")
-                        if q.get("prev_close") is not None
-                        else prior.get("prev_close")
-                    ),
-                    "timezone": q.get("timezone") or prior.get("timezone"),
-                    "exchange": q.get("exchange") or prior.get("exchange"),
-                }
-                result[sym] = merged
-                _store_quote(sym, merged["price"], merged["prev_close"],
-                             merged["timezone"], merged["exchange"])
-    return result
-
-
-def _refresh_in_background(symbols: list[str]) -> None:
-    """Kick off a daemon thread to refresh quotes; coalesces duplicate requests."""
-    with _stale_lock:
-        todo = [s for s in symbols if s not in _refresh_inflight]
-        _refresh_inflight.update(todo)
-    if not todo:
-        return
-
-    def _run():
-        try:
-            _fetch_symbols_now(todo)
-        finally:
-            with _stale_lock:
-                _refresh_inflight.difference_update(todo)
-
-    threading.Thread(target=call_origin.carry(_run, behind=True), daemon=True).start()
-
-
-def _batch_fetch_prices(symbols: list[str]) -> dict[str, dict]:
-    """Batch-fetch current prices + prev_close for multiple yfinance symbols.
-    Returns dict[sym] = {"price": float|None, "prev_close": float|None}.
-    Fresh-cache hit → served as-is. TTL-expired but stale value known → stale
-    served instantly + background refresh. Never-seen symbols, and symbols whose
-    only known value is from a previous day → blocking fetch.
-    """
-    result: dict[str, dict] = {}
-    cold: list[str] = []      # never seen (or last seen yesterday) — must block
-    stale_syms: list[str] = []  # expired but have a last-known value from today
-
-    for sym in symbols:
-        cached_price = _price_cache.get(sym)
-        if cached_price is not None:
-            known = _get_fresh_stale(sym) or {}
-            result[sym] = {
-                "price": cached_price,
-                "prev_close": _prev_cache.get(sym),
-                "timezone": known.get("timezone"),
-                "exchange": known.get("exchange"),
-            }
-            continue
-        stale = _get_fresh_stale(sym)
-        if stale is not None:
-            result[sym] = dict(stale)
-            stale_syms.append(sym)
-        else:
-            cold.append(sym)
-
-    if stale_syms:
-        _refresh_in_background(stale_syms)
-    if cold:
-        result.update(_fetch_symbols_now(cold))
-
-    return result
 
 
 def _get_thb_per_usd() -> float:
@@ -764,7 +544,7 @@ def list_trades(
                 trade["price_entry_base"] = round(
                     trade_value_in_report(
                         trade,
-                        _to_float_or_zero(trade.get("price_entry")),
+                        to_float_or_zero(trade.get("price_entry")),
                         base,
                         when="entry",
                         conn=conn,
@@ -775,7 +555,7 @@ def list_trades(
                     trade["price_exit_base"] = round(
                         trade_value_in_report(
                             trade,
-                            _to_float_or_zero(trade.get("price_exit")),
+                            to_float_or_zero(trade.get("price_exit")),
                             base,
                             when="exit",
                             conn=conn,
@@ -1536,9 +1316,9 @@ def get_takeover(account_id: Optional[str] = Query(None), base_currency: str = Q
     lots, totals = [], {"original_cost": 0.0, "transfer_value": 0.0, "inherited_pnl": 0.0,
                         "realized_since": 0.0}
     for t in rows:
-        vol = _to_float_or_zero(t["volume"])
-        orig = _to_float_or_zero(t["original_price_entry"]) * vol
-        xfer = _to_float_or_zero(t["transfer_price_entry"]) * vol
+        vol = to_float_or_zero(t["volume"])
+        orig = to_float_or_zero(t["original_price_entry"]) * vol
+        xfer = to_float_or_zero(t["transfer_price_entry"]) * vol
         ccy = _position_currency(t)
         conv = lambda v: round(convert_amount(v, ccy, base_currency, date=t["date_entry"]), 2)
         closed = t["win_loss"] != "P"
@@ -2199,7 +1979,7 @@ def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> d
     with ThreadPoolExecutor(max_workers=2) as pool:
         fx_f = pool.submit(call_origin.carry(_get_thb_per_usd))
         options_f = pool.submit(call_origin.carry(open_option_positions), account_id, base_currency)
-        price_lookup = _batch_fetch_prices(list(yf_sym_map.keys()))
+        price_lookup = position_quotes.batch_fetch_prices(list(yf_sym_map.keys()))
     thb_per_usd = fx_f.result()
     options = options_f.result()
 
@@ -2361,11 +2141,11 @@ def get_allocation_detail(
         sym = str(pos.get("symbol") or "").upper()
         if not sym:
             continue
-        vol = _to_float_or_zero(pos.get("volume"))
+        vol = to_float_or_zero(pos.get("volume"))
         cost_native = lot_cost(pos)
         override = overrides.get((pos.get("account_id"), sym))
         if override is not None:
-            cost_native = _to_float_or_zero(override) * vol
+            cost_native = to_float_or_zero(override) * vol
         cost_base = trade_value_in_report(pos, cost_native, base_currency, when="entry")
 
         price = pos.get("current_price")
@@ -2468,16 +2248,16 @@ def get_allocation_detail(
                 "_premium_lots": 0,
             }
         row["lots"] += 1
-        row["volume"] += _to_float_or_zero(lot.get("quantity"))
-        row["cost_base"] += _to_float_or_zero(lot.get("cost_basis_base"))
-        row["market_value"] += _to_float_or_zero(lot.get("market_value_base"))
+        row["volume"] += to_float_or_zero(lot.get("quantity"))
+        row["cost_base"] += to_float_or_zero(lot.get("cost_basis_base"))
+        row["market_value"] += to_float_or_zero(lot.get("market_value_base"))
         if lot.get("delta_notional_base") is None:
             # No delta means no defensible weight — fall back to premium value
             # and say so, rather than dropping the lot out of the book.
-            row["exposure_base"] += _to_float_or_zero(lot.get("market_value_base"))
+            row["exposure_base"] += to_float_or_zero(lot.get("market_value_base"))
             row["_premium_lots"] += 1
         else:
-            row["exposure_base"] += _to_float_or_zero(lot.get("delta_notional_base"))
+            row["exposure_base"] += to_float_or_zero(lot.get("delta_notional_base"))
             row["_delta_lots"] += 1
         if lot.get("mark_stale"):
             row["priced"] = False
@@ -2744,7 +2524,7 @@ def _session_last_good_get(yf_sym: str) -> Optional[dict]:
         entry = _session_last_good.get(yf_sym)
         if entry is None:
             return None
-        if entry.get("day") != _today_key():
+        if entry.get("day") != position_quotes.today_key():
             _session_last_good.pop(yf_sym, None)
             return None
         quote = dict(entry)
@@ -2803,7 +2583,7 @@ def _session_quote_from(yf_sym: str, raw: dict) -> dict:
     if quote["market_state"] is None:
         return _session_last_good_get(yf_sym) or quote
     with _session_lock:
-        _session_last_good[yf_sym] = {**quote, "day": _today_key()}
+        _session_last_good[yf_sym] = {**quote, "day": position_quotes.today_key()}
     return quote
 
 
@@ -3017,1225 +2797,6 @@ def get_summary(base_currency: str = Query("THB"), account_id: Optional[str] = Q
     }
 
 
-# ── Money-weighted returns (CAGR + XIRR, cost-based) ────────────────────────────
-
-def _parse_date(s) -> Optional[datetime]:
-    try:
-        return datetime.strptime(str(s)[:10], "%Y-%m-%d")
-    except Exception:
-        return None
-
-
-def _xirr(cashflows: list[tuple[datetime, float]]) -> Optional[float]:
-    """Annualized money-weighted IRR from dated (date, amount) flows.
-    Sign convention: outflows (buys) negative, inflows (sells/divs/mark-to-market)
-    positive. Newton–Raphson with a bisection fallback. Returns None if no sign
-    change (can't solve) or non-convergent.
-    """
-    if len(cashflows) < 2:
-        return None
-    amts = [cf[1] for cf in cashflows]
-    if not (any(a > 0 for a in amts) and any(a < 0 for a in amts)):
-        return None
-    t0 = min(cf[0] for cf in cashflows)
-    ys = [(cf[0] - t0).days / 365.0 for cf in cashflows]
-
-    def npv(r: float) -> float:
-        return sum(a / ((1.0 + r) ** y) for a, y in zip(amts, ys))
-
-    def dnpv(r: float) -> float:
-        return sum(-y * a / ((1.0 + r) ** (y + 1.0)) for a, y in zip(amts, ys))
-
-    # Newton
-    r = 0.1
-    ok = False
-    for _ in range(100):
-        d = dnpv(r)
-        if abs(d) < 1e-12:
-            break
-        rn = r - npv(r) / d
-        if rn <= -0.9999:
-            rn = -0.9999
-        if abs(rn - r) < 1e-8:
-            r, ok = rn, True
-            break
-        r = rn
-    if ok and abs(npv(r)) < 1.0:
-        return r
-
-    # Bisection fallback on [-0.9999, 10]
-    lo, hi = -0.9999, 10.0
-    flo, fhi = npv(lo), npv(hi)
-    if flo * fhi > 0:
-        return None
-    for _ in range(200):
-        mid = (lo + hi) / 2.0
-        fm = npv(mid)
-        if abs(fm) < 1e-7:
-            return mid
-        if flo * fm < 0:
-            hi = mid
-        else:
-            lo, flo = mid, fm
-    return (lo + hi) / 2.0
-
-
-# An annualised rate beyond this is almost never a return — it is a short span
-# compounded, or a cashflow the series is missing.
-_XIRR_EXTREME = 1.0  # ±100% a year
-_OPENING_BALANCE_RE = re.compile(r"opening balance|ยอดยกมา", re.IGNORECASE)
-
-
-def _xirr_flag(cashflows: list[tuple[datetime, float]], rate: Optional[float]) -> Optional[str]:
-    """Why an XIRR should not be read as a return, or None if it can be.
-
-    `inflow_before_outflow`: money came back before any was put in — the
-    series starts mid-story (buys or deposits that were never recorded), so the
-    solver treats the early inflows as free money and the rate explodes.
-    `extreme`: beyond ±100%/yr.
-    """
-    outs = [d for d, a in cashflows if a < 0]
-    ins = [d for d, a in cashflows if a > 0]
-    if outs and ins and min(ins) < min(outs):
-        return "inflow_before_outflow"
-    if rate is not None and abs(rate) > _XIRR_EXTREME:
-        return "extreme"
-    return None
-
-
-def _capital_xirr(aid: Optional[str], base_currency: str, now: datetime,
-                  hist: Optional[list[dict]] = None) -> dict:
-    """Money-weighted return of the MONEY the investor put in: deposits (−),
-    withdrawals (+), today's NAV (+). Blind to trade history, so a missing
-    buy cannot distort it — but an opening balance booked at cost can: losses
-    made before that date then look as if they happened after it.
-
-    `hist`: this book's /nav-history rows when the caller already has them
-    (only the last row is read); fetched otherwise. One connection for the
-    ledger and the cash EDIT offsets."""
-    scope = account_scope.account_of(aid)
-    with get_db() as conn:
-        _scope_sql, _scope_params = account_scope.accounts_where(aid)
-        active = {r["id"] for r in conn.execute(
-            f"SELECT id FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql}", _scope_params)}
-        rows = [dict(r) for r in conn.execute(
-            "SELECT account_id, date, investment, note FROM cash_ledger")]
-        adjustment_rows = cash_entries.adjustment_rows(conn)
-    rows = [r for r in rows if (r["account_id"] == scope if scope else r["account_id"] in active)]
-    cf: list[tuple[datetime, float]] = []
-    opening = False
-    for r in rows:
-        d = _parse_date(r.get("date"))
-        amt = _to_float_or_zero(r.get("investment"))
-        if d is None or amt == 0:
-            continue
-        # cash_ledger is THB; deposits are money OUT of the investor's pocket.
-        cf.append((d, -_conv(amt, "THB", base_currency, _get_thb_per_usd())))
-        opening = opening or bool(_OPENING_BALANCE_RE.search(r.get("note") or ""))
-    # Cash EDIT offsets are in today's NAV, so they must be flows here too —
-    # the same policy as GROWTH and the yearly periods. Left out, every
-    # unexplained difference (a withdrawal booked twice and re-pinned, FX on
-    # USD cash, an unrecorded deposit) would count as performance.
-    for a in adjustment_rows:
-        if not (a["account_id"] == scope if scope else a["account_id"] in active):
-            continue
-        d = _parse_date(a.get("date"))
-        amt = convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB",
-                             base_currency, date=a.get("date"))
-        if d is not None and amt:
-            cf.append((d, -amt))
-    if hist is None:
-        hist = get_nav_history(account_scope.label(aid), 3)
-    if not cf or not hist:
-        return {"xirr_capital_pct": None, "xirr_capital_flag": "no_ledger", "nav_now": None}
-    nav = convert_amount(_to_float_or_zero(hist[-1].get("nav_with_cash")), "THB", base_currency)
-    cf.append((now, nav))
-    rate = _xirr(cf)
-    flag = _xirr_flag(cf, rate) or ("opening_balance_at_cost" if opening else None)
-    return {
-        "xirr_capital_pct": round(rate * 100, 2) if rate is not None else None,
-        "xirr_capital_flag": flag,
-        # deposits − withdrawals + EDIT offsets
-        "net_deposited": round(-sum(a for _, a in cf[:-1]), 2),
-        "nav_now": round(nav, 2),
-    }
-
-
-# Shorter than this, an annualised rate is mostly noise — report the period only.
-_PERIOD_MIN_DAYS = 30
-
-
-def _period_returns(rows: list[dict], base_currency: str, today: Optional[str] = None) -> list[dict]:
-    """Money-weighted return per calendar year from NAV snapshots.
-
-    Each period starts from the NAV already in the book — the last snapshot of
-    the previous year, or the first of this one — treated as the money put in
-    on that day; then every change in invested capital and in cash EDIT
-    offsets between snapshots is a flow (the same flows GROWTH nets out), and
-    the period's last NAV comes back out. It never looks before the period, so
-    a trade history missing its early buys cannot distort it, and a year that
-    starts after the system settled is exact.
-
-    `rows` = /nav-history rows, oldest first (THB). The current year is the YTD.
-    """
-    pts = [r for r in rows if _to_float_or_zero(r.get("nav_with_cash")) > 0]
-    if len(pts) < 2:
-        return []
-    today = today or datetime.now().strftime("%Y-%m-%d")
-
-    def nav(r):
-        d = str(r["snapshot_date"])[:10]
-        return convert_amount(_to_float_or_zero(r["nav_with_cash"]), "THB", base_currency, date=d)
-
-    def cum(r):
-        d = str(r["snapshot_date"])[:10]
-        return convert_amount(
-            _to_float_or_zero(r.get("invested_capital")) + _to_float_or_zero(r.get("cash_adjustment")),
-            "THB", base_currency, date=d,
-        )
-
-    years = sorted({str(r["snapshot_date"])[:4] for r in pts})
-    out = []
-    for y in years:
-        inside = [r for r in pts if str(r["snapshot_date"])[:4] == y]
-        before = [r for r in pts if str(r["snapshot_date"])[:4] < y]
-        start = before[-1] if before else inside[0]
-        span = [start] + [r for r in inside if r is not start]
-        if len(span) < 2:
-            continue
-        cf = [(_parse_date(start["snapshot_date"]), -nav(start))]
-        net_flow = 0.0
-        for a, b in zip(span, span[1:]):
-            f = cum(b) - cum(a)
-            if abs(f) > 0.5:
-                cf.append((_parse_date(b["snapshot_date"]), -f))
-                net_flow += f
-        end = span[-1]
-        cf.append((_parse_date(end["snapshot_date"]), nav(end)))
-        days = (cf[-1][0] - cf[0][0]).days
-        rate = _xirr(cf) if days >= 1 else None
-        period = (1 + rate) ** (days / 365.0) - 1 if rate is not None and days > 0 else None
-        out.append({
-            "period": y,
-            "ytd": y == today[:4],
-            "start": str(start["snapshot_date"])[:10],
-            "end": str(end["snapshot_date"])[:10],
-            "days": days,
-            "start_nav": round(nav(start), 2),
-            "end_nav": round(nav(end), 2),
-            "net_flow": round(net_flow, 2),
-            # Annualising a few weeks is noise; the period figure still stands.
-            "xirr_pct": round(rate * 100, 2) if rate is not None and days >= _PERIOD_MIN_DAYS else None,
-            "period_pct": round(period * 100, 2) if period is not None else None,
-            "flag": _xirr_flag(cf, rate) if days >= _PERIOD_MIN_DAYS else "short_period",
-            # Any day in the period rebuilt from closes rather than captured.
-            "estimated": any(r.get("source") == "backfill" for r in span),
-        })
-    return out
-
-
-@router.get("/returns")
-def get_portfolio_returns(
-    account_id: Optional[str] = Query(None),
-    base_currency: str = Query("THB"),
-):
-    """Cost-based annualized returns: CAGR (time-weighted growth of deployed cost)
-    and XIRR (money-weighted, from actual dated cashflows). Per-account + total.
-    All flows normalized to `base_currency`.
-    """
-    base_currency = report_currency(base_currency)
-    where, params = [], []
-    _scope_sql, _scope_params = account_scope.where(account_id, "t.account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-    wsql = ("WHERE " + " AND ".join(where)) if where else ""
-
-    with get_db() as conn:
-        trades = [dict(r) for r in conn.execute(
-            "SELECT t.*, a.currency acc_currency, a.name acc_name "
-            "FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"{wsql} ORDER BY t.date_entry ASC",
-            params,
-        ).fetchall()]
-
-        dwhere, dparams = [], []
-        _scope_sql, _scope_params = account_scope.where(account_id, "d.account_id")
-        dwhere.append(_scope_sql)
-        dparams.extend(_scope_params)
-        dsql = ("WHERE " + " AND ".join(dwhere)) if dwhere else ""
-        divs = [dict(r) for r in conn.execute(
-            f"{dividend_core.ROWS_SQL} {dsql}", dparams).fetchall()]
-
-    thb_per_usd = _get_thb_per_usd()
-    now = datetime.now()
-
-    # Batch-fetch current prices for open positions
-    open_trades = [t for t in trades if (t.get("win_loss") or "P") == "P"]
-    idx_yf: dict[int, str] = {}
-    for i, t in enumerate(open_trades):
-        s = trade_yf_symbol(t)
-        if s:
-            idx_yf[i] = s
-    price_lookup = _batch_fetch_prices(list({s for s in idx_yf.values()}))
-    open_price: dict[int, Optional[float]] = {}
-    for i, t in enumerate(open_trades):
-        yf_sym = idx_yf.get(i)
-        q = price_lookup.get(yf_sym) if yf_sym else None
-        open_price[id(t)] = (q.get("price") if q else None)
-
-    # Per-account accumulators
-    class _Acc:
-        __slots__ = ("cf", "invested", "realized", "unrealized", "div",
-                     "first", "name")
-
-        def __init__(self):
-            self.cf: list[tuple[datetime, float]] = []
-            self.invested = 0.0
-            self.realized = 0.0
-            self.unrealized = 0.0
-            self.div = 0.0
-            self.first: Optional[datetime] = None
-            self.name = ""
-
-    accs: dict[str, _Acc] = {}
-
-    def _acc(aid: str, name: str) -> _Acc:
-        a = accs.get(aid)
-        if a is None:
-            a = _Acc()
-            a.name = name
-            accs[aid] = a
-        return a
-
-    for t in trades:
-        aid = t["account_id"]
-        a = _acc(aid, t.get("acc_name") or aid)
-        # Instrument's market currency (cross-market safe), not account currency.
-        vol = _to_float_or_zero(t.get("volume"))
-        cost_native = lot_cost(t)
-        cost = trade_value_in_report(t, cost_native, base_currency, when="entry")
-        d_entry = _parse_date(t.get("date_entry"))
-        if cost <= 0 or d_entry is None:
-            continue
-        a.invested += cost
-        a.first = d_entry if a.first is None else min(a.first, d_entry)
-        a.cf.append((d_entry, -cost))
-        fee = entry_fee_in_report(t, base_currency)
-        if fee:
-            a.realized -= fee
-            a.cf.append((d_entry, -fee))
-
-        if (t.get("win_loss") or "P") != "P":   # closed
-            pnl = realized_pnl_in_report(t, base_currency)
-            a.realized += pnl
-            d_exit = _parse_date(t.get("date_exit")) or d_entry
-            a.cf.append((d_exit, cost + pnl))
-        else:                                    # open → mark to market at now
-            px = open_price.get(id(t))
-            mv_native = (px * vol) if (px and vol) else cost_native
-            mv = trade_value_in_report(t, mv_native, base_currency, when="live")
-            if px and vol:
-                a.unrealized += mv - cost
-            a.cf.append((now, mv))
-
-    # Options are cashflows like any other lot: premium paid out at entry,
-    # proceeds back at exit, and open lots marked to market at `now`. A short
-    # lot's cost is negative (credit received), so it enters as a POSITIVE flow
-    # — the sign falls out of the arithmetic and must not be forced.
-    try:
-        opt_open = open_option_positions(account_id, base_currency)
-        opt_closed = closed_option_positions(account_id)
-    except Exception:
-        logger.exception("option valuation failed; returns report equities only")
-        opt_open, opt_closed = [], []
-
-    for o in opt_open:
-        aid = o.get("account_id") or ""
-        if aid not in accs:
-            continue
-        a = accs[aid]
-        cost = _to_float_or_zero(o.get("cost_basis_base"))
-        mv = _to_float_or_zero(o.get("market_value_base"))
-        d_entry = _parse_date(o.get("entry_date"))
-        if d_entry is None:
-            continue
-        if cost > 0:
-            # Only long premium is deployed capital; a short credit is not
-            # "invested", and counting it would understate every return ratio.
-            a.invested += cost
-        a.first = d_entry if a.first is None else min(a.first, d_entry)
-        a.cf.append((d_entry, -cost))
-        a.unrealized += mv - cost
-        a.cf.append((now, mv))
-
-    for o in opt_closed:
-        aid = o.get("account_id") or ""
-        if aid not in accs:
-            continue
-        a = accs[aid]
-        d_entry = _parse_date(o.get("entry_date"))
-        if d_entry is None:
-            continue
-        # One cashflow pair per MATCH, sized by the matched quantity — a lot
-        # closed in two halves deployed its capital once but returned it twice.
-        cost = option_cost_base(o, base_currency)
-        pnl = realized_option_pnl(o, base_currency)
-        if cost > 0:
-            a.invested += cost
-        a.first = d_entry if a.first is None else min(a.first, d_entry)
-        a.cf.append((d_entry, -cost))
-        a.realized += pnl
-        d_exit = _parse_date(o.get("exit_date")) or _parse_date(o.get("expiry")) or d_entry
-        a.cf.append((d_exit, cost + pnl))
-
-    # A dividend still to be paid is neither a return nor a cashflow yet.
-    paid = dividend_core.compute(divs, base_currency=base_currency, today=now.date().isoformat())
-    for aid, got in paid["accounts"].items():
-        if aid in accs:
-            accs[aid].div = got["received"]
-    for d, row in zip(divs, paid["rows"]):
-        if d["account_id"] in accs and row["received"] and row["total_base"]:
-            accs[d["account_id"]].cf.append((_parse_date(row["day"]) or now, row["total_base"]))
-
-    def _metrics(a: _Acc) -> dict:
-        invested = a.invested
-        end_value = invested + a.realized + a.unrealized + a.div
-        span_days = (now - a.first).days if a.first else 0
-        cagr = None
-        if invested > 0 and end_value > 0 and span_days >= 1:
-            cagr = (end_value / invested) ** (365.0 / span_days) - 1.0
-        xirr = _xirr(a.cf)
-        return {
-            "cagr_pct": round(cagr * 100, 2) if cagr is not None else None,
-            "xirr_pct": round(xirr * 100, 2) if xirr is not None else None,
-            # Raw rate kept; the flag says when not to read it as a return.
-            "xirr_flag": _xirr_flag(a.cf, xirr),
-            "simple_pct": round((end_value - invested) / invested * 100, 2) if invested > 0 else None,
-            "invested": round(invested, 2),
-            "end_value": round(end_value, 2),
-            "realized": round(a.realized, 2),
-            "unrealized": round(a.unrealized, 2),
-            "dividends": round(a.div, 2),
-            "holding_days": span_days,
-            "first_date": a.first.strftime("%Y-%m-%d") if a.first else None,
-        }
-
-    # Total = merge all accounts' cashflows + aggregates
-    total = _Acc()
-    for a in accs.values():
-        total.cf.extend(a.cf)
-        total.invested += a.invested
-        total.realized += a.realized
-        total.unrealized += a.unrealized
-        total.div += a.div
-        if a.first and (total.first is None or a.first < total.first):
-            total.first = a.first
-
-    def _with_capital(m: dict, aid: Optional[str]) -> dict:
-        # One /nav-history read per book: the periods need all of it, capital
-        # XIRR only its last row (it read a separate 3-row copy before).
-        try:
-            hist = get_nav_history(account_scope.label(aid), 100000)
-        except Exception:
-            logger.exception("nav history failed for %s", aid)
-            hist = None
-        try:
-            m = {**m, **_capital_xirr(aid, base_currency, now, hist)}
-        except Exception:
-            logger.exception("capital XIRR failed for %s", aid)
-            m = {**m, "xirr_capital_pct": None, "xirr_capital_flag": "error"}
-        try:
-            if hist is None:
-                raise RuntimeError("no nav history")
-            m["periods"] = _period_returns(hist, base_currency)
-        except Exception:
-            logger.exception("period returns failed for %s", aid)
-            m["periods"] = []
-        return m
-
-    return {
-        "base_currency": base_currency,
-        "thb_per_usd": thb_per_usd,
-        "total": _with_capital(_metrics(total), account_id),
-        "accounts": {
-            aid: {**_with_capital(_metrics(a), aid), "name": a.name} for aid, a in accs.items()
-        },
-    }
-
-
-# ── NAV snapshots (daily mark-to-market history) ────────────────────────────────
-
-def _maybe_capture_nav() -> None:
-    """Capture today's portfolio NAV once per day (capture-on-view and scheduled).
-
-    Writes one row per active account, an 'all' row for the personal book and
-    a 'fund:<id>' row for each fund, all in THB base. A fund account is never
-    part of 'all' (account_scope.py).
-
-    Two places get the day:
-      * `portfolio_nav_snapshots` — as before, for its existing readers;
-      * `nav_observed` + `nav_observed_positions` — the OBSERVED layer: the
-        first capture of the day, with each lot's quantity, cost and price.
-        Append-only; a later capture the same day never replaces it.
-    The arithmetic is `nav_core.mark` (Rust, or its Python twin).
-    Cheap no-op once today's rows exist. Never raises into callers.
-    """
-    try:
-        today = datetime.now().strftime("%Y-%m-%d")
-        with get_db() as conn:
-            accounts = {
-                a["id"]: dict(a)
-                for a in conn.execute(
-                    "SELECT id, currency, fund_id FROM portfolio_accounts WHERE is_active = 1"
-                ).fetchall()
-            }
-            if not accounts:
-                return
-            # Done for today when every book has its row in both layers. A fund
-            # created after the morning's capture would otherwise have no value
-            # for its first day, and its first deposit could not be priced later.
-            have = {r[0] for r in conn.execute(
-                "SELECT account_id FROM portfolio_nav_snapshots WHERE snapshot_date = ?", (today,))}
-            have &= {r[0] for r in conn.execute(
-                "SELECT book FROM nav_observed WHERE snapshot_date = ?", (today,))}
-            books = {account_scope.ALL} | {
-                account_scope.FUND_PREFIX + a["fund_id"] for a in accounts.values() if a.get("fund_id")}
-            if books <= have:
-                return
-
-            closed_rows = [
-                dict(r) for r in conn.execute(
-                    """SELECT t.*, a.currency acc_currency
-                       FROM trades t JOIN portfolio_accounts a ON a.id = t.account_id
-                       WHERE t.win_loss != 'P'"""
-                ).fetchall()
-            ]
-            invested_map = {
-                r["account_id"]: float(r["invested"] or 0)
-                for r in conn.execute(
-                    "SELECT account_id, SUM(COALESCE(investment,0)) invested "
-                    "FROM cash_ledger GROUP BY account_id"
-                ).fetchall()
-            }
-            dividend_rows = [
-                dict(r) for r in conn.execute(
-                    """SELECT d.*, a.currency acc_currency
-                       FROM dividends d JOIN portfolio_accounts a ON a.id = d.account_id"""
-                ).fetchall()
-            ]
-            open_rows = [
-                dict(r)
-                for r in conn.execute(
-                    """SELECT t.*, a.currency acc_currency
-                       FROM trades t JOIN portfolio_accounts a ON a.id = t.account_id
-                       WHERE t.win_loss = 'P'"""
-                ).fetchall()
-            ]
-
-        # Live prices for all open symbols, in one batch
-        yf_map: dict[int, Optional[str]] = {}
-        wanted: set[str] = set()
-        for i, p in enumerate(open_rows):
-            ys = trade_yf_symbol(p)
-            yf_map[i] = ys
-            if ys:
-                wanted.add(ys)
-        price_lookup = _batch_fetch_prices(list(wanted))
-        open_prices: list[Optional[float]] = []
-        for i, _p in enumerate(open_rows):
-            quote = price_lookup.get(yf_map.get(i)) if yf_map.get(i) else None
-            open_prices.append(quote.get("price") if quote else None)
-
-        # Options mark to market into the same NAV — without this the curve
-        # steps down by the whole option book the day a position is opened.
-        options_open: list[dict] = []
-        options_closed: list[dict] = []
-        try:
-            for o in open_option_positions(account_scope.EVERY, "THB"):
-                options_open.append({
-                    "account_id": o.get("account_id") or "",
-                    "cost_basis_base": _to_float_or_zero(o.get("cost_basis_base")),
-                    "market_value_base": _to_float_or_zero(o.get("market_value_base")),
-                })
-            for o in closed_option_positions(account_scope.EVERY):
-                options_closed.append({"account_id": o.get("account_id") or "",
-                                       "realized": realized_option_pnl(o, "THB")})
-        except Exception:
-            logger.exception("option valuation failed; NAV snapshot is equities only")
-
-        import nav_core
-        import nav_pipeline
-        import portfolio_currency as _pc
-
-        live_rate = _pc.live_usd_thb()
-        with get_db() as conn:
-            out = nav_core.mark(
-                conn, [{"id": aid, "fund_id": a.get("fund_id")} for aid, a in accounts.items()],
-                closed_rows, open_rows, open_prices, options_open, options_closed,
-                dividend_rows, invested_map, live_rate, today=today,
-            )
-            rows = [(r["account_id"], today, r["total_value"], r["open_cost_basis"],
-                     r["unrealized_pnl"], r["realized_pnl"], r["invested_capital"], r["dividends"])
-                    for r in out["rows"]]
-            conn.executemany("""
-                INSERT INTO portfolio_nav_snapshots
-                    (account_id, snapshot_date, total_value, open_cost_basis,
-                     unrealized_pnl, realized_pnl, invested_capital, dividends)
-                VALUES (?,?,?,?,?,?,?,?)
-                ON CONFLICT(account_id, snapshot_date) DO UPDATE SET
-                    total_value      = excluded.total_value,
-                    open_cost_basis  = excluded.open_cost_basis,
-                    unrealized_pnl   = excluded.unrealized_pnl,
-                    realized_pnl     = excluded.realized_pnl,
-                    invested_capital = excluded.invested_capital,
-                    dividends        = excluded.dividends
-            """, rows)
-
-            captured_at = datetime.now().isoformat(timespec="seconds")
-            version = nav_pipeline.trades_fingerprint(conn)
-            conn.executemany("""
-                INSERT OR IGNORE INTO nav_observed
-                    (book, snapshot_date, captured_at, total_value, open_cost_basis,
-                     unrealized_pnl, realized_pnl, trades_version, engine, origin)
-                VALUES (?,?,?,?,?,?,?,?,?,'capture')
-            """, [(r[0], today, captured_at, r[2], r[3], r[4], r[5], version, out["engine"])
-                  for r in rows])
-            by_lot = {str(p["id"]): (i, p) for i, p in enumerate(open_rows)}
-            pos_rows = []
-            for pos in out["positions"]:
-                i, p = by_lot[pos["lot_id"]]
-                is_usd = trade_currency(p) == "USD"
-                pos_rows.append((
-                    today, captured_at, p["account_id"], pos["lot_id"], str(p["symbol"]), yf_map.get(i),
-                    trade_currency(p), _to_float_or_zero(p.get("volume")), pos["cost_thb"],
-                    open_prices[i], live_rate if is_usd else None,
-                ))
-            conn.executemany("""
-                INSERT OR IGNORE INTO nav_observed_positions
-                    (snapshot_date, captured_at, account_id, lot_id, symbol, yf_symbol,
-                     currency, quantity, cost_thb, price, usd_thb)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            """, pos_rows)
-    except Exception:
-        logger.exception("NAV snapshot capture failed")
-
-
-@router.get("/options/attribution")
-def get_option_pnl_attribution(
-    account_id: Optional[str] = Query(None),
-    days: int = Query(30),
-):
-    """Greeks-based P&L attribution for the option book, in USD.
-
-    Splits each day's move into delta / gamma / theta / vega using the greeks
-    from the START of the day, with `residual` as whatever the linearisation
-    fails to explain. The split always sums to `actual` by construction — read
-    `explained_pct`, not the sum, to judge whether it described what happened.
-    """
-    return option_pnl_attribution(account_id, days)
-
-
-@router.get("/rotation", responses={200: {"model": api_schemas.RotationOut}})
-def get_portfolio_rotation(
-    account_id: Optional[str] = Query(None),
-    base_currency: Optional[str] = Query("USD"),
-    group: str = Query("theme", pattern="^(theme|sector|account)$"),
-    base_mode: str = Query("legacy", alias="base", pattern="^(legacy|none)$"),
-):
-    """Weekly open-lot cost by theme / sector / account — the book's own rotation map.
-
-    Entry cost at entry FX (same conversion as /trades?base_currency=…), so a
-    band only moves when a lot is opened or closed. See portfolio_rotation.py.
-    base=legacy (default) keeps Thai legacy lots apart in `base` so they do not
-    set the scale of the mix; base=none buckets them like any other lot.
-    `options` = weekly option activity (premium, realized, delta notional).
-    `placements` = every symbol traded and its row; `placed: false` + `open` is
-    what the chart asks the user about (portfolio_themes.py).
-    """
-    import portfolio_rotation as pr
-    import portfolio_themes
-
-    placed = portfolio_themes.load()
-
-    base = report_currency(base_currency)
-    where, params = [], []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-    sql = "SELECT * FROM trades" + (" WHERE " + " AND ".join(where) if where else "")
-    with get_db() as conn:
-        trades = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        names = {
-            r["id"]: r["name"]
-            for r in conn.execute("SELECT id, name FROM portfolio_accounts").fetchall()
-        }
-
-        def cost_of(t: dict) -> float:
-            return trade_value_in_report(t, abs(lot_cost(t)), base, when="entry", conn=conn)
-
-        if group == "theme":
-            key_of = lambda t: pr.theme_of(t, placed)  # noqa: E731
-            order = [*portfolio_themes.theme_names(placed), portfolio_themes.UNPLACED]
-        elif group == "sector":
-            key_of, order = (lambda t: pr.sector_of(t, placed)), None
-        else:
-            key_of, order = (lambda t: names.get(t.get("account_id"), t.get("account_id") or "?")), None
-        out = pr.build_rotation(trades, key_of, cost_of, order=order,
-                                is_base=(lambda t: pr.is_legacy(t, placed)) if base_mode == "legacy" else None)
-
-        # Options bucket by their underlying: its theme, the sector its stock
-        # lots carry, or the account.
-        clean = portfolio_themes.clean_symbol
-        row_of: dict[str, str] = {}
-        open_symbols: set[str] = set()
-        for t in sorted(trades, key=lambda t: str(t.get("date_entry") or "")):
-            sym = clean(t.get("symbol"))
-            if group != "sector" or sym not in row_of or key_of(t) != "UNKNOWN":
-                row_of[sym] = key_of(t)
-            if not t.get("date_exit") and t.get("win_loss") not in ("W", "L"):
-                open_symbols.add(sym)
-
-        def opt_key(row: dict) -> str:
-            if group == "account":
-                return names.get(row.get("account_id"), row.get("account_id") or "?")
-            u = clean(row.get("underlying"))
-            return row_of.setdefault(u, key_of({"symbol": u}))
-
-        o_sql, o_params = account_scope.where(account_id, "t.account_id")
-        o_rows = [dict(r) for r in conn.execute(
-            "SELECT t.trade_id, t.account_id, t.trade_date, t.action, t.side, t.quantity, "
-            "t.price, t.exchange_rate, c.underlying, c.multiplier, c.currency, "
-            "g.delta, g.spot "
-            "FROM option_trades t JOIN option_contracts c USING(contract_id) "
-            "LEFT JOIN option_trade_greeks g ON g.trade_id = t.trade_id "
-            f"WHERE {o_sql}", o_params).fetchall()]
-        r_sql, r_params = account_scope.where(account_id, "v.account_id")
-        realized_by_close: dict[str, Optional[float]] = {}
-        for r in conn.execute(f"SELECT v.* FROM v_option_realized v WHERE {r_sql}", r_params):
-            r = dict(r)
-            cid = r["close_trade_id"]
-            if r.get("realized_pnl") is None:
-                realized_by_close.setdefault(cid, None)
-                continue
-            realized_by_close[cid] = (realized_by_close.get(cid) or 0.0) + realized_option_pnl(r, base)
-
-        events = []
-        for r in o_rows:
-            day = str(r.get("trade_date") or "")[:10]
-            qty = _to_float_or_zero(r.get("quantity"))
-            mult = option_multiplier(r)
-            ccy = option_currency(r)
-            sign = 1.0 if str(r.get("side") or "").upper() == "BUY" else -1.0
-            conv = lambda v: convert_amount(  # noqa: E731
-                v, ccy, base, date=day or None, stored_thb_rate=r.get("exchange_rate"), conn=conn)
-            ev = {"date": day, "key": opt_key(r), "underlying": str(r.get("underlying") or "").upper()}
-            if str(r.get("action") or "").upper() == "OPEN":
-                ev["kind"] = "open"
-                ev["premium"] = conv(sign * _to_float_or_zero(r.get("price")) * qty * mult)
-                if r.get("delta") is not None and r.get("spot"):
-                    ev["delta_notional"] = conv(sign * float(r["delta"]) * qty * mult * float(r["spot"]))
-            else:
-                ev["kind"] = "close"
-                ev["realized"] = realized_by_close.get(r["trade_id"])
-            events.append(ev)
-        out["options"] = pr.option_lane(out["weeks"], events)
-    out.update({"base_currency": base, "group": group, "basis": "open_lot_entry_cost",
-                "base_mode": base_mode, "views": {},
-                "placements": [] if group == "account" else pr.placements(row_of, open_symbols, group, placed),
-                "choices": [] if group == "account" else pr.choices(group, placed)})
-    if group == "theme":
-        out["views"] = {portfolio_themes.BASE_THEME: portfolio_themes.BASE_VIEW,
-                        portfolio_themes.UNPLACED: portfolio_themes.UNPLACED_VIEW,
-                        **{t["name"]: t["view"] for t in placed["themes"]}}
-    return out
-
-
-def _basis(value) -> str:
-    """'observed' (default) or 'restated'. Internal callers pass nothing and get
-    FastAPI's Query object, which also means the default."""
-    return "restated" if isinstance(value, str) and value.strip().lower() == "restated" else "observed"
-
-
-@router.post("/nav/capture")
-def post_nav_capture():
-    """Run the daily NAV pipeline in THIS process (scripts/capture_nav.py calls it
-    when the backend is up, so Yahoo is reached through one gate, not two)."""
-    import nav_pipeline
-    return nav_pipeline.daily(who="scheduled")
-
-
-@router.post("/nav/restate")
-def post_nav_restate():
-    """Rebuild the RESTATED history now from local data (no network)."""
-    import nav_pipeline
-    with get_db() as conn:
-        return nav_pipeline.restate(conn, trigger="manual")
-
-
-@router.get("/nav/restatements")
-def get_nav_restatements(limit: int = Query(20)):
-    """The last rebuilds: when, why, how much moved."""
-    with get_db() as conn:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM nav_restatement_log ORDER BY id DESC LIMIT ?", (max(1, min(limit, 500)),))]
-    for r in rows:
-        try:
-            r["unpriced"] = json.loads(r.get("unpriced") or "{}")
-        except ValueError:
-            r["unpriced"] = {}
-    return rows
-
-
-@router.get("/nav-history")
-def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(365),
-                    basis: str = Query("observed")):
-    """Daily NAV time series (THB base) for charting total asset value.
-
-    `basis`:
-      observed  — `portfolio_nav_snapshots`, what was captured on the day
-                  (plus the old backfill rows). Funds price deposits from it.
-      restated  — `nav_restated`, every day rebuilt from today's trades and
-                  daily closes (rebuilt first if the trades changed). Each row
-                  also says whether an observation exists that day and its
-                  value (`observed_total_value`). Falls back to observed when
-                  nothing has been restated yet.
-
-    `total_value` is holdings only (what the snapshot stores). A sale turns
-    holdings into cash, so charting holdings alone dips on every sell and jumps
-    back on the next buy. Each row therefore also carries `cash_balance` —
-    invested + realized + dividends − open cost, the same derivation as
-    /summary, plus reconciliation offsets dated on or before that day, plus
-    `cash_fx_reval` (the FX gain on foreign-currency wallet cash since the
-    ledger cutover, `cash_fx.py`) — and `nav_with_cash`, the number that should
-    NOT move when you trade.
-    """
-    aid = account_scope.label(account_id)
-    one = account_scope.account_of(account_id)
-    basis = _basis(basis)
-    rows = []
-    if basis == "restated":
-        import nav_pipeline
-        nav_pipeline.restate_if_stale(trigger="view")
-    with get_db() as conn:
-        if basis == "restated":
-            rows = conn.execute(
-                """SELECT r.snapshot_date, r.total_value, r.open_cost_basis, r.unrealized_pnl,
-                          r.realized_pnl, 0 AS invested_capital, 0 AS dividends,
-                          'restated' AS source, r.unpriced_lots,
-                          o.total_value AS observed_total_value,
-                          o.open_cost_basis AS observed_cost_basis,
-                          o.realized_pnl AS observed_realized_pnl,
-                          o.origin AS observed_origin
-                   FROM nav_restated r
-                   LEFT JOIN nav_observed o ON o.book = r.book AND o.snapshot_date = r.snapshot_date
-                   WHERE r.book = ?
-                   ORDER BY r.snapshot_date DESC LIMIT ?""",
-                (aid, max(1, days)),
-            ).fetchall()
-        if not rows:
-            basis = "observed"
-            rows = conn.execute(
-                """SELECT snapshot_date, total_value, open_cost_basis, unrealized_pnl,
-                          realized_pnl, invested_capital, dividends, source
-                   FROM portfolio_nav_snapshots
-                   WHERE account_id = ?
-                   ORDER BY snapshot_date DESC LIMIT ?""",
-                (aid, max(1, days)),
-            ).fetchall()
-        # The accounts this book is made of: the one named, or the active
-        # accounts of the personal book / of the fund.
-        _scope_sql, _scope_params = account_scope.accounts_where(account_id)
-        active = {one} if one else {r["id"] for r in conn.execute(
-            f"SELECT id FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql}", _scope_params
-        ).fetchall()}
-        adjustments = [
-            a for a in cash_entries.adjustment_rows(conn)
-            if a["account_id"] in active
-        ]
-        dividend_rows = [
-            dict(d) for d in conn.execute(
-                """SELECT d.account_id, d.total_received, d.currency, d.pay_date, d.ex_date,
-                          a.currency acc_currency
-                   FROM dividends d JOIN portfolio_accounts a ON a.id = d.account_id"""
-            ).fetchall()
-            if d["account_id"] in active
-        ]
-        ledger_rows = [
-            dict(r) for r in conn.execute(
-                "SELECT account_id, date, investment FROM cash_ledger"
-            ).fetchall()
-            if r["account_id"] in active
-        ]
-        # USD (any non-THB) cash revalued at each day's rate — the derived cash
-        # below holds every amount at the rate of the day it moved (cash_fx.py);
-        # an account set from the broker reads its wallets from that day on.
-        import broker_opening
-        fx_reval, opening_flow = broker_opening.nav_cash(
-            conn, active, [str(r["snapshot_date"])[:10] for r in rows], adjustments, basis)
-    # Invested capital is re-derived from TODAY's cash_ledger by date, for the
-    # same reason as dividends below. The snapshot froze whatever the ledger
-    # said at capture: a withdrawal typed in after today's capture never showed
-    # at all, and a deposit backdated to 07-09 landed on 07-15 (the next
-    # capture) — so GROWTH's deposit/withdrawal marks were on the wrong day or
-    # missing. cash_ledger is THB; transfers between two active accounts net to
-    # zero under ALL, as they should.
-    flow_events = sorted(
-        (str(r.get("date") or "")[:10], _to_float_or_zero(r.get("investment")))
-        for r in ledger_rows
-    )
-    # Dividends are re-derived from TODAY's table by pay date instead of read from
-    # the snapshot. A snapshot stores whatever the table said on capture day, so a
-    # restatement (2026-07-28: USD dividends re-tagged, cumulative 40k → 147k THB)
-    # or a backfilled old dividend landed as one day's "return" on the next
-    # capture. Same THB conversion as _maybe_capture_nav.
-    days_shown = [str(r["snapshot_date"])[:10] for r in rows]
-    dividends_by = dict(zip(days_shown, dividend_core.compute(dividend_rows, days=days_shown)["by_day"]))
-    out = []
-    for r in reversed(rows):
-        row = dict(r)
-        day = str(row["snapshot_date"])[:10]
-        row["invested_stored"] = row.get("invested_capital")
-        row["invested_capital"] = round(sum(v for d, v in flow_events if d and d <= day), 2)
-        # Capital dated strictly before this snapshot (e.g. a weekend transfer
-        # valued on the Monday) — /nav-index treats that part as start-of-day.
-        row["invested_before_day"] = round(sum(v for d, v in flow_events if d and d < day), 2)
-        row["dividends_stored"] = row.get("dividends")
-        row["dividends"] = round(dividends_by[day], 2)
-        # Each offset at the rate of its own date, like every other amount in
-        # this sum. At the snapshot's date it was revalued daily, and /nav-index
-        # read that drift as a deposit or withdrawal (±฿10–130 flows on days
-        # nothing moved); the FX on cash is `cash_fx_reval` below.
-        adj = sum(
-            convert_amount(_to_float_or_zero(a.get("amount")), a.get("currency") or "THB", "THB",
-                           date=str(a.get("date") or "")[:10] or day)
-            for a in adjustments if str(a.get("date") or "")[:10] <= day
-        ) + opening_flow.get(day, 0.0)
-        reval = fx_reval.get(day, 0.0)
-        row["cash_fx_reval"] = reval
-        cash = (
-            _to_float_or_zero(row.get("invested_capital"))
-            + _to_float_or_zero(row.get("realized_pnl"))
-            + _to_float_or_zero(row.get("dividends"))
-            - _to_float_or_zero(row.get("open_cost_basis"))
-            + adj
-            + reval
-        )
-        row["cash_balance"] = round(cash, 2)
-        row["nav_with_cash"] = round(_to_float_or_zero(row.get("total_value")) + cash, 2)
-        row["basis"] = basis
-        if basis == "restated":
-            obs = row.get("observed_total_value")
-            row["observed"] = obs is not None
-            # The observed NAV with the SAME cash derivation, so the two differ
-            # only by holdings value, cost and realized as each layer saw them.
-            if obs is not None:
-                obs_cash = (cash + _to_float_or_zero(row.get("open_cost_basis"))
-                            - _to_float_or_zero(row.get("observed_cost_basis"))
-                            - _to_float_or_zero(row.get("realized_pnl"))
-                            + _to_float_or_zero(row.get("observed_realized_pnl")))
-                row["observed_nav_with_cash"] = round(_to_float_or_zero(obs) + obs_cash, 2)
-                row["restate_gap_pct"] = (
-                    round((row["nav_with_cash"] / row["observed_nav_with_cash"] - 1) * 100, 3)
-                    if row["observed_nav_with_cash"] else None)
-        # Everything that moved NAV without being a return: deposits/withdrawals
-        # (invested_capital) plus dated reconciliation offsets. /nav-index
-        # differences this to strip external cash flows out of the curve.
-        row["cash_adjustment"] = round(adj, 2)
-        out.append(row)
-    return out
-
-
-#: A restated day further than this from its observation is flagged: usually a
-#: trade entered after that day's capture (or never), not a price difference.
-RESTATE_GAP_FLAG_PCT = 0.5
-
-
-def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any], Optional[str]]:
-    """Daily closes of `symbol` that cover start … end → (Series by date, "1h" when
-    rebuilt from hourly bars else None); (None, None) when there is no such series.
-
-    Yahoo sends one daily bar for ^SET.BK whatever the range, so a series that does
-    not cover the span goes through the repair the stock chart uses
-    (`history_fallback`). What still does not cover it is no benchmark at all: a bar
-    or two carried forward would draw a flat index and call the rest "excess".
-    """
-    import history_fallback
-    import pandas as pd
-    from routers import risk, stock
-
-    span_days = max((datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days + 5, 30)
-    frame = risk._fetch_close_frame([symbol], span_days)
-    if not frame.empty and symbol in frame.columns:
-        closes = frame[symbol].dropna()
-        if history_fallback.covers(closes, start, end):
-            return closes, None
-
-    period = "1y" if (datetime.now() - datetime.strptime(start, "%Y-%m-%d")).days < 350 else "2y"
-    try:
-        daily = stock.get_history(symbol, period, "1d", ttl=300)
-    except Exception as exc:  # the hourly bars may still answer
-        logger.warning("benchmark %s daily bars: %s", symbol, exc)
-        daily = pd.DataFrame(columns=history_fallback.OHLCV)
-    filled, source = stock._fill_short_history(symbol, daily, period, "1d")
-    if source is None:
-        return None, None
-    closes = filled["Close"].dropna()
-    closes.index = pd.DatetimeIndex(closes.index).tz_localize(None).normalize()
-    return (closes, source) if history_fallback.covers(closes, start, end) else (None, None)
-
-
-@router.get("/nav-index", responses={200: {"model": api_schemas.NavIndexOut}})
-def get_nav_index(
-    account_id: Optional[str] = Query(None),
-    days: int = Query(365),
-    benchmark: str = Query("SPY"),
-    base_currency: str = Query("THB"),
-    basis: str = Query("observed"),
-):
-    """Time-weighted equity curve of the book, rebased to 100, against an index.
-
-    `basis` as /nav-history: the observed snapshots or the restated rebuild.
-
-    Raw NAV cannot be compared with an index: a deposit lifts it and a
-    withdrawal drops it, neither of which is performance. So each day's return
-    is taken net of that day's external flow,
-
-        r_t = (NAV_t - flow_t - NAV_{t-1}) / (NAV_{t-1} + before_t)
-
-    with `flow_t` = the change in invested capital plus any reconciliation
-    offset dated that day, `before_t` = the part of that capital dated before
-    day t (no snapshot in between — it was invested at the open), and the
-    curve is the geometric product of those — time-weighted, which is what an
-    index is. Gaps in the snapshot series (a day
-    nobody opened the terminal) are linked across rather than interpolated.
-
-    The benchmark is translated into `base_currency` before it is rebased, so a
-    THB book is not compared with a USD index's FX move. Both lines start at 100
-    on the first snapshot that has a NAV. `benchmark_resampled_from` = "1h" when
-    the index's daily closes were rebuilt from hourly bars (`_benchmark_closes`).
-    """
-    base = report_currency(base_currency)
-    benchmark = (benchmark or "").strip().upper()
-    rows = get_nav_history(account_id, days, _basis(basis))
-    used_basis = rows[0].get("basis", "observed") if rows else _basis(basis)
-
-    # The TWR loop (bt_core::perf::nav_index, or its Python twin in perf_core).
-    idx = perf_core.nav_index(rows, base, RESTATE_GAP_FLAG_PCT)
-    points: list[dict] = idx.pop("points")
-    out = {
-        "benchmark": benchmark,
-        "benchmark_currency": None,
-        "benchmark_available": False,
-        "benchmark_resampled_from": None,
-        "base_currency": base,
-        "points": points,
-        **idx,
-        "bench_pct": None,
-        "excess_pct": None,
-        "basis": used_basis,
-    }
-    if len(points) < 2:
-        out["note"] = "ต้องมี snapshot อย่างน้อย 2 วันถึงจะมีเส้นผลตอบแทน"
-        return out
-    # An empty benchmark = the caller draws no index line (GROWTH); skip the download.
-    if not benchmark:
-        return out
-
-    try:
-        from routers.risk import FxHistoryMissing, _benchmark_currency, _fx_close
-
-        span_days = max(
-            (datetime.strptime(points[-1]["date"], "%Y-%m-%d")
-             - datetime.strptime(points[0]["date"], "%Y-%m-%d")).days + 5,
-            30,
-        )
-        series, resampled_from = _benchmark_closes(benchmark, points[0]["date"], points[-1]["date"])
-        if series is not None:
-            bccy = _benchmark_currency(benchmark)
-            out["benchmark_currency"] = bccy
-            # FX translation, ffill onto the snapshot days and the rebase to 100:
-            # bt_core::perf::bench_rebase (or its pandas twin in perf_core).
-            fx = _fx_close(bccy, base, span_days) if bccy != base else None
-            b = perf_core.bench_rebase([p["date"] for p in points], series, fx, out["port_twr_pct"])
-            for p, v in zip(points, b["bench_index"]):
-                p["bench_index"] = v
-            if b["available"]:
-                out["benchmark_available"] = True
-                out["benchmark_resampled_from"] = resampled_from
-                out["bench_pct"] = b["bench_pct"]
-                out["excess_pct"] = b["excess_pct"]
-    except FxHistoryMissing as exc:
-        out["note"] = f"No index line: {exc}"
-    except Exception:
-        logger.exception("nav-index benchmark leg failed")
-        out["note"] = "No index line: it could not be worked out"
-
-    return out
-
-
-# ── Analytics ─────────────────────────────────────────────────────────────────
-
-@router.get("/analytics")
-def get_analytics(account_id: Optional[str] = Query(None), base_currency: str = Query("THB")):
-    # NAV snapshot is capture-on-view but must not block the first viewer of the
-    # day — it marks every account to market (many yfinance calls).
-    threading.Thread(target=_maybe_capture_nav, daemon=True).start()
-    threading.Thread(target=capture_daily_greeks, daemon=True).start()
-    base_currency = report_currency(base_currency)
-    closed_rows, open_rows = analytics_rows(account_id, base_currency)
-    return perf_core.analytics(closed_rows, open_rows, base_currency)
-
-
-def analytics_rows(account_id: Optional[str], base_currency: str) -> tuple[list[dict], list[dict]]:
-    """The closed and open rows PORT → ANALYTICS aggregates (trades + options
-    folded in). Shared with the journal's DAY panel (`trade_journal.day`) so a
-    day there sums to exactly the heatmap cell it was opened from."""
-    base_currency = report_currency(base_currency)
-    where, params = ["t.win_loss != 'P'"], []
-    _scope_sql, _scope_params = account_scope.where(account_id, "t.account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-    open_where = ["t.win_loss = 'P'"]
-    open_params: list = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "t.account_id")
-    open_where.append(_scope_sql)
-    open_params.extend(_scope_params)
-    with get_db() as conn:
-        closed_rows = [dict(r) for r in conn.execute(
-            "SELECT t.*, COALESCE(a.name, t.account_id) acc_name, "
-            "a.currency acc_currency FROM trades t "
-            "LEFT JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(where)}",
-            params,
-        ).fetchall()]
-        open_rows = [dict(r) for r in conn.execute(
-            "SELECT t.*, a.currency acc_currency FROM trades t "
-            "LEFT JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(open_where)}",
-            open_params,
-        ).fetchall()]
-
-    # ── Options folded in as synthetic closed/open rows ───────────────────────
-    # Shaped to match a trade row so realized_pnl_in_report and the aggregates
-    # need no special case. `instrument` distinguishes them for callers that
-    # want equities only. One row per close↔open MATCH, which is the unit
-    # realized P&L is about — a partial close produces several against the same
-    # lot. Matches whose realized_pnl is NULL are skipped: the closing price was
-    # never recorded, and unknown is not break-even.
-    try:
-        for o in closed_option_positions(account_id):
-            if o.get("realized_pnl") is None:
-                continue
-            # `quantity` here is the matched size (unsigned); `direction` says
-            # whether the lot was long or short.
-            qty = _to_float_or_zero(o.get("quantity")) * (_to_float_or_zero(o.get("direction")) or 1.0)
-            mult = option_multiplier(o)
-            cost_native = _to_float_or_zero(o.get("entry_price")) * qty * mult
-            pnl_native = _to_float_or_zero(o.get("realized_pnl"))
-            under = str(o.get("underlying") or "").upper()
-            closed_rows.append({
-                "instrument": "option",
-                "option_trade_id": o.get("close_trade_id"),
-                "option_label": _option_label(o),
-                "price_exit": o.get("exit_price"),
-                "account_id": o.get("account_id"),
-                "acc_name": o.get("acc_name") or o.get("account_id"),
-                "acc_currency": o.get("acc_currency"),
-                "currency": option_currency(o),
-                "symbol": under,
-                "sector": o.get("sector") or "Options",
-                "strategy_name": "OPTION",
-                "note": o.get("note"),
-                "date_entry": str(o.get("entry_date") or "")[:10],
-                "date_exit": str(o.get("exit_date") or o.get("expiry") or "")[:10],
-                "volume": qty * mult,
-                "price_entry": _to_float_or_zero(o.get("entry_price")),
-                "amount": cost_native,
-                "pnl_amount": pnl_native,
-                "win_loss": "W" if pnl_native > 0 else "L",
-            })
-        for o in open_option_positions(account_id, base_currency, with_greeks=False):
-            open_rows.append({
-                "instrument": "option",
-                "account_id": o.get("account_id"),
-                "acc_currency": o.get("acc_currency"),
-                "currency": o.get("currency"),
-                "symbol": str(o.get("underlying") or "").upper(),
-                "sector": o.get("sector") or "Options",
-                "date_entry": str(o.get("entry_date") or "")[:10],
-                "volume": _to_float_or_zero(o.get("quantity")) * option_multiplier(o),
-                "price_entry": _to_float_or_zero(o.get("entry_price")),
-                "amount": _to_float_or_zero(o.get("cost_basis_native")),
-            })
-    except Exception:
-        logger.exception("option valuation failed; analytics reports equities only")
-
-    return closed_rows, open_rows
-
-
-def _option_label(o: dict) -> str:
-    """`NVDA 2026-12-19 180C` — one option contract in one line."""
-    kind = "C" if str(o.get("option_type") or "").lower() == "call" else "P"
-    strike = o.get("strike")
-    k = "" if strike is None else f"{float(strike):g}"
-    return f"{str(o.get('underlying') or '').upper()} {str(o.get('expiry') or '')[:10]} {k}{kind}".strip()
-
-
-# ── Allocation History ────────────────────────────────────────────────────────
-
-@router.get("/analytics/allocation-history")
-def get_allocation_history(
-    period: str = Query("Q"),
-    account_id: Optional[str] = Query(None),
-):
-    """
-    Return cost basis (THB) deployed per sector per time period.
-    Groups by date_entry so each period shows capital actually invested that period.
-    period: "M" = monthly (YYYY-MM), "Q" = quarterly (YYYY-QN)
-    """
-    if period not in ("M", "Q"):
-        raise HTTPException(status_code=400, detail="period must be M or Q")
-
-    where_parts: list[str] = []
-    params: list = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "t.account_id")
-    where_parts.append(_scope_sql)
-    params.extend(_scope_params)
-    with get_db() as conn:
-        sql = """SELECT t.*, a.currency acc_currency FROM trades t
-                 JOIN portfolio_accounts a ON t.account_id = a.id
-                 WHERE t.date_entry IS NOT NULL AND t.date_entry != ''"""
-        if where_parts:
-            sql += " AND " + " AND ".join(where_parts)
-        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-
-    # pivot: {period → {sector → value}}
-    from collections import defaultdict
-    data: dict[str, dict[str, float]] = defaultdict(dict)
-    sectors: set[str] = set()
-    for row in rows:
-        date = str(row.get("date_entry") or "")[:10]
-        if period == "M":
-            period_key = date[:7]
-        else:
-            month = int(date[5:7])
-            period_key = f"{date[:4]}-Q{((month - 1) // 3) + 1}"
-        sector = str(row.get("sector") or "Other")
-        v = trade_value_in_report(row, lot_cost(row), "THB", when="entry")
-        if v > 0:
-            data[period_key][sector] = round(data[period_key].get(sector, 0) + v, 0)
-            sectors.add(sector)
-
-    # normalize — every period must have every sector key (0 if absent)
-    # recharts stacked area requires consistent keys across all data points
-    all_sectors = sorted(sectors)
-    periods_out = [
-        {"period": p, **{s: data[p].get(s, 0) for s in all_sectors}}
-        for p in sorted(data.keys())
-    ]
-    return {"periods": periods_out, "sectors": all_sectors}
-
-
 # ── Import from Excel ─────────────────────────────────────────────────────────
 
 @router.get("/history-review")
@@ -4347,8 +2908,8 @@ async def import_excel(file: UploadFile = File(...)):
             if not date_entry:
                 continue
 
-            vol = _to_float_or_zero(_get("volume"))
-            price_e = _to_float_or_zero(_get("price_entry"))
+            vol = to_float_or_zero(_get("volume"))
+            price_e = to_float_or_zero(_get("price_entry"))
 
             # Stable ID: hash of key fields to avoid duplicate imports
             stable_key = f"{account_id}|{str(symbol).upper()}|{date_entry}|{vol:.4f}|{price_e:.4f}"
@@ -4376,7 +2937,7 @@ async def import_excel(file: UploadFile = File(...)):
                 "currency":         infer_instrument_currency(
                     None, _get("resolved symbol"), symbol, currency
                 ) or currency,
-                "exchange_rate":    _to_float_or_zero(_get("exchange rate", "fx rate")) or 1.0,
+                "exchange_rate":    to_float_or_zero(_get("exchange rate", "fx rate")) or 1.0,
                 "strategy_name":    str(_get("strategy name", "strategy_name") or ""),
                 "entry_trigger":    str(_get("entry trigger") or ""),
                 "exit_trigger":     str(_get("exit trigger") or ""),
@@ -4415,8 +2976,8 @@ async def import_excel(file: UploadFile = File(...)):
             date_str = _fmt_date(date_val)
             if date_str and (income_val is not None or invest_val is not None):
                 acc_id = _map_account_name(str(account_val or ""))
-                income   = _to_float_or_zero(income_val)
-                invested = _to_float_or_zero(invest_val)
+                income   = to_float_or_zero(income_val)
+                invested = to_float_or_zero(invest_val)
                 if income != 0 or invested != 0:
                     stable_key = f"cash|{acc_id}|{date_str}|{income:.2f}|{invested:.2f}"
                     all_cash.append({
@@ -4425,7 +2986,7 @@ async def import_excel(file: UploadFile = File(...)):
                         "date":         date_str,
                         "income":       income,
                         "investment":   invested,
-                        "exchange_rate": _to_float_or_zero(fx_val) or 1.0,
+                        "exchange_rate": to_float_or_zero(fx_val) or 1.0,
                         "note":         "",
                         "created_at":   now,
                     })
@@ -4441,7 +3002,7 @@ async def import_excel(file: UploadFile = File(...)):
             ex_str  = _fmt_date(ex_date_val)
             pay_str = _fmt_date(pay_date_val)
             if ex_str and net_recv_val is not None:
-                net_recv = _to_float_or_zero(net_recv_val)
+                net_recv = to_float_or_zero(net_recv_val)
                 if net_recv != 0:
                     div_acc = _map_account_name(str(div_acc_val or ""))
                     asset   = str(asset_val or "").strip()
@@ -4452,7 +3013,7 @@ async def import_excel(file: UploadFile = File(...)):
                         "asset":            asset,
                         "ex_date":          ex_str,
                         "pay_date":         pay_str,
-                        "amount_per_unit":  _to_float_or_zero(amt_unit_val),
+                        "amount_per_unit":  to_float_or_zero(amt_unit_val),
                         "total_received":   net_recv,
                         "reinvested_amount": 0,
                         "reinvest_asset":   "",

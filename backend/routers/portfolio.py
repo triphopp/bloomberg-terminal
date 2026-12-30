@@ -455,5 +455,3 @@ def list_sources_for_symbol(symbol: str):
         ],
         "sources_dir": str(SOURCES_DIR),
     }
-
-

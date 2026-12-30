@@ -5,6 +5,8 @@ import importlib
 
 import pytest
 
+import position_quotes
+
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
@@ -22,7 +24,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
     monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
     monkeypatch.setattr(pv2, "closed_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "_batch_fetch_prices",
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices",
                         lambda syms: {s: {"price": 120.0, "prev_close": 120.0} for s in syms})
     import routers.paper_trading as paper
     importlib.reload(paper)

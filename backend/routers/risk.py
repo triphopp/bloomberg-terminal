@@ -25,6 +25,9 @@ from fastapi import APIRouter, HTTPException, Query
 import account_scope
 import api_schemas
 import book_core
+import book_returns
+import nav_history
+import position_quotes
 import risk_free
 from pydantic import BaseModel, Field
 
@@ -1502,9 +1505,8 @@ def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
 
     positions = [dict(r) for r in rows]
 
-    # Enrich with current prices (reuse batch fetch from portfolio_v2)
+    # Enrich with current prices (position_quotes)
     try:
-        from routers.portfolio_v2 import _batch_fetch_prices
         yf_syms = []
         pos_yf = {}
         for i, pos in enumerate(positions):
@@ -1513,10 +1515,10 @@ def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
                 yf_syms.append(yf_sym)
                 pos_yf[i] = yf_sym
 
-        prices = _batch_fetch_prices(list(set(yf_syms)))
+        prices = position_quotes.batch_fetch_prices(list(set(yf_syms)))
         for i, pos in enumerate(positions):
             if i in pos_yf:
-                # _batch_fetch_prices returns {"price": ..., "prev_close": ...}
+                # batch_fetch_prices returns {"price": ..., "prev_close": ...}
                 snap = prices.get(pos_yf[i])
                 pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
     except Exception as exc:
@@ -1982,23 +1984,21 @@ def get_capm(
 
     # Realized return comes from the RETURNS endpoint (cost-based CAGR/XIRR over
     # each account's own span) rather than being rebuilt here.
-    from routers.portfolio_v2 import get_portfolio_returns
     try:
-        returns = get_portfolio_returns(account_id, base_currency)
+        returns = book_returns.returns(account_id, base_currency)
     except Exception as exc:
         logger.warning("portfolio returns missing from CAPM: %s", exc)
         returns = {}
 
     # Enrich with live prices (same shape handling as /metrics)
     try:
-        from routers.portfolio_v2 import _batch_fetch_prices
         yf_syms, pos_yf = [], {}
         for i, pos in enumerate(positions):
             yf_sym = _position_yf_symbol(pos)
             if yf_sym:
                 yf_syms.append(yf_sym)
                 pos_yf[i] = yf_sym
-        prices = _batch_fetch_prices(list(set(yf_syms)))
+        prices = position_quotes.batch_fetch_prices(list(set(yf_syms)))
         for i, pos in enumerate(positions):
             if i in pos_yf:
                 snap = prices.get(pos_yf[i])
@@ -2276,8 +2276,7 @@ def get_risk_parity_allocation(
     # each holding at its entry size, so a winner that doubled looked unchanged
     # and the ERC trades were sized off the wrong book (fixed 2026-10-02).
     try:
-        from routers.portfolio_v2 import _batch_fetch_prices
-        price_map = _batch_fetch_prices(
+        price_map = position_quotes.batch_fetch_prices(
             sorted({y for y in (_position_yf_symbol(p) for p in positions) if y}))
     except Exception as exc:
         logger.warning("risk parity without live prices: %s", exc)
@@ -2741,8 +2740,7 @@ def _guard_nav_drawdown(account_id: Optional[str], base: str) -> Optional[float]
     value = None
     failed = False
     try:
-        from routers.portfolio_v2 import get_nav_index
-        d = get_nav_index(account_id=None if account_scope.is_all(account_id) else account_id,
+        d = nav_history.index(account_id=None if account_scope.is_all(account_id) else account_id,
                           days=365, benchmark="SPY", base_currency=base)
         idx = [float(p["port_index"]) for p in d.get("points") or []
                if p.get("port_index") is not None]
@@ -2759,7 +2757,6 @@ def _guard_nav_drawdown(account_id: Optional[str], base: str) -> Optional[float]
 def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
     """Full guard evaluation — shared by the endpoint, sizing and the notifier."""
     import trade_guard
-    from routers.portfolio_v2 import _batch_fetch_prices
 
     base = report_currency(base_currency)
     lots, skipped = _guard_lots(account_id, open_only=True)
@@ -2767,7 +2764,7 @@ def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
     atr, pending = _guard_atr({p["yf_symbol"]: p["first_entry"] for p in positions})
 
     symbols = sorted({p["yf_symbol"] for p in positions})
-    prices = _batch_fetch_prices(symbols) if symbols else {}
+    prices = position_quotes.batch_fetch_prices(symbols) if symbols else {}
     fx_cache: dict[str, float] = {}
     for p in positions:
         snap = prices.get(p["yf_symbol"])
@@ -2944,7 +2941,6 @@ def get_guard_size(
     """
     import trade_guard
     from portfolio_currency import infer_instrument_currency
-    from routers.portfolio_v2 import _batch_fetch_prices
 
     base = report_currency(base_currency)
     sym = symbol.strip().upper()
@@ -2953,7 +2949,7 @@ def get_guard_size(
 
     px = price
     if not px:
-        q = _batch_fetch_prices([sym]).get(sym)
+        q = position_quotes.batch_fetch_prices([sym]).get(sym)
         px = (q.get("price") if isinstance(q, dict) else q) or None
     if not px or px <= 0:
         return {"ok": False, "error": f"no price for {sym}"}

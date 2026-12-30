@@ -82,7 +82,7 @@ from analytics.regime_v2 import ensure_v2_fresh
 from contextlib import asynccontextmanager
 
 from analytics.bc_calibration import ensure_calibrated
-from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, cash, dividends, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, world_breadth as world_breadth_router, subscriptions as subscriptions_router, loans as loans_router, reserve as reserve_router, portfolio_themes as portfolio_themes_router, peers as peers_router
+from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, cash, dividends, performance, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, world_breadth as world_breadth_router, subscriptions as subscriptions_router, loans as loans_router, reserve as reserve_router, portfolio_themes as portfolio_themes_router, peers as peers_router
 from routers import health as upstream_health_router
 from routers import chart_drawings
 from routers import changes as changes_router
@@ -290,6 +290,7 @@ app.include_router(sectors.router)
 app.include_router(portfolio_v2.router)
 app.include_router(cash.router)
 app.include_router(dividends.router)
+app.include_router(performance.router)
 app.include_router(subscriptions_router.router, tags=["Subscriptions"])
 app.include_router(portfolio_themes_router.router, tags=["Portfolio"])
 app.include_router(loans_router.router, tags=["Loans"])

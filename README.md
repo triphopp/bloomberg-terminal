@@ -188,7 +188,7 @@ ceres/
 ├── backend/
 │   ├── main.py               app init + router mounting
 │   ├── dev_server.py         auto-reload runner (uvicorn's reloader without the Windows stall)
-│   ├── routers/              92 routers (market, stock, bonds, cot, portfolio_v2, news_ai, tail_risk …)
+│   ├── routers/              96 routers (market, stock, bonds, cot, portfolio_v2, news_ai, tail_risk …)
 │   ├── ask_*.py · web_reader.py   ASK: page data, research reads, saved conversations, page reading
 │   ├── analytics/            quantitative models (regime, market state, DCF, SVI, payoff …)
 │   ├── sources/ · sync/      quote provider registry · op-log sync

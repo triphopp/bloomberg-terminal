@@ -15,22 +15,24 @@ Two bugs motivated these:
 
 import routers.portfolio_v2 as pv2
 
+import position_quotes
+
 
 def _clear_caches():
-    pv2._stale_quotes.clear()
+    position_quotes._stale_quotes.clear()
     pv2._session_last_good.clear()
-    pv2._price_cache.clear()
-    pv2._prev_cache.clear()
+    position_quotes._price_cache.clear()
+    position_quotes._prev_cache.clear()
 
 
 # ── Stale-while-revalidate must not cross a day boundary ────────────────────
 
 def test_stale_quote_from_today_is_served():
     _clear_caches()
-    pv2._store_quote("AAPL", 190.0, 188.0)
+    position_quotes._store_quote("AAPL", 190.0, 188.0)
     # Subset check, not equality: the cache also carries timezone/exchange
     # (added for session-freshness detection) that this test doesn't concern.
-    fresh = pv2._get_fresh_stale("AAPL")
+    fresh = position_quotes._get_fresh_stale("AAPL")
     assert fresh["price"] == 190.0
     assert fresh["prev_close"] == 188.0
 
@@ -38,16 +40,16 @@ def test_stale_quote_from_today_is_served():
 def test_stale_quote_from_yesterday_is_dropped():
     """The regression: a yesterday-stamped pair must not be served."""
     _clear_caches()
-    pv2._stale_quotes["AAPL"] = {"price": 190.0, "prev_close": 188.0, "day": "2020-01-01"}
-    assert pv2._get_fresh_stale("AAPL") is None
+    position_quotes._stale_quotes["AAPL"] = {"price": 190.0, "prev_close": 188.0, "day": "2020-01-01"}
+    assert position_quotes._get_fresh_stale("AAPL") is None
     # and it is evicted, so it cannot be handed out later either
-    assert "AAPL" not in pv2._stale_quotes
+    assert "AAPL" not in position_quotes._stale_quotes
 
 
 def test_batch_fetch_treats_yesterday_stale_as_cold(monkeypatch):
     """A stale-but-yesterday symbol must trigger a real fetch, not be served."""
     _clear_caches()
-    pv2._stale_quotes["MSFT"] = {"price": 100.0, "prev_close": 99.0, "day": "2020-01-01"}
+    position_quotes._stale_quotes["MSFT"] = {"price": 100.0, "prev_close": 99.0, "day": "2020-01-01"}
 
     fetched: list[list[str]] = []
 
@@ -55,8 +57,8 @@ def test_batch_fetch_treats_yesterday_stale_as_cold(monkeypatch):
         fetched.append(list(syms))
         return {s: {"price": 420.0, "prev_close": 410.0} for s in syms}
 
-    monkeypatch.setattr(pv2, "_fetch_symbols_now", fake_fetch_now)
-    out = pv2._batch_fetch_prices(["MSFT"])
+    monkeypatch.setattr(position_quotes, "_fetch_symbols_now", fake_fetch_now)
+    out = position_quotes.batch_fetch_prices(["MSFT"])
 
     assert fetched == [["MSFT"]], "yesterday's stale value should force a blocking fetch"
     assert out["MSFT"] == {"price": 420.0, "prev_close": 410.0}
@@ -66,13 +68,13 @@ def test_day_pnl_would_be_todays_move_not_yesterdays(monkeypatch):
     """End-to-end arithmetic: the served pair must produce today's move."""
     _clear_caches()
     # Yesterday: closed at 188 after opening from 180 → yesterday's move = +8
-    pv2._stale_quotes["AAPL"] = {"price": 188.0, "prev_close": 180.0, "day": "2020-01-01"}
+    position_quotes._stale_quotes["AAPL"] = {"price": 188.0, "prev_close": 180.0, "day": "2020-01-01"}
 
     monkeypatch.setattr(
-        pv2, "_fetch_symbols_now",
+        position_quotes, "_fetch_symbols_now",
         lambda syms: {s: {"price": 191.0, "prev_close": 188.0} for s in syms},
     )
-    q = pv2._batch_fetch_prices(["AAPL"])["AAPL"]
+    q = position_quotes.batch_fetch_prices(["AAPL"])["AAPL"]
     day_move = q["price"] - q["prev_close"]
 
     assert day_move == 3.0, "should be today's move (191-188), not yesterday's (188-180)"
@@ -92,9 +94,9 @@ def test_fallback_runs_when_only_prev_close_is_missing(monkeypatch):
         quotes = {"XYZ": _Snap()}
 
     monkeypatch.setattr(pv2.market_data, "download_quotes", lambda syms: _Batch())
-    monkeypatch.setattr(pv2, "_fetch_one_quote", lambda s: {"price": None, "prev_close": 48.0})
+    monkeypatch.setattr(position_quotes, "_fetch_one_quote", lambda s: {"price": None, "prev_close": 48.0})
 
-    out = pv2._fetch_symbols_now(["XYZ"])
+    out = position_quotes._fetch_symbols_now(["XYZ"])
     # Merged, not replaced: batch supplied the price, the fallback the prev_close.
     # Subset check — the result also carries timezone/exchange now.
     assert out["XYZ"]["price"] == 50.0
@@ -110,7 +112,7 @@ def test_session_quote_falls_back_to_last_good_on_exception(monkeypatch):
         "pre_price": 101.0, "pre_change": 1.0, "pre_change_pct": 1.0,
         "post_price": None, "post_change": None, "post_change_pct": None,
     }
-    pv2._session_last_good["AAPL"] = {**good, "day": pv2._today_key()}
+    pv2._session_last_good["AAPL"] = {**good, "day": position_quotes.today_key()}
 
     def boom(_sym):
         raise RuntimeError("rate limited")
@@ -127,7 +129,7 @@ def test_session_quote_falls_back_when_info_is_a_husk(monkeypatch):
         "pre_price": None, "pre_change": None, "pre_change_pct": None,
         "post_price": None, "post_change": None, "post_change_pct": None,
     }
-    pv2._session_last_good["AAPL"] = {**good, "day": pv2._today_key()}
+    pv2._session_last_good["AAPL"] = {**good, "day": position_quotes.today_key()}
 
     class _Info:
         raw = {"someUnrelatedField": 1}

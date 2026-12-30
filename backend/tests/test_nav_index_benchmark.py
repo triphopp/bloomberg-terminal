@@ -6,9 +6,10 @@ curve ran past that bar's date (a weekend) the bar was carried forward: the inde
 import pandas as pd
 import pytest
 
+import nav_history
 import api_schemas
 import history_fallback as hf
-from routers import portfolio_v2 as pv2
+from routers import performance
 from routers import risk, stock
 
 SYM = "^SET.BK"
@@ -50,14 +51,14 @@ def yahoo(monkeypatch):
             raise RuntimeError("Yahoo is down")
         return out
 
-    monkeypatch.setattr(pv2, "get_nav_history", lambda *a, **k: _nav_rows())
+    monkeypatch.setattr(nav_history, "history", lambda *a, **k: _nav_rows())
     monkeypatch.setattr(risk, "_fetch_close_frame", lambda syms, days: state["frame"])
     monkeypatch.setattr(stock, "get_history", history)
     return state
 
 
 def _index():
-    return pv2.get_nav_index("acc", 365, SYM, "THB", "observed")
+    return nav_history.index("acc", 365, SYM, "THB", "observed")
 
 
 def test_one_daily_bar_is_rebuilt_from_hourly_bars(yahoo):
@@ -108,15 +109,15 @@ def test_covers_needs_both_ends_and_enough_days():
 
 @pytest.mark.parametrize("benchmark", [SYM, ""])
 def test_the_answer_matches_its_model(yahoo, benchmark):
-    out = pv2.get_nav_index("acc", 365, benchmark, "THB", "observed")
+    out = nav_history.index("acc", 365, benchmark, "THB", "observed")
     assert api_schemas.NavIndexOut.model_validate(out).points
 
 
 def test_no_curve_matches_its_model(yahoo, monkeypatch):
-    monkeypatch.setattr(pv2, "get_nav_history", lambda *a, **k: [])
+    monkeypatch.setattr(nav_history, "history", lambda *a, **k: [])
     assert api_schemas.NavIndexOut.model_validate(_index()).note
 
 
 def test_the_route_documents_its_model():
-    route = next(r for r in pv2.router.routes if r.path.endswith("/nav-index"))
+    route = next(r for r in performance.router.routes if r.path.endswith("/nav-index"))
     assert route.responses[200]["model"] is api_schemas.NavIndexOut

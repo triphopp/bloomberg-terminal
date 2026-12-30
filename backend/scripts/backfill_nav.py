@@ -209,12 +209,12 @@ def main() -> int:
     by_key = {(r[0], r[1]): r[2:] for r in rows}
 
     # ledger-by-date helpers, identical to /nav-history's re-derivation
-    import routers.portfolio_v2 as pv2
+    import nav_history
     hist_cache = {}
 
     def hist(aid):
         if aid not in hist_cache:
-            hist_cache[aid] = pv2.get_nav_history(account_id=aid, days=100000)
+            hist_cache[aid] = nav_history.history(account_id=aid, days=100000)
         return hist_cache[aid]
 
     ledger = [dict(r) for r in conn.execute("SELECT account_id, date, investment FROM cash_ledger")]

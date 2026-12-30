@@ -3596,4 +3596,3 @@ def get_heatmap_groups() -> list[str]:
             "WHERE list_id LIKE 'heatmap_%' AND enabled = 1"
         ).fetchall()
     return [r["list_id"].replace("heatmap_", "", 1) for r in rows]
-

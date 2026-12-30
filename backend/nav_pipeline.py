@@ -278,8 +278,8 @@ def daily(who: str = "scheduled") -> dict:
         logger.exception("NAV pipeline: market data step failed")
         report["market_data_error"] = type(exc).__name__
     try:
-        from routers.portfolio_v2 import _maybe_capture_nav
-        _maybe_capture_nav()
+        import nav_capture
+        nav_capture.capture_today()
         with get_db() as conn:
             today = datetime.now().strftime("%Y-%m-%d")
             report["observed_books"] = conn.execute(

@@ -213,4 +213,3 @@ def coverage() -> dict:
         ).fetchone()
     d = dict(row) if row else {}
     return {"days": d.get("days") or 0, "first": d.get("first"), "last": d.get("last")}
-

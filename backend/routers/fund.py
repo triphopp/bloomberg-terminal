@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import fund as fund_core
+import nav_history
 from actor import capture_actor, current_actor
 from db import get_db
 from portfolio_currency import convert_amount
@@ -94,9 +95,7 @@ def value_now(fund: dict) -> dict:
 def value_on(fund: dict, day: str) -> Optional[Decimal]:
     """The fund's stored value on a past day (holdings + cash, the daily
     snapshot), in its base currency — None when that day was not captured."""
-    from routers.portfolio_v2 import get_nav_history
-
-    for row in get_nav_history(fund_core.scope_of(fund["id"]), 100000):
+    for row in nav_history.history(fund_core.scope_of(fund["id"]), 100000):
         if str(row.get("snapshot_date") or row.get("date") or "")[:10] == day:
             nav = row.get("nav_with_cash")
             if nav is None:

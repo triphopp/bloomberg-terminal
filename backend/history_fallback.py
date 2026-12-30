@@ -20,7 +20,7 @@ it was rebuilt (`resampled_from`) so the chart can say so.
 
 Pure functions — the fetch is the caller's (`routers/stock.py`; the benchmark
 line of PORT → ANALYTICS → INDEX goes through the same repair,
-`portfolio_v2._benchmark_closes`).
+`nav_history._benchmark_closes`).
 """
 from __future__ import annotations
 

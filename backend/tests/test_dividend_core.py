@@ -15,6 +15,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import book_returns
+import nav_history
 import api_schemas
 import book_core
 import dividend_core
@@ -84,10 +86,10 @@ def test_every_page_has_the_same_total_and_the_unpaid_one_apart(pv2):
     summary = pv2.get_summary(base_currency="THB", account_id=None)
     assert round(sum(a["total_dividends_base"] for a in summary["accounts"]), 2) == want
     assert sum(a["pending_dividends_base"] for a in summary["accounts"]) == 1620.0
-    history = pv2.get_nav_history(account_id=None, days=5, basis="observed")
+    history = nav_history.history(account_id=None, days=5, basis="observed")
     assert history[-1]["dividends"] == want
     assert history[-1]["cash_balance"] == round(1000 + want, 2)
-    returns = pv2.get_portfolio_returns(account_id=None, base_currency="THB")
+    returns = book_returns.returns(account_id=None, base_currency="THB")
     assert returns["total"]["dividends"] == want
     for key in ("months", "quarters", "years"):
         assert round(sum(p["received"] for p in totals[key]), 2) == want

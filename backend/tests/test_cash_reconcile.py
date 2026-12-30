@@ -9,6 +9,10 @@ import importlib
 
 import pytest
 
+import book_returns
+import nav_history
+import portfolio_options
+import position_quotes
 from routers import cash
 
 
@@ -26,8 +30,10 @@ def pv2(tmp_path, monkeypatch):
     import routers.portfolio_v2 as mod
     importlib.reload(mod)
     monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(mod, "open_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(mod, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 35.0)
+    for module in (mod, portfolio_options):
+        monkeypatch.setattr(module, "open_option_positions", lambda *a, **k: [])
+        monkeypatch.setattr(module, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
         conn.execute(
             "INSERT INTO portfolio_accounts (id, name, currency) VALUES ('acc', 'ACC', 'THB')"
@@ -152,7 +158,7 @@ def test_nav_history_adds_cash_so_a_sale_is_flat(pv2):
             "INSERT INTO cash_adjustments (id, account_id, date, amount, currency) "
             "VALUES ('a1', 'acc', '2026-03-01', -500, 'THB')"
         )
-    hist = mod.get_nav_history(account_id="acc", days=30)
+    hist = nav_history.history(account_id="acc", days=30)
     assert [h["nav_with_cash"] for h in hist] == [103000, 102500]
     # Adjustment applies only from its effective date forward.
     assert hist[0]["cash_balance"] == 70000
@@ -180,11 +186,11 @@ def test_withdrawal_after_capture_still_shows_on_its_date(pv2):
                      "VALUES ('w1', 'acc', '2026-03-02', -20000, 'WITHDRAW')")
         conn.execute("INSERT INTO cash_adjustments (id, account_id, date, amount, currency) "
                      "VALUES ('a1', 'acc', '2026-03-03', -500, 'THB')")
-    hist = mod.get_nav_history(account_id="acc", days=30)
+    hist = nav_history.history(account_id="acc", days=30)
     assert [h["invested_capital"] for h in hist] == [100000, 80000, 80000]
     assert hist[1]["invested_stored"] == 100000
 
-    idx = mod.get_nav_index(account_id="acc", days=30, benchmark="SPY", base_currency="THB")
+    idx = nav_history.index(account_id="acc", days=30, benchmark="SPY", base_currency="THB")
     pts = idx["points"]
     assert [p["capital_flow"] for p in pts] == [0, -20000, 0]
     assert [p["adjustment_flow"] for p in pts] == [0, 0, -500]
@@ -205,14 +211,14 @@ def test_backfilled_days_are_marked_estimated(pv2):
              ("acc", "2026-03-02", 30000, 30000, 0, 0, 0, 0, "backfill"),
              ("acc", "2026-03-03", 30000, 30000, 0, 0, 100000, 0, "live")],
         )
-    idx = mod.get_nav_index(account_id="acc", days=30, benchmark="SPY", base_currency="THB")
+    idx = nav_history.index(account_id="acc", days=30, benchmark="SPY", base_currency="THB")
     assert [p["estimated"] for p in idx["points"]] == [True, True, False]
     assert idx["estimated_until"] == "2026-03-02"
 
 
 def _returns(mod, monkeypatch):
-    monkeypatch.setattr(mod, "_batch_fetch_prices", lambda syms: {})
-    return mod.get_portfolio_returns(account_id=None, base_currency="THB")
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {})
+    return book_returns.returns(account_id=None, base_currency="THB")
 
 
 def test_xirr_flags_dividends_before_the_first_buy(pv2, monkeypatch):
@@ -271,7 +277,7 @@ def test_period_returns_start_from_prior_year_end_and_net_flows(pv2):
         _row("2026-03-02", 160_000, inv=150_000),     # +50k deposit, no gain
         _row("2026-06-30", 160_000, inv=150_000, adj=-5_000),  # EDIT offset, not a loss
     ]
-    p = {x["period"]: x for x in mod._period_returns(rows, "THB", today="2026-09-25")}
+    p = {x["period"]: x for x in book_returns._period_returns(rows, "THB", today="2026-09-25")}
     y = p["2026"]
     assert y["start"] == "2025-12-31" and y["ytd"] is True
     assert y["net_flow"] == 45_000
@@ -286,7 +292,7 @@ def test_period_returns_ignore_history_before_the_period(pv2):
     period starting from NAV cannot see them."""
     mod, _ = pv2
     rows = [_row("2027-01-01", 200_000, inv=150_000), _row("2027-07-01", 210_000, inv=150_000)]
-    y = mod._period_returns(rows, "THB", today="2027-07-02")[0]
+    y = book_returns._period_returns(rows, "THB", today="2027-07-02")[0]
     assert y["flag"] is None and round(y["period_pct"], 2) == 5.0
 
 
@@ -355,7 +361,7 @@ def test_live_cash_equals_the_restated_history(pv2, monkeypatch):
                    (snapshot_date, account_id, total_value, open_cost_basis, unrealized_pnl,
                     realized_pnl, invested_capital, dividends, source)
                VALUES (?, 'acc', 30000, 30000, 0, 0, 100000, 0, 'live')""", (today,))
-    last = mod.get_nav_history(account_id="acc", days=5)[-1]
+    last = nav_history.history(account_id="acc", days=5)[-1]
     assert last["cash_fx_reval"] == 1000
     assert last["cash_balance"] == _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 71000
 

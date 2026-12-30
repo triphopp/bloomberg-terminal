@@ -131,6 +131,14 @@ def _last_known_usd_thb() -> UsdThb:
     return UsdThb(ASSUMED_USD_THB, "assumed")
 
 
+def to_float_or_zero(v) -> float:
+    """A stored figure as a number; nothing, or what is not one, is 0."""
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def live_usd_thb() -> float:
     """THB per USD now, or the last rate known. Which of the two is said by /summary
     (`usd_thb_state`), and PORT shows it."""

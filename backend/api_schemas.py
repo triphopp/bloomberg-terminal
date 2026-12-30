@@ -1691,7 +1691,7 @@ class ProxyLevelsOut(_Shape):
     notes: list[str]
 
 
-# ── /api/v2/portfolio/nav-index (routers/portfolio_v2.py, bt_core::perf) ─────
+# ── /api/v2/portfolio/nav-index (nav_history.py, bt_core::perf) ─────
 
 
 class NavIndexPoint(_Shape):

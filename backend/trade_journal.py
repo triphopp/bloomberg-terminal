@@ -5,7 +5,7 @@ stores nothing; it gathers, for one day and one book, what already lives
 elsewhere:
 
     closed      the rows the heatmap cell was summed from — the same rows as
-                GET /analytics (`portfolio_v2.analytics_rows`), so the day's
+                GET /analytics (`book_analytics.analytics_rows`), so the day's
                 total here is the cell's total, never a second calculation
     opened      lots and option contracts opened that day (an opening has no
                 realized P&L, so the heatmap cannot show it)
@@ -32,6 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 import account_scope
+import book_analytics
 import risk_journal
 from db import get_db
 from portfolio_currency import realized_pnl_in_report, report_currency
@@ -300,12 +301,11 @@ def day(day_str: str, account_id: Optional[str] = None, base_currency: str = "TH
         closed_rows: Optional[list[dict]] = None, with_calendar: bool = True,
         fetch_market: bool = True) -> dict:
     """Everything about `day` for one book. `closed_rows` = the analytics rows
-    (tests pass them in; the route reads them from portfolio_v2)."""
+    (tests pass them in; the route reads them from book_analytics)."""
     d = parse_day(day_str)
     base = report_currency(base_currency)
     if closed_rows is None:
-        from routers.portfolio_v2 import analytics_rows
-        closed_rows, _ = analytics_rows(account_id, base)
+        closed_rows, _ = book_analytics.analytics_rows(account_id, base)
     closed = closed_on(closed_rows, d, base)
     notes: list[str] = []
     with get_db() as conn:

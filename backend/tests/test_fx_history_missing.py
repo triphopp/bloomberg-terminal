@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import nav_history
 from routers import portfolio_v2 as pv2
 from routers import risk
 
@@ -100,9 +101,9 @@ def test_the_index_line_is_left_out_with_its_reason(world, monkeypatch):
     rows = [{"snapshot_date": d.strftime("%Y-%m-%d"), "nav_with_cash": 1000.0 + i, "invested_capital": 1000.0,
              "invested_before_day": 1000.0, "cash_adjustment": 0.0, "source": "live", "basis": "observed"}
             for i, d in enumerate(days)]
-    monkeypatch.setattr(pv2, "get_nav_history", lambda *a, **k: rows)
-    monkeypatch.setattr(pv2, "_benchmark_closes", lambda *a: (world.frame["SPY"], None))
-    out = pv2.get_nav_index("acc", 365, "SPY", "THB", "observed")
+    monkeypatch.setattr(nav_history, "history", lambda *a, **k: rows)
+    monkeypatch.setattr(nav_history, "_benchmark_closes", lambda *a: (world.frame["SPY"], None))
+    out = nav_history.index("acc", 365, "SPY", "THB", "observed")
     assert (out["benchmark_available"], out["bench_pct"], out["excess_pct"]) == (False, None, None)
     assert "USD/THB" in out["note"]
 

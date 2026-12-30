@@ -14,6 +14,8 @@ import json
 
 import pytest
 
+import position_quotes
+
 
 def _call(fn, **override):
     """Call a route function the way FastAPI would with no query string:
@@ -51,7 +53,7 @@ def book(tmp_path, monkeypatch):
     importlib.reload(portfolio_options)
     import routers.portfolio_v2 as pv2
     importlib.reload(pv2)
-    from routers import cash, dividends
+    from routers import cash, dividends, performance
     import routers.trade_history as th
     importlib.reload(th)
     import routers.risk as risk
@@ -59,8 +61,9 @@ def book(tmp_path, monkeypatch):
     import trade_journal
     importlib.reload(trade_journal)
     monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {})
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {})
     monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(portfolio_options, "capture_daily_greeks", lambda *a, **k: None)
     with db.get_db() as conn:
         _account(conn, "finansia", "THB")
         _account(conn, "dime", "USD")
@@ -71,7 +74,7 @@ def book(tmp_path, monkeypatch):
     import routers.ledger as ledger_router
     importlib.reload(ledger_router)
     return {"db": db, "pv2": pv2, "th": th, "risk": risk, "ledger": ledger, "ledger_router": ledger_router,
-            "journal": trade_journal, "dividends": dividends, "cash": cash}
+            "journal": trade_journal, "dividends": dividends, "cash": cash, "performance": performance}
 
 
 def _account(conn, account_id, currency, fund_id=None):
@@ -123,6 +126,7 @@ def _with_conn(mods, fn):
 
 def _probes(mods):
     pv2, th, risk, dividends, cash = (mods[k] for k in ("pv2", "th", "risk", "dividends", "cash"))
+    performance = mods["performance"]
     return {
         "accounts": lambda s: _call(pv2.list_accounts, account_id=s),
         "summary": lambda s: _call(pv2.get_summary, account_id=s),
@@ -139,10 +143,10 @@ def _probes(mods):
         "open_positions": lambda s: _call(pv2.get_open_positions, account_id=s),
         "open_positions_last": lambda s: (_call(pv2.get_open_positions, account_id=s),
                                           _call(pv2.get_open_positions_last, account_id=s)["payload"])[1],
-        "returns": lambda s: _call(pv2.get_portfolio_returns, account_id=s),
-        "nav_history": lambda s: _call(pv2.get_nav_history, account_id=s),
-        "analytics": lambda s: _call(pv2.get_analytics, account_id=s),
-        "allocation_history": lambda s: _call(pv2.get_allocation_history, account_id=s),
+        "returns": lambda s: _call(performance.get_portfolio_returns, account_id=s),
+        "nav_history": lambda s: _call(performance.get_nav_history, account_id=s),
+        "analytics": lambda s: _call(performance.get_analytics, account_id=s),
+        "allocation_history": lambda s: _call(performance.get_allocation_history, account_id=s),
         "ledger_check": lambda s: _call(pv2.get_ledger_check, account_id=s),
         "ledger_statements": lambda s: _call(pv2.get_ledger_statements, account_id=s),
         "ledger_evidence": lambda s: _call(pv2.get_ledger_evidence, account_id=s),

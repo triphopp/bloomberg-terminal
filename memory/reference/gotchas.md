@@ -476,7 +476,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | BOT API calls | `backend/routers/bot.py` | `_bot_get()` helper |
 | SEC old portal routes | `backend/routers/sec.py` | — |
 | SEC new portal routes | `backend/routers/sec_v2.py` | 52 routes |
-| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` |
+| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` · NAV, returns, analytics: `backend/nav_history.py`, `nav_capture.py`, `book_returns.py`, `book_analytics.py` (routes `routers/performance.py`) · quotes of held lots: `backend/position_quotes.py` |
 | Risk metrics (VaR/CVaR) | `backend/routers/risk.py` | — |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 
@@ -577,7 +577,7 @@ Related: `updated_at` stamps are now millisecond (`strftime('%Y-%m-%d %H:%M:%f')
 
 **Symptom:** PORT → RISK shows nothing (blank). `GET /api/v2/portfolio/risk/metrics` returns HTTP 500 `{"detail":"Internal server error"}`. RiskTab silently swallowed the error → blank.
 
-**Root cause:** `risk.py get_risk_metrics` set `pos["current_price"] = prices.get(pos_yf[i])`, but `_batch_fetch_prices` (portfolio_v2.py) returns `{sym: {"price":..., "prev_close":...}}` — a **dict**, not a number. `_compute_portfolio_risk` line ~315 then did `float(price) * vol` → `TypeError: float() argument must be a string or a real number, not 'dict'`.
+**Root cause:** `risk.py get_risk_metrics` set `pos["current_price"] = prices.get(pos_yf[i])`, but `_batch_fetch_prices` (now `position_quotes.batch_fetch_prices`) returns `{sym: {"price":..., "prev_close":...}}` — a **dict**, not a number. `_compute_portfolio_risk` line ~315 then did `float(price) * vol` → `TypeError: float() argument must be a string or a real number, not 'dict'`.
 
 **Fix:** extract `.get("price")` from the snapshot dict:
 ```python
@@ -662,7 +662,7 @@ Only reproduces with `uvicorn --reload`, and only reliably when `next dev` is ru
 
 **Fix:**
 - `backend/market_session.py` — `is_current_session()` compares the exchange-local date of `regularMarketTime` against the exchange-local today. Fails OPEN (probe error / unknown tz / crypto+FX ⇒ "current") so a data hiccup never blanks the book.
-- `_pick_prev_close()` in portfolio_v2 prefers `regular_market_previous_close`, falling back to `previous_close` (indices often report NaN — note `NaN != NaN` is the NaN check used).
+- `_pick_prev_close()` in `position_quotes.py` prefers `regular_market_previous_close`, falling back to `previous_close` (indices often report NaN — note `NaN != NaN` is the NaN check used).
 - `/open-positions` nulls `day_pnl*` when the session is not current and adds `day_stale` + `day_session_date`; the UI renders `· ·` with a tooltip and tags the Today total with "(N pending)".
 
 **Gotcha inside the gotcha:** cache the session probe by **exchange code** (NMS, SET, CMX), never by timezone. COMEX gold and Nasdaq equities are both `America/New_York`, but gold trades through the night the equities are shut — a timezone-keyed cache handed live gold the equities' "stale" verdict.
@@ -771,7 +771,7 @@ NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" be
 ⚠️ **ต้นเหตุจริงคือข้อมูล**: 20/79 ล็อตมีวันที่ที่ราคาไม่ตรงตลาดวันนั้น (AJ.BK บันทึก 21.03 ตลาด 3.58 = ผิด 487%), closed lots 10/53 ราคาปิดไม่ตรงวันปิด → สถิติใดก็ตามที่พึ่งวันที่จะผิดเงียบ ๆ **ตรวจได้ด้วยการเทียบราคาที่บันทึกกับราคาตลาด ณ วันที่นั้น**
 ⚠️ สัมประสิทธิ์ของ rf ใน α คือ **(1−β)** — β>1 การขึ้น rf ทำให้ α **สูงขึ้น** ไม่ใช่ลดลง
 
-**CAGR ใน `/api/v2/portfolio/returns` มีตัวส่วนบวม (2026-08-16)** 🟡 open — `portfolio_v2.py:2411` `a.invested += cost` บวกทุกครั้งที่ซื้อ รวมเงินที่ขายแล้วหมุนกลับมาซื้อใหม่ → บัญชีที่เทรดบ่อยถูกกดต่ำตามจำนวนรอบ (Dime ซื้อรวม 4.70M บนเงินจริง 763K = บวม 6.2 เท่า → CAGR 3.33% ขณะที่ XIRR 13.06%)
+**CAGR ใน `/api/v2/portfolio/returns` มีตัวส่วนบวม (2026-08-16)** 🟡 open — `book_returns.returns` `a.invested += cost` บวกทุกครั้งที่ซื้อ รวมเงินที่ขายแล้วหมุนกลับมาซื้อใหม่ → บัญชีที่เทรดบ่อยถูกกดต่ำตามจำนวนรอบ (Dime ซื้อรวม 4.70M บนเงินจริง 763K = บวม 6.2 เท่า → CAGR 3.33% ขณะที่ XIRR 13.06%)
 อาการ: การ์ดบนโชว์ `Total Return +34.0%` (P&L ÷ เงินที่ใส่จริง, สะสม) แต่ CAGR โชว์ +3.3% — ตัวเลขคนละตัวส่วนคนละหน่วย
 CAPM `RET` เปลี่ยนไปใช้ **XIRR** แล้ว (กระแสเงินสดมีวันที่ เงินคืนไม่ถูกนับซ้ำ) แต่การ์ด RETURNS ยังใช้ CAGR ตัวเดิมอยู่
 
@@ -2602,7 +2602,7 @@ proxy: `TDEX.BK` (SET50 ETF, THB, Thai calendar, ~248 bars/yr) or `THD` (iShares
 simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-proxy lookups.
 **Benchmark line (fixed 2026-12-27):** `/nav-index` read that one bar: no SET line on ANALYTICS → INDEX, and where the curve ran past
 the bar's date (a weekend) it was carried forward → index "+0.0 %" and the whole portfolio return shown as EXCESS. Now
-`portfolio_v2._benchmark_closes` rebuilds it from hourly bars (`stock._fill_short_history`) and `history_fallback.covers` refuses any
+`nav_history._benchmark_closes` rebuilds it from hourly bars (`stock._fill_short_history`) and `history_fallback.covers` refuses any
 series that does not reach both ends of the span: no benchmark, never 0 %. `pytest tests/test_nav_index_benchmark.py`.
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
@@ -3609,7 +3609,7 @@ report derives cash from dollars already). Only accounts with a cash ledger (SHA
 - `ledger check` L11 = the journal changed under an opening, or its period is open.
 - The journal is append-only, so the same day set on two machines before they sync leaves two live entries per wallet. `openings()` takes the
   later one; summed, the account's cash doubled (found and fixed 2026-12-23 by the two-machine tests). Setting the day again reverses both.
-`pytest tests/test_broker_opening.py`.
+`pytest tests/test_broker_opening.py`. `test_unlock_fix_and_set_again` fails 2–5% of the time (2000 instead of 2500): it depends on two rows being typed in the same second — `memory/reports/broker-opening-same-second-test-risk-report.md` (2026-12-30), not a regression of yours.
 
 ## Closing a form crashed PORT: `i is not a function` (2026-12-23)
 

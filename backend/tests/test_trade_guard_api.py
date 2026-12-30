@@ -3,6 +3,8 @@ import importlib
 
 import pytest
 
+import position_quotes
+
 
 @pytest.fixture()
 def risk(tmp_path, monkeypatch):
@@ -230,7 +232,7 @@ def test_guard_sizes_on_the_premium_of_the_scope_it_is_asked_about(risk, monkeyp
     monkeypatch.setattr(risk, "_guard_atr", lambda *a, **k: ({}, []))
     monkeypatch.setattr(risk, "_guard_overrides", lambda *a, **k: [])
     monkeypatch.setattr(risk, "_guard_nav_drawdown", lambda *a: 0.0)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda s: {x: {"price": 100.0, "prev_close": 100.0} for x in s})
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda s: {x: {"price": 100.0, "prev_close": 100.0} for x in s})
     monkeypatch.setattr(pv2, "get_summary", lambda base_currency="THB", account_id=None: {
         "total_cash_base": 500.0, "total_options_mv_base": 200.0,
         "accounts": [{"account": {"id": "dime"}, "cash_base": 300.0, "options_mv_base": 150.0}]})
@@ -289,7 +291,6 @@ def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
 
     import numpy as np
     import pandas as pd
-    import routers.portfolio_v2 as pv2
 
     rows = [{"symbol": s, "resolved_symbol": s, "market": "TH", "currency": "THB", "account_id": "a",
              "price_entry": 50.0, "volume": v, "acc_currency": "THB"} for s, v in (("CALM.BK", 10), ("WILD.BK", 90))]
@@ -308,7 +309,7 @@ def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
     rng = np.random.default_rng(1)
     returns = pd.DataFrame({"CALM.BK": rng.normal(0, 0.005, 300), "WILD.BK": rng.normal(0, 0.03, 300)})
     monkeypatch.setattr(risk, "get_db", fake_db)
-    monkeypatch.setattr(pv2, "_batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
+    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
     monkeypatch.setattr(risk, "_aligned_returns", lambda symbols, lookback: (returns[symbols], None))
     acts = {a["symbol"]: a for a in risk.get_risk_parity_allocation(account_id=None, lookback=252)["rebalance_actions"]}
     assert acts["CALM.BK"]["action"] == "BUY" and acts["WILD.BK"]["action"] == "TRIM"

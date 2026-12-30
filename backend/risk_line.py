@@ -534,13 +534,13 @@ def load_inputs(conn, scope: Optional[str], days: int = 365, *, today: Optional[
     """Read the scope's NAV, lots, options and closes into day × symbol arrays."""
     import account_scope
     import nav_core
+    import nav_history
     import perf_core
     import price_bars
-    from routers.portfolio_v2 import RESTATE_GAP_FLAG_PCT, get_nav_history
     from trade_symbol import trade_yf_symbol
 
-    nav_rows = get_nav_history(account_id=scope, days=days, basis="restated")
-    idx = perf_core.nav_index(nav_rows, "THB", RESTATE_GAP_FLAG_PCT)
+    nav_rows = nav_history.history(account_id=scope, days=days, basis="restated")
+    idx = perf_core.nav_index(nav_rows, "THB", nav_history.RESTATE_GAP_FLAG_PCT)
     points = idx["points"]
     if len(points) < 2:
         return None
