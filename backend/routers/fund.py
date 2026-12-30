@@ -36,6 +36,8 @@ from pydantic import BaseModel
 import book_summary
 import fund as fund_core
 import nav_history
+import open_positions
+import portfolio_currency
 from actor import capture_actor, current_actor
 from db import get_db
 from portfolio_currency import convert_amount
@@ -63,10 +65,8 @@ def value_now(fund: dict) -> dict:
     cash. `nav` is None when a holding has no price — a value that leaves a
     position out is not a value, and the positions that could not be priced
     are named."""
-    from routers.portfolio_v2 import _get_thb_per_usd, _open_positions_enriched
-
     scope, base = fund_core.scope_of(fund["id"]), fund["base_currency"]
-    data = _open_positions_enriched(scope, base)
+    data = open_positions.enriched(scope, base)
     holdings, unpriced = Decimal(0), []
     for p in data.get("positions") or []:
         mv = p.get("market_value_base")
@@ -90,7 +90,7 @@ def value_now(fund: dict) -> dict:
             # Today's rate, for a screen that shows the fund in the other
             # currency. A display aid only: units, shares and every stored
             # figure stay in the base currency.
-            "thb_per_usd": data.get("thb_per_usd") or _get_thb_per_usd()}
+            "thb_per_usd": data.get("thb_per_usd") or portfolio_currency.live_usd_thb()}
 
 
 def value_on(fund: dict, day: str) -> Optional[Decimal]:

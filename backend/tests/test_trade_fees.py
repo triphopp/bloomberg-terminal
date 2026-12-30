@@ -27,9 +27,7 @@ def pv2(tmp_path, monkeypatch):
     importlib.reload(mod)
     import ledger_backfill
     importlib.reload(ledger_backfill)
-    monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 33.0)
-    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 33.0)
-    monkeypatch.setattr(mod, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 33.0)
     monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
     monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
@@ -52,7 +50,7 @@ def _row(db, tid):
 
 
 def _cash_usd(mod, acct="dime"):
-    s = mod.get_summary(base_currency="USD")
+    s = book_summary.summary(base_currency="USD")
     return next(a for a in s["accounts"] if a["account"]["id"] == acct)
 
 

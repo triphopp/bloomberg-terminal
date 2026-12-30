@@ -13,14 +13,13 @@ Two bugs motivated these:
     error blanked the row on every poll for the next 30 seconds.
 """
 
-import routers.portfolio_v2 as pv2
-
 import position_quotes
+import session_quotes
 
 
 def _clear_caches():
     position_quotes._stale_quotes.clear()
-    pv2._session_last_good.clear()
+    session_quotes._last_good.clear()
     position_quotes._price_cache.clear()
     position_quotes._prev_cache.clear()
 
@@ -93,7 +92,7 @@ def test_fallback_runs_when_only_prev_close_is_missing(monkeypatch):
     class _Batch:
         quotes = {"XYZ": _Snap()}
 
-    monkeypatch.setattr(pv2.market_data, "download_quotes", lambda syms: _Batch())
+    monkeypatch.setattr(session_quotes.market_data, "download_quotes", lambda syms: _Batch())
     monkeypatch.setattr(position_quotes, "_fetch_one_quote", lambda s: {"price": None, "prev_close": 48.0})
 
     out = position_quotes._fetch_symbols_now(["XYZ"])
@@ -112,13 +111,13 @@ def test_session_quote_falls_back_to_last_good_on_exception(monkeypatch):
         "pre_price": 101.0, "pre_change": 1.0, "pre_change_pct": 1.0,
         "post_price": None, "post_change": None, "post_change_pct": None,
     }
-    pv2._session_last_good["AAPL"] = {**good, "day": position_quotes.today_key()}
+    session_quotes._last_good["AAPL"] = {**good, "day": position_quotes.today_key()}
 
     def boom(_sym):
         raise RuntimeError("rate limited")
 
-    monkeypatch.setattr(pv2.market_data, "get_info", boom)
-    assert pv2._fetch_session_quote("AAPL") == good
+    monkeypatch.setattr(session_quotes.market_data, "get_info", boom)
+    assert session_quotes._fetch("AAPL") == good
 
 
 def test_session_quote_falls_back_when_info_is_a_husk(monkeypatch):
@@ -129,13 +128,13 @@ def test_session_quote_falls_back_when_info_is_a_husk(monkeypatch):
         "pre_price": None, "pre_change": None, "pre_change_pct": None,
         "post_price": None, "post_change": None, "post_change_pct": None,
     }
-    pv2._session_last_good["AAPL"] = {**good, "day": position_quotes.today_key()}
+    session_quotes._last_good["AAPL"] = {**good, "day": position_quotes.today_key()}
 
     class _Info:
         raw = {"someUnrelatedField": 1}
 
-    monkeypatch.setattr(pv2.market_data, "get_info", lambda s: _Info())
-    assert pv2._fetch_session_quote("AAPL") == good
+    monkeypatch.setattr(session_quotes.market_data, "get_info", lambda s: _Info())
+    assert session_quotes._fetch("AAPL") == good
 
 
 def test_session_quote_returns_empty_when_never_seen(monkeypatch):
@@ -145,8 +144,8 @@ def test_session_quote_returns_empty_when_never_seen(monkeypatch):
     def boom(_sym):
         raise RuntimeError("nope")
 
-    monkeypatch.setattr(pv2.market_data, "get_info", boom)
-    assert pv2._fetch_session_quote("NEVERSEEN") == {}
+    monkeypatch.setattr(session_quotes.market_data, "get_info", boom)
+    assert session_quotes._fetch("NEVERSEEN") == {}
 
 
 def _book(monkeypatch, symbols, underlyings=()):
@@ -164,10 +163,10 @@ def _book(monkeypatch, symbols, underlyings=()):
     def fake_db(*_a, **_k):
         yield _Conn()
 
-    monkeypatch.setattr(pv2, "get_db", fake_db)
-    monkeypatch.setattr(pv2, "trade_yf_symbol", lambda pos: pos["symbol"])
-    monkeypatch.setattr(pv2.overnight_quotes, "quotes", lambda _syms: {})
-    monkeypatch.setattr(pv2.portfolio_options, "open_underlyings", lambda _acc=None: list(underlyings))
+    monkeypatch.setattr(session_quotes, "get_db", fake_db)
+    monkeypatch.setattr(session_quotes, "trade_yf_symbol", lambda pos: pos["symbol"])
+    monkeypatch.setattr(session_quotes.overnight_quotes, "quotes", lambda _syms: {})
+    monkeypatch.setattr(session_quotes.portfolio_options, "open_underlyings", lambda _acc=None: list(underlyings))
 
 
 def test_premarket_reads_the_whole_book_in_one_request(monkeypatch):
@@ -190,14 +189,14 @@ def test_premarket_reads_the_whole_book_in_one_request(monkeypatch):
         raw = {"marketState": "CLOSED", "regularMarketPrice": 5.0}
 
     monkeypatch.setattr(ms, "_v7_fetch", fetch)
-    monkeypatch.setattr(pv2.market_data, "get_info", lambda s: singles.append(s) or _Info())
+    monkeypatch.setattr(session_quotes.market_data, "get_info", lambda s: singles.append(s) or _Info())
     _book(monkeypatch, ["AAA", "BBB", "ODD"])
-    quotes = pv2.get_premarket(account_id=None)["quotes"]
+    quotes = session_quotes.of_book(account_id=None)["quotes"]
     assert batches == [["AAA", "BBB", "ODD"]] and singles == ["ODD"]
     assert quotes["AAA"]["pre_price"] == 102.0 and quotes["AAA"]["pre_change_pct"] == 2.0
     assert quotes["AAA"]["market_state"] == "PRE"
     assert quotes["ODD"]["regular_price"] == 5.0
-    pv2.get_premarket(account_id=None)
+    session_quotes.of_book(account_id=None)
     assert len(batches) == 1 and singles == ["ODD"]
 
 
@@ -221,11 +220,11 @@ def test_premarket_carries_the_stocks_behind_the_options(monkeypatch):
 
     monkeypatch.setattr(ms, "_v7_fetch", fetch)
     _book(monkeypatch, ["OR"], underlyings=["OR", "ZZZ"])
-    monkeypatch.setattr(pv2, "trade_yf_symbol", lambda pos: pos["symbol"] + ".BK")
-    monkeypatch.setattr(pv2.overnight_quotes, "quotes",
+    monkeypatch.setattr(session_quotes, "trade_yf_symbol", lambda pos: pos["symbol"] + ".BK")
+    monkeypatch.setattr(session_quotes.overnight_quotes, "quotes",
                         lambda _s: {"ZZZ": {"overnightPrice": 103.0, "overnightChange": 3.0,
                                             "overnightChangePercent": 3.0}})
-    body = pv2.get_premarket(account_id=None)
+    body = session_quotes.of_book(account_id=None)
     api_schemas.PremarketOut.model_validate(body)
     assert batches == [["OR", "OR.BK", "ZZZ"]]
     assert list(body["quotes"]) == ["OR"] and body["quotes"]["OR"]["pre_price"] == 102.0
@@ -235,5 +234,5 @@ def test_premarket_carries_the_stocks_behind_the_options(monkeypatch):
 
 def test_session_last_good_expires_next_day(monkeypatch):
     _clear_caches()
-    pv2._session_last_good["AAPL"] = {"market_state": "PRE", "day": "2020-01-01"}
-    assert pv2._session_last_good_get("AAPL") is None
+    session_quotes._last_good["AAPL"] = {"market_state": "PRE", "day": "2020-01-01"}
+    assert session_quotes._last_good_get("AAPL") is None

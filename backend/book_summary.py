@@ -16,10 +16,11 @@ import book_core
 import broker_opening
 import cash_entries
 import cash_fx
+import portfolio_currency
 import portfolio_options
 import sub_cash
 from db import get_db
-from portfolio_currency import live_usd_thb, report_currency, usd_thb_state
+from portfolio_currency import report_currency, usd_thb_state
 
 logger = logging.getLogger("book_summary")
 
@@ -69,7 +70,7 @@ def summary(base_currency: str = "THB", account_id: Optional[str] = None) -> dic
         """).fetchall()
 
         # Cost basis of what is still open. Deliberately NOT via
-        # _open_positions_enriched: cost does not depend on today's price, and
+        # open_positions.enriched: cost does not depend on today's price, and
         # that call marks the whole book to market over the network.
         open_cost_rows = conn.execute("""
             SELECT t.*, a.currency acc_currency
@@ -84,7 +85,7 @@ def summary(base_currency: str = "THB", account_id: Optional[str] = None) -> dic
 
         adjustment_rows = cash_entries.adjustment_rows(conn)
 
-    thb_per_usd = live_usd_thb()
+    thb_per_usd = portfolio_currency.live_usd_thb()
 
     # Foreign cash at today's rate — the same term the NAV history adds
     # (cash_fx.py), so both divide by one NAV; in THB, as the cash is summed in THB

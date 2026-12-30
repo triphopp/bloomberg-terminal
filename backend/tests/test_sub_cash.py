@@ -3,6 +3,7 @@ by the sub-account's own trades, tagged deposits and transfers, and dividends.""
 import pytest
 from fastapi import HTTPException
 
+import book_summary
 from routers import cash
 from tests.test_cash_reconcile import pv2  # noqa: F401 — the fixture
 
@@ -35,7 +36,7 @@ def book(pv2):  # noqa: F811
 
 
 def _sub(mod, ccy="THB"):
-    return mod.get_summary(base_currency=ccy)["accounts"][0]["sub_cash"]
+    return book_summary.summary(base_currency=ccy)["accounts"][0]["sub_cash"]
 
 
 def _state(mod, a, b, ccy="THB"):
@@ -76,7 +77,7 @@ def test_deposits_and_transfers_carry_the_tag(book):
     cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-02", flow_type="DEPOSIT", amount=70))
     cash.transfer_cash(cash.CashTransferIn(from_account_id="acc", to_account_id="acc", date="2026-02-03", amount=2000,
                                          from_sub_port=TA, to_sub_port=TB))
-    s = mod.get_summary(base_currency="THB")["accounts"][0]
+    s = book_summary.summary(base_currency="THB")["accounts"][0]
     assert s["sub_cash"]["balances"] == {A: 58000, B: 3500} and s["sub_cash"]["unassigned"] == 70
     assert s["cash_base"] == 61570 and s["total_invested_base"] == 100570
     legs = [r for r in cash.list_cash(account_id="acc") if r["linked_id"]]

@@ -1,6 +1,6 @@
 """The user's take-profit rebalance rules: one row (`rebalance_rules`), read by PORT → RISK,
 SETTINGS and the guard's background scan. What the rules do is rebalance.py; the plan they
-give today's book is routers/risk.py `_rebalance_plan`.
+give today's book is rebalance_book.py.
 
 Python: one SQLite row.
 """

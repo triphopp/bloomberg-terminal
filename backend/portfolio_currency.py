@@ -131,6 +131,15 @@ def _last_known_usd_thb() -> UsdThb:
     return UsdThb(ASSUMED_USD_THB, "assumed")
 
 
+def float_or_none(v) -> Optional[float]:
+    """A number, or None for nothing, text and 0 (a price or amount left blank)."""
+    try:
+        f = float(v)
+        return f if f != 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def to_float_or_zero(v) -> float:
     """A stored figure as a number; nothing, or what is not one, is 0."""
     try:

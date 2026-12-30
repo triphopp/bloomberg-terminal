@@ -40,8 +40,6 @@ def fx(tmp_path, monkeypatch):
     import routers.fund as api
     importlib.reload(api)
     prices: dict[str, float] = {}
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices",
                         lambda syms: {s: {"price": prices[s]} for s in syms if s in prices})
     with db.get_db() as conn:
@@ -100,9 +98,9 @@ def test_the_first_deposit_buys_units_at_par_and_reaches_the_cash_book_once(fx):
 
 
 def test_a_deposit_never_touches_the_personal_book(fx):
-    before = fx.pv2.get_summary(base_currency="THB")
+    before = book_summary.summary(base_currency="THB")
     _two_members(fx)
-    after = fx.pv2.get_summary(base_currency="THB")
+    after = book_summary.summary(base_currency="THB")
     assert after == before
     assert [a["account"]["id"] for a in after["accounts"]] == ["mine"]
 

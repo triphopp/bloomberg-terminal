@@ -47,10 +47,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(portfolio_currency, "_ensure_history_once", lambda conn=None: None)
     monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: LIVE)
     monkeypatch.setattr(book_core, "live_usd_thb", lambda: LIVE)
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: LIVE)
-    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: LIVE)
-    for module in (pv2, portfolio_options):
-        monkeypatch.setattr(module, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
     monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as c:
         c.execute("DELETE FROM fx_rates")
@@ -79,7 +76,7 @@ def _set(env, day=O, usd="9000", thb="5000", account="us"):
 
 
 def _account(pv2, base="THB", account="us"):
-    return next(a for a in pv2.get_summary(base_currency=base)["accounts"] if a["account"]["id"] == account)
+    return next(a for a in book_summary.summary(base_currency=base)["accounts"] if a["account"]["id"] == account)
 
 
 def _snapshots(db, rows, account="us", at=None):

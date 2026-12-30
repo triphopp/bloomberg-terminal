@@ -3,7 +3,9 @@ import threading
 
 import pytest
 
+import portfolio_options
 import position_quotes
+from routers import positions
 from tests.test_fund_isolation import _call, book  # noqa: F401 (fixture)
 
 
@@ -16,11 +18,11 @@ def port(book, monkeypatch):  # noqa: F811
 
 
 def _live(book):
-    return _call(book["pv2"].get_open_positions, base_currency="THB")
+    return _call(positions.get_open_positions, base_currency="THB")
 
 
 def _last(book):
-    return _call(book["pv2"].get_open_positions_last, base_currency="THB")
+    return _call(positions.get_open_positions_last, base_currency="THB")
 
 
 def test_nothing_saved_answers_null(port):
@@ -104,9 +106,8 @@ def test_a_symbol_the_batch_does_not_answer_still_gets_its_session(monkeypatch):
 
 def test_prices_and_options_are_asked_for_together(port, monkeypatch):
     book, _ = port
-    pv2 = book["pv2"]
     both = threading.Barrier(2, timeout=5)   # breaks if one waits for the other to finish
-    fetch, lots = position_quotes.batch_fetch_prices, pv2.open_option_positions
+    fetch, lots = position_quotes.batch_fetch_prices, portfolio_options.open_option_positions
     first = threading.Event()
 
     def options(*a, **k):
@@ -116,7 +117,7 @@ def test_prices_and_options_are_asked_for_together(port, monkeypatch):
         return lots(*a, **k)
 
     monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: (both.wait(), fetch(syms))[1])
-    monkeypatch.setattr(pv2, "open_option_positions", options)
+    monkeypatch.setattr(portfolio_options, "open_option_positions", options)
     assert _live(book)["positions"]
 
 

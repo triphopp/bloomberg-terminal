@@ -35,6 +35,7 @@ import dividend_history
 import loans
 import native_ext
 import nav_core
+import open_positions
 from portfolio_currency import fx_rate, trade_currency
 
 #: Percent a broker keeps back from a dividend, by its currency (as dividend_check reads
@@ -123,11 +124,9 @@ def undo_use(conn, event_id: str) -> None:
 def book() -> dict:
     """{cash, shares: {yahoo symbol: {name, units, currency, value}}} of the personal book, in baht;
     value None = one of its lots has no price."""
-    from routers import portfolio_v2 as pv2
-
-    last = pv2.get_open_positions_last(None, "THB")
+    last = open_positions.last(None, "THB")
     fresh = last["as_of"] and time.time() - datetime.fromisoformat(last["as_of"]).timestamp() < BOOK_AGE_S
-    lots = (last["payload"] if fresh else pv2.get_open_positions(None, "THB"))["positions"]
+    lots = (last["payload"] if fresh else open_positions.live(None, "THB"))["positions"]
     shares: dict[str, dict] = {}
     for lot in lots:
         sym = lot.get("yf_symbol")

@@ -67,7 +67,7 @@ COT refreshes in its own background thread (`cot-refresh`) when its cache is sta
 
 ## Backend Routers
 
-97 routers from 96 files in `backend/routers/` (counted 2026-12-30), all mounted in `main.py`. The maintained table (prefix + source per router) is
+98 routers from 97 files in `backend/routers/` (counted 2026-12-30), all mounted in `main.py`. The maintained table (prefix + source per router) is
 `project_summary.md` → "Backend Architecture — Modular Routers"; every endpoint is in `api-endpoints.md`.
 Added 2026-12-18: `orderflow.py` (US footprint / DARK from SIP prints via Alpaca — `alpaca_client.py` = keys, one shared
 budget under 200 calls/min, 15-min clamp on the free plan; `sip_prints.py` = pull + sign + reduce + session files +
@@ -113,7 +113,7 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
 ## Key files
 
 ### Backend
-- `backend/main.py` — app init, CORS, schema init, mounts all 97 routers; imports `dev_status`, `upstream_health`, `yahoo_gate` before any router
+- `backend/main.py` — app init, CORS, schema init, mounts all 98 routers; imports `dev_status`, `upstream_health`, `yahoo_gate` before any router
 - `backend/mcp_server.py` — MCP stdio server (not mounted; separate process spawned by the MCP client via `/.mcp.json`). HTTP client of the backend, writes tagged `X-Thesis-Actor: agent:<name>`
 - `backend/config.py` — All env vars + BOT tokens (BOT_API_TOKEN, BOT_IR_TOKEN, BOT_FX_TOKEN, BOT_STATS_TOKEN) + SEC_KEYS (old portal) + SEC2_KEYS (new portal, falls back to SEC2_API_KEY)
 - `backend/db.py` — SQLite connection manager + schema init + sector_classifications helpers
@@ -158,6 +158,11 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
 - `backend/price_frames.py` (2026-12-30) — daily closes of several symbols by date (`fetch_close_frame`, the one download, kept 5 min), dated exchange rates (`fx_close`, or `FxHistoryMissing`; never `None` for a failure), returns on one calendar (`aligned_returns`), an index over a span (`index_return`). `routers/risk.py` and `nav_history.py` use it: import it from here, never from a router
 - `backend/history_fallback.py` — daily bars rebuilt from hourly ones when Yahoo sends too few; `fill` (2026-12-30, from `routers/stock.py`) does it with the caller's own fetch
 - `backend/book_summary.py` (2026-12-30) — `summary` = the book in one answer (cash, stocks, options, NAV, realized, per account). `GET /summary`, margin, the fund, loans, the reserve and the risk side call it here, never through `portfolio_v2`
+- `backend/open_positions.py` (2026-12-30) — the open book lot by lot with live prices: `enriched` (the one reader; ALLOCATION, margin, the fund and COT take it), `live` (the same, kept for the next visit), `last` (that kept answer, no vendor asked). Routes = `routers/positions.py`
+- `backend/session_quotes.py` (2026-12-30) — pre-market, post-market and overnight prices of what the book holds: `of_book`, `quotes_of`; the day's last good quote when Yahoo sends nothing
+- `backend/book_allocation.py` (2026-12-30) — `detail` = weight by cost and by market value per symbol and sector with the trade back to target; `targets` / `save_targets` = the user's target weights
+- `backend/rebalance_book.py` (2026-12-30) — `plan` = the take-profit plan of the user's book (allocation + dates + earnings + "not yet" decisions into the pure model `rebalance.py`). RISK's route and `guard_scheduler.py` read it
+- `backend/earnings_dates.py` (2026-12-30) — `calendar(symbol)` = past reports with EPS against the estimate and the next one, 1 h cache. The stock page, CAL and the rebalance plan read it here, never from `routers/stock.py`
 - `backend/risk_inputs.py` (2026-12-30) — what every risk figure is made of: open positions with prices, option lots (503 when they cannot be read), cash, the book engine's NAV and exposure
 - `backend/guard_book.py` (2026-12-30) — TRADE GUARD on the user's book: `snapshot` (light, stops, NAV), `hold` / `undo_hold`, `size`, `report`, `apply_stops`. Rules = `trade_guard.py` (pure), routes = `routers/guard.py`; CHECK, CASH and `guard_scheduler.py` read `snapshot`
 - `backend/rebalance_rules.py` (2026-12-30) — the take-profit rules the user set (one row, this machine): `load`, `save`, `reset`, and the kept plans (`plans`) a change empties. RISK and settings both write through it
@@ -384,7 +389,7 @@ A pooled fund lives in the same database as the personal book and never mixes wi
    trade-history filter goes through it, so every existing tool works on a fund by passing its scope.
 2. **Fund rows** (`backend/fund.py` + `routers/fund.py`, Step 1): members, deposits, split rule. A deposit records
    who / how much / when, the units it bought at the fund's value per unit just before the money arrived, and writes
-   the one `cash_ledger` row that puts the money in the fund's book. Valuation reuses `_open_positions_enriched` +
+   the one `cash_ledger` row that puts the money in the fund's book. Valuation reuses `open_positions.enriched` +
    `book_summary.summary` with the fund scope; a past day comes from `portfolio_nav_snapshots` row `fund:<id>` (captured daily by
    the guard scheduler tick and on view).
 

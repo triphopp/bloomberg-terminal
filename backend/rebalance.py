@@ -6,7 +6,7 @@ Target per holding (no target system needed):
     explicit `allocation_targets` row (scope = symbol) if the user set one,
     else the COST weight — the slice of the book the user chose to put in.
     A run-up inflates the market-value weight above it; that gap is the drift.
-    (routers/portfolio_v2.get_allocation_detail computes both weights.)
+    (book_allocation.detail computes both weights.)
 
 A holding is a TRIM when ALL of these hold:
     gain      growth_pct ≥ min_gain_pct                  (default 20%)
@@ -27,7 +27,7 @@ and a review date — `apply_holds`) · WAIT (would trim, timing blocks;
 ≥ 60% of the band used with the gain there) · OK · SKIP (options / unpriced —
 no share count).
 
-Pure: no I/O. routers/risk.py GET /risk/rebalance does the I/O. Design source:
+Pure: no I/O. rebalance_book.py does the I/O. Design source:
 memory/plans/investment-policy-system.md §4 (this is its per-holding slice,
 before sleeves exist).
 """

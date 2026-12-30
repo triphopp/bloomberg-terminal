@@ -476,7 +476,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | BOT API calls | `backend/routers/bot.py` | `_bot_get()` helper |
 | SEC old portal routes | `backend/routers/sec.py` | — |
 | SEC new portal routes | `backend/routers/sec_v2.py` | 52 routes |
-| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` · NAV, returns, analytics: `backend/nav_history.py`, `nav_capture.py`, `book_returns.py`, `book_analytics.py` (routes `routers/performance.py`) · quotes of held lots: `backend/position_quotes.py` |
+| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` · NAV, returns, analytics: `backend/nav_history.py`, `nav_capture.py`, `book_returns.py`, `book_analytics.py` (routes `routers/performance.py`) · open lots, summary, allocation: `backend/open_positions.py`, `book_summary.py`, `book_allocation.py` (routes `routers/positions.py`) · quotes of held lots: `backend/position_quotes.py`, `session_quotes.py` |
 | Risk metrics (VaR/CVaR) | `backend/routers/risk.py` | — |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 

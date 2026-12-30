@@ -26,6 +26,7 @@ import book_summary
 import guard_book
 import position_quotes
 import price_frames
+import rebalance_book
 import rebalance_rules
 import risk_inputs
 import risk_free
@@ -2736,90 +2737,13 @@ def get_monte_carlo(
 # ── Take-profit rebalance ────────────────────────────────────────────────────
 
 
-def _rebalance_dates(account_id: Optional[str]) -> tuple[dict, dict]:
-    """symbol → first open-lot entry date, symbol → last sell date (closed lots)."""
-    acct, params = account_scope.and_where(account_id)
-    with get_db() as conn:
-        first = {r["s"]: r["d"] for r in conn.execute(
-            "SELECT UPPER(symbol) s, MIN(date_entry) d FROM trades "
-            f"WHERE win_loss = 'P'{acct} GROUP BY UPPER(symbol)", params).fetchall()}
-        last = {r["s"]: r["d"] for r in conn.execute(
-            "SELECT UPPER(symbol) s, MAX(date_exit) d FROM trades "
-            f"WHERE win_loss != 'P' AND price_exit > 0 AND date_exit IS NOT NULL{acct} "
-            "GROUP BY UPPER(symbol)", params).fetchall()}
-    return first, last
-
-
-def _rebalance_earnings(yf_by_symbol: dict[str, str], timeout: float = 12) -> dict[str, Optional[list]]:
-    """symbol → report dates. Missing key = not asked; [] / None = unknown.
-    Only called for holdings that would trim, so a handful of cached lookups."""
-    from concurrent.futures import ThreadPoolExecutor, wait
-
-    from routers.stock import stock_earnings_calendar
-
-    def one(yf_sym: str) -> list:
-        return [d["date"][:10] for d in stock_earnings_calendar(yf_sym).get("earningsDates", [])]
-
-    out: dict[str, Optional[list]] = {s: None for s in yf_by_symbol}
-    if not yf_by_symbol:
-        return out
-    pool = ThreadPoolExecutor(max_workers=4)
-    futs = {pool.submit(one, y): s for s, y in yf_by_symbol.items()}
-    done, _ = wait(futs, timeout=timeout)
-    pool.shutdown(wait=False, cancel_futures=True)
-    for f in done:
-        try:
-            out[futs[f]] = f.result()
-        except Exception as e:  # noqa: BLE001 — unknown, not fatal
-            logger.info("rebalance: earnings dates for %s unavailable: %s", futs[f], e)
-    return out
-
-
-def _rebalance_plan(account_id: Optional[str], fresh: bool = False) -> dict:
-    """Allocation-detail weights + the take-profit rules (rebalance.py)."""
-    import rebalance
-    from routers.portfolio_v2 import get_allocation_detail
-
-    rules = rebalance_rules.load()
-    key = f"{account_id or 'all'}:{json.dumps(rules.as_dict(), sort_keys=True)}"
-    hit = None if fresh else rebalance_rules.plans.get(key)
-    if hit is not None:
-        return hit
-    alloc = get_allocation_detail(account_id=account_id, base_currency="THB")
-    symbols = alloc.get("symbols", [])
-    for s in symbols:
-        if s.get("instrument") != "option":
-            s["yf_symbol"] = risk_inputs.position_yf_symbol(s) or s["symbol"]
-    total = float(alloc.get("totals", {}).get("market_value") or 0)
-    first, last = _rebalance_dates(account_id)
-    today = date.today()
-    out = rebalance.plan(symbols, total, rules, today, first, last)
-    # Earnings blackout only matters for the ones that would trade.
-    cand = {r["symbol"]: r["yf_symbol"] for r in out["rows"]
-            if r["status"] in ("TRIM", "WAIT", "SMALL") and r.get("yf_symbol")}
-    if cand:
-        earn = _rebalance_earnings(cand)
-        out = rebalance.plan(symbols, total, rules, today, first, last,
-                             earnings={s: v or [] for s, v in earn.items()})
-    # "Not yet, because …" decisions (risk_decisions) take a TRIM off the list
-    # until their review date. Symbol-wide: a hold made in one account view is
-    # the same decision in ALL.
-    import risk_journal
-    with get_db() as conn:
-        holds = risk_journal.rebalance_holds(conn, account_id)
-    out = rebalance.apply_holds(out, holds, today)
-    out["base_currency"] = "THB"
-    rebalance_rules.plans.set(key, out)
-    return out
-
-
 @router.get("/rebalance")
 def get_rebalance(account_id: Optional[str] = Query(None), fresh: bool = Query(False)):
     """Take-profit rebalance: which winners grew past their target slice and
     how much to sell. Target = explicit allocation_targets row, else the cost
     weight. Rules (gain, 5/25 band, min hold, min gap, earnings blackout,
     rebal_to) live in `rebalance_rules`; model: backend/rebalance.py."""
-    return _rebalance_plan(account_id, fresh)
+    return rebalance_book.plan(account_id, fresh)
 
 
 @router.put("/rebalance/rules")

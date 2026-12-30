@@ -6,7 +6,7 @@ import asyncio
 import logging
 import math
 import re
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, Optional
 
 import pandas as pd
@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from cache import TTLCache
 from config import STOCK_CACHE_TTL, MAX_HISTORY_CACHE_TTL, PERIOD_TO_YF, HISTORY_PERIOD_MAP, VALID_INTERVALS
-from earnings_deadlines import set_filing_deadline
+import earnings_dates
 import history_fallback
 import rate_series
 import symbol_search
@@ -1454,78 +1454,10 @@ def stock_ownership(symbol: str):
 
 # ── Calendar: Earnings Dates ─────────────────────────────────────────────────
 
-def _calendar_next_earnings(ticker, today: date) -> dict | None:
-    """Next report from ``Ticker.calendar``. Two dates = an unconfirmed window."""
-    try:
-        cal = ticker.calendar or {}
-    except Exception as exc:
-        logger.warning("next earnings: %s", exc)
-        return None
-    days = sorted(
-        d for d in (cal.get("Earnings Date") or [])
-        if isinstance(d, date) and d >= today
-    )
-    if not days:
-        return None
-    return {
-        "date": days[0].isoformat(),
-        "epsEstimate": _safe_float(cal.get("Earnings Average")),
-        "reportedEPS": None,
-        "surprise": None,
-        "eventType": "Earnings",
-        "source": "yahoo_calendar",
-        # Yahoo gives a from/to pair until the company confirms the date.
-        "estimated": len(days) > 1,
-        "windowEnd": days[-1].isoformat() if len(days) > 1 else None,
-    }
-
-
 @router.get("/api/stock/earnings-calendar/{symbol}")
 def stock_earnings_calendar(symbol: str):
     """Earnings dates with EPS estimates and surprises."""
-    cache_key = f"ecal:{symbol.upper()}"
-    cached = _stock_cache.get(cache_key, ttl=_DETAIL_TTL)
-    if cached is not None:
-        return cached
-    try:
-        ticker = market_data.get_ticker(symbol)
-        ed_df = ticker.earnings_dates
-        dates = []
-        if ed_df is not None and not ed_df.empty:
-            for dt, row in ed_df.iterrows():
-                dates.append({
-                    "date":        dt.strftime("%Y-%m-%d %H:%M") if hasattr(dt, "strftime") else str(dt),
-                    "epsEstimate": _safe_float(row.get("EPS Estimate")),
-                    "reportedEPS": _safe_float(row.get("Reported EPS")),
-                    "surprise":    _safe_float(row.get("Surprise(%)")),
-                    "eventType":   row.get("Event Type", ""),
-                })
-        # `earnings_dates` often has no future row even when a report is known
-        # (COST, most SET names). Fill the NEXT report only, in order of trust:
-        # Yahoo's calendar (a scheduled date, or a window when unconfirmed),
-        # then — SET listings only — the exchange's filing deadline.
-        today = date.today()
-        if not any(d["date"][:10] >= today.isoformat() for d in dates):
-            nxt = _calendar_next_earnings(ticker, today)
-            if nxt is None and symbol.upper().endswith(".BK"):
-                reported = [
-                    datetime.strptime(d["date"][:10], "%Y-%m-%d").date()
-                    for d in dates if d["date"][:10] < today.isoformat()
-                ]
-                nxt = set_filing_deadline(today, reported)
-            if nxt is not None:
-                dates.append(nxt)
-        data = {"earningsDates": dates}
-        _stock_cache.set(cache_key, data)
-        return data
-    except HTTPException:
-        # Already a deliberate response — a 429 from the source layer means the
-        # vendor is throttling us, and relabelling it below would report a
-        # transient upstream limit as our own failure.
-        raise
-    except Exception as exc:
-        logger.warning(f"earnings-calendar: {symbol}: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+    return earnings_dates.calendar(symbol)
 
 
 # ── Trailing P/E History ─────────────────────────────────────────────────────

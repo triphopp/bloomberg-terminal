@@ -14,7 +14,7 @@ First run on an empty `guard_state` seeds silently: the card already shows
 what is flagged today, and a dozen toasts on first boot teach people to ignore
 toasts. `TRADE_GUARD_SCAN_INTERVAL=0` disables the thread (default 900 s).
 
-The same tick checks take-profit rebalance (routers.risk._rebalance_plan,
+The same tick checks take-profit rebalance (rebalance_book.plan,
 rules in `rebalance_rules`) and writes "guard:REBALANCE" once per holding per
 ISO week while it stays a TRIM.
 
@@ -158,10 +158,10 @@ def rebalance_events(plan: dict, now: datetime) -> list[dict]:
 
 def _rebalance_alerts(now: datetime | None = None) -> int:
     from db import get_db
-    from routers.risk import _rebalance_plan
+    import rebalance_book
 
     now = now or _now()
-    events = rebalance_events(_rebalance_plan(None), now)
+    events = rebalance_events(rebalance_book.plan(None), now)
     n = 0
     with get_db() as conn:
         for e in events:

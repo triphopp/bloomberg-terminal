@@ -47,9 +47,9 @@ def test_cost_override_is_edited_and_reaches_the_other_machine(two, flushed_betw
 
 
 def test_allocation_targets_are_edited(two):
-    import routers.portfolio_v2 as pv2
+    import book_allocation
     for pct in (20, 35):
-        pv2.put_allocation_targets([pv2.AllocationTargetIn(key="Energy", target_pct=pct)])
+        book_allocation.save_targets([book_allocation.AllocationTargetIn(key="Energy", target_pct=pct)])
     assert _both(two, "SELECT key, target_pct FROM allocation_targets") == [("Energy", 35.0)]
 
 

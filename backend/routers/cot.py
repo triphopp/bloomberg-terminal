@@ -50,6 +50,7 @@ from zoneinfo import ZoneInfo
 import requests
 from fastapi import APIRouter, HTTPException, Query
 
+import open_positions
 from db import get_db
 
 router = APIRouter()
@@ -728,12 +729,10 @@ def cot_factor(window: int = Query(156, ge=_MIN_OBS, le=520), weeks: int = Query
 
 @router.get("/api/cot/portfolio")
 def cot_portfolio(account_id: str | None = Query(None), base_currency: str = Query("THB")):
-    """Open positions × crowding flags. Reads live prices through portfolio_v2."""
-    from routers.portfolio_v2 import _open_positions_enriched
-
+    """Open positions × crowding flags. Prices as PORT shows them (open_positions.py)."""
     _refresher.ensure()
     snap = build_snapshot()
-    positions = _open_positions_enriched(account_id, base_currency).get("positions", [])
+    positions = open_positions.enriched(account_id, base_currency).get("positions", [])
     return {"as_of": snap["as_of"], "released": snap["released"], "base_currency": base_currency,
             **portfolio_crowding(positions, snap["contracts"], snap["flags"]), "status": snap["status"]}
 

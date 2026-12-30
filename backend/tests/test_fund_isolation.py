@@ -9,14 +9,14 @@ the fund's rows.
 A new endpoint that takes `account_id` belongs in PROBES.
 """
 import importlib
-import book_summary
-import risk_inputs
 import inspect
 import json
 
 import pytest
 
 import position_quotes
+import risk_inputs
+from routers import positions
 
 
 def _call(fn, **override):
@@ -62,10 +62,7 @@ def book(tmp_path, monkeypatch):
     importlib.reload(risk)
     import trade_journal
     importlib.reload(trade_journal)
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {})
-    monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(portfolio_options, "capture_daily_greeks", lambda *a, **k: None)
     with db.get_db() as conn:
         _account(conn, "finansia", "THB")
@@ -132,7 +129,7 @@ def _probes(mods):
     performance = mods["performance"]
     return {
         "accounts": lambda s: _call(pv2.list_accounts, account_id=s),
-        "summary": lambda s: _call(pv2.get_summary, account_id=s),
+        "summary": lambda s: _call(positions.get_summary, account_id=s),
         "trades": lambda s: _call(pv2.list_trades, account_id=s),
         "cash": lambda s: _call(cash.list_cash, account_id=s),
         "cash_adjustments": lambda s: _call(cash.list_cash_adjustments, account_id=s),
@@ -143,9 +140,9 @@ def _probes(mods):
         "cost_overrides": lambda s: _call(pv2.get_cost_overrides, account_id=s),
         "audit_log": lambda s: _call(pv2.get_recent_audit_log, account_id=s),
         "audit_events": lambda s: _call(pv2.list_audit_events, account_id=s),
-        "open_positions": lambda s: _call(pv2.get_open_positions, account_id=s),
-        "open_positions_last": lambda s: (_call(pv2.get_open_positions, account_id=s),
-                                          _call(pv2.get_open_positions_last, account_id=s)["payload"])[1],
+        "open_positions": lambda s: _call(positions.get_open_positions, account_id=s),
+        "open_positions_last": lambda s: (_call(positions.get_open_positions, account_id=s),
+                                          _call(positions.get_open_positions_last, account_id=s)["payload"])[1],
         "returns": lambda s: _call(performance.get_portfolio_returns, account_id=s),
         "nav_history": lambda s: _call(performance.get_nav_history, account_id=s),
         "analytics": lambda s: _call(performance.get_analytics, account_id=s),

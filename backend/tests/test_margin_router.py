@@ -5,7 +5,6 @@ import importlib
 
 import pytest
 
-import book_summary
 import portfolio_options
 import position_quotes
 
@@ -23,9 +22,7 @@ def env(tmp_path, monkeypatch):
     importlib.reload(portfolio_currency)
     import routers.portfolio_v2 as pv2
     importlib.reload(pv2)
-    monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
-    monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
     monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     monkeypatch.setattr(position_quotes, "batch_fetch_prices",

@@ -29,9 +29,7 @@ def pv2(tmp_path, monkeypatch):
     importlib.reload(portfolio_currency)
     import routers.portfolio_v2 as mod
     importlib.reload(mod)
-    monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 35.0)
-    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
-    monkeypatch.setattr(mod, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
     monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
@@ -42,7 +40,7 @@ def pv2(tmp_path, monkeypatch):
 
 
 def _cash(mod):
-    return mod.get_summary(base_currency="THB")["accounts"][0]
+    return book_summary.summary(base_currency="THB")["accounts"][0]
 
 
 def test_withdraw_reduces_invested_and_cash(pv2):

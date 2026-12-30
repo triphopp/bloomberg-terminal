@@ -9,7 +9,7 @@ MARGIN — IBKR Reg T maintenance status per account, PORT and PAPER.
 The model lives in backend/margin.py (pure); this module only builds the
 `Book` — cash + stock lines + option lines, all in the ACCOUNT currency — from
 the same valuation the rest of PORT / PAPER uses:
-  PORT   open lots  → routers.portfolio_v2._open_positions_enriched
+  PORT   open lots  → open_positions.enriched
          cash       → book_summary.summary (derived + reconciled;
                       an ESTIMATE until the account is reconciled — flagged)
   PAPER  positions  → paper_positions @ live price, cash → paper _get_cash
@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 import book_summary
 import margin as mg
+import open_positions
 from db import get_db
 
 logger = logging.getLogger(__name__)
@@ -164,7 +165,6 @@ def _option_lines(valued: list[dict], ccy: str, ref_key: str = "id") -> tuple[li
 
 def port_book(account_id: str) -> tuple[mg.Book, dict]:
     from portfolio_currency import convert_amount, report_currency
-    from routers.portfolio_v2 import _open_positions_enriched
 
     with get_db() as conn:
         acc = _account_exists(conn, "port", account_id)
@@ -172,7 +172,7 @@ def port_book(account_id: str) -> tuple[mg.Book, dict]:
         raise HTTPException(404, "Account not found")
     ccy = report_currency(acc.get("currency") or "USD")
 
-    data = _open_positions_enriched(account_id, ccy)
+    data = open_positions.enriched(account_id, ccy)
     agg: dict[str, dict] = {}
     missing: list[str] = []
     for p in data.get("positions", []):

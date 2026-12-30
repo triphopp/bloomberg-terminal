@@ -44,6 +44,7 @@ from typing import Optional
 
 import account_scope
 import earnings_briefs
+import earnings_dates
 import event_calendar as ec
 import fed_board_calendar
 import fomc_decisions
@@ -301,7 +302,7 @@ def _fetch_company(symbol: str) -> dict:
         return f"HTTP {exc.status_code}" if isinstance(exc, HTTPException) else type(exc).__name__
 
     try:
-        out["earnings"] = [e for e in stock.stock_earnings_calendar(symbol).get("earningsDates", [])
+        out["earnings"] = [e for e in earnings_dates.calendar(symbol).get("earningsDates", [])
                            if str(e.get("date") or "")[:10] >= floor]
     except Exception as exc:  # noqa: BLE001 — recorded, and retried on the negative-cache clock
         out["errors"]["earnings"] = err(exc)

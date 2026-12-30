@@ -10,7 +10,10 @@ import uuid
 
 import pytest
 
+import book_allocation
 import book_analytics
+import book_summary
+import open_positions
 import portfolio_options
 import position_quotes
 
@@ -32,8 +35,7 @@ def pf(tmp_path, monkeypatch):
     importlib.reload(mod)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices",
                         lambda syms, *a, **k: {s: {"price": 12.0, "prev_close": 12.0} for s in syms})
-    for module in (mod, portfolio_options):
-        monkeypatch.setattr(module, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, broker, country, currency, account_type) "
                      "VALUES ('th','TH','','TH','THB','equity')")
@@ -70,8 +72,8 @@ def rows(pf, where="1=1"):
 def costs(pf):
     """What each reader says the open shares cost."""
     from routers import trade_history
-    book = pf.get_open_positions(account_id="th", base_currency="THB")
-    acc = next(a for a in pf.get_summary(base_currency="THB", account_id="th")["accounts"]
+    book = open_positions.live(account_id="th", base_currency="THB")
+    acc = next(a for a in book_summary.summary(base_currency="THB", account_id="th")["accounts"]
                if a["account"]["id"] == "th")
     _, open_rows = book_analytics.analytics_rows("th", "THB")
     from portfolio_currency import lot_cost
@@ -79,7 +81,7 @@ def costs(pf):
         "book": book["book"]["held"]["total"]["cost"],
         "rows": sum(p["cost_basis_base"] for p in book["positions"]),
         "summary": acc["open_cost_base"],
-        "allocation": sum(r["cost_base"] for r in pf.get_allocation_detail(
+        "allocation": sum(r["cost_base"] for r in book_allocation.detail(
             account_id="th", base_currency="THB")["symbols"]),
         "trade history": sum(trade_history._cost(t)[0] for t in rows(pf, "win_loss='P'")),
         "analytics": sum(lot_cost(r) for r in open_rows),
