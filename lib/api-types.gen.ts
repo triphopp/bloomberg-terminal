@@ -2072,6 +2072,85 @@ export interface components {
             ytd_year: number;
         };
         /**
+         * PressFigure
+         * @description A BofA figure as news stories printed it; never BofA's own number.
+         */
+        PressFigure: {
+            /** Age Days */
+            age_days: number | null;
+            /**
+             * Day
+             * @description the day it was first printed
+             */
+            day: string | null;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "cash" | "bull_bear";
+            /**
+             * Old
+             * @description older than its next issue should be
+             */
+            old: boolean;
+            /**
+             * Period
+             * @description cash: the survey's month; bull_bear: the Friday of the weekly note
+             */
+            period: string | null;
+            /**
+             * Prev
+             * @description the figure before it, as the same stories print it
+             */
+            prev: number | null;
+            /** Reports */
+            reports: components["schemas"]["PressReport"][];
+            /**
+             * State
+             * @description confirmed = two or more outlets print it; single = one story; disagree = no figure is ahead
+             * @enum {string}
+             */
+            state: "confirmed" | "single" | "disagree" | "none";
+            /**
+             * Value
+             * @description cash: %, bull_bear: 0–10; null = nothing to stand on, `values` says what was printed
+             */
+            value: number | null;
+            /**
+             * Values
+             * @description every figure printed for this issue
+             */
+            values: number[];
+        };
+        /** PressFigures */
+        PressFigures: {
+            /** Error */
+            error: string | null;
+            /** Pulled */
+            pulled: string | null;
+            /** Rows */
+            rows: components["schemas"]["PressFigure"][];
+        };
+        /** PressReport */
+        PressReport: {
+            /**
+             * Day
+             * @description the day the story was written
+             */
+            day: string;
+            /** Outlet */
+            outlet: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /**
+             * Value
+             * @description the figure this story printed
+             */
+            value: number;
+        };
+        /**
          * ProviderStatus
          * @description One quote vendor as `sources.registry.status()` reports it.
          */
@@ -2206,7 +2285,7 @@ export interface components {
             error: string | null;
             /**
              * Id
-             * @description bofa · pulse · jpm · gs
+             * @description bofa · bull_bear · pulse · jpm · gs
              */
             id: string;
             /** Items */
@@ -2220,9 +2299,11 @@ export interface components {
         };
         /**
          * ResearchOut
-         * @description GET /api/news/research — two Fed surveys with numbers, four sources as headlines.
+         * @description GET /api/news/research — two Fed surveys with numbers, five sources as headlines,
+         *     and two BofA figures as the press printed them.
          */
         ResearchOut: {
+            figures: components["schemas"]["PressFigures"];
             /** News */
             news: components["schemas"]["ResearchNews"][];
             /**

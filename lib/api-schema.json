@@ -5140,6 +5140,201 @@
         "title": "PortfolioSummaryOut",
         "type": "object"
       },
+      "PressFigure": {
+        "additionalProperties": false,
+        "description": "A BofA figure as news stories printed it; never BofA's own number.",
+        "properties": {
+          "age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Days"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day it was first printed",
+            "title": "Day"
+          },
+          "id": {
+            "enum": [
+              "cash",
+              "bull_bear"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "old": {
+            "description": "older than its next issue should be",
+            "title": "Old",
+            "type": "boolean"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cash: the survey's month; bull_bear: the Friday of the weekly note",
+            "title": "Period"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the figure before it, as the same stories print it",
+            "title": "Prev"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/PressReport"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "state": {
+            "description": "confirmed = two or more outlets print it; single = one story; disagree = no figure is ahead",
+            "enum": [
+              "confirmed",
+              "single",
+              "disagree",
+              "none"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cash: %, bull_bear: 0–10; null = nothing to stand on, `values` says what was printed",
+            "title": "Value"
+          },
+          "values": {
+            "description": "every figure printed for this issue",
+            "items": {
+              "type": "number"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "value",
+          "prev",
+          "period",
+          "day",
+          "age_days",
+          "old",
+          "values",
+          "reports"
+        ],
+        "title": "PressFigure",
+        "type": "object"
+      },
+      "PressFigures": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/PressFigure"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "error",
+          "pulled",
+          "rows"
+        ],
+        "title": "PressFigures",
+        "type": "object"
+      },
+      "PressReport": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "description": "the day the story was written",
+            "title": "Day",
+            "type": "string"
+          },
+          "outlet": {
+            "title": "Outlet",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "value": {
+            "description": "the figure this story printed",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outlet",
+          "title",
+          "url",
+          "day",
+          "value"
+        ],
+        "title": "PressReport",
+        "type": "object"
+      },
       "ProviderStatus": {
         "additionalProperties": false,
         "description": "One quote vendor as `sources.registry.status()` reports it.",
@@ -5408,7 +5603,7 @@
             "title": "Error"
           },
           "id": {
-            "description": "bofa · pulse · jpm · gs",
+            "description": "bofa · bull_bear · pulse · jpm · gs",
             "title": "Id",
             "type": "string"
           },
@@ -5452,8 +5647,11 @@
       },
       "ResearchOut": {
         "additionalProperties": false,
-        "description": "GET /api/news/research — two Fed surveys with numbers, four sources as headlines.",
+        "description": "GET /api/news/research — two Fed surveys with numbers, five sources as headlines,\nand two BofA figures as the press printed them.",
         "properties": {
+          "figures": {
+            "$ref": "#/components/schemas/PressFigures"
+          },
           "news": {
             "items": {
               "$ref": "#/components/schemas/ResearchNews"
@@ -5480,6 +5678,7 @@
           "spf",
           "sme",
           "news",
+          "figures",
           "pending"
         ],
         "title": "ResearchOut",

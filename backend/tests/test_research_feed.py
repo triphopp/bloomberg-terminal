@@ -155,6 +155,9 @@ def test_news_keeps_the_source_s_own_stories_once_newest_first():
     ("jpm", "Banking Outlook - Deloitte", False),
     ("gs", "Global Stocks Are Expected to Rally - Goldman Sachs", True),
     ("gs", "Goldman sees rally - CNBC", False),
+    ("bull_bear", "BofA's Hartnett Sees Bond Rally - CNBC", True),
+    ("bull_bear", "BofA Bull & Bear Indicator Slides - Investing.com", True),
+    ("bull_bear", "Bull and bear cases for Nvidia - CNBC", False),
 ])
 def test_news_filters(key, title, kept):
     assert bool(rf.parse_news(key, [_item(title)])) is kept
@@ -180,6 +183,14 @@ def test_failed_pull_keeps_the_last_good_answer_and_waits(store, monkeypatch):
     assert part["items"] and part["error"] == "ConnectionError"
 
 
+def test_press_figures_are_read_on_until_no_story_waits(store, monkeypatch):
+    left = iter([14, 4, 0])
+    monkeypatch.setattr(rf.bofa_press, "pull", lambda _held: {"stories": {}, "left": next(left)})
+    monkeypatch.setattr(rf, "_schedule", rf._pull)
+    rf._pull(rf.FIGURES)
+    assert next(left, None) is None and store.get(rf.FIGURES)["data"]["left"] == 0
+
+
 def test_route_answers_at_once_and_matches_its_model(store, monkeypatch):
     from routers import news_research
 
@@ -192,6 +203,7 @@ def test_route_answers_at_once_and_matches_its_model(store, monkeypatch):
     cold = api_schemas.ResearchOut.model_validate(client.get("/api/news/research").json())
     assert cold.pending == list(rf.KEYS) == started
     assert cold.spf.survey is None and cold.sme.survey is None
+    assert [r.state for r in cold.figures.rows] == ["none", "none"]
 
     rf._inflight.clear()
     book = rf.read_sme(_book(_sme("2026-10-14", "fftr_pathofmodes_20261209", 0.0413)))
@@ -200,10 +212,14 @@ def test_route_answers_at_once_and_matches_its_model(store, monkeypatch):
         "sme": {"period": "October 2026", "released": "2026-10-14", "prev_period": None, "url": "u",
                 "data_url": "d", "groups": rf.build_sme(book, None)},
         **{k: {"items": rf.parse_news("gs", [_item("A view - Goldman Sachs")])} for k in rf.NEWS},
+        "figures": {"left": 0, "stories": {"s": {
+            "title": "t", "url": "https://x", "outlet": "Reuters", "read": True, "tries": 1, "bull_bear": None,
+            "day": __import__("datetime").date.today().replace(day=15).isoformat(), "cash": [3.5, 3.6]}}},
     }
     now = __import__("time").time()
     for k, d in data.items():
         store.put(k, {"data": d, "ts": now, "tried": now, "fails": 0, "error": None})
     warm = api_schemas.ResearchOut.model_validate(client.get("/api/news/research").json())
     assert warm.pending == [] and warm.sme.survey.groups[0].rows[0].median == 4.13
-    assert [n.id for n in warm.news] == ["bofa", "pulse", "jpm", "gs"]
+    assert [n.id for n in warm.news] == ["bofa", "bull_bear", "pulse", "jpm", "gs"]
+    assert [(r.id, r.value) for r in warm.figures.rows] == [("cash", 3.5), ("bull_bear", None)]

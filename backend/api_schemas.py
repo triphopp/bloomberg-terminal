@@ -299,7 +299,7 @@ class ResearchHeadline(_Shape):
 
 
 class ResearchNews(_Shape):
-    id: str = Field(description="bofa · pulse · jpm · gs")
+    id: str = Field(description="bofa · bull_bear · pulse · jpm · gs")
     label: str
     note: str
     error: str | None
@@ -307,12 +307,44 @@ class ResearchNews(_Shape):
     items: list[ResearchHeadline]
 
 
+class PressReport(_Shape):
+    outlet: str
+    title: str
+    url: str
+    day: str = Field(description="the day the story was written")
+    value: float = Field(description="the figure this story printed")
+
+
+class PressFigure(_Shape):
+    """A BofA figure as news stories printed it; never BofA's own number."""
+
+    id: Literal["cash", "bull_bear"]
+    state: Literal["confirmed", "single", "disagree", "none"] = Field(
+        description="confirmed = two or more outlets print it; single = one story; disagree = no figure is ahead")
+    value: float | None = Field(description="cash: %, bull_bear: 0–10; null = nothing to stand on, `values` says what was printed")
+    prev: float | None = Field(description="the figure before it, as the same stories print it")
+    period: str | None = Field(description="cash: the survey's month; bull_bear: the Friday of the weekly note")
+    day: str | None = Field(description="the day it was first printed")
+    age_days: int | None
+    old: bool = Field(description="older than its next issue should be")
+    values: list[float] = Field(description="every figure printed for this issue")
+    reports: list[PressReport]
+
+
+class PressFigures(_Shape):
+    error: str | None
+    pulled: str | None
+    rows: list[PressFigure]
+
+
 class ResearchOut(_Shape):
-    """GET /api/news/research — two Fed surveys with numbers, four sources as headlines."""
+    """GET /api/news/research — two Fed surveys with numbers, five sources as headlines,
+    and two BofA figures as the press printed them."""
 
     spf: SpfPart
     sme: SmePart
     news: list[ResearchNews]
+    figures: PressFigures
     pending: list[str] = Field(description="sources being read now — ask again shortly")
 
 

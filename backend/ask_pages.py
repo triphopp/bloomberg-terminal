@@ -293,7 +293,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                      "Expectations (fed funds path by meeting, PCE, GDP, unemployment, recession odds; %, p25/p75 = "
                      "middle half; published weeks after it was taken), spf = Philadelphia Fed Survey of Professional "
                      "Forecasters (quarterly) — and headlines about the BofA Fund Manager Survey, Bloomberg Markets "
-                     "Pulse, JPMorgan's Treasury client survey (stories that mention it) and Goldman Sachs Insights. "
+                     "Pulse, JPMorgan's Treasury client survey (stories that mention it), Goldman Sachs Insights and BofA's "
+                     "weekly note. bofa_as_printed = the fund managers' cash level (%) and the Bull & Bear Indicator "
+                     "(0 fear – 10 greed) as news stories printed them: name the outlet and the day, and say so when "
+                     "outlets disagree or only one printed it — never call it BofA's own number. "
                      "The headlines are secondary: the reports themselves are not read here. Opinions, not a signal"),
     },
 }
@@ -720,6 +723,10 @@ def _research(data: Any, points: int) -> Any:
                 f"{c} {v['new']} ({v['prev']})" for c, v in zip(t["columns"], r["values"])) for r in t["rows"]}
                for t in spf["tables"]},
         }
+    out["bofa_as_printed"] = {r["id"]: {
+        **{k: r[k] for k in ("state", "value", "prev", "values", "day", "age_days", "old")},
+        "outlets": ", ".join(f"{p['outlet']} {p['value']} <{p['url']}>" for p in r["reports"]) or None,
+    } for r in data["figures"]["rows"]}
     for n in data["news"]:
         out[n["id"]] = {"source": n["label"], "note": n["note"], "error": n["error"],
                         "total": len(n["items"]),

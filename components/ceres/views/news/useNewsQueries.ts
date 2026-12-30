@@ -92,7 +92,7 @@ export function useNewsFeed(topics: string[], { enabled = true, pollMs }: Reader
 }
 
 /** A cold start reads two workbooks and five pages: ~10 s. Past this many looks, wait for the next poll. */
-const RESEARCH_FOLLOW_UPS = 12;
+const RESEARCH_FOLLOW_UPS = 30; // BofA stories are read ten at a time, ~15 s a round
 
 /** RESEARCH tab. The backend answers with what it holds and names the sources it
  *  is still reading (`pending`); ask again while there are any. */
