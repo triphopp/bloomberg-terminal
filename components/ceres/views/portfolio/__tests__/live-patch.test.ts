@@ -76,3 +76,14 @@ test("NAV moves with the rows, exposure waits for the refetch", () => {
   const out = applyTicks(payload, { AAPL: { price: 111 } }, "THB");
   assert.deepEqual(out.book, { stocks: 33_330, nav: 40_330, gross: 33_000 });
 });
+
+test("an option's spot follows its underlying, and nothing else of the lot moves", () => {
+  const lot = { underlying: "MSFT", spot: 460, mark: 10.8, market_value_base: 3240 };
+  const book = { stocks: 100, nav: 200 };
+  const payload = { positions: [usdPos], options: [lot], thb_per_usd: 33, book };
+  const out = applyTicks(payload, { MSFT: { price: 461.5 } }, "USD");
+  assert.deepEqual(out.options, [{ ...lot, spot: 461.5 }]);
+  assert.deepEqual(out.book, book);
+  assert.equal(out.positions[0], usdPos);
+  assert.equal(applyTicks(payload, { MSFT: { price: 460 } }, "USD"), payload);
+});

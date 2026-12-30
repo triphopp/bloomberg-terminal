@@ -51,6 +51,13 @@ function convert(v: number, from: string, to: string, thbPerUsd: number): number
 
 const add = (v: number | null | undefined, d: number) => (v == null ? v : v + d);
 
+/** An option lot follows its underlying's price only: its own mark comes ~15 minutes
+ *  late, so its value and Greeks wait for the refetch (option-live.ts). */
+export interface LiveOption {
+  underlying: string;
+  spot: number | null;
+}
+
 /** The totals a tick moves. Exposure and leverage wait for the next refetch: a
  *  tick changes them by a hair, and adding them up is the backend's job. */
 interface LiveBook {
@@ -59,7 +66,12 @@ interface LiveBook {
 }
 
 export function applyTicks<
-  T extends { positions: LivePosition[]; thb_per_usd: number; book?: LiveBook },
+  T extends {
+    positions: LivePosition[];
+    options?: LiveOption[];
+    thb_per_usd: number;
+    book?: LiveBook;
+  },
 >(payload: T, ticks: Record<string, LiveTick>, base: string): T {
   let changed = false;
   let moved = 0;
@@ -98,6 +110,12 @@ export function applyTicks<
     }
     return next;
   });
+  const options = payload.options?.map((o) => {
+    const t = ticks[o.underlying.trim().toUpperCase()];
+    if (!t || !(t.price > 0) || t.price === o.spot) return o;
+    changed = true;
+    return { ...o, spot: t.price };
+  });
   if (!changed) return payload;
   // NAV moves by the same money as the rows, so weights still sum to 100%.
   const book = payload.book && {
@@ -105,5 +123,5 @@ export function applyTicks<
     stocks: payload.book.stocks + moved,
     nav: payload.book.nav + moved,
   };
-  return { ...payload, positions, book };
+  return { ...payload, positions, book, ...(options && { options }) };
 }

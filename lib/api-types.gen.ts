@@ -2920,6 +2920,26 @@ export interface components {
             ytd_year: number;
         };
         /**
+         * PremarketOut
+         * @description /premarket. Two maps: a Thai holding and a US underlying can share a ticker.
+         */
+        PremarketOut: {
+            /**
+             * Quotes
+             * @description open stock positions, by bare symbol
+             */
+            quotes: {
+                [key: string]: components["schemas"]["SessionQuoteOut"];
+            };
+            /**
+             * Underlyings
+             * @description stocks behind the open options, by ticker
+             */
+            underlyings: {
+                [key: string]: components["schemas"]["SessionQuoteOut"];
+            };
+        };
+        /**
          * PressFigure
          * @description A BofA figure as news stories printed it; never BofA's own number.
          */
@@ -4414,6 +4434,45 @@ export interface components {
             sessions: components["schemas"]["SavedSession"][];
             /** Symbol */
             symbol: string;
+        };
+        /**
+         * SessionQuoteOut
+         * @description Extended-hours quote of one symbol. A side whose print is not of the
+         *     exchange's today is null; its date stays.
+         */
+        SessionQuoteOut: {
+            /** Market State */
+            market_state: string | null;
+            /** Ovn Change */
+            ovn_change: number | null;
+            /** Ovn Change Pct */
+            ovn_change_pct: number | null;
+            /**
+             * Ovn Price
+             * @description 20:00-04:00 ET, only when a source has a print
+             */
+            ovn_price: number | null;
+            /** Post Change */
+            post_change: number | null;
+            /** Post Change Pct */
+            post_change_pct: number | null;
+            /** Post Date */
+            post_date: string | null;
+            /** Post Price */
+            post_price: number | null;
+            /** Pre Change */
+            pre_change: number | null;
+            /**
+             * Pre Change Pct
+             * @description % from the last close
+             */
+            pre_change_pct: number | null;
+            /** Pre Date */
+            pre_date: string | null;
+            /** Pre Price */
+            pre_price: number | null;
+            /** Regular Price */
+            regular_price: number | null;
         };
         /** SettingGroup */
         SettingGroup: {

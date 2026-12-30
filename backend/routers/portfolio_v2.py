@@ -2,7 +2,9 @@
 Portfolio v2 — Multi-account, multi-currency trade tracking.
 Supports TH equity, US equity, and crypto accounts.
 """
+import option_contract
 import overnight_quotes
+import portfolio_options
 import io
 import json
 import logging
@@ -3621,9 +3623,11 @@ def _session_quote_from(yf_sym: str, raw: dict) -> dict:
     return quote
 
 
-@router.get("/premarket")
+@router.get("/premarket", responses={200: {"model": api_schemas.PremarketOut}})
 def get_premarket(account_id: Optional[str] = Query(None)):
-    """Pre-/post-market session quotes for open positions, keyed by bare symbol.
+    """Pre-/post-market session quotes for open positions, keyed by bare symbol,
+    and for the stocks behind the open options (`underlyings`, by ticker) — a map of
+    their own, because a Thai holding can carry the ticker of a US one.
 
     marketState ∈ {PRE, REGULAR, POST, POSTPOST, CLOSED, ...}. Pre-market is a
     US-session concept — SET (.BK) rows return no pre/post fields, which the
@@ -3647,47 +3651,55 @@ def get_premarket(account_id: Optional[str] = Query(None)):
         yf_sym = _trade_yf_symbol(pos)
         if yf_sym:
             sym_map[str(pos["symbol"]).upper()] = yf_sym
+    under = {u: option_contract.yahoo_symbol(u) for u in portfolio_options.open_underlyings(account_id)}
 
+    quotes = _session_quotes(sorted({*sym_map.values(), *under.values()}))
+    return {
+        "quotes": {bare: quotes[y] for bare, y in sym_map.items() if y in quotes},
+        "underlyings": {u: quotes[y] for u, y in under.items() if y in quotes},
+    }
+
+
+def _session_quotes(symbols: list[str]) -> dict[str, dict]:
+    """{yf symbol: session quote}; a symbol nobody answered is left out."""
     result: dict[str, dict] = {}
-    to_fetch: dict[str, str] = {}
-    rows_v7 = market_snapshots.v7_quotes(sym_map.values())
-    for bare, yf_sym in sym_map.items():
+    to_fetch: list[str] = []
+    rows_v7 = market_snapshots.v7_quotes(symbols)
+    for yf_sym in symbols:
         row = rows_v7.get(yf_sym.upper())
         if row is not None and row.get("marketState") is not None:
             # Not put in _premarket_cache: the batch keeps its own 30 s.
-            result[bare] = _session_quote_from(yf_sym, row)
+            result[yf_sym] = _session_quote_from(yf_sym, row)
             continue
         cached = _premarket_cache.get(yf_sym)
         if cached is not None:
-            result[bare] = cached
+            result[yf_sym] = cached
         else:
-            to_fetch[bare] = yf_sym
+            to_fetch.append(yf_sym)
 
     if to_fetch:
         # 4 workers, not 8: `.info` is the rate-limited endpoint, and hammering
         # it is what produced the empty responses that blanked rows.
         with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as ex:
-            fetched = list(ex.map(_fetch_session_quote, to_fetch.values()))
-        for (bare, yf_sym), quote in zip(to_fetch.items(), fetched):
+            fetched = list(ex.map(call_origin.carry(_fetch_session_quote), to_fetch))
+        for yf_sym, quote in zip(to_fetch, fetched):
             # Never cache a failure: a 30s TTL on {} means one transient error
             # blanks that symbol for 30s on every poll, which reads as "the
             # pre-market column randomly drops symbols".
             if quote:
                 _premarket_cache.set(yf_sym, quote)
-                result[bare] = quote
+                result[yf_sym] = quote
 
     # 20:00–04:00 ET: the overnight print when a source has one (overnight_quotes.py) —
     # outside the window or without one the fields are null and the PRE/POST
     # column shows what it always did. Not put in _premarket_cache: it has its own.
-    night = overnight_quotes.quotes(sym_map.values())
-    for bare, yf_sym in sym_map.items():
-        if bare in result:
-            n = night.get(yf_sym) or {}
-            result[bare] = {**result[bare], "ovn_price": n.get("overnightPrice"),
-                            "ovn_change": n.get("overnightChange"),
-                            "ovn_change_pct": n.get("overnightChangePercent")}
-
-    return {"quotes": result}
+    night = overnight_quotes.quotes(symbols)
+    for yf_sym, quote in result.items():
+        n = night.get(yf_sym) or {}
+        result[yf_sym] = {**quote, "ovn_price": n.get("overnightPrice"),
+                          "ovn_change": n.get("overnightChange"),
+                          "ovn_change_pct": n.get("overnightChangePercent")}
+    return result
 
 
 # ── Summary ───────────────────────────────────────────────────────────────────

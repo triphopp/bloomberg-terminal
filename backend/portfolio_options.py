@@ -335,6 +335,16 @@ def open_option_positions(
     return value_option_rows(rows, base_currency, with_greeks=with_greeks)
 
 
+def open_underlyings(account_id: Optional[str] = None) -> list[str]:
+    """Tickers behind the open lots of a scope. Reads the database only."""
+    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
+    with get_db() as conn:
+        rows = conn.execute(
+            f"SELECT DISTINCT underlying FROM v_option_open_lots WHERE {_scope_sql}", _scope_params,
+        ).fetchall()
+    return sorted({str(r["underlying"] or "").strip().upper() for r in rows} - {""})
+
+
 def closed_option_positions(account_id: Optional[str] = None) -> list[dict]:
     """One row per close↔open match — the unit realized P&L is actually about.
 

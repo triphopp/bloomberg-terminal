@@ -1630,6 +1630,30 @@ class DividendTotalsOut(_Shape):
     years: list[DividendPeriod]
 
 
+class SessionQuoteOut(_Shape):
+    """Extended-hours quote of one symbol. A side whose print is not of the
+    exchange's today is null; its date stays."""
+
+    market_state: str | None
+    regular_price: float | None
+    pre_price: float | None
+    pre_change: float | None
+    pre_change_pct: float | None = Field(description="% from the last close")
+    pre_date: str | None
+    post_price: float | None
+    post_change: float | None
+    post_change_pct: float | None
+    post_date: str | None
+    ovn_price: float | None = Field(description="20:00-04:00 ET, only when a source has a print")
+    ovn_change: float | None
+    ovn_change_pct: float | None
+
+
+class PremarketOut(_Shape):
+    """/premarket. Two maps: a Thai holding and a US underlying can share a ticker."""
+
+    quotes: dict[str, SessionQuoteOut] = Field(description="open stock positions, by bare symbol")
+    underlyings: dict[str, SessionQuoteOut] = Field(description="stocks behind the open options, by ticker")
 
 
 class ProxyRatio(_Shape):
@@ -2023,6 +2047,6 @@ SCHEMAS: list[type[BaseModel]] = [
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, ReserveOut, RotationOut, RotationThemesOut,
-    DividendTotalsOut, CashAdjustmentOut, ProxyLevelsOut, NavIndexOut,
+    DividendTotalsOut, CashAdjustmentOut, PremarketOut, ProxyLevelsOut, NavIndexOut,
     AppErrorsOut,
 ]

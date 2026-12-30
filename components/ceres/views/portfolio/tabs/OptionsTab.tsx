@@ -74,6 +74,8 @@ export interface OptionLot {
     | "stream_last"
     | "stream_mid";
   mark_stale: boolean;
+  /** When the option chain behind this lot was read (UTC, ISO). */
+  quote_as_of?: string | null;
   expired: boolean;
   implied_volatility: number | null;
   /** Raw per-contract greeks in `greeks.py`'s own units: theta per calendar

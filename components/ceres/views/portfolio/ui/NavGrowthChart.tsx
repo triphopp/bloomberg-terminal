@@ -46,7 +46,7 @@ export interface NavGrowthData {
   port_twr_pct: number | null;
   /** Last date of the rebuilt span; null when every point was captured live. */
   estimated_until?: string | null;
-  note?: string;
+  note?: string | null;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

@@ -1,7 +1,8 @@
 "use client";
+import type { components } from "@/lib/api-types.gen";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { type CSSProperties, memo, useCallback, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Area,
   Bar,
@@ -14,13 +15,16 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { errorText } from "../../../lib/api";
+import { apiGet, errorText } from "../../../lib/api";
 // Charts below the fold mount when scrolled near — see LazyResponsiveContainer.
 import { LazyResponsiveContainer as ResponsiveContainer } from "../../../ui/LazyResponsiveContainer";
+import { bookCapital, missingNote } from "../book-capital";
 import { ANALYTICS_SIDE_COLS, PAGE_COLUMN } from "../constants";
-import { type Colors, fmtAmt, fmtAxis, isBookScope, pnlColor } from "../helpers";
+import { type Colors, fmtAmt, fmtAxis, fundScopeOf, isBookScope, pnlColor } from "../helpers";
 import { inCurrency, netEquity, ownReturn } from "../own-money";
 import { portfolioQueries } from "../queries";
+import { thbOnScreen } from "../rate-note";
+import { jarLayers } from "../reserve-view";
 import type { Dividend, DividendReinvest, Summary, Trade } from "../types";
 import { AccBadge } from "../ui/AccBadge";
 import { AllocationBasisCard } from "../ui/AllocationBasisCard";
@@ -90,6 +94,8 @@ interface CapmResponse {
   rf_as_of?: string | null;
   rf_currency?: string;
   benchmark_available: boolean;
+  /** Why there is no benchmark, when it is not its prices (no exchange-rate history). */
+  benchmark_note?: string | null;
   portfolio: CapmRow;
   accounts?: Record<string, CapmRow>;
 }
@@ -164,40 +170,8 @@ const CURVE_BENCHMARKS: readonly {
   { sym: "XLU", tag: "XLU", label: "Utilities", group: "SECTOR", sector: "Utilities" },
 ];
 
-/** One day of the time-weighted equity curve (see /api/v2/portfolio/nav-index). */
-interface NavIndexPoint {
-  date: string;
-  nav: number;
-  flow: number;
-  return_pct: number;
-  port_index: number;
-  bench_index: number | null;
-  suspect: boolean;
-  observed?: boolean;
-  restate_gap_pct?: number | null;
-}
-interface NavIndexResponse {
-  benchmark: string;
-  benchmark_currency: string | null;
-  benchmark_available: boolean;
-  base_currency: string;
-  points: NavIndexPoint[];
-  n_days: number;
-  suspect_days: number;
-  start: string | null;
-  end: string | null;
-  port_twr_pct: number | null;
-  bench_pct: number | null;
-  excess_pct: number | null;
-  net_flow: number;
-  note?: string;
-  /** Which layer the curve is drawn from (see NAV_BASIS_KEY). */
-  basis?: "observed" | "restated";
-  /** restated: days that also have an observation. */
-  observed_days?: number;
-  /** restated: days further than 0.5% from what was observed that day. */
-  gap_days?: number;
-}
+/** The time-weighted equity curve against an index — shape in backend/api_schemas.py. */
+type NavIndexResponse = components["schemas"]["NavIndexOut"];
 
 interface PeriodReturn {
   period: string;
@@ -645,7 +619,16 @@ function NavIndexChartView({
             ⚠ {data?.suspect_days} วันน่าสงสัย
           </span>
         )}
-        {data && !data.benchmark_available && <span style={{ color: "#f87171" }}>ไม่มีราคาดัชนี</span>}
+        {data && !data.benchmark_available && (
+          <span style={{ color: "#f87171" }}>{data.note ?? "ไม่มีราคาดัชนี"}</span>
+        )}
+        {data?.benchmark_resampled_from && (
+          <span
+            title={`Yahoo sent too few daily bars for ${benchmark} — rebuilt from ${data.benchmark_resampled_from.toUpperCase()} bars (close = last hourly trade, not the official close)`}
+          >
+            {benchmark} FROM {data.benchmark_resampled_from.toUpperCase()}
+          </span>
+        )}
       </div>
       <div
         className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-1 text-[8px] font-mono"
@@ -945,6 +928,25 @@ export function AnalyticsTab({
   const [dividends, setDividends] = useState<Dividend[]>([]);
   // DIVIDEND GROWTH → REINVEST: lots tagged REINVEST (backend/dividend_reinvest.py).
   const [reinvest, setReinvest] = useState<DividendReinvest | null>(null);
+  // The parts of this page that were refused, by name. A card without its data reads as
+  // "none", so the line on top says which ones are not known.
+  const [unread, setUnread] = useState<Record<string, string>>({});
+  /** One part of the page: `use(null)` when it was refused or answered `{ error }`. */
+  const readPart = useCallback(
+    <T,>(what: string, url: string, signal: AbortSignal, use: (d: T | null) => void) =>
+      apiGet<T & { error?: string }>(url, signal)
+        .then((d) => {
+          if (d?.error) throw new Error(d.error);
+          use(d);
+          setUnread(({ [what]: _, ...rest }) => rest);
+        })
+        .catch((e) => {
+          if (signal.aborted) return;
+          use(null);
+          setUnread((u) => ({ ...u, [what]: errorText(e) ?? "no answer" }));
+        }),
+    []
+  );
   const [reinvestCcyWant, setReinvestCcy] = useState<string>(currency);
   useEffect(() => {
     const ac = new AbortController();
@@ -953,24 +955,25 @@ export function AnalyticsTab({
     const qs = new URLSearchParams();
     if (accountId !== "all") qs.set("account_id", accountId);
     const get = () =>
-      fetch(`/api/v2/portfolio/dividends/reinvest?${qs}`, { signal: ac.signal })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: DividendReinvest | null) => {
-          if (!d || !Array.isArray(d.lots)) return;
+      readPart<DividendReinvest>(
+        "Reinvested dividends",
+        `/api/v2/portfolio/dividends/reinvest?${qs}`,
+        ac.signal,
+        (d) => {
           setReinvest(d);
           // Closes still being fetched behind the request: ask again, a few times.
-          if (d.pending.length > 0 && retries < 3) {
+          if (d && d.pending.length > 0 && retries < 3) {
             retries += 1;
             timer = setTimeout(get, 20_000);
           }
-        })
-        .catch(() => {});
+        }
+      );
     get();
     return () => {
       ac.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [accountId]);
+  }, [accountId, readPart]);
   const [openPos, setOpenPos] = useState<Trade[]>([]);
   // biome-ignore lint/suspicious/noExplicitAny: untyped API response
   const [navHistory, setNavHistory] = useState<any[]>([]);
@@ -1138,13 +1141,14 @@ export function AnalyticsTab({
     });
     if (accountId !== "all") qs.set("account_id", accountId);
     setNavIndexLoading(true);
-    fetch(`/api/v2/portfolio/nav-index?${qs}`, { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setNavIndex(d && !d.error ? d : null))
-      .catch(() => {})
-      .finally(() => setNavIndexLoading(false));
+    readPart<NonNullable<typeof navIndex>>(
+      "Growth and index",
+      `/api/v2/portfolio/nav-index?${qs}`,
+      ac.signal,
+      setNavIndex
+    ).finally(() => setNavIndexLoading(false));
     return () => ac.abort();
-  }, [navMode, accountId, currency, navBench, navBasis]);
+  }, [navMode, accountId, currency, navBench, navBasis, readPart]);
 
   // The VALUE chart's rows, on the chosen basis. Apart from the other loads so
   // switching the basis refetches only this.
@@ -1152,12 +1156,12 @@ export function AnalyticsTab({
     const ac = new AbortController();
     const qs = new URLSearchParams({ base_currency: currency, basis: navBasis.toLowerCase() });
     if (accountId !== "all") qs.set("account_id", accountId);
-    fetch(`/api/v2/portfolio/nav-history?${qs}`, { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((nv) => setNavHistory(Array.isArray(nv) ? nv : []))
-      .catch(() => {});
+    // biome-ignore lint/suspicious/noExplicitAny: untyped API response
+    readPart<any[]>("NAV history", `/api/v2/portfolio/nav-history?${qs}`, ac.signal, (nv) =>
+      setNavHistory(Array.isArray(nv) ? nv : [])
+    );
     return () => ac.abort();
-  }, [accountId, currency, navBasis]);
+  }, [accountId, currency, navBasis, readPart]);
 
   useEffect(() => {
     try {
@@ -1178,22 +1182,29 @@ export function AnalyticsTab({
       base_currency: currency,
     });
     if (accountId !== "all") qs.set("account_id", accountId);
-    fetch(`/api/v2/portfolio/risk/metrics?${qs}`, { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((m) => setVol(m && !m.error ? m : null))
-      .catch(() => {});
+    readPart<NonNullable<typeof vol>>(
+      "Volatility",
+      `/api/v2/portfolio/risk/metrics?${qs}`,
+      ac.signal,
+      setVol
+    );
     return () => ac.abort();
-  }, [accountId, currency]);
+  }, [accountId, currency, readPart]);
 
   useEffect(() => {
     const ac = new AbortController();
-    fetch("/api/v2/portfolio/risk/risk-free", { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d?.rates && setRfRates(d))
-      .catch(() => {});
+    readPart<RfResponse>("Risk-free rates", "/api/v2/portfolio/risk/risk-free", ac.signal, (d) => {
+      if (d?.rates) setRfRates(d);
+    });
     return () => ac.abort();
-  }, []);
+  }, [readPart]);
   const [loading, setLoading] = useState(false);
+  // Which account and currency the rows below belong to. Until they are the ones on
+  // screen (or when the load failed) no total is made of them.
+  const scopeKey = `${accountId}|${currency}`;
+  const [loadedFor, setLoadedFor] = useState("");
+  const [failedFor, setFailedFor] = useState("");
+  const loadedRef = useRef("");
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -1214,16 +1225,30 @@ export function AnalyticsTab({
             if (!r.ok) throw new Error();
             return r.json();
           }),
-          fetch(`/api/v2/portfolio/returns?${qs}`, { signal })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
+          apiGet<ReturnsResponse & { error?: string }>(
+            `/api/v2/portfolio/returns?${qs}`,
+            signal
+          ).catch((e) => ({ error: errorText(e) ?? "no answer" })),
         ]);
         setAnalytics(ar);
         setDividends(Array.isArray(dr) ? dr : []);
         setOpenPos(Array.isArray(op?.positions) ? op.positions : []);
-        setRets(rt && !rt.error ? rt : null);
+        const refused = rt?.error;
+        setRets(refused ? null : (rt as ReturnsResponse));
+        setUnread(({ Returns: _, ...rest }) => (refused ? { ...rest, Returns: refused } : rest));
+        loadedRef.current = `${accountId}|${currency}`;
+        setLoadedFor(loadedRef.current);
+        setFailedFor("");
       } catch (e) {
         if ((e as Error)?.name === "AbortError") return;
+        setFailedFor(`${accountId}|${currency}`);
+        // Rows of another account or currency must not stay under this one's name.
+        if (loadedRef.current !== `${accountId}|${currency}`) {
+          setAnalytics(null);
+          setDividends([]);
+          setOpenPos([]);
+          setRets(null);
+        }
       } finally {
         setLoading(false);
       }
@@ -1249,14 +1274,10 @@ export function AnalyticsTab({
     const manualRf = rfOverride[currency];
     if (manualRf != null) capmQs.set("rf_annual", String(manualRf));
     if (accountId !== "all") capmQs.set("account_id", accountId);
-    fetch(`/api/v2/portfolio/risk/capm?${capmQs}`, { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cp) => setCapm(cp && !cp.error ? cp : null))
-      .catch(() => {});
+    readPart<CapmResponse>("CAPM", `/api/v2/portfolio/risk/capm?${capmQs}`, ac.signal, setCapm);
     return () => ac.abort();
-  }, [accountId, benchmark, lookback, currency, rfOverride]);
+  }, [accountId, benchmark, lookback, currency, rfOverride, readPart]);
 
-  const thb_per_usd = summary?.thb_per_usd ?? 33.5;
   const sym = currency === "THB" ? "฿" : "$";
 
   // Explicit light text so tooltips stay readable without Dark Reader inverting them.
@@ -1306,7 +1327,15 @@ export function AnalyticsTab({
   );
   const divTtm = useMemo(() => rollingTtm(dividends, divAsOf), [dividends, divAsOf]);
 
-  const accStats = summary?.accounts ?? [];
+  // While another currency loads, the summary handed down is still the one before it.
+  const summaryNow = summary?.base_currency === currency ? summary : null;
+  const summaryQ = useQuery(portfolioQueries.summary(currency, fundScopeOf(accountId)));
+  const bookReady = loadedFor === scopeKey;
+  const missing = missingNote({
+    summaryFailed: !summaryNow && (!!summaryQ.error || summaryQ.failureCount > 0),
+    bookFailed: !bookReady && failedFor === scopeKey,
+  });
+  const accStats = summaryNow?.accounts ?? [];
   const filteredStats = isBookScope(accountId)
     ? accStats
     : accStats.filter((a) => a.account.id === accountId);
@@ -1319,58 +1348,10 @@ export function AnalyticsTab({
   const subs = useQuery({ ...portfolioQueries.subscriptions(), enabled: personalBook });
   // Loans too: only the part of them that went into the portfolio counts here.
   const loans = useQuery({ ...portfolioQueries.loans(), enabled: personalBook });
+  // What of the book is kept for their payments. A label: it changes no figure here.
+  const jar = useQuery({ ...portfolioQueries.reserve(12), enabled: personalBook }).data;
 
-  const capital = useMemo(() => {
-    const realized = filteredStats.reduce((s, a) => s + (a.pnl_base ?? 0), 0);
-    const economicRealized = filteredStats.reduce(
-      (s, a) => s + (a.pnl_economic_base ?? a.pnl_base ?? 0),
-      0
-    );
-    const invested = filteredStats.reduce(
-      (s, a) => s + (a.total_invested_base ?? a.total_invested ?? 0),
-      0
-    );
-    const dividends = filteredStats.reduce(
-      (s, a) => s + (a.total_dividends_base ?? a.total_dividends ?? 0),
-      0
-    );
-    let unrealized = 0;
-    let openCost = 0;
-    for (const p of openPos) {
-      unrealized += p.unrealized_pnl_base ?? p.unrealized_pnl_thb ?? 0;
-      openCost += p.cost_basis_base ?? p.amount ?? p.price_entry * p.volume;
-    }
-    // `pnl_base` already includes realized options — the backend folds them in
-    // so TOTAL P&L and WIN RATE mean what they say. Adding
-    // `options_realized_base` on top here would count every closed option
-    // twice; it stays a breakdown field, not another term.
-    const optionsOpenCost = filteredStats.reduce((s, a) => s + (a.options_cost_base ?? 0), 0);
-    const optionsUnrealized = filteredStats.reduce(
-      (s, a) => s + (a.options_unrealized_base ?? 0),
-      0
-    );
-    // Open options are capital still deployed and still moving, so they belong
-    // on both the cost and the unrealized side.
-    openCost += optionsOpenCost;
-    unrealized += optionsUnrealized;
-    // The backend computes this from the same inputs; prefer it so ANALYTICS,
-    // the header chip and the CASH tab cannot drift apart. Summed over the accounts
-    // shown: the book's total beside one account's holdings was a NAV of neither.
-    const cash = filteredStats.reduce((s, a) => s + a.cash_base, 0);
-    return {
-      realized,
-      economicRealized,
-      unrealized,
-      totalPnl: realized + unrealized,
-      economicTotalPnl: economicRealized + unrealized,
-      openCost,
-      marketValue: openCost + unrealized,
-      marketValueWithCash: openCost + unrealized + cash,
-      invested,
-      dividends,
-      cash,
-    };
-  }, [filteredStats, openPos]);
+  const capital = bookCapital(summaryNow ? filteredStats : null, bookReady ? openPos : null);
 
   // Per-account unrealized P&L + open cost basis (THB base), keyed by account id.
   const perAcctOpen = useMemo(() => {
@@ -1379,7 +1360,7 @@ export function AnalyticsTab({
       const aid = p.account_id;
       if (!map[aid]) map[aid] = { unreal: 0, openCost: 0 };
       map[aid].unreal += p.unrealized_pnl_base ?? p.unrealized_pnl_thb ?? 0;
-      map[aid].openCost += p.cost_basis_base ?? p.amount ?? p.price_entry * p.volume;
+      map[aid].openCost += p.cost_basis_base ?? p.price_entry * p.volume;
     }
     return map;
   }, [openPos]);
@@ -1392,16 +1373,18 @@ export function AnalyticsTab({
     const open = perAcctOpen[s.account.id] ?? { unreal: 0, openCost: 0 };
     const totalPnl = realized + open.unreal + dividends;
     const invested = s.total_invested_base ?? s.total_invested ?? 0;
-    const base = invested > 0 ? invested : open.openCost;
+    const base = invested > 0 ? invested : bookReady ? open.openCost : 0;
     return {
       totalPnl,
-      pct: base > 0 ? (totalPnl / base) * 100 : null,
+      pct: bookReady && base > 0 ? (totalPnl / base) * 100 : null,
       base,
     };
   };
 
-  // THB base → active display currency
-  const toDisp = (thb: number) => (currency === "USD" ? thb / thb_per_usd : thb);
+  // THB base → active display currency. Until the rate is here (it comes with the
+  // summary) what is stored in baht is not shown in dollars at all.
+  const noRate = thbOnScreen(1, currency, summary?.thb_per_usd) == null;
+  const toDisp = (thb: number) => thbOnScreen(thb, currency, summary?.thb_per_usd) ?? Number.NaN;
 
   // Per-account sigma. `/risk/metrics` returns account_breakdown only when
   // fetched unfiltered ("all"); when a single account is selected the top-level
@@ -1437,7 +1420,7 @@ export function AnalyticsTab({
 
   // NAV includes idle cash: a sale moves value from holdings into cash, so a
   // holdings-only line dipped on every sell and recovered on the next buy.
-  const navAll = navHistory.map((r) => ({
+  const navAll = (noRate ? [] : navHistory).map((r) => ({
     iso: typeof r.snapshot_date === "string" ? r.snapshot_date : "",
     date: typeof r.snapshot_date === "string" ? r.snapshot_date.slice(5) : r.snapshot_date,
     value: toDisp(r.nav_with_cash ?? r.total_value ?? 0),
@@ -1480,30 +1463,34 @@ export function AnalyticsTab({
   const statsYearShown = yearStats ? statsYear : "ALL";
   const hitShown = statsYearShown === "ALL" ? hitRate : null;
 
-  const money = (v: number, signed = false) =>
-    `${signed ? (v >= 0 ? "+" : "−") : v < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(v))}`;
-  const capBase = capital.invested > 0 ? capital.invested : capital.openCost;
-  const capBaseLabel = capital.invested > 0 ? "invested" : "cost basis";
-  const totalReturnAmt = capital.totalPnl + capital.dividends;
-  const totalReturnPct = capBase > 0 ? (totalReturnAmt / capBase) * 100 : null;
-  const subsPaid = subs.data ? toDisp(subs.data.totals.paid_thb) : null;
-  const borrowed = loans.data ? inCurrency(loans.data.totals.invested, toDisp) : null;
+  const money = (v: number | null, signed = false) =>
+    v == null
+      ? "—"
+      : `${signed ? (v >= 0 ? "+" : "−") : v < 0 ? "−" : ""}${sym}${fmtAmt(Math.abs(v))}`;
+  const { base: capBase, baseLabel: capBaseLabel, totalReturnPct, realizedPct } = capital;
+  const totalReturnAmt = capital.totalReturn;
+  const subsPaid = subs.data && !noRate ? toDisp(subs.data.totals.paid_thb) : null;
+  const borrowed = loans.data && !noRate ? inCurrency(loans.data.totals.invested, toDisp) : null;
+  const owedUnread = noRate && (loans.data?.totals.invested.owed ?? 0) > 0;
   const inDebt = !!borrowed && borrowed.owed > 0;
-  const own = netEquity(capital.marketValueWithCash, borrowed?.owed ?? 0);
-  const ownRet = borrowed
-    ? ownReturn({
-        invested: capital.invested,
-        totalReturn: totalReturnAmt,
-        costs: subsPaid ?? 0,
-        borrowed,
-      })
-    : null;
+  const own = capital.nav == null ? null : netEquity(capital.nav, borrowed?.owed ?? 0);
+  const ownRet =
+    borrowed && capital.invested != null && totalReturnAmt != null
+      ? ownReturn({
+          invested: capital.invested,
+          totalReturn: totalReturnAmt,
+          costs: subsPaid ?? 0,
+          borrowed,
+        })
+      : null;
   const loanCost = borrowed?.cost ?? 0;
   // One unread half of the costs would make the total too small: then it is not said.
   const costsPaid = subsPaid == null || borrowed == null ? null : subsPaid + loanCost;
   const afterCostsAmt = ownRet?.after ?? totalReturnAmt;
-  const afterCostsPct = capBase > 0 ? (afterCostsAmt / capBase) * 100 : null;
-  const realizedPct = capBase > 0 ? (capital.realized / capBase) * 100 : null;
+  const afterCostsPct =
+    afterCostsAmt != null && capBase != null && capBase > 0
+      ? (afterCostsAmt / capBase) * 100
+      : null;
   const regimeColor = (r: VolRegime | undefined) =>
     r === "STRESSED" ? "#f87171" : r === "ELEVATED" ? "#fbbf24" : r === "CALM" ? "#4ade80" : "#555";
   const th = (label: string, align: "left" | "right" = "right", title?: string) => (
@@ -1517,7 +1504,7 @@ export function AnalyticsTab({
     </th>
   );
   const rowStyle = { borderBottom: "1px solid #151515" };
-  const hasCapital = openPos.length > 0 || filteredStats.length > 0;
+  const hasCapital = openPos.length > 0 || filteredStats.length > 0 || !summaryNow || !bookReady;
   const breakdowns = [
     {
       title: "BY SECTOR",
@@ -1548,7 +1535,7 @@ export function AnalyticsTab({
 
   // ── Merged cards: which tabs have something to show ─────────────────────
   const perfOpts = [
-    ...(navAll.length > 0
+    ...(navHistory.length > 0
       ? ([
           ["GROWTH", "GROWTH"],
           ["VALUE", "VALUE"],
@@ -1674,6 +1661,16 @@ export function AnalyticsTab({
       {/* ANALYTICS reads as a page (2026-12-09): a margin each side, a column
           that stops widening, sections spaced instead of boxed. */}
       <div className={PAGE_COLUMN}>
+        {missing && <div className="pb-2 text-[10px] font-mono text-bb-warn">{missing}</div>}
+        {Object.keys(unread).length > 0 && (
+          <div role="alert" className="pb-2 text-[10px] font-mono text-bb-warn">
+            Not read:{" "}
+            {Object.entries(unread)
+              .map(([what, why]) => `${what} (${why})`)
+              .join(" · ")}
+          </div>
+        )}
+
         {/* ── KPI strip — the eight numbers a book is judged on ─────────────── */}
         {hasCapital && (
           <div
@@ -1683,7 +1680,7 @@ export function AnalyticsTab({
             <Kpi
               colors={colors}
               label="NAV"
-              value={money(capital.marketValueWithCash)}
+              value={money(capital.nav)}
               sub={`MV ${money(capital.marketValue)} + cash ${money(capital.cash)}`}
               title="Market value of open positions (equities + options) plus estimated idle cash"
             />
@@ -1749,7 +1746,9 @@ export function AnalyticsTab({
               sub={
                 ts
                   ? `${ts.wins}W / ${ts.losses}L · payoff ${ts.payoff == null ? "—" : `${ts.payoff.toFixed(2)}×`}`
-                  : "no closed trades"
+                  : bookReady
+                    ? "no closed trades"
+                    : "—"
               }
               title="Winning closed trades ÷ closed trades; payoff = avg win ÷ |avg loss|"
             />
@@ -1770,7 +1769,7 @@ export function AnalyticsTab({
 
         {/* ── NAV + CAPITAL ledger ──────────────────────────────────────────── */}
         <div className={ANALYTICS_SIDE_COLS}>
-          {navAll.length > 0 && perfMode !== "REALIZED" && (
+          {navHistory.length > 0 && perfMode !== "REALIZED" && (
             <Card
               colors={colors}
               tabs={perfTabs}
@@ -1782,7 +1781,7 @@ export function AnalyticsTab({
                     : `EQUITY CURVE vs ${curveBenchTag}`
               }
               sub={
-                navAll.length < 2
+                navHistory.length < 2
                   ? "เก็บข้อมูลรายวัน — กราฟจะสมบูรณ์ขึ้นเมื่อมีหลายวัน"
                   : navMode === "GROWTH"
                     ? "time-weighted growth · ▲ deposit ▼ withdrawal · monthly table"
@@ -1907,6 +1906,11 @@ export function AnalyticsTab({
                   tooltipItemStyle={tooltipItemStyle}
                   height={260}
                 />
+              ) : noRate ? (
+                <span className="text-[10px] text-bb-text-sec">
+                  — No exchange rate yet, so the value cannot be shown in dollars. Switch to ฿ to
+                  see it.
+                </span>
               ) : (
                 <NavValueChart
                   data={navData}
@@ -2296,13 +2300,19 @@ export function AnalyticsTab({
                 value={money(capital.cash)}
                 color={pnlColor(capital.cash)}
               />
-              <LedgerRow
-                colors={colors}
-                label="= NAV"
-                value={money(capital.marketValueWithCash)}
-                strong
-              />
-              {personalBook && (inDebt || loans.error) && (
+              <LedgerRow colors={colors} label="= NAV" value={money(capital.nav)} strong />
+              {jar && jar.set_aside > 0 && !noRate && (
+                <LedgerRow
+                  colors={colors}
+                  label="OF WHICH RESERVE"
+                  hint={jarLayers(jar)
+                    .map((l) => `${l.name} ${money(toDisp(l.amount))}`)
+                    .join(" · ")}
+                  value={money(toDisp(jar.set_aside))}
+                  title="เงินที่กันไว้จ่ายค่างวดเงินกู้ (PORT → CASH → Reserve) เป็นส่วนหนึ่งของ NAV ไม่ได้หักออก และไม่เปลี่ยนผลตอบแทน"
+                />
+              )}
+              {personalBook && (inDebt || owedUnread || loans.error) && (
                 <LedgerRow
                   colors={colors}
                   label="− LOANS"
@@ -2319,9 +2329,13 @@ export function AnalyticsTab({
                   colors={colors}
                   label="= NET EQUITY"
                   hint={
-                    own.times != null ? `NAV = ${own.times.toFixed(2)}× NET EQUITY` : "NAV < LOANS"
+                    own == null
+                      ? undefined
+                      : own.times != null
+                        ? `NAV = ${own.times.toFixed(2)}× NET EQUITY`
+                        : "NAV < LOANS"
                   }
-                  value={money(own.equity)}
+                  value={money(own?.equity ?? null)}
                   strong
                   title="เงินของเราเองในพอร์ตหลังหักหนี้"
                 />
@@ -2429,17 +2443,17 @@ export function AnalyticsTab({
                 color={pnlColor(capital.realized)}
                 title="Realized P&L ÷ invested — closed-trade skill only, excludes unrealized"
               />
-              {summary?.total_ytd_realized_base != null && isBookScope(accountId) && (
+              {summaryNow?.total_ytd_realized_base != null && isBookScope(accountId) && (
                 <LedgerRow
                   colors={colors}
                   label="YTD REALIZED"
-                  hint={`${summary.ytd_year ?? "this year"}${
-                    summary.total_ytd_economic_realized_base != null
-                      ? ` · ECON ${money(summary.total_ytd_economic_realized_base, true)}`
+                  hint={`${summaryNow.ytd_year ?? "this year"}${
+                    summaryNow.total_ytd_economic_realized_base != null
+                      ? ` · ECON ${money(summaryNow.total_ytd_economic_realized_base, true)}`
                       : ""
                   }`}
-                  value={money(summary.total_ytd_realized_base, true)}
-                  color={pnlColor(summary.total_ytd_realized_base)}
+                  value={money(summaryNow.total_ytd_realized_base, true)}
+                  color={pnlColor(summaryNow.total_ytd_realized_base)}
                   title={economicPnlTitle}
                 />
               )}
@@ -2914,7 +2928,7 @@ export function AnalyticsTab({
             )}
             {!capm.benchmark_available ? (
               <div className="text-[8px] py-2 text-center" style={{ color: colors.textSecondary }}>
-                Benchmark data unavailable
+                Benchmark data unavailable{capm.benchmark_note ? ` — ${capm.benchmark_note}` : ""}
               </div>
             ) : (
               <table className="w-full text-[9px] font-mono">
@@ -3085,14 +3099,16 @@ export function AnalyticsTab({
               </table>
             )}
             {(() => {
-              const dropped = new Map<string, { bars: number; weight_pct: number }>();
+              const dropped = new Map<string, { bars: number; reason: string }>();
               for (const r of [capm.portfolio, ...Object.values(capm.accounts ?? {})])
                 for (const e of r.excluded_symbols ?? []) dropped.set(e.symbol, e);
               if (dropped.size === 0) return null;
               return (
                 <div className="text-[7px] mt-1" style={{ color: "#ff9900" }}>
-                  Excluded (too little price history to regress, weight redistributed):{" "}
-                  {[...dropped.entries()].map(([sym, e]) => `${sym} (${e.bars}d)`).join(", ")}
+                  Excluded (weight redistributed):{" "}
+                  {[...dropped.entries()]
+                    .map(([sym, e]) => `${sym} (${e.reason}, ${e.bars}d)`)
+                    .join(", ")}
                 </div>
               );
             })()}

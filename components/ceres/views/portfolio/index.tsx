@@ -51,7 +51,7 @@ const TOP_TABS: Tab<TopTab>[] = [
 
 const PORTFOLIO_SUBS: Tab<PortfolioSub>[] = [
   { id: "positions", label: "POSITIONS" },
-  // OPTIONS is not a tab: POSITIONS → DERIVATIVES opens it (portfolioSub "options").
+  // OPTIONS is not a tab: an option row on POSITIONS opens it (portfolioSub "options").
   { id: "entry", label: "RECORD" },
   { id: "cash", label: "CASH" },
   { id: "trades", label: "HISTORY" },
@@ -410,7 +410,7 @@ export function PortfolioView() {
     if (bootState !== "ready") loadAccounts();
   };
 
-  // OPTIONS hangs under POSITIONS (opened from its DERIVATIVES rows), so the
+  // OPTIONS hangs under POSITIONS (opened from its option rows), so the
   // strip lights POSITIONS while it is open.
   const portfolioTabLit: PortfolioSub = portfolioSub === "options" ? "positions" : portfolioSub;
   const acctBtnCls = "text-[9px] px-1.5 py-1 font-bold whitespace-nowrap hover:opacity-80";
@@ -634,8 +634,9 @@ export function PortfolioView() {
 
           {/* Row 2 — top tabs, the active tab's sub-tabs, and on POSITIONS the book
               figures, which that tab draws into the slot (a portal, so the tabs
-              themselves never remount). The figures drop to a line of their own
-              when the window is too narrow for both. */}
+              themselves never remount). basis auto: the slot asks for the width of all
+              its figures, so they drop to a line of their own together when they do
+              not fit beside the tabs, never one figure by itself. */}
           <div
             className="flex flex-wrap items-center px-1 border-b"
             style={{ borderColor: colors.border }}
@@ -657,7 +658,7 @@ export function PortfolioView() {
                 </>
               )}
             </div>
-            <div ref={setBookRowSlot} className="min-w-[min(100%,560px)] flex-1 empty:hidden" />
+            <div ref={setBookRowSlot} className="min-w-0 flex-auto empty:hidden" />
           </div>
         </>
       )}

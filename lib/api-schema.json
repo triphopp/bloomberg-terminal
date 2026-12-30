@@ -7164,6 +7164,34 @@
         "title": "PortfolioSummaryOut",
         "type": "object"
       },
+      "PremarketOut": {
+        "additionalProperties": false,
+        "description": "/premarket. Two maps: a Thai holding and a US underlying can share a ticker.",
+        "properties": {
+          "quotes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SessionQuoteOut"
+            },
+            "description": "open stock positions, by bare symbol",
+            "title": "Quotes",
+            "type": "object"
+          },
+          "underlyings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SessionQuoteOut"
+            },
+            "description": "stocks behind the open options, by ticker",
+            "title": "Underlyings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "quotes",
+          "underlyings"
+        ],
+        "title": "PremarketOut",
+        "type": "object"
+      },
       "PressFigure": {
         "additionalProperties": false,
         "description": "A BofA figure as news stories printed it; never BofA's own number.",
@@ -10882,6 +10910,174 @@
           "liveCheck"
         ],
         "title": "SavedSessionsOut",
+        "type": "object"
+      },
+      "SessionQuoteOut": {
+        "additionalProperties": false,
+        "description": "Extended-hours quote of one symbol. A side whose print is not of the\nexchange's today is null; its date stays.",
+        "properties": {
+          "market_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market State"
+          },
+          "ovn_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ovn Change"
+          },
+          "ovn_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ovn Change Pct"
+          },
+          "ovn_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "20:00-04:00 ET, only when a source has a print",
+            "title": "Ovn Price"
+          },
+          "post_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Change"
+          },
+          "post_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Change Pct"
+          },
+          "post_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Date"
+          },
+          "post_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Price"
+          },
+          "pre_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Change"
+          },
+          "pre_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "% from the last close",
+            "title": "Pre Change Pct"
+          },
+          "pre_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Date"
+          },
+          "pre_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Price"
+          },
+          "regular_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Price"
+          }
+        },
+        "required": [
+          "market_state",
+          "regular_price",
+          "pre_price",
+          "pre_change",
+          "pre_change_pct",
+          "pre_date",
+          "post_price",
+          "post_change",
+          "post_change_pct",
+          "post_date",
+          "ovn_price",
+          "ovn_change",
+          "ovn_change_pct"
+        ],
+        "title": "SessionQuoteOut",
         "type": "object"
       },
       "SettingGroup": {

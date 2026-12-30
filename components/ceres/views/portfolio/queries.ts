@@ -172,7 +172,7 @@ export const portfolioQueries = {
   premarket: (accountId: string) => ({
     queryKey: ["portfolio", "premarket", accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      apiGet<{ quotes?: Record<string, unknown> }>(
+      apiGet<components["schemas"]["PremarketOut"]>(
         `/api/v2/portfolio/premarket${acctParam(accountId)}`,
         signal
       ),

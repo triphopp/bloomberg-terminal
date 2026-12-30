@@ -1,4 +1,4 @@
-/** Shared by PORT → POSITIONS (DERIVATIVES) and PORT → OPTIONS. Pure. */
+/** Shared by PORT → POSITIONS (option rows) and PORT → OPTIONS. Pure. */
 
 /** Header cells whose column is text (left-aligned); every other column holds
  *  a number and is right-aligned, like its cells. */

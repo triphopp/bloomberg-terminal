@@ -137,7 +137,7 @@
     "components/ceres/views/portfolio/tabs/AnalyticsTab.tsx": 113,
     "components/ceres/views/portfolio/tabs/AuditTab.tsx": 8,
     "components/ceres/views/portfolio/tabs/ImportTab.tsx": 35,
-    "components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx": 49,
+    "components/ceres/views/portfolio/tabs/OpenPositionsTab.tsx": 33,
     "components/ceres/views/portfolio/tabs/OptionsTab.tsx": 15,
     "components/ceres/views/portfolio/tabs/TradeLogTab.tsx": 7,
     "components/ceres/views/portfolio/tabs/questions/CalendarView.tsx": 7,
@@ -214,5 +214,5 @@
     "components/ceres/views/tail/market-events.tsx": 3,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4214
+  "styleTotal": 4187
 }
