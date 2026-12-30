@@ -111,6 +111,35 @@ def test_editing_the_sale_fee_keeps_pnl_net(pv2):
     assert after["pnl_amount"] == pytest.approx(before["pnl_amount"] + before["fee_exit"] - 12.09, abs=0.001)
 
 
+def test_finansia_thai_orders_are_charged_by_themselves(pv2):
+    mod, db, _ = pv2
+    with db.get_db() as conn:
+        conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('finansia','Finansia','THB')")
+    th = dict(acct="finansia", symbol="TEST", resolved_symbol="TEST.BK", market="TH", currency="THB",
+              date_entry="2026-12-01", exchange_rate=None)
+    tid = _buy(mod, price_entry=20.0, volume=2000, **th)["id"]
+    row = _row(db, tid)
+    assert (row["fee_entry"], row["price_entry"]) == (88.6, 20.0)
+    entry = json.loads(row["fee_detail"])["entry"]
+    assert (entry["commission"], entry["exchange_fee"], entry["vat"], entry["sec_fee"], entry["taf_fee"]) == (
+        80.0, 2.8, 5.8, 0, 0)
+    res = mod.sell_position(mod.SellIn(trade_id=tid, sell_volume=1000, sell_price=21.0, sell_date="2026-12-02"))
+    sold = _row(db, res["sold_trade_id"])
+    assert sold["fee_exit"] == pytest.approx(46.51, abs=0.011)
+    assert sold["pnl_amount"] == pytest.approx(1000 - sold["fee_exit"], abs=0.001)
+    # What the user types wins, and a zero is a zero.
+    assert _row(db, _buy(mod, price_entry=20.0, volume=100, fee_entry=0, **th)["id"])["fee_entry"] == 0
+
+
+def test_a_finansia_order_in_dollars_has_no_schedule(pv2):
+    mod, db, _ = pv2
+    import broker_fees
+    with db.get_db() as conn:
+        conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('finansia','Finansia','THB')")
+        assert broker_fees.profile_for(conn, "finansia", "USD") is None
+        assert broker_fees.profile_for(conn, "dime", "THB") is None
+
+
 def test_ledger_posts_buy_fee_as_its_own_cash_event(pv2):
     mod, db, lb = pv2
     tid = _buy(mod, fee_entry=10.58)["id"]
@@ -134,3 +163,97 @@ def test_slip_fee_breakdown_is_kept_beside_the_typed_total(pv2):
     # an estimate is never overwritten by a breakdown
     r2 = _buy(mod, fee_entry_breakdown={"commission": "9.99"})
     assert json.loads(_row(db, r2["id"])["fee_detail"])["entry"]["source"] == "auto"
+
+
+# ── A sale keeps where its fee came from, as a buy does (2026-12-24) ──────────
+
+def _exit(db, tid):
+    return json.loads(_row(db, tid)["fee_detail"] or "{}").get("exit")
+
+
+def _lots(mod, n=1, **kw):
+    return [_buy(mod, symbol="TEST", price_entry=100, volume=10, fee_entry=0, **kw)["id"] for _ in range(n)]
+
+
+def _sell(mod, ids, **kw):
+    return mod.sell_lots(mod.SellLotsIn(lots=[mod.SellLotIn(trade_id=i) for i in ids],
+                                        sell_price=110, sell_date="2026-09-24", **kw))
+
+
+def test_a_full_sale_keeps_the_estimate_line_by_line(pv2):
+    mod, db, _ = pv2
+    tid = _lots(mod)[0]
+    mod.sell_position(mod.SellIn(trade_id=tid, sell_price=110, sell_date="2026-09-24"))
+    d, row = _exit(db, tid), _row(db, tid)
+    assert (d["source"], d["profile"], d["side"], d["total"]) == ("auto", "DIME_US", "SELL", row["fee_exit"])
+    assert d["commission"] == 1.65 and d["vat"] == 0.12
+    assert json.loads(row["fee_detail"])["entry"]["source"] == "manual"      # the buy's side is still there
+
+
+def test_a_partial_sale_keeps_it_on_the_sold_part_only(pv2):
+    mod, db, _ = pv2
+    tid = _buy(mod, symbol="TEST", price_entry=100, volume=10)["id"]
+    before = _row(db, tid)["fee_detail"]
+    sold = mod.sell_position(mod.SellIn(trade_id=tid, sell_volume=4, sell_price=110,
+                                        sell_date="2026-09-24"))["sold_trade_id"]
+    assert _exit(db, sold)["source"] == "auto" and _exit(db, sold)["value"] == 440
+    assert "entry" not in json.loads(_row(db, sold)["fee_detail"])           # that fee stays on the open lot
+    assert _row(db, tid)["fee_detail"] == before
+
+
+def test_a_typed_sale_fee_is_manual_and_a_zero_is_kept(pv2):
+    mod, db, _ = pv2
+    a, b = _lots(mod, 2)
+    mod.sell_position(mod.SellIn(trade_id=a, sell_price=110, sell_date="2026-09-24", commission=1.5))
+    _sell(mod, [b], commission=0)
+    assert _exit(db, a) == {"total": 1.5, "source": "manual"}
+    assert _exit(db, b) == {"total": 0.0, "source": "manual"}
+
+
+def test_an_order_over_several_lots_keeps_each_share_and_the_whole_order(pv2):
+    mod, db, _ = pv2
+    ids = _lots(mod, 3)
+    total = _sell(mod, ids)["fee_exit"]
+    got = [_exit(db, i) for i in ids]
+    assert {d["source"] for d in got} == {"auto"}                # not "manual" because a share was passed on
+    assert [d["total"] for d in got] == [_row(db, i)["fee_exit"] for i in ids]
+    assert sum(d["total"] for d in got) == pytest.approx(total, abs=1e-6)
+    assert all(d["order"]["total"] == total and d["order"]["commission"] == 4.95 for d in got)
+
+
+def test_sell_all_lots_keeps_it_too(pv2):
+    mod, db, _ = pv2
+    ids = _lots(mod, 2)
+    mod.sell_all_lots(mod.SellAllLotsIn(account_id="dime", symbol="TEST", sell_price=110, sell_date="2026-09-24"))
+    got = [_exit(db, i) for i in ids]
+    assert [d["source"] for d in got] == ["auto", "auto"]
+    assert [d["total"] for d in got] == [_row(db, i)["fee_exit"] for i in ids]
+
+
+def test_no_schedule_and_nothing_typed_keeps_nothing(pv2):
+    mod, db, _ = pv2
+    tid = _buy(mod, acct="other", symbol="TEST", price_entry=100, volume=10)["id"]
+    _sell(mod, [tid])
+    assert _exit(db, tid) is None
+
+
+def test_a_corrected_fee_stops_being_an_estimate(pv2):
+    mod, db, _ = pv2
+    tid = _buy(mod, symbol="TEST", price_entry=100, volume=10)["id"]
+    _sell(mod, [tid])
+    fee = _row(db, tid)["fee_exit"]
+    mod.patch_trade(tid, mod.TradePatch(fee_exit=fee, note="same fee sent again"))
+    assert _exit(db, tid)["source"] == "auto"
+    mod.patch_trade(tid, mod.TradePatch(fee_exit=1.8, adjustment_reason="confirmation"))
+    detail = json.loads(_row(db, tid)["fee_detail"])
+    assert detail["exit"] == {"total": 1.8, "source": "manual"} and detail["entry"]["source"] == "auto"
+
+
+def test_the_ledger_calls_a_typed_sale_fee_posted_and_an_estimate_estimated(pv2):
+    mod, db, _ = pv2
+    import ledger
+    a, b = _lots(mod, 2)
+    _sell(mod, [a])
+    _sell(mod, [b], commission=1.5)
+    trades = {i: _row(db, i) for i in (a, b)}
+    assert [ledger._fee_basis(trades, [i], "exit", 1) for i in (a, b)] == ["ESTIMATED", "POSTED"]

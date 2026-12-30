@@ -246,12 +246,26 @@ impl FxTable {
         self.trade_value_in_report(lot, fee, report, When::Entry)
     }
 
+    /// `dated_cost_thb`: what the lot adds to the open cost of a past day, in THB:
+    /// (while it is held, from its sale on).
+    ///
+    /// `price_entry` is today's average, so a buy made later would change what the
+    /// days before it cost. A lot comes in at what it was paid; its sale takes out
+    /// the average of that day, and what is left stays with the shares still open.
+    /// Over a pool that is the running average cost, and today it equals
+    /// `cost_native`. THB lots only: a pool bought at several FX rates does not
+    /// close to the same THB, and history must end at today's figure.
+    pub fn dated_cost_thb(&self, lot: &Lot) -> (f64, f64) {
+        let average = self.trade_value_in_report(lot, lot.cost_native(), Ccy::THB, When::Entry);
+        match lot.paid_native() {
+            Some(paid) if trade_currency(lot) == Ccy::THB => (paid, paid - average),
+            _ => (average, 0.0),
+        }
+    }
+
     /// `realized_economic_pnl_in_report`: (cost + P&L) at exit FX − cost at entry FX.
     pub fn realized_economic_pnl_in_report(&self, lot: &Lot, report: Ccy) -> f64 {
-        let mut cost_native = lot.amount.unwrap_or(0.0);
-        if cost_native == 0.0 {
-            cost_native = lot.price_entry.unwrap_or(0.0) * lot.volume.unwrap_or(0.0);
-        }
+        let cost_native = lot.cost_native();
         let exit_value_native = cost_native + lot.pnl_amount.unwrap_or(0.0);
         let exit_value = self.trade_value_in_report(lot, exit_value_native, report, When::Exit);
         let entry_value = self.trade_value_in_report(lot, cost_native, report, When::Entry);

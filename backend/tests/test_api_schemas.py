@@ -135,7 +135,8 @@ def test_the_book_totals_match_their_model(monkeypatch):
     stock = book_core.stock_json({"symbol": "AAA", "currency": "USD", "volume": 10, "price_entry": 90.0},
                                  "AAA", 100.0)
     option = {"underlying": "AAA", "currency": "USD", "option_type": "call", "quantity": 1, "multiplier": 100,
-              "market_value_base": 500.0, "cost_basis_usd": 400.0, "delta": 0.5, "delta_notional_base": 5000.0,
+              "market_value_base": 500.0, "cost_basis_base": 400.0, "cost_basis_native": 400.0,
+              "cost_basis_usd": 400.0, "delta": 0.5, "delta_notional_base": 5000.0,
               "delta_exp_usd": 5000.0, "gamma_exp_usd": 90.0}
     for twin in (False, True):
         totals = book_core.value_book([stock], [option], 100.0, "USD", force_twin=twin)["totals"]

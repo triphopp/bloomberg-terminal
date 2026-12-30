@@ -355,6 +355,12 @@ function CeresTerminal() {
       description: "Record money (deposit · withdraw · transfer · convert)",
     },
     {
+      key: "M",
+      shiftKey: true,
+      action: () => setQuickCash({ text: "", tab: "trade" }),
+      description: "Record a trade (stock · option, or read a slip)",
+    },
+    {
       key: "O",
       shiftKey: true,
       action: openOptionsView,

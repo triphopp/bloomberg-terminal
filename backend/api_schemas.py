@@ -840,6 +840,14 @@ class PortfolioAccount(_Shape):
     fund_id: str | None = None
 
 
+class SubCash(_Shape):
+    """An account's cash by sub-account, carried on from the day it was stated (sub_cash.py)."""
+
+    day: str = Field(description="the day of the EDIT that stated it")
+    balances: dict[str, float] = Field(description="{sub-port id: its cash now}")
+    unassigned: float = Field(description="cash of the account no sub-account can be named for")
+
+
 class AccountStatOut(_Shape):
     """One account. `*_base` is in the report currency, `*_native` in the account's own."""
 
@@ -884,6 +892,7 @@ class AccountStatOut(_Shape):
                                 "what the THB cash at the live rate differs from its USD parts by. Set from the broker: whatever else the wallets hold (FX, conversion cost, fees)")
     cash_reconciled_at: str | None = Field(description="date of the latest reconciliation, null if never")
     cash_opening_day: str | None = Field(description="the day its cash was set from the broker (broker_opening.py)")
+    sub_cash: SubCash | None = Field(description="null until the balance of each sub-account was stated once")
 
 
 class PortfolioSummaryOut(_Shape):
@@ -958,6 +967,29 @@ class OptionTotalsOut(_Shape):
     delta_notional_up1: float | None = Field(description="after the one underlying rises 1%; null with several")
 
 
+class HeldOut(_Shape):
+    lots: int
+    cost: float = Field(description="what was paid, at the rate of each entry day")
+    value: float = Field(description="as it counts in NAV")
+    pnl: float = Field(description="value - cost = price_pnl + fx_pnl")
+    pnl_pct: float | None = Field(description="percent of the cost; null when nothing was paid")
+    price_pnl: float = Field(description="the price move, at today's rate")
+    fx_pnl: float = Field(description="the currency's move on the entry value")
+    day_pnl: float | None = Field(description="today's move of the day_lots lots that have one; null = not known")
+    day_lots: int = Field(description="fewer than lots = day_pnl leaves some out; an option lot never has one")
+    day_prior: float = Field(description="what those lots were worth at the previous close")
+
+
+class HeldBookOut(_Shape):
+    stocks: HeldOut
+    options: HeldOut
+    total: HeldOut
+
+
+class AccountHeldOut(HeldBookOut):
+    account_id: str
+
+
 class BookTotalsOut(_Shape):
     base_currency: str
     stocks: float = Field(description="market value, shorts negative; a lot without a quote at its entry price")
@@ -973,6 +1005,8 @@ class BookTotalsOut(_Shape):
     exposure: list[BookExposureOut]
     leverage: BookLeverageOut | None = Field(description="multiples of NAV; null until the cash is known")
     option_totals: OptionTotalsOut
+    held: HeldBookOut = Field(description="cost, value and P&L of what is held")
+    accounts: list[AccountHeldOut] = Field(description="the same per account that holds something")
 
 
 class OpenPositionsOut(_Shape):
@@ -1370,6 +1404,24 @@ class DividendPeriod(_Shape):
     payouts: list[DividendPayout] = Field(description="largest first")
 
 
+class CashAdjustmentOut(_Shape):
+    """One row of /cash/adjustments: what an EDIT of the cash balance stored."""
+
+    id: str
+    account_id: str
+    date: str
+    amount: float = Field(description="the broker's balance minus the cash on screen, in `currency`")
+    currency: str
+    target_balance: float | None = Field(description="what the broker showed")
+    derived_before: float | None
+    category: str
+    note: str
+    sub_balances: dict[str, float] | None = Field(
+        description="{sub-port id: what it held}, in `currency`; null when the edit was one total")
+    created_at: str | None
+    updated_at: str | None
+
+
 class DividendTotalsOut(_Shape):
     """/dividends/totals — bt_core::dividend, the one place dividends are added up."""
 
@@ -1458,6 +1510,6 @@ SCHEMAS: list[type[BaseModel]] = [
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, RotationOut, RotationThemesOut,
-    DividendTotalsOut, NavIndexOut,
+    DividendTotalsOut, CashAdjustmentOut, NavIndexOut,
     AppErrorsOut,
 ]

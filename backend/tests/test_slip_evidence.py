@@ -196,13 +196,13 @@ def test_an_unknown_sell_slip_sells_nothing(env):
     assert _one(db, "SELECT win_loss FROM trades WHERE id=?", lot)["win_loss"] == "P"
 
 
-def test_a_sale_without_a_slip_is_unchanged(env):
+def test_a_sale_without_a_slip_keeps_the_typed_fee_and_no_evidence(env):
     mod, db, _, out = env
     lot = _save(mod, out, slip_sha256=None)["id"]
     r = _sell(mod, [(lot, 0)], None, fee_exit_breakdown=None)
     assert r["evidence_id"] is None
     detail = json.loads(_one(db, "SELECT fee_detail FROM trades WHERE id=?", lot)["fee_detail"])
-    assert "exit" not in detail
+    assert detail["exit"] == {"total": 2.57, "source": "manual"}      # since 2026-12-24
 
 
 # ── a slip lands only in its own broker's account, market and currency ──

@@ -455,6 +455,42 @@ def entry_fee_in_report(row: Mapping[str, object], report_ccy: object, *, conn=N
     return trade_value_in_report(row, fee, report_ccy, when="entry", conn=conn)
 
 
+def lot_cost(row: Mapping[str, object]) -> float:
+    """What a `trades` row cost in its own currency: average × quantity.
+
+    `price_entry` is the average of the lot's whole pool (avco_replay writes the same
+    one on every lot of it), so the lots add up to what the pool cost. `amount` is what
+    this lot alone was paid: a pool where some rows answered with it and the others with
+    the average counted part of the cost twice. It is used only when no price was written.
+    The one rule for every reader; the Rust side is `bt_core::Lot::cost_native`.
+    """
+    def num(key: str) -> float:
+        try:
+            v = float(row.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return v if v == v else 0.0
+
+    return num("price_entry") * num("volume") or num("amount")
+
+
+def dated_cost_thb(row: Mapping[str, object], *, conn=None) -> tuple[float, float]:
+    """What the lot adds to the open cost of a PAST day, in THB: (while held, from its sale on).
+
+    Today's average on an earlier day would let a later buy change what that day cost. A
+    lot comes in at the price it was bought at (`lot_price`); its sale takes out the
+    average of that day (`price_entry` of a closed row), and the rest stays with the shares
+    still open. Over a pool that is the running average, and today it equals `lot_cost`.
+    THB lots only: a pool bought at several FX rates does not close to the same THB, and
+    history must end at today's figure. Rust: `FxTable::dated_cost_thb`.
+    """
+    average = trade_value_in_report(row, lot_cost(row), "THB", when="entry", conn=conn)
+    paid = float(row.get("lot_price") or 0) * float(row.get("volume") or 0)
+    if paid and trade_currency(row) == "THB":
+        return paid, paid - average
+    return average, 0.0
+
+
 def realized_economic_pnl_in_report(
     row: Mapping[str, object],
     report_ccy: object,
@@ -471,13 +507,7 @@ def realized_economic_pnl_in_report(
     separate from broker-style REALIZED P&L because it includes FX movement on
     the original principal.
     """
-    cost_native = float(row.get("amount") or 0)
-    if not cost_native:
-        try:
-            cost_native = float(row.get("price_entry") or 0) * float(row.get("volume") or 0)
-        except (TypeError, ValueError):
-            cost_native = 0.0
-
+    cost_native = lot_cost(row)
     pnl_native = float(row.get("pnl_amount") or 0)
     exit_value_native = cost_native + pnl_native
     exit_value = trade_value_in_report(

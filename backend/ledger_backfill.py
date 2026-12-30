@@ -460,6 +460,8 @@ def build_events(conn, scope: Optional[tuple] = None) -> tuple[list[Event], list
 
     for r in conn.execute("SELECT * FROM cash_adjustments"):
         a = dict(r)
+        if not _f(a["amount"]):
+            continue  # only says what each sub-account held: no money moved
         ccy = (a.get("currency") or "THB").upper()
         events.append(Event(
             id=_eid(f"adj|{a['id']}"), account_id=a["account_id"], trade_date=_d(a["date"]),

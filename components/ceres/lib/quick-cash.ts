@@ -8,12 +8,15 @@
 export const BANK = "bank";
 
 export interface Place {
-  /** "bank", an account ("finansia") or one of its wallets ("dime:SAVE"). */
+  /** "bank", an account ("finansia"), one of its wallets ("dime:SAVE") or of its
+   *  sub-accounts ("finansia:1000001"). */
   id: string;
   label: string;
   currency: string;
   account: string | null;
   wallet: string | null;
+  /** The sub-account's tag, "Finansia (1000001)": it heads the entry's note. */
+  sub?: string;
   /** Baht that deposits, withdrawals and other accounts can reach. */
   main: boolean;
   balance: number | null;
@@ -28,11 +31,17 @@ interface LedgerAccountLike {
   ledger_mode: string;
   wallets: { wallet: string; currency: string; is_default: number; broker_label?: string | null }[];
   balances: { wallet: string; balance: string; closed_through: string | null }[];
+  sub_ports?: string[];
 }
 
 interface SummaryLike {
   base_currency?: string;
-  accounts: { account: { id: string }; cash_base: number; cash_opening_day?: string | null }[];
+  accounts: {
+    account: { id: string };
+    cash_base: number;
+    cash_opening_day?: string | null;
+    sub_cash?: { balances: Record<string, number> } | null;
+  }[];
 }
 
 export function placesOf(
@@ -55,17 +64,28 @@ export function placesOf(
   for (const a of accounts) {
     const held = summary?.accounts.find((s) => s.account.id === a.id);
     if (a.ledger_mode === "LEGACY" || !a.wallets.length) {
-      out.push({
+      const known = summary?.base_currency === "THB" ? held : undefined;
+      const whole: Place = {
         id: a.id,
         label: a.name,
         currency: "THB",
         account: a.id,
         wallet: null,
         main: true,
-        balance: summary?.base_currency === "THB" ? (held?.cash_base ?? null) : null,
+        balance: known?.cash_base ?? null,
         lockedThrough: held?.cash_opening_day ?? null,
         words: [],
-      });
+      };
+      const subs = a.sub_ports ?? [];
+      // Money sits in one sub-account, never in the account as such.
+      if (subs.length < 2) out.push(whole);
+      else
+        for (const sub of subs) {
+          const n = sub.slice(sub.lastIndexOf("(") + 1, -1);
+          const balance = known?.sub_cash?.balances[n] ?? null;
+          const words = [n.toLowerCase()];
+          out.push({ ...whole, id: `${a.id}:${n}`, label: `${a.name} ${n}`, sub, balance, words });
+        }
       continue;
     }
     const baht = a.wallets.filter((w) => w.currency === "THB");
@@ -122,6 +142,27 @@ export const blankDraft = (today: string): Draft => ({
   date: today,
 });
 
+/** A bank transfer slip dropped on the trade form, as a money entry. What the
+ *  slip does not say stays empty for the user to pick. */
+export function slipDraft(
+  slip: {
+    flow_type: "DEPOSIT" | "WITHDRAW" | null;
+    account_id: string | null;
+    date: string | null;
+    amount: string | null;
+  },
+  places: readonly Place[]
+): Draft {
+  const amount = Math.abs(Number(slip.amount)) || 0;
+  const mains = places.filter((p) => p.main && p.account === slip.account_id);
+  const own = mains.length === 1 ? mains[0].id : "";
+  const d = { ...blankDraft(slip.date ?? ""), out: amount ? String(amount) : "" };
+  d.in = d.out;
+  if (slip.flow_type === "DEPOSIT") return { ...d, from: BANK, to: own };
+  if (slip.flow_type === "WITHDRAW") return { ...d, from: own, to: BANK };
+  return d;
+}
+
 const placeOf = (places: readonly Place[], id: string) => places.find((p) => p.id === id);
 
 /** Money changes currency on the way: what left and what arrived are two figures. */
@@ -161,7 +202,8 @@ export function moveKind(
   places: readonly Place[]
 ): { kind: MoveKind } | { reason: string } {
   if (from.id === to.id) return { reason: "Pick two different places" };
-  if (from.account && from.account === to.account) return { kind: "wallets" };
+  if (from.account && from.account === to.account)
+    return { kind: from.sub ? "transfer" : "wallets" };
   const stuck = [from, to].find((p) => p.account && !p.main);
   if (stuck) {
     const main = places.find((p) => p.account === stuck.account && p.main);
@@ -251,17 +293,21 @@ export function writeOf(d: Draft, places: readonly Place[], requestId: string): 
       body: {
         from_account_id: from.account,
         to_account_id: to.account,
+        ...(from.sub && { from_sub_port: from.sub }),
+        ...(to.sub && { to_sub_port: to.sub }),
         amount: Number(d.out),
         date: d.date,
         request_id: requestId,
       },
     };
   const deposit = move.kind === "deposit";
+  const own = deposit ? to : from;
   return {
     url: "/api/v2/portfolio/cash",
     method: "POST",
     body: {
-      account_id: (deposit ? to : from).account,
+      account_id: own.account,
+      ...(own.sub && { note: own.sub }),
       flow_type: deposit ? "DEPOSIT" : "WITHDRAW",
       amount: Number(d.out),
       date: d.date,
@@ -386,6 +432,13 @@ export function readLine(text: string, places: readonly Place[], today: string):
       d.date = dayOf(Number(w), monthOf(words[i + 1]), year, today) ?? "";
       i += year ? 2 : 1;
     } else {
+      // A sub-account's number is a name, not an amount.
+      const sub = places.find((p) => p.sub && p.words.includes(w));
+      if (sub) {
+        named.push({ at: i, place: sub, slot, money: false });
+        slot = null;
+        continue;
+      }
       const n = /^[+฿$-]*(\d[\d,]*(?:\.\d+)?)(฿|\$|usd|thb)?$/.exec(w);
       if (n) {
         amounts.push({ at: i, value: n[1].replaceAll(",", "") });
@@ -405,8 +458,9 @@ export function readLine(text: string, places: readonly Place[], today: string):
             w.length >= 3 &&
             (x.account === w || (x.wallet ? x.account : x.label)?.toLowerCase().startsWith(w))
         );
-        if (p) accounts.push({ at: i, place: p, slot });
-        else continue;
+        if (!p) continue;
+        // "finansia" with several sub-accounts: which one is for the user to pick.
+        if (!p.sub) accounts.push({ at: i, place: p, slot });
       }
       slot = null;
     }

@@ -141,18 +141,7 @@ export interface AuditEvent {
 }
 
 /** One cash EDIT: the offset that brought derived cash to the broker balance. */
-export interface CashAdjustment {
-  id: string;
-  account_id: string;
-  date: string;
-  amount: number;
-  currency: string;
-  target_balance: number | null;
-  derived_before: number | null;
-  note: string;
-  category?: string;
-  created_at: string;
-}
+export type CashAdjustment = components["schemas"]["CashAdjustmentOut"];
 
 export type Summary = components["schemas"]["PortfolioSummaryOut"];
 

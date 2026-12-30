@@ -261,6 +261,18 @@ export function SlipReader({
     }
     void readRef.current(incoming, incoming.length > 1 ? "new" : "auto");
   };
+  // Drops and pastes are heard on the whole page, and two readers can be on it:
+  // RECORD, and the same form opened over it (core/quick-cash.tsx). Only the one
+  // in front takes the picture, or one slip fills both forms.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inFront = () => {
+    const root = rootRef.current;
+    if (!root?.getClientRects().length) return false;
+    const over = document.querySelector("[data-record-panel]");
+    return !over || over.contains(root);
+  };
+  const inFrontRef = useRef(inFront);
+  inFrontRef.current = inFront;
   const takeRef = useRef(take);
   takeRef.current = take;
 
@@ -282,7 +294,7 @@ export function SlipReader({
       if (!hasFiles(e)) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = busyRef.current ? "none" : "copy";
-      setOver(true);
+      if (inFrontRef.current()) setOver(true);
     };
     const onDragLeave = (e: DragEvent) => {
       if (!e.relatedTarget) setOver(false);
@@ -291,7 +303,7 @@ export function SlipReader({
       if (!hasFiles(e)) return;
       e.preventDefault();
       setOver(false);
-      if (busyRef.current) return;
+      if (busyRef.current || !inFrontRef.current()) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length) takeRef.current(files);
     };
@@ -310,7 +322,7 @@ export function SlipReader({
   // outside first read as "paste does nothing until I reload".
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (busyRef.current) return;
+      if (busyRef.current || !inFrontRef.current()) return;
       const item = Array.from(e.clipboardData?.items ?? []).find((i) =>
         i.type.startsWith("image/")
       );
@@ -328,7 +340,7 @@ export function SlipReader({
     result?.status === "ok" ? "#4ade80" : result?.status === "review" ? "#fbbf24" : "#f87171";
 
   return (
-    <div className="space-y-1.5">
+    <div ref={rootRef} className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <button
           type="button"
@@ -343,7 +355,7 @@ export function SlipReader({
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px]">
-        <span className="text-bb-text-sec">Several images =</span>
+        <span className="text-bb-text-sec max-md:w-full">Several images =</span>
         {(
           [
             ["orders", "several orders"],

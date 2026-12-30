@@ -8,6 +8,10 @@
 //!   delta notional  Δ × contracts × multiplier × spot — what an option is
 //!                   exposed to. It is in the exposure, never in NAV.
 //!   NAV             stocks (shorts negative) + cash + option market value.
+//!   P&L of a sum    value - cost, for stocks and options alike (`Held`): the value
+//!                   is the one in NAV, the cost what was paid at the rate of that
+//!                   day, so cost + P&L is always the value. Its parts say how much
+//!                   is the price and how much the currency.
 //!
 //! Prices, chains, FX and cash are inputs. Python twin: `backend/book_core.py`,
 //! held equal by tests/test_book_core.py. Sums run in lot order, as there.
@@ -21,7 +25,7 @@ use crate::option_model::{black76_iv, intrinsic, Contract, Pricing, CRR};
 use crate::perf::py_round;
 
 /// Bumped with the shape or meaning of what this module returns.
-pub const BOOK_VERSION: u32 = 4;
+pub const BOOK_VERSION: u32 = 6;
 
 /// A Yahoo IV under this is a market-shut placeholder, not a volatility.
 const YAHOO_IV_FLOOR: f64 = 0.01;
@@ -377,8 +381,14 @@ fn value_stock(s: &StockLot, base: Ccy, thb_per_usd: f64, fx: &FxTable) -> Stock
         out.unrealized_pct = Some(r((price - entry) / entry * 100.0, 2));
         out.unrealized_pnl_thb = now(pnl, Ccy::THB);
         out.unrealized_pnl_base = now(pnl, base);
-        out.cost_basis_base = Some(r(fx.trade_value_in_report(&s.lot, s.lot.cost_native(), base, When::Entry), 2));
-        out.market_value_base = Some(r(fx.trade_value_in_report(&s.lot, price * vol, base, When::Live), 2));
+        out.cost_basis_base = Some(r(
+            fx.trade_value_in_report(&s.lot, s.lot.cost_native(), base, When::Entry),
+            2,
+        ));
+        out.market_value_base = Some(r(
+            fx.trade_value_in_report(&s.lot, price * vol, base, When::Live),
+            2,
+        ));
     }
     if let Some(prev) = s.prev_close.filter(|p| *p > 0.0 && s.day_is_current) {
         let day = (price - prev) * vol;
@@ -395,6 +405,8 @@ fn value_stock(s: &StockLot, base: Ccy, thb_per_usd: f64, fx: &FxTable) -> Stock
 /// An option lot as `value_options` priced it — the columns the totals read.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ValuedOption {
+    #[serde(default)]
+    pub account_id: String,
     pub underlying: String,
     pub currency: String,
     /// "call" | "put"
@@ -402,6 +414,10 @@ pub struct ValuedOption {
     pub quantity: f64,
     pub multiplier: f64,
     pub market_value_base: f64,
+    /// Premium paid, at the rate of the entry day.
+    pub cost_basis_base: f64,
+    /// Premium paid, in the contract's own currency.
+    pub cost_basis_native: f64,
     pub cost_basis_usd: f64,
     #[serde(default)]
     pub delta: Option<f64>,
@@ -488,6 +504,150 @@ pub struct Leverage {
     pub total: f64,
 }
 
+/// What a set of lots cost, is worth and has made, unrounded, base currency.
+/// `pnl` = `value` - `cost` = `price_pnl` + `fx_pnl`, always.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Held {
+    pub lots: usize,
+    /// What was paid, at the rate of each entry day.
+    pub cost: f64,
+    /// As it counts in NAV: shorts negative, a lot without a quote at its entry price.
+    pub value: f64,
+    pub pnl: f64,
+    /// Percent of the cost; None when nothing was paid.
+    pub pnl_pct: Option<f64>,
+    /// The price move, at today's rate.
+    pub price_pnl: f64,
+    /// The currency's move on the entry value.
+    pub fx_pnl: f64,
+    /// Today's move of the `day_lots` lots that have one; None = not known for
+    /// any, which is not a flat day. An option lot never has one: no previous
+    /// close of the contract is kept.
+    pub day_pnl: Option<f64>,
+    pub day_lots: usize,
+    /// What those lots were worth at the previous close, at today's rate.
+    pub day_prior: f64,
+}
+
+/// One lot on its way into a `Held`.
+struct Counted {
+    cost: f64,
+    value: f64,
+    price_pnl: f64,
+    fx_pnl: f64,
+    /// (move, value at the previous close)
+    day: Option<(f64, f64)>,
+}
+
+impl Held {
+    fn add(&mut self, l: &Counted) {
+        self.lots += 1;
+        self.cost += l.cost;
+        self.value += l.value;
+        self.price_pnl += l.price_pnl;
+        self.fx_pnl += l.fx_pnl;
+        if let Some((pnl, prior)) = l.day {
+            self.day_pnl = Some(self.day_pnl.unwrap_or(0.0) + pnl);
+            self.day_lots += 1;
+            self.day_prior += prior;
+        }
+    }
+    fn close(&mut self) {
+        self.pnl = self.value - self.cost;
+        self.pnl_pct = (self.cost != 0.0).then(|| self.pnl / self.cost.abs() * 100.0);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct HeldBook {
+    pub stocks: Held,
+    pub options: Held,
+    pub total: Held,
+}
+
+impl HeldBook {
+    fn add(&mut self, l: &Counted, option: bool) {
+        if option {
+            &mut self.options
+        } else {
+            &mut self.stocks
+        }
+        .add(l);
+        self.total.add(l);
+    }
+    fn close(&mut self) {
+        self.stocks.close();
+        self.options.close();
+        self.total.close();
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccountHeld {
+    pub account_id: String,
+    #[serde(flatten)]
+    pub held: HeldBook,
+}
+
+/// The whole scope and each account that holds something, in lot order.
+fn held(
+    inp: &BookInput,
+    stock_values: &[f64],
+    base: Ccy,
+    fx: &FxTable,
+) -> (HeldBook, Vec<AccountHeld>) {
+    let mut all = HeldBook::default();
+    let mut accounts: Vec<AccountHeld> = Vec::new();
+    let mut count = |id: &str, l: &Counted, option: bool| {
+        all.add(l, option);
+        let i = accounts
+            .iter()
+            .position(|a| a.account_id == id)
+            .unwrap_or_else(|| {
+                accounts.push(AccountHeld {
+                    account_id: id.to_string(),
+                    held: HeldBook::default(),
+                });
+                accounts.len() - 1
+            });
+        accounts[i].held.add(l, option);
+    };
+    for (s, value) in inp.stocks.iter().zip(stock_values) {
+        let ccy = trade_currency(&s.lot);
+        let live = |v: f64| fx.convert_amount(v, ccy, base, None, None);
+        let vol = s.lot.volume.unwrap_or(0.0);
+        let price = s.price.filter(|p| *p != 0.0);
+        let cost = fx.trade_value_in_report(&s.lot, s.lot.cost_native(), base, When::Entry);
+        let cost_now = live(s.lot.cost_native());
+        let prev = s.prev_close.filter(|p| *p > 0.0 && s.day_is_current);
+        let l = Counted {
+            cost,
+            value: *value,
+            price_pnl: value - cost_now,
+            fx_pnl: cost_now - cost,
+            day: price
+                .zip(prev)
+                .map(|(p, q)| (live((p - q) * vol), live(q * vol))),
+        };
+        count(&s.lot.account_id, &l, false);
+    }
+    for o in &inp.options {
+        let ccy = normalize_currency(Some(o.currency.as_str())).unwrap_or(Ccy::USD);
+        let cost_now = fx.convert_amount(o.cost_basis_native, ccy, base, None, None);
+        let l = Counted {
+            cost: o.cost_basis_base,
+            value: o.market_value_base,
+            price_pnl: o.market_value_base - cost_now,
+            fx_pnl: cost_now - o.cost_basis_base,
+            day: None,
+        };
+        count(&o.account_id, &l, true);
+    }
+    all.close();
+    accounts.iter_mut().for_each(|a| a.held.close());
+    (all, accounts)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Totals {
     pub base_currency: &'static str,
@@ -506,6 +666,9 @@ pub struct Totals {
     pub exposure: Vec<Exposure>,
     pub leverage: Option<Leverage>,
     pub option_totals: OptionTotals,
+    /// Cost, value and P&L of what is held: stocks, options and both.
+    pub held: HeldBook,
+    pub accounts: Vec<AccountHeld>,
 }
 
 fn sum_known(vals: impl Iterator<Item = Option<f64>>) -> Option<f64> {
@@ -631,12 +794,13 @@ fn totals(inp: &BookInput, base: Ccy, fx: &FxTable) -> (Vec<f64>, Totals) {
             slot(&mut rows, key, label, true, ccy).options += v;
         }
     }
+    // Before a fully hedged symbol leaves the exposure: its shares are still worth money.
+    let stocks: f64 = rows.iter().fold(0.0, |a, e| a + e.stock);
     rows.retain(|e| e.stock + e.options != 0.0);
-    let (mut stocks, mut gross, mut net, mut short) = (0.0, 0.0, 0.0, 0.0);
+    let (mut gross, mut net, mut short) = (0.0, 0.0, 0.0);
     let (mut gross_stocks, mut gross_options) = (0.0, 0.0);
     for e in &mut rows {
         e.net = e.stock + e.options;
-        stocks += e.stock;
         net += e.net;
         gross += e.net.abs();
         short += e.net.min(0.0);
@@ -650,6 +814,7 @@ fn totals(inp: &BookInput, base: Ccy, fx: &FxTable) -> (Vec<f64>, Totals) {
         options: gross_options / nav,
         total: gross / nav,
     });
+    let (held, accounts) = held(inp, &stock_values, base, fx);
     let t = Totals {
         base_currency: base.as_str(),
         stocks,
@@ -665,6 +830,8 @@ fn totals(inp: &BookInput, base: Ccy, fx: &FxTable) -> (Vec<f64>, Totals) {
         exposure: rows,
         leverage,
         option_totals: option_totals(&inp.options),
+        held,
+        accounts,
     };
     (stock_values, t)
 }
@@ -741,7 +908,7 @@ mod tests {
               "stocks":[{"id":"1","account_id":"a","symbol":"XYZ","yf_symbol":"XYZ","currency":"USD",
                 "volume":10,"price_entry":90,"price":100}],
               "options":[{"underlying":"xyz","currency":"USD","option_type":"put","quantity":1,"multiplier":100,
-                "market_value_base":500,"cost_basis_usd":400,"delta":-0.3,"delta_notional_base":-3000,
+                "market_value_base":500,"cost_basis_base":400,"cost_basis_native":400,"cost_basis_usd":400,"delta":-0.3,"delta_notional_base":-3000,
                 "delta_exp_usd":-3000,"gamma_exp_usd":60}]}"#,
         )
         .totals;
@@ -750,7 +917,46 @@ mod tests {
         let lev = t.leverage.unwrap();
         assert_eq!((lev.stocks, lev.options, lev.total), (0.625, 1.875, 1.25));
         assert_eq!(t.option_totals.net_delta[0].shares, -30.0);
-        assert_eq!(t.option_totals.delta_notional_up1, Some(-3000.0 * (1.01 + 60.0 / -3000.0)));
+        assert_eq!(
+            t.option_totals.delta_notional_up1,
+            Some(-3000.0 * (1.01 + 60.0 / -3000.0))
+        );
+    }
+
+    #[test]
+    fn a_sum_is_value_less_cost_and_says_what_is_currency() {
+        let t = book(
+            r#"{"base_currency":"THB",
+              "stocks":[{"id":"1","account_id":"a","symbol":"XYZ","currency":"USD","exchange_rate":35,
+                "volume":10,"price_entry":90,"amount":901,"price":100,"prev_close":98,"day_is_current":true}],
+              "options":[{"account_id":"b","underlying":"XYZ","currency":"USD","option_type":"call","quantity":1,
+                "multiplier":100,"market_value_base":16000,"cost_basis_base":14000,"cost_basis_native":400,
+                "cost_basis_usd":400}]}"#,
+        )
+        .totals;
+        let s = &t.held.stocks;
+        assert_eq!((s.cost, s.value, s.pnl), (31_500.0, 32_000.0, 500.0));
+        assert_eq!((s.price_pnl, s.fx_pnl), (3_200.0, -2_700.0));
+        assert_eq!(
+            (s.day_pnl, s.day_lots, s.day_prior),
+            (Some(640.0), 1, 31_360.0)
+        );
+        let o = &t.held.options;
+        assert_eq!(
+            (o.pnl, o.price_pnl, o.fx_pnl, o.day_pnl),
+            (2_000.0, 3_200.0, -1_200.0, None)
+        );
+        assert_eq!(
+            (t.held.total.pnl, t.held.total.lots, t.held.total.day_lots),
+            (2_500.0, 2, 1)
+        );
+        assert_eq!(
+            t.accounts
+                .iter()
+                .map(|a| a.held.total.pnl)
+                .collect::<Vec<_>>(),
+            [500.0, 2_000.0]
+        );
     }
 
     #[test]

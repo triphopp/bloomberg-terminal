@@ -7,6 +7,14 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountHeldOut */
+        AccountHeldOut: {
+            /** Account Id */
+            account_id: string;
+            options: components["schemas"]["HeldOut"];
+            stocks: components["schemas"]["HeldOut"];
+            total: components["schemas"]["HeldOut"];
+        };
         /**
          * AccountStatOut
          * @description One account. `*_base` is in the report currency, `*_native` in the account's own.
@@ -90,6 +98,8 @@ export interface components {
             pnl_economic_native: number;
             /** Pnl Native */
             pnl_native: number;
+            /** @description null until the balance of each sub-account was stated once */
+            sub_cash: components["schemas"]["SubCash"] | null;
             /** Total Dividends */
             total_dividends: number;
             /**
@@ -219,6 +229,11 @@ export interface components {
         };
         /** BookTotalsOut */
         BookTotalsOut: {
+            /**
+             * Accounts
+             * @description the same per account that holds something
+             */
+            accounts: components["schemas"]["AccountHeldOut"][];
             /** Base Currency */
             base_currency: string;
             /** Cash */
@@ -229,6 +244,8 @@ export interface components {
             exposure: components["schemas"]["BookExposureOut"][];
             /** Gross */
             gross: number;
+            /** @description cost, value and P&L of what is held */
+            held: components["schemas"]["HeldBookOut"];
             /** @description multiples of NAV; null until the cash is known */
             leverage: components["schemas"]["BookLeverageOut"] | null;
             /**
@@ -409,6 +426,47 @@ export interface components {
              * @enum {string}
              */
             state: "soon" | "due";
+        };
+        /**
+         * CashAdjustmentOut
+         * @description One row of /cash/adjustments: what an EDIT of the cash balance stored.
+         */
+        CashAdjustmentOut: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * Amount
+             * @description the broker's balance minus the cash on screen, in `currency`
+             */
+            amount: number;
+            /** Category */
+            category: string;
+            /** Created At */
+            created_at: string | null;
+            /** Currency */
+            currency: string;
+            /** Date */
+            date: string;
+            /** Derived Before */
+            derived_before: number | null;
+            /** Id */
+            id: string;
+            /** Note */
+            note: string;
+            /**
+             * Sub Balances
+             * @description {sub-port id: what it held}, in `currency`; null when the edit was one total
+             */
+            sub_balances: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Target Balance
+             * @description what the broker showed
+             */
+            target_balance: number | null;
+            /** Updated At */
+            updated_at: string | null;
         };
         /**
          * ChainOrigin
@@ -1141,6 +1199,62 @@ export interface components {
             source: string;
             /** Symbol */
             symbol: string;
+        };
+        /** HeldBookOut */
+        HeldBookOut: {
+            options: components["schemas"]["HeldOut"];
+            stocks: components["schemas"]["HeldOut"];
+            total: components["schemas"]["HeldOut"];
+        };
+        /** HeldOut */
+        HeldOut: {
+            /**
+             * Cost
+             * @description what was paid, at the rate of each entry day
+             */
+            cost: number;
+            /**
+             * Day Lots
+             * @description fewer than lots = day_pnl leaves some out; an option lot never has one
+             */
+            day_lots: number;
+            /**
+             * Day Pnl
+             * @description today's move of the day_lots lots that have one; null = not known
+             */
+            day_pnl: number | null;
+            /**
+             * Day Prior
+             * @description what those lots were worth at the previous close
+             */
+            day_prior: number;
+            /**
+             * Fx Pnl
+             * @description the currency's move on the entry value
+             */
+            fx_pnl: number;
+            /** Lots */
+            lots: number;
+            /**
+             * Pnl
+             * @description value - cost = price_pnl + fx_pnl
+             */
+            pnl: number;
+            /**
+             * Pnl Pct
+             * @description percent of the cost; null when nothing was paid
+             */
+            pnl_pct: number | null;
+            /**
+             * Price Pnl
+             * @description the price move, at today's rate
+             */
+            price_pnl: number;
+            /**
+             * Value
+             * @description as it counts in NAV
+             */
+            value: number;
         };
         /** LoanCase */
         LoanCase: {
@@ -3324,6 +3438,29 @@ export interface components {
             rows: components["schemas"]["SpfRow"][];
             /** Title */
             title: string;
+        };
+        /**
+         * SubCash
+         * @description An account's cash by sub-account, carried on from the day it was stated (sub_cash.py).
+         */
+        SubCash: {
+            /**
+             * Balances
+             * @description {sub-port id: its cash now}
+             */
+            balances: {
+                [key: string]: number;
+            };
+            /**
+             * Day
+             * @description the day of the EDIT that stated it
+             */
+            day: string;
+            /**
+             * Unassigned
+             * @description cash of the account no sub-account can be named for
+             */
+            unassigned: number;
         };
         /** SubscriptionCostOut */
         SubscriptionCostOut: {

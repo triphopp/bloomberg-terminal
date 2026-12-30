@@ -354,7 +354,7 @@ export function SellModal({
             style={{ color: colors.textSecondary }}
             title={feeBreakdown(feeEst)}
           >
-            Fees (commission + VAT + SEC + TAF)
+            Broker fees
           </label>
           <NumInput
             id="sell-fee"

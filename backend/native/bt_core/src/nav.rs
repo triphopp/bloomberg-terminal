@@ -2,7 +2,8 @@
 //!
 //!   holdings on day d = lots with date_entry <= d < date_exit (or still open)
 //!   total_value       = Σ qty × close(d) (× USD/THB close for USD lots), THB
-//!   open_cost_basis   = Σ cost of the held lots at entry FX
+//!   open_cost_basis   = Σ cost of the held lots at entry FX, as it was that day
+//!                       (`FxTable::dated_cost_thb`)
 //!   realized_pnl      = Σ realized of lots exited on or before d (exit FX)
 //!                       − buy fees of lots entered on or before d
 //!
@@ -14,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::currency::{trade_currency, Ccy, FxTable, When};
+use crate::currency::{trade_currency, Ccy, FxTable};
 use crate::dates::{format_iso, parse_iso, weekday};
 use crate::lot::Lot;
 
@@ -97,10 +98,7 @@ pub fn replay_nav(
             _ => None,
         })
         .collect();
-    let cost_thb: Vec<f64> = lots
-        .iter()
-        .map(|t| fx.trade_value_in_report(t, t.cost_native(), thb, When::Entry))
-        .collect();
+    let cost_thb: Vec<(f64, f64)> = lots.iter().map(|t| fx.dated_cost_thb(t)).collect();
     let is_usd: Vec<bool> = lots.iter().map(|t| trade_currency(t) == Ccy::USD).collect();
 
     let mut out = NavReplay::default();
@@ -121,14 +119,15 @@ pub fn replay_nav(
                 if !de.is_empty() && de <= ds {
                     realized -= fee_thb[i].unwrap_or(0.0);
                 }
-                if de.is_empty() || de > ds || (!dx.is_empty() && dx <= ds) {
+                if de.is_empty() || de > ds || t.is_option_symbol() {
                     continue;
                 }
-                if t.is_option_symbol() {
+                if !dx.is_empty() && dx <= ds {
+                    cost += cost_thb[i].1;
                     continue;
                 }
                 let vol = t.volume.unwrap_or(0.0);
-                let c = cost_thb[i];
+                let c = cost_thb[i].0;
                 cost += c;
                 let px = t
                     .yf_symbol

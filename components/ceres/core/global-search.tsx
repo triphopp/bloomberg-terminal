@@ -178,7 +178,7 @@ const HELP_ALSO: [string, string][] = [
   ["c", "Open ASK (chat with the model, any view) — also the header icon"],
   [
     "แลก 2000 usd save 67800",
-    "Record money that moved: ฝาก · ถอน · โอน · แลก (deposit, withdraw, transfer, convert) — also key M",
+    "Record money that moved: ฝาก · ถอน · โอน · แลก (deposit, withdraw, transfer, convert) — also key M; Shift+M = a trade",
   ],
 ];
 

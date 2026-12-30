@@ -14,6 +14,7 @@ import { BrokerOpeningModal, useBrokerOpenings } from "../modals/BrokerOpeningMo
 import { CashReconcileModal } from "../modals/CashReconcileModal";
 import { ConfirmDeleteModal } from "../modals/ConfirmDeleteModal";
 import { portfolioQueries } from "../queries";
+import { subCashRows } from "../sub-ports";
 import { LatestOnly } from "../symbol-lookup";
 import type { CashEntry, Dividend, Summary, Trade } from "../types";
 import { AutoDividendStrip } from "../ui/AutoDividendStrip";
@@ -191,9 +192,14 @@ export function CashTab({
               value={cashNow == null ? "—" : money(cashNow, ccy)}
               bad={cashNow != null && cashNow < 0}
               sub={
-                reconciled
-                  ? "Matches the balance set from the broker"
-                  : "Estimated from the entries booked"
+                <>
+                  {reconciled
+                    ? "Matches the balance set from the broker"
+                    : "Estimated from the entries booked"}
+                  {!wholeBook && own?.sub_cash && (
+                    <Parts rows={subCashRows(own.sub_cash).map(([k, n]) => [k, money(n, ccy)])} />
+                  )}
+                </>
               }
               title="Money put in + realized profit + dividends − cost of what is still held, with any balance set from the broker. That is why it differs from net money put in."
             />
@@ -323,7 +329,13 @@ export function CashTab({
             />
           )}
           {form?.kind === "transfer" && (
-            <TransferForm key={form.n} {...formProps} accountId={accountId} onWritten={reread} />
+            <TransferForm
+              key={form.n}
+              {...formProps}
+              accountId={accountId}
+              colors={colors}
+              onWritten={reread}
+            />
           )}
           {form?.kind === "dividend" && (
             <DividendForm

@@ -393,8 +393,9 @@ export function OptionEntryForm({
   const matchedIds = new Set(preview?.matches.map((m) => m.open_trade_id) ?? []);
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-4 flex-wrap">
+    // `contents` on a phone: SAVE sticks to the bottom of the whole RECORD page (ImportTab).
+    <div className="space-y-3 max-md:contents">
+      <div className="flex items-center gap-4 flex-wrap max-md:mt-3">
         <Toggle
           colors={colors}
           value={f.side}
@@ -431,7 +432,7 @@ export function OptionEntryForm({
         </span>
       </div>
 
-      <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>
+      <div className="grid grid-cols-6 gap-2 max-md:grid-flow-dense max-md:grid-cols-2">
         <div>
           <Label colors={colors}>ACCOUNT *</Label>
           <select
@@ -502,7 +503,7 @@ export function OptionEntryForm({
         </div>
       </div>
 
-      <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>
+      <div className="grid grid-cols-6 gap-2 max-md:grid-flow-dense max-md:grid-cols-2">
         <div>
           <Label colors={colors}>CONTRACTS *</Label>
           <NumInput
@@ -541,7 +542,7 @@ export function OptionEntryForm({
             </div>
           )}
         </div>
-        <div>
+        <div className="max-md:col-span-2">
           <Label colors={colors}>FILL TIME (Bangkok)</Label>
           <input
             className={iField}
@@ -561,7 +562,7 @@ export function OptionEntryForm({
             onChange={set("settle_date")}
           />
         </div>
-        <div>
+        <div className="max-md:col-span-2">
           <Label colors={colors}>ORDER NO.</Label>
           <input
             className={iField}
@@ -612,7 +613,7 @@ export function OptionEntryForm({
               strike / expiry
             </div>
           ) : (
-            <table className="text-[9px] font-mono">
+            <table className="text-[9px] font-mono max-md:block max-md:overflow-x-auto">
               <tbody>
                 {lots.map((l) => (
                   <tr
@@ -652,7 +653,7 @@ export function OptionEntryForm({
         <Label colors={colors} color="#facc15">
           FEES (per order, USD) — total {fmtAmt(feeTotal)}
         </Label>
-        <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>
+        <div className="grid grid-cols-6 gap-2 max-md:grid-flow-dense max-md:grid-cols-2">
           {FEES.map((fe) => (
             <div key={fe.key} title={fe.hint}>
               <div className="text-[8px]" style={{ color: colors.textSecondary }}>
@@ -714,12 +715,12 @@ export function OptionEntryForm({
         </div>
       )}
 
-      <div className="flex items-center gap-3 pt-1">
+      <div className="flex items-center gap-3 pt-1 max-md:flex-wrap max-md:sticky max-md:bottom-0 max-md:z-10 max-md:order-last max-md:-mx-3 max-md:!mt-auto max-md:border-t max-md:border-bb-border max-md:bg-bb-bg max-md:px-3 max-md:py-2">
         <button
           type="button"
           onClick={save}
           disabled={saving || !ready || !!previewErr}
-          className="flex items-center gap-1.5 text-[10px] px-4 py-1.5 font-bold hover:opacity-80 disabled:opacity-40"
+          className="flex items-center gap-1.5 text-[10px] px-4 py-1.5 font-bold hover:opacity-80 disabled:opacity-40 max-md:text-[15px]"
           style={{ color: colors.accent }}
         >
           {saving ? (

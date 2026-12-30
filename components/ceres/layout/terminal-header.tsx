@@ -103,7 +103,7 @@ export function TerminalHeader({
             type="button"
             onClick={onCashClick}
             className="h-10 w-10 flex items-center justify-center"
-            aria-label="Record money"
+            aria-label="Record money or a trade"
           >
             <ArrowRightLeft className="h-4 w-4 text-bb-text-sec" />
           </button>
@@ -237,13 +237,13 @@ export function TerminalHeader({
           <span>HELP</span>
         </button>
 
-        {/* Record money — the deposit / transfer / conversion form over any view */}
+        {/* Record — money that moved, or a trade, over any view */}
         <button
           type="button"
           onClick={onCashClick}
           className="flex items-center px-2 h-full transition-colors hover:opacity-70"
-          title="Record money (M)"
-          aria-label="Record money"
+          title="Record money (M) or a trade (Shift+M)"
+          aria-label="Record money or a trade"
         >
           <ArrowRightLeft className="h-2.5 w-2.5 text-bb-text-sec" />
         </button>

@@ -199,7 +199,8 @@ def test_a_lot_without_a_tree_takes_the_rate_it_is_given():
 
 def valued(**kw):
     return {"underlying": "aaa", "currency": "USD", "option_type": "call", "quantity": 1.0, "multiplier": 100.0,
-            "market_value_base": 500.0, "cost_basis_usd": 400.0, "delta": 0.5, "delta_notional_base": 5500.0,
+            "market_value_base": 500.0, "cost_basis_base": 400.0, "cost_basis_native": 400.0,
+            "cost_basis_usd": 400.0, "delta": 0.5, "delta_notional_base": 5500.0,
             "delta_exp_usd": 5500.0, "gamma_exp_usd": 110.0, "theta_exp_usd": -3.0, "vega_exp_usd": 12.0, **kw}
 
 
@@ -217,6 +218,8 @@ def test_a_hedge_lowers_the_total():
     t = both(book_core.value_book, [stock()], [valued(option_type="put", delta=-0.5, delta_notional_base=-1100.0)],
              0.0, "USD")["totals"]
     assert t["gross"] == 0 and t["exposure"] == [] and t["options"] == 500
+    # Out of the exposure, not out of the money: the shares are still owned.
+    assert t["stocks"] == 1100 and t["nav"] == 1600
 
 
 def test_unquoted_lots_are_carried_at_entry_and_counted():
@@ -244,6 +247,7 @@ def test_a_lot_without_greeks_is_counted_not_zeroed():
 def test_an_empty_book():
     t = both(book_core.value_book, [], [], None, "THB")["totals"]
     assert t["nav"] == 0 and t["option_totals"]["delta_notional"] is None
+    assert t["accounts"] == [] and t["held"]["total"]["pnl_pct"] is None
 
 
 def test_day_pnl_only_when_the_quote_is_todays():
@@ -253,20 +257,82 @@ def test_day_pnl_only_when_the_quote_is_todays():
     assert out[1]["day_pnl"] is None and out[1]["unrealized_pnl"] == 100.0
 
 
+def adds_up(t):
+    """What must hold in every book, whatever is in it."""
+    near = lambda a, b: a == pytest.approx(b, rel=1e-9, abs=1e-6)  # noqa: E731
+    held = t["held"]
+    assert near(held["stocks"]["value"], t["stocks"]) and near(held["options"]["value"], t["options"])
+    assert near(held["total"]["value"] + t["cash"], t["nav"])
+    for h in [held[k] for k in held] + [a[k] for a in t["accounts"] for k in held]:
+        assert near(h["cost"] + h["pnl"], h["value"])
+        assert near(h["price_pnl"] + h["fx_pnl"], h["pnl"])
+        assert (h["day_pnl"] is None) == (h["day_lots"] == 0) and h["day_lots"] <= h["lots"]
+    for part in ("lots", "cost", "value", "pnl", "price_pnl", "fx_pnl", "day_prior"):
+        assert near(held["stocks"][part] + held["options"][part], held["total"][part])
+        for kind in held:
+            assert near(sum(a[kind][part] for a in t["accounts"]), held[kind][part])
+
+
+def test_the_pnl_of_a_sum_is_value_less_cost_for_shares_and_options_alike():
+    # Bought at 33.0 THB per USD, 32.5 now: the currency costs both the same way.
+    # What the lot alone was paid (`amount`) is not the cost: the average is.
+    share = stock(amount=1010.0)
+    option = valued(account_id="b", market_value_base=500 * LIVE, cost_basis_base=400 * 33.0)
+    t = both(book_core.value_book, [share], [option], 0.0, "THB")["totals"]
+    adds_up(t)
+    s, o, total = (t["held"][k] for k in ("stocks", "options", "total"))
+    assert (s["cost"], s["value"], s["pnl"]) == (1000 * 33.0, 1100 * LIVE, 1100 * LIVE - 1000 * 33.0)
+    assert (s["price_pnl"], s["fx_pnl"]) == (100 * LIVE, 1000 * -0.5)
+    assert (o["pnl"], o["price_pnl"], o["fx_pnl"]) == (500 * LIVE - 400 * 33.0, 100 * LIVE, 400 * -0.5)
+    assert total["pnl"] == s["pnl"] + o["pnl"] and total["pnl_pct"] == pytest.approx(total["pnl"] / total["cost"] * 100)
+    assert [(a["account_id"], a["total"]["pnl"]) for a in t["accounts"]] == [("a", s["pnl"]), ("b", o["pnl"])]
+
+
+def test_the_sums_are_the_rows_the_api_serves():
+    lots = [stock(), stock("BBB", "BBB", 80.0, amount=905.0, account_id="b")]
+    out = both(book_core.value_book, lots, [], 0.0, "THB")
+    h = out["totals"]["held"]["stocks"]
+    for part, column in (("cost", "cost_basis_base"), ("value", "market_value_base")):
+        assert h[part] == pytest.approx(sum(r[column] for r in out["stocks"]), abs=0.011)
+
+
+def test_a_day_nobody_knows_is_not_a_flat_day():
+    today, shut = stock(prev=100.0), {**stock("BBB", "BBB", prev=100.0), "day_is_current": False}
+    t = both(book_core.value_book, [today, shut], [valued()], 0.0, "USD")["totals"]
+    adds_up(t)
+    total, options = t["held"]["total"], t["held"]["options"]
+    assert (total["day_pnl"], total["day_prior"], total["day_lots"], total["lots"]) == (100.0, 1000.0, 1, 3)
+    assert options["day_pnl"] is None and options["day_lots"] == 0
+
+
+def test_an_unquoted_lot_makes_no_price_profit():
+    h = both(book_core.value_book, [stock(px=None, prev=90.0)], [], 0.0, "THB")["totals"]["held"]["stocks"]
+    assert h["price_pnl"] == 0 and h["day_pnl"] is None and h["pnl"] == 1000 * (LIVE - 33.0)
+
+
+def test_an_option_without_its_cost_is_refused():
+    row = valued()
+    del row["cost_basis_base"]
+    with pytest.raises(KeyError):
+        book_core.value_book([], [row], 0.0, "USD")
+
+
 def test_random_books_agree():
     rng = random.Random(3)
     for base in ("THB", "USD"):
         stocks = [book_core.stock_json(
-            {"id": i, "account_id": "a", "symbol": s, "currency": rng.choice(["USD", "THB", None]),
+            {"id": i, "account_id": rng.choice("abc"), "symbol": s, "currency": rng.choice(["USD", "THB", None]),
              "market": rng.choice(["US", "TH", None]), "acc_currency": "USD", "volume": rng.uniform(-50, 200),
              "price_entry": rng.choice([0, 3.21, 187.4]), "amount": rng.choice([None, 1234.5]),
              "exchange_rate": rng.choice([None, 1.0, 35.1]), "date_entry": rng.choice(["2026-03-03", "2026-12-20"])},
             rng.choice([s, None]), rng.choice([None, 12.3, 190.01]), rng.choice([None, 11.9]), rng.random() < 0.7)
             for i, s in enumerate(rng.choices(["AAA", "BBB", "CC.BK", "DOGE-USD"], k=40))]
         opts = [valued(underlying=rng.choice(["AAA", "ZZZ"]), quantity=rng.choice([-2.0, 1.0]),
+                       account_id=rng.choice("cd"), currency=rng.choice(["USD", "THB"]),
+                       cost_basis_base=rng.uniform(-9e3, 9e3), cost_basis_native=rng.uniform(-300, 300),
                        delta_notional_base=rng.uniform(-9e3, 9e3), delta_exp_usd=rng.uniform(-300, 300))
                 for _ in range(8)]
-        both(book_core.value_book, stocks, opts, 12345.67, base)
+        adds_up(both(book_core.value_book, stocks, opts, 12345.67, base)["totals"])
 
 
 # ── the summary ───────────────────────────────────────────────────────────────

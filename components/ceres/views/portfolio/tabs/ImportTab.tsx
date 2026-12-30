@@ -1,7 +1,9 @@
 "use client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSetAtom } from "jotai";
 import { AlertTriangle, CheckCircle, Loader2, Upload } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cashWrittenAtom } from "../../../atoms/quick-cash";
 import { apiGet } from "../../../lib/api";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
 import {
@@ -35,7 +37,7 @@ import {
   type TransferHint,
   isOptionSlip,
 } from "../ui/SlipReader";
-import { SubPortSelect } from "../ui/SubPortSelect";
+import { SubPortSelect, useSubPorts } from "../ui/SubPortSelect";
 import { WalletSelect, useInvalidateLedger } from "../ui/ledger-client";
 import { type ExtraField, type ExtraState, useEntryExtras } from "../ui/useEntryExtras";
 
@@ -153,6 +155,8 @@ export function ImportTab({
   const [wallet, setWallet] = useState("");
   const [slipWallet, setSlipWallet] = useState<string | null>(null);
   const invalidateLedger = useInvalidateLedger();
+  const qc = useQueryClient();
+  const setWritten = useSetAtom(cashWrittenAtom);
   // Optional fields start hidden: a trade needs account, symbol, date, price,
   // volume and strategy, and showing the other seven at once buries those six.
   const { extras, toggleExtra, showExtra } = useEntryExtras();
@@ -171,6 +175,8 @@ export function ImportTab({
   // not a trade and is exempt.
   const stopRequired = side === "buy" && instrument === "stock" && !form.is_reinvest;
   const showStop = extras.stop_loss || stopRequired;
+  // Its cash follows the tag, so an account that is split always asks for it.
+  const isSplit = useSubPorts(form.account_id).length > 1;
   // Last value the guard wrote into STOP LOSS — while the field still holds it,
   // a new auto stop (price or symbol changed) replaces it; a typed stop is kept.
   const autoStop = useRef<string | null>(null);
@@ -455,6 +461,11 @@ export function ImportTab({
     setSaveOk(saved);
     setSaveErr("");
     setNextReady(saved);
+    // The form also opens over other pages: what they show of the book is read again.
+    if (saved) {
+      void qc.invalidateQueries({ queryKey: ["portfolio"] });
+      setWritten((n) => n + 1);
+    }
     if (saved) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -563,11 +574,14 @@ export function ImportTab({
     // Fills the PORT content box and scrolls inside it. A fixed
     // `calc(100vh - 200px)` cut SAVE off on a phone, where the header rows are
     // taller than 200px and 100vh counts the browser's own toolbar; the bottom
-    // pad keeps SAVE clear of the home indicator.
+    // pad keeps SAVE clear of the home indicator. On a phone the entry form is a
+    // flex column whose SAVE row sticks to the bottom edge (so no pad there), and
+    // `touch-form` (globals.css) gives its controls finger sizes.
     <div
       ref={scrollRef}
-      className="h-full overflow-y-auto overscroll-contain"
-      style={{ paddingBottom: "max(env(safe-area-inset-bottom), 64px)" }}
+      className={`touch-form h-full overflow-y-auto overscroll-contain pb-[max(env(safe-area-inset-bottom),64px)] ${
+        mode === "manual" ? "max-md:pb-0" : ""
+      }`}
     >
       {variant === "full" && (
         <div
@@ -689,13 +703,13 @@ export function ImportTab({
       {/* ── MANUAL MODE ── */}
       {mode === "manual" && (
         <div
-          className={`p-3 gap-4 ${
+          className={`p-3 gap-4 max-md:flex max-md:min-h-full max-md:flex-col max-md:gap-0 max-md:pb-0 ${
             slipUrls.length
               ? "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(320px,44%)] items-start"
               : ""
           }`}
         >
-          <div className="space-y-3 min-w-0">
+          <div className="space-y-3 min-w-0 max-md:contents">
             {nextReady && (
               <div className="text-[10px] font-bold flex items-center gap-1 text-bb-up-soft">
                 <CheckCircle className="h-3 w-3" /> Saved — form cleared, ready for the next
@@ -845,7 +859,7 @@ export function ImportTab({
                   colors={colors}
                   right={
                     <AddToggles
-                      ids={["sub_port"]}
+                      ids={isSplit ? [] : ["sub_port"]}
                       extras={extras}
                       onToggle={toggleExtra}
                       colors={colors}
@@ -867,6 +881,8 @@ export function ImportTab({
                             ...f,
                             account_id: acc,
                             sector: sectorListFor(acc).includes(f.sector) ? f.sector : "",
+                            // The tag names a sub-account of the account left behind.
+                            note: splitNote(f.note).rest,
                           }));
                           clearResolve();
                           if (form.symbol.trim()) resolveSymbol(form.symbol, acc);
@@ -1019,7 +1035,7 @@ export function ImportTab({
                         />
                       </div>
                     )}
-                    {extras.sub_port && (
+                    {(extras.sub_port || isSplit) && (
                       <div style={{ width: 220 }}>
                         <Field label="SUB-PORT" colors={colors}>
                           <SubPortSelect
@@ -1443,12 +1459,12 @@ export function ImportTab({
                   colors={colors}
                 />
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:order-last max-md:-mx-3 max-md:!mt-auto max-md:border-t max-md:border-bb-border max-md:bg-bb-bg max-md:px-3 max-md:py-2">
                   <button
                     type="button"
                     onClick={doSave}
                     disabled={saving}
-                    className="flex items-center gap-1.5 text-[10px] px-4 py-1.5 border font-bold hover:opacity-80 disabled:opacity-40"
+                    className="flex items-center gap-1.5 text-[10px] px-4 py-1.5 border font-bold hover:opacity-80 disabled:opacity-40 max-md:text-[15px]"
                     style={{
                       borderColor: colors.accent,
                       color: colors.accent,
@@ -1495,7 +1511,7 @@ export function ImportTab({
           {/* The slip, large, beside the form — only while one is loaded */}
           {slipUrls.length > 0 && (
             <aside
-              className="lg:sticky lg:top-0 border min-w-0"
+              className="lg:sticky lg:top-0 border min-w-0 max-md:my-3"
               style={{ borderColor: colors.border, background: "#050505" }}
             >
               <div
@@ -1556,7 +1572,7 @@ function Section({
   return (
     <section className="border" style={{ borderColor: colors.border }}>
       <header
-        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 py-1 border-b"
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 py-1 border-b max-md:flex-nowrap"
         style={{ borderColor: colors.border, background: "#0d0d0d" }}
       >
         <div className="flex flex-wrap items-baseline gap-x-2">
@@ -1637,7 +1653,7 @@ function AddToggles({
   colors: Colors;
 }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-3 max-md:shrink-0 max-md:whitespace-nowrap">
       {ids.map((id) => (
         <button
           type="button"

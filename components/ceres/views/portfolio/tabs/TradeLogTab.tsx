@@ -1,6 +1,8 @@
 "use client";
+import { useAtomValue } from "jotai";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { cashWrittenAtom } from "../../../atoms/quick-cash";
 import { type Colors, FLAG, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
 import { TradeEditModal } from "../modals/TradeEditModal";
@@ -52,6 +54,8 @@ export function TradeLogTab({
     }
   }, [kind]);
 
+  // A trade recorded from the ⇄ panel while this page is open.
+  const written = useAtomValue(cashWrittenAtom);
   const load = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
@@ -75,11 +79,12 @@ export function TradeLogTab({
     [accountId, currency]
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `written` = read again after a write
   useEffect(() => {
     const ac = new AbortController();
     load(ac.signal);
     return () => ac.abort();
-  }, [load]);
+  }, [load, written]);
 
   const loadOptions = useCallback(
     async (signal?: AbortSignal) => {
@@ -101,12 +106,13 @@ export function TradeLogTab({
     [accountId]
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `written` = read again after a write
   useEffect(() => {
     if (kind !== "OPTIONS") return;
     const ac = new AbortController();
     loadOptions(ac.signal);
     return () => ac.abort();
-  }, [kind, loadOptions]);
+  }, [kind, loadOptions, written]);
 
   // A round trip is two fills; EDIT opens the one asked for. The row carries
   // only ids, so the fill itself (contract terms, fees, note, matched size)

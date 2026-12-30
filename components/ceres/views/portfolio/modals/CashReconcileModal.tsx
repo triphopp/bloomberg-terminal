@@ -1,14 +1,18 @@
 "use client";
 import { Loader2, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, errorText } from "../../../lib/api";
 import { localDay } from "../../../lib/trade-day";
 import { type WriteResult, sendWrite } from "../cash-write";
 import { type Colors, fmtAmt, pnlColor } from "../helpers";
+import { subBalances, subPortOf } from "../sub-ports";
 import { LatestOnly } from "../symbol-lookup";
 import type { CashAdjustment, Summary } from "../types";
 import { NumInput } from "../ui/NumInput";
+import { useSubPorts } from "../ui/SubPortSelect";
 import { useCashChanged } from "../ui/ledger-client";
+
+const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
 
 interface Props {
   summary: Summary;
@@ -24,6 +28,10 @@ interface Props {
  * the user types what the broker actually shows and the backend stores the
  * DIFFERENCE. Later buys and sells keep moving the derived part; the offset
  * rides along — that is what makes this an edit rather than a frozen override.
+ *
+ * An account with sub-accounts (two or more tags on its entries) is typed one
+ * sub-account at a time. Its history does not say what each holds, so that starts
+ * here; later entries move it (backend/sub_cash.py).
  */
 export function CashReconcileModal({ summary, currency, colors, accountId, onClose }: Props) {
   const cashChanged = useCashChanged();
@@ -34,6 +42,9 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
   const stat = accounts.find((a) => a.account.id === selected);
   const current = stat?.cash_base ?? 0;
   const [actual, setActual] = useState<string>(current.toFixed(2));
+  const subs = [...new Set(useSubPorts(selected).map(subPortOf))].sort();
+  const split = subs.length > 1;
+  const [typedSubs, setTypedSubs] = useState<Record<string, string>>({});
   const [date, setDate] = useState(() => localDay());
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("");
@@ -72,12 +83,16 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
     setHistory([]);
     setError(null);
     setActual((accounts.find((a) => a.account.id === id)?.cash_base ?? 0).toFixed(2));
+    setTypedSubs({});
   };
 
   const refresh = () => Promise.all([cashChanged(), loadHistory()]);
 
-  const parsed = Number.parseFloat(actual);
+  const bySub = split ? subBalances(subs, typedSubs) : null;
+  const parsed = split ? (bySub?.total ?? Number.NaN) : Number.parseFloat(actual);
   const delta = Number.isFinite(parsed) ? parsed - current : 0;
+  const same = Math.abs(delta) < 0.005;
+  const subCash = stat?.sub_cash;
 
   const save = async () => {
     if (!selected || !Number.isFinite(parsed)) return;
@@ -89,11 +104,14 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
       currency,
       date,
       note,
-      category,
+      // The total is right and only the split is new: there is no gap to explain.
+      category: same ? "DATA_FIX" : category,
+      ...(bySub && { sub_balances: bySub.balances }),
     });
     if (r.status === "done") {
       setNote("");
       setCategory("");
+      setTypedSubs({});
     }
     await settle(r);
     setSaving(false);
@@ -202,16 +220,53 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
         )}
 
         <div className="text-[9px] mb-1" style={{ color: colors.textSecondary }}>
-          ACTUAL BALANCE AT BROKER ({currency})
+          ACTUAL BALANCE AT BROKER ({currency}){split && " · EACH SUB-ACCOUNT"}
         </div>
-        <NumInput
-          allowNegative
-          step="0.01"
-          value={actual}
-          onChange={(e) => setActual(e.target.value)}
-          className={`${inputCls} mb-1`}
-          style={{ borderColor: colors.border, color: colors.text }}
-        />
+        {split ? (
+          <div className="mb-1 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[10px]">
+            {subs.map((sub) => (
+              <Fragment key={sub}>
+                <label htmlFor={`cash-sub-${sub}`} className="text-bb-text">
+                  {sub}
+                </label>
+                <NumInput
+                  id={`cash-sub-${sub}`}
+                  allowNegative
+                  value={typedSubs[sub] ?? ""}
+                  placeholder="type the balance"
+                  onChange={(e) => setTypedSubs((t) => ({ ...t, [sub]: e.target.value }))}
+                  className={`${inputCls} border-bb-border text-bb-text`}
+                />
+                {subCash?.balances[sub] !== undefined && (
+                  <span className="col-start-2 px-2 text-[9px] text-bb-text-sec">
+                    here {money(subCash.balances[sub])}
+                    {bySub && !near(bySub.balances[sub], subCash.balances[sub]) && (
+                      <> · off by {money(bySub.balances[sub] - subCash.balances[sub])}</>
+                    )}
+                  </span>
+                )}
+              </Fragment>
+            ))}
+            <span className="text-bb-text-sec">TOTAL</span>
+            <span className="px-2 font-bold text-bb-text">
+              {bySub ? money(bySub.total) : "fill in every sub-account"}
+            </span>
+            {subCash && !near(subCash.unassigned, 0) && (
+              <span className="col-span-2 text-[9px] text-bb-warn">
+                {money(subCash.unassigned)} came from entries without a sub-account since{" "}
+                {subCash.day}. Saving puts it where you type it.
+              </span>
+            )}
+          </div>
+        ) : (
+          <NumInput
+            allowNegative
+            step="0.01"
+            value={actual}
+            onChange={(e) => setActual(e.target.value)}
+            className={`${inputCls} mb-1 border-bb-border text-bb-text`}
+          />
+        )}
         <div className="text-[9px] mb-3" style={{ color: colors.textSecondary }}>
           ADJUSTMENT{" "}
           <span style={{ color: pnlColor(delta) }}>
@@ -301,10 +356,8 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
             onClick={save}
             disabled={
               saving ||
-              !category ||
-              (category === "UNKNOWN" && !note.trim()) ||
               !Number.isFinite(parsed) ||
-              Math.abs(delta) < 0.005
+              (same ? !split : !category || (category === "UNKNOWN" && !note.trim()))
             }
             className="text-[9px] px-3 py-1 border font-bold disabled:opacity-40 flex items-center gap-1"
             style={{ borderColor: colors.accent, color: colors.accent }}
@@ -341,6 +394,13 @@ export function CashReconcileModal({ summary, currency, colors, accountId, onClo
                 </span>
                 <span className="truncate flex-1" style={{ color: colors.textSecondary }}>
                   {h.category || "UNKNOWN"} · {h.note}
+                  {h.sub_balances && (
+                    <span className="block truncate">
+                      {Object.entries(h.sub_balances)
+                        .map(([sub, n]) => `${sub} ${fmtAmt(n)}`)
+                        .join(" · ")}
+                    </span>
+                  )}
                 </span>
                 {/* Set from the broker: taken back under "Set from broker". */}
                 {h.category !== "BROKER_OPENING" && (

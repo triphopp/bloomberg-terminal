@@ -1,6 +1,32 @@
 {
   "components": {
     "schemas": {
+      "AccountHeldOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "stocks": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "total": {
+            "$ref": "#/components/schemas/HeldOut"
+          }
+        },
+        "required": [
+          "stocks",
+          "options",
+          "total",
+          "account_id"
+        ],
+        "title": "AccountHeldOut",
+        "type": "object"
+      },
       "AccountStatOut": {
         "additionalProperties": false,
         "description": "One account. `*_base` is in the report currency, `*_native` in the account's own.",
@@ -121,6 +147,17 @@
             "title": "Pnl Native",
             "type": "number"
           },
+          "sub_cash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubCash"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until the balance of each sub-account was stated once"
+          },
           "total_dividends": {
             "title": "Total Dividends",
             "type": "number"
@@ -216,7 +253,8 @@
           "cash_adjustment_base",
           "cash_fx_base",
           "cash_reconciled_at",
-          "cash_opening_day"
+          "cash_opening_day",
+          "sub_cash"
         ],
         "title": "AccountStatOut",
         "type": "object"
@@ -397,6 +435,14 @@
       "BookTotalsOut": {
         "additionalProperties": false,
         "properties": {
+          "accounts": {
+            "description": "the same per account that holds something",
+            "items": {
+              "$ref": "#/components/schemas/AccountHeldOut"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
           "base_currency": {
             "title": "Base Currency",
             "type": "string"
@@ -419,6 +465,10 @@
           "gross": {
             "title": "Gross",
             "type": "number"
+          },
+          "held": {
+            "$ref": "#/components/schemas/HeldBookOut",
+            "description": "cost, value and P&L of what is held"
           },
           "leverage": {
             "anyOf": [
@@ -482,7 +532,9 @@
           "risk_nav",
           "exposure",
           "leverage",
-          "option_totals"
+          "option_totals",
+          "held",
+          "accounts"
         ],
         "title": "BookTotalsOut",
         "type": "object"
@@ -846,6 +898,117 @@
           "state"
         ],
         "title": "BrokerYearEnd",
+        "type": "object"
+      },
+      "CashAdjustmentOut": {
+        "additionalProperties": false,
+        "description": "One row of /cash/adjustments: what an EDIT of the cash balance stored.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount": {
+            "description": "the broker's balance minus the cash on screen, in `currency`",
+            "title": "Amount",
+            "type": "number"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "derived_before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived Before"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "sub_balances": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{sub-port id: what it held}, in `currency`; null when the edit was one total",
+            "title": "Sub Balances"
+          },
+          "target_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what the broker showed",
+            "title": "Target Balance"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "date",
+          "amount",
+          "currency",
+          "target_balance",
+          "derived_before",
+          "category",
+          "note",
+          "sub_balances",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CashAdjustmentOut",
         "type": "object"
       },
       "ChainOrigin": {
@@ -2838,6 +3001,109 @@
           "sipErrors"
         ],
         "title": "HedgeTestOut",
+        "type": "object"
+      },
+      "HeldBookOut": {
+        "additionalProperties": false,
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "stocks": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "total": {
+            "$ref": "#/components/schemas/HeldOut"
+          }
+        },
+        "required": [
+          "stocks",
+          "options",
+          "total"
+        ],
+        "title": "HeldBookOut",
+        "type": "object"
+      },
+      "HeldOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "description": "what was paid, at the rate of each entry day",
+            "title": "Cost",
+            "type": "number"
+          },
+          "day_lots": {
+            "description": "fewer than lots = day_pnl leaves some out; an option lot never has one",
+            "title": "Day Lots",
+            "type": "integer"
+          },
+          "day_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "today's move of the day_lots lots that have one; null = not known",
+            "title": "Day Pnl"
+          },
+          "day_prior": {
+            "description": "what those lots were worth at the previous close",
+            "title": "Day Prior",
+            "type": "number"
+          },
+          "fx_pnl": {
+            "description": "the currency's move on the entry value",
+            "title": "Fx Pnl",
+            "type": "number"
+          },
+          "lots": {
+            "title": "Lots",
+            "type": "integer"
+          },
+          "pnl": {
+            "description": "value - cost = price_pnl + fx_pnl",
+            "title": "Pnl",
+            "type": "number"
+          },
+          "pnl_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percent of the cost; null when nothing was paid",
+            "title": "Pnl Pct"
+          },
+          "price_pnl": {
+            "description": "the price move, at today's rate",
+            "title": "Price Pnl",
+            "type": "number"
+          },
+          "value": {
+            "description": "as it counts in NAV",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lots",
+          "cost",
+          "value",
+          "pnl",
+          "pnl_pct",
+          "price_pnl",
+          "fx_pnl",
+          "day_pnl",
+          "day_lots",
+          "day_prior"
+        ],
+        "title": "HeldOut",
         "type": "object"
       },
       "LoanCase": {
@@ -8465,6 +8731,37 @@
           "rows"
         ],
         "title": "SpfTable",
+        "type": "object"
+      },
+      "SubCash": {
+        "additionalProperties": false,
+        "description": "An account's cash by sub-account, carried on from the day it was stated (sub_cash.py).",
+        "properties": {
+          "balances": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "{sub-port id: its cash now}",
+            "title": "Balances",
+            "type": "object"
+          },
+          "day": {
+            "description": "the day of the EDIT that stated it",
+            "title": "Day",
+            "type": "string"
+          },
+          "unassigned": {
+            "description": "cash of the account no sub-account can be named for",
+            "title": "Unassigned",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "balances",
+          "unassigned"
+        ],
+        "title": "SubCash",
         "type": "object"
       },
       "SubscriptionCostOut": {

@@ -137,6 +137,7 @@ export interface FeeEstimate {
   side?: "BUY" | "SELL";
   value?: number;
   commission?: number;
+  exchange_fee?: number;
   vat?: number;
   sec_fee?: number;
   taf_fee?: number;
@@ -158,7 +159,9 @@ export async function fetchFeeEstimate(
 
 export function feeBreakdown(f: FeeEstimate | null): string {
   if (!f || f.total == null) return "";
-  const parts = [`commission ${f.commission?.toFixed(2)}`, `VAT ${f.vat?.toFixed(2)}`];
+  const parts = [`commission ${f.commission?.toFixed(2)}`];
+  if (f.exchange_fee) parts.push(`exchange ${f.exchange_fee.toFixed(2)}`);
+  parts.push(`VAT ${f.vat?.toFixed(2)}`);
   if (f.sec_fee) parts.push(`SEC ${f.sec_fee.toFixed(2)}`);
   if (f.taf_fee) parts.push(`TAF ${f.taf_fee.toFixed(2)}`);
   return parts.join(" + ");
