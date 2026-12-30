@@ -8,6 +8,9 @@ import json
 
 import pytest
 
+import book_summary
+import portfolio_options
+
 
 @pytest.fixture()
 def pv2(tmp_path, monkeypatch):
@@ -25,8 +28,10 @@ def pv2(tmp_path, monkeypatch):
     import ledger_backfill
     importlib.reload(ledger_backfill)
     monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 33.0)
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 33.0)
     monkeypatch.setattr(mod, "open_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(mod, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('dime','Dime','USD')")
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('other','Other','USD')")

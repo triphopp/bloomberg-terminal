@@ -780,7 +780,7 @@ async def get_x():
 memory/
 ├── INDEX.md               ← navigation map
 ├── AGENTS.md              ← format rules (อ่านก่อนเขียนไฟล์ใดๆ ใน memory/)
-├── project_summary.md     ← slim core: direction (Rust first), run, tests, stack, env vars, 92 routers, DB schema, 7 views + ASK, agent access (85 MCP tools · 30 ASK tools), known issues, plans
+├── project_summary.md     ← slim core: direction (Rust first), run, tests, stack, env vars, 97 routers, DB schema, 7 views + ASK, agent access (85 MCP tools · 30 ASK tools), known issues, plans
 ├── reference/
 │   ├── architecture.md         ← data flow, key files, accounting layer, views
 │   ├── api-endpoints.md        ← all endpoints + caching strategy + Next.js proxy routes

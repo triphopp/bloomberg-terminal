@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+import book_summary
 import position_quotes
 
 TODAY = date.today().isoformat()
@@ -40,6 +41,7 @@ def fx(tmp_path, monkeypatch):
     importlib.reload(api)
     prices: dict[str, float] = {}
     monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices",
                         lambda syms: {s: {"price": prices[s]} for s in syms if s in prices})
     with db.get_db() as conn:

@@ -1,7 +1,7 @@
 """
 TRADE GUARD notifier — turns guard flags into alert-feed events.
 
-Every interval it evaluates the whole book (routers.risk._guard_snapshot, all
+Every interval it evaluates the whole book (guard_book.snapshot, all
 accounts, THB) and compares each holding's flags with the last scan
 (`guard_state`). A code that APPEARS (STOP_HIT, NEAR_STOP, TIME, or a book-level
 DAY_LOSS / DD_* / STREAK) is written to `alert_events` with
@@ -98,7 +98,7 @@ def apply(conn, snapshot: dict, now: datetime | None = None) -> list[dict]:
 
 def run_once() -> dict:
     from db import get_db
-    from routers.risk import _guard_snapshot
+    import guard_book
 
     # The day's NAV row for every book. It used to be written only when
     # ANALYTICS was opened; a fund prices a back-dated deposit from it, so a
@@ -115,7 +115,7 @@ def run_once() -> dict:
         has_open = conn.execute("SELECT 1 FROM trades WHERE win_loss = 'P' LIMIT 1").fetchone()
     if not has_open:
         return {"skipped": "no open positions"}
-    snapshot = _guard_snapshot(None, "THB")
+    snapshot = guard_book.snapshot(None, "THB")
     with get_db() as conn:
         written = apply(conn, snapshot)
     if written:

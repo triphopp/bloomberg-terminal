@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
+import guard_book
 import rebalance as rb
 
 TODAY = date(2026, 10, 7)
@@ -143,7 +144,7 @@ def test_note_needs_no_symbol_and_filters_work(risk):
 def test_guard_hold_is_mirrored_and_its_undo_removes_the_mirror(risk):
     from fastapi import HTTPException
 
-    hold = risk.create_guard_override(risk.GuardOverrideIn(
+    hold = guard_book.hold(guard_book.GuardOverrideIn(
         account_id="dime", yf_symbol="goog", first_entry="2026-05-06", symbol="GOOG",
         codes=["STOP_HIT"], reason="earnings next week", floor_price=150.0))
     rows = risk.get_risk_decisions(None, "STOP", None, 50)["decisions"]
@@ -153,13 +154,13 @@ def test_guard_hold_is_mirrored_and_its_undo_removes_the_mirror(risk):
     assert r["snapshot"]["floor_price"] == 150.0 and r["review_on"] == hold["review_on"]
     with pytest.raises(HTTPException):
         risk.end_risk_decision(r["id"])                # guard owns its holds
-    risk.delete_guard_override(hold["id"])
+    guard_book.undo_hold(hold["id"])
     assert risk.get_risk_decisions(None, "STOP", None, 50)["decisions"] == []
 
 
 def test_an_edited_guard_hold_leaves_one_live_row_in_the_journal(risk):
     def hold(lot, days):
-        return risk.create_guard_override(risk.GuardOverrideIn(
+        return guard_book.hold(guard_book.GuardOverrideIn(
             account_id="dime", yf_symbol="goog", first_entry=lot, symbol="GOOG",
             codes=["STOP_HIT"], reason="keep", review_days=days))
 

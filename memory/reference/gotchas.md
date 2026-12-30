@@ -2872,7 +2872,7 @@ deleted / inactive accounts still count as they did.
 - **Symptom of a miss:** a personal figure moves when a fund trade is entered. `pytest tests/test_fund_isolation.py`
   reads every figure before and after a fund is added; `tests/test_account_scope_rule.py` fails on a hand-written
   `account_id != "all"`.
-- **`get_summary(account_id=…)` always answers with a whole book** — one account gets the book it sits in, so callers
+- **`book_summary.summary(account_id=…)` always answers with a whole book** — one account gets the book it sits in, so callers
   that look an account up in `summary["accounts"]` keep working.
 - **Stored labels are not filters:** `risk_budgets`, `risk_snapshots`, `var_forecasts`, `portfolio_nav_snapshots`,
   `allocation_targets` key rows by `all` / `fund:<id>` / an account id (`account_scope.label`).

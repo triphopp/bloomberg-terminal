@@ -67,7 +67,7 @@ COT refreshes in its own background thread (`cot-refresh`) when its cache is sta
 
 ## Backend Routers
 
-92 routers from 91 files in `backend/routers/` (counted 2026-12-18), all mounted in `main.py`. The maintained table (prefix + source per router) is
+97 routers from 96 files in `backend/routers/` (counted 2026-12-30), all mounted in `main.py`. The maintained table (prefix + source per router) is
 `project_summary.md` → "Backend Architecture — Modular Routers"; every endpoint is in `api-endpoints.md`.
 Added 2026-12-18: `orderflow.py` (US footprint / DARK from SIP prints via Alpaca — `alpaca_client.py` = keys, one shared
 budget under 200 calls/min, 15-min clamp on the free plan; `sip_prints.py` = pull + sign + reduce + session files +
@@ -113,7 +113,7 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
 ## Key files
 
 ### Backend
-- `backend/main.py` — app init, CORS, schema init, mounts all 92 routers; imports `dev_status`, `upstream_health`, `yahoo_gate` before any router
+- `backend/main.py` — app init, CORS, schema init, mounts all 97 routers; imports `dev_status`, `upstream_health`, `yahoo_gate` before any router
 - `backend/mcp_server.py` — MCP stdio server (not mounted; separate process spawned by the MCP client via `/.mcp.json`). HTTP client of the backend, writes tagged `X-Thesis-Actor: agent:<name>`
 - `backend/config.py` — All env vars + BOT tokens (BOT_API_TOKEN, BOT_IR_TOKEN, BOT_FX_TOKEN, BOT_STATS_TOKEN) + SEC_KEYS (old portal) + SEC2_KEYS (new portal, falls back to SEC2_API_KEY)
 - `backend/db.py` — SQLite connection manager + schema init + sector_classifications helpers
@@ -157,6 +157,10 @@ URL carries the view (`?view=bonds`, `layout/view-navigation.ts`).
 - `backend/nav_history.py` (2026-12-30) — `history` (daily NAV, observed or restated), `index` (time-weighted, `perf_core.nav_index`) and its benchmark leg (closes and FX from `price_frames.py`). Imports no router
 - `backend/price_frames.py` (2026-12-30) — daily closes of several symbols by date (`fetch_close_frame`, the one download, kept 5 min), dated exchange rates (`fx_close`, or `FxHistoryMissing`; never `None` for a failure), returns on one calendar (`aligned_returns`), an index over a span (`index_return`). `routers/risk.py` and `nav_history.py` use it: import it from here, never from a router
 - `backend/history_fallback.py` — daily bars rebuilt from hourly ones when Yahoo sends too few; `fill` (2026-12-30, from `routers/stock.py`) does it with the caller's own fetch
+- `backend/book_summary.py` (2026-12-30) — `summary` = the book in one answer (cash, stocks, options, NAV, realized, per account). `GET /summary`, margin, the fund, loans, the reserve and the risk side call it here, never through `portfolio_v2`
+- `backend/risk_inputs.py` (2026-12-30) — what every risk figure is made of: open positions with prices, option lots (503 when they cannot be read), cash, the book engine's NAV and exposure
+- `backend/guard_book.py` (2026-12-30) — TRADE GUARD on the user's book: `snapshot` (light, stops, NAV), `hold` / `undo_hold`, `size`, `report`, `apply_stops`. Rules = `trade_guard.py` (pure), routes = `routers/guard.py`; CHECK, CASH and `guard_scheduler.py` read `snapshot`
+- `backend/rebalance_rules.py` (2026-12-30) — the take-profit rules the user set (one row, this machine): `load`, `save`, `reset`, and the kept plans (`plans`) a change empties. RISK and settings both write through it
 - `backend/book_returns.py` (2026-12-30) — `returns` = CAGR, XIRR, XIRR on the money put in, calendar years
 - `backend/book_analytics.py` (2026-12-30) — `analytics_rows` (the rows every closed-trade figure is made of), allocation history, rotation. `routers/performance.py` holds the routes of these four and no arithmetic
 - `backend/trade_symbol.py` (2026-12-30) — the Yahoo symbol of a trade row (`trade_yf_symbol`). Import it from here, never from a router
@@ -381,7 +385,7 @@ A pooled fund lives in the same database as the personal book and never mixes wi
 2. **Fund rows** (`backend/fund.py` + `routers/fund.py`, Step 1): members, deposits, split rule. A deposit records
    who / how much / when, the units it bought at the fund's value per unit just before the money arrived, and writes
    the one `cash_ledger` row that puts the money in the fund's book. Valuation reuses `_open_positions_enriched` +
-   `get_summary` with the fund scope; a past day comes from `portfolio_nav_snapshots` row `fund:<id>` (captured daily by
+   `book_summary.summary` with the fund scope; a past day comes from `portfolio_nav_snapshots` row `fund:<id>` (captured daily by
    the guard scheduler tick and on view).
 
 Capital decides how results are shared (no time weighting); units are the performance measure and the comparison.

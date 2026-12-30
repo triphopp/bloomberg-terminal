@@ -10,24 +10,24 @@ import logging
 import math
 import threading
 import time
-import uuid
 from datetime import date, datetime
 from typing import Literal, Optional
-from zoneinfo import ZoneInfo
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 import yfinance as yf
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 import account_scope
 import api_schemas
-import book_core
 import book_returns
-import nav_history
+import book_summary
+import guard_book
 import position_quotes
 import price_frames
+import rebalance_rules
+import risk_inputs
 import risk_free
 from pydantic import BaseModel, Field
 
@@ -94,12 +94,6 @@ def _get_market_regime() -> dict:
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
-
-def _position_yf_symbol(row: dict) -> Optional[str]:
-    resolved = str(row.get("resolved_symbol") or "").strip().upper()
-    if resolved:
-        return resolved
-    return yf_symbol(str(row.get("symbol") or ""), str(row.get("account_id") or ""))
 
 
 def _ledoit_wolf_shrinkage(returns: np.ndarray) -> np.ndarray:
@@ -319,22 +313,6 @@ def _kupiec_pvalue(n_exceptions: int, n_obs: int, confidence: float) -> float:
 
 # ── Core Risk Computations ───────────────────────────────────────────────────
 
-def _book_of(positions: list[dict], option_lots: list[dict], cash: Optional[float], base: str,
-             ) -> tuple[list[float], dict, list[dict]]:
-    """(each lot's value, the book's totals, its exposure per market symbol) from
-    the one engine PORT shows (`book_core`): NAV = stocks + cash + what the
-    options are worth. Their delta notional is exposure: in the weights, never in
-    NAV — counted there (until 2026-12-22) every risk percentage read about half.
-
-    `totals["risk_nav"]` is what weights divide by: NAV, or the gross exposure of
-    a book worth nothing or less. A holding without a provider symbol is in NAV
-    but not in the exposure rows — it has no price history to take risk from."""
-    out = book_core.value_book(
-        [book_core.stock_json(p, _position_yf_symbol(p), p.get("current_price")) for p in positions],
-        option_lots, cash, base)
-    totals = out["totals"]
-    return out["stock_values"], totals, [e for e in totals["exposure"] if e["quoted"]]
-
 
 # A linear delta can take a leveraged book below zero on a bad day of the past;
 # the real option stops at its premium, and log(1 + r) needs r > -1.
@@ -350,7 +328,7 @@ def _compute_portfolio_risk(
     Compute full risk metrics for a set of positions.
     Returns dict with all metrics.
 
-    Weights are on a NAV basis (`_book_of`): cash dilutes risk instead of being
+    Weights are on a NAV basis (`risk_inputs.book_of`): cash dilutes risk instead of being
     ignored, a short lot (negative volume) is a negative weight instead of being
     dropped, and `option_lots` (portfolio_options rows) add delta-equivalent
     underlying exposure — linear, no gamma — while only their premium is in NAV,
@@ -362,7 +340,7 @@ def _compute_portfolio_risk(
     # One row per market symbol: the same symbol in two lots or accounts must
     # not become two columns — their sample correlation of 1.0 shrinks to < 1.0
     # and the matrix shows e.g. MSFT/MSFT = 0.89.
-    _, totals, held = _book_of(positions, option_lots or [], cash_base, base_currency)
+    _, totals, held = risk_inputs.book_of(positions, option_lots or [], cash_base, base_currency)
     if not held:
         return _empty_metrics()
     symbols = [e["key"] for e in held]
@@ -1229,61 +1207,6 @@ def _backfill_ews_history(port_returns: np.ndarray, account_id: str, confidence:
 
 # ── API Endpoints ────────────────────────────────────────────────────────────
 
-def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
-    """Open lots (win_loss 'P') with `current_price` filled from the batch quote."""
-    where = ["win_loss = 'P'"]
-    params = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT t.*, a.currency acc_currency, a.name acc_name "
-            "FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(where)} ORDER BY t.date_entry DESC",
-            params,
-        ).fetchall()
-
-    positions = [dict(r) for r in rows]
-
-    # Enrich with current prices (position_quotes)
-    try:
-        yf_syms = []
-        pos_yf = {}
-        for i, pos in enumerate(positions):
-            yf_sym = _position_yf_symbol(pos)
-            if yf_sym:
-                yf_syms.append(yf_sym)
-                pos_yf[i] = yf_sym
-
-        prices = position_quotes.batch_fetch_prices(list(set(yf_syms)))
-        for i, pos in enumerate(positions):
-            if i in pos_yf:
-                # batch_fetch_prices returns {"price": ..., "prev_close": ...}
-                snap = prices.get(pos_yf[i])
-                pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    except Exception as exc:
-        logger.warning("positions left without a live price: %s", exc)
-    return positions
-
-
-def _option_lots(account_id: Optional[str], base: str) -> list[dict]:
-    """The open option lots as PORT values them. 503 when they cannot be read: a risk
-    figure without them looks like any other, and the day's snapshot would keep it."""
-    try:
-        from portfolio_options import open_option_positions
-        return open_option_positions(account_id, base)
-    except Exception as exc:
-        logger.warning("risk: option lots unavailable for %s", account_id or "all", exc_info=True)
-        raise HTTPException(503, "Option lots could not be read, so the risk of this book is not known") from exc
-
-
-def _risk_extras(account_id: Optional[str], base: str,
-                 summ: Optional[dict] = None) -> tuple[Optional[float], list[dict]]:
-    """(cash, open option lots) — what `_book_of` needs beside the stock lots."""
-    return _guard_cash(account_id, base, summ), _option_lots(account_id, base)
-
 
 @router.get("/metrics")
 def get_risk_metrics(
@@ -1294,15 +1217,14 @@ def get_risk_metrics(
 ):
     """Full risk analysis for portfolio. Supports per-account or all."""
     base_currency = report_currency(base_currency)
-    positions = _open_positions_priced(account_id)
+    positions = risk_inputs.open_positions_priced(account_id)
 
     try:
-        from routers.portfolio_v2 import get_summary
-        summ = get_summary(base_currency=base_currency, account_id=account_id)
+        summ = book_summary.summary(base_currency=base_currency, account_id=account_id)
     except Exception as exc:
         logger.warning("book summary missing from the risk metrics: %s", exc)
         summ = None
-    cash, opt = _risk_extras(account_id, base_currency, summ)
+    cash, opt = risk_inputs.extras(account_id, base_currency, summ)
     metrics = _compute_portfolio_risk(positions, lookback, confidence, base_currency,
                                       cash_base=cash, option_lots=opt)
 
@@ -1348,7 +1270,7 @@ def get_risk_metrics(
             acct_groups[aid].append(pos)
 
         for aid, group in acct_groups.items():
-            a_cash, a_opt = _risk_extras(aid, base_currency, summ)
+            a_cash, a_opt = risk_inputs.extras(aid, base_currency, summ)
             acct_metrics = _compute_portfolio_risk(
                 group, lookback, confidence, base_currency,
                 cash_base=a_cash, option_lots=a_opt,
@@ -1406,8 +1328,8 @@ def get_position_sigma(
 
     open_lots = []
     ccy: dict[str, str] = {}
-    for pos in _open_positions_priced(account_id):
-        yf_sym = _position_yf_symbol(pos)
+    for pos in risk_inputs.open_positions_priced(account_id):
+        yf_sym = risk_inputs.position_yf_symbol(pos)
         if not yf_sym:
             continue
         open_lots.append((yf_sym, pos))
@@ -1593,7 +1515,7 @@ def _portfolio_return_series(
     value_map: dict[str, float] = {}
     ccy_map: dict[str, str] = {}
     for pos in positions:
-        yf_sym = _position_yf_symbol(pos)
+        yf_sym = risk_inputs.position_yf_symbol(pos)
         if not yf_sym:
             continue
         price = pos.get("current_price") or pos.get("price_entry", 0)
@@ -1680,7 +1602,7 @@ def get_capm(
     try:
         yf_syms, pos_yf = [], {}
         for i, pos in enumerate(positions):
-            yf_sym = _position_yf_symbol(pos)
+            yf_sym = risk_inputs.position_yf_symbol(pos)
             if yf_sym:
                 yf_syms.append(yf_sym)
                 pos_yf[i] = yf_sym
@@ -1963,16 +1885,16 @@ def get_risk_parity_allocation(
     # and the ERC trades were sized off the wrong book (fixed 2026-10-02).
     try:
         price_map = position_quotes.batch_fetch_prices(
-            sorted({y for y in (_position_yf_symbol(p) for p in positions) if y}))
+            sorted({y for y in (risk_inputs.position_yf_symbol(p) for p in positions) if y}))
     except Exception as exc:
         logger.warning("risk parity without live prices: %s", exc)
         price_map = {}
 
     for pos in positions:
-        snap = price_map.get(_position_yf_symbol(pos))
+        snap = price_map.get(risk_inputs.position_yf_symbol(pos))
         pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
     # Shares only: a rebalance trades the holdings, not what the options stand for.
-    held = [e for e in _book_of(positions, [], None, "THB")[2] if e["stock"] > 0]
+    held = [e for e in risk_inputs.book_of(positions, [], None, "THB")[2] if e["stock"] > 0]
     sym_value_map = {e["key"]: e["stock"] for e in held}
     sym_name_map = {e["key"]: e["label"] for e in held}
     sym_currency_map = {e["key"]: e["currency"] for e in held}
@@ -2104,8 +2026,8 @@ def get_risk_balance(
     sector: dict[str, str] = {}
     acc_name: dict[str, str] = {}
     lots: dict[str, list[tuple[str, str, float]]] = {}
-    for pos in _open_positions_priced(scope):
-        sym = _position_yf_symbol(pos)
+    for pos in risk_inputs.open_positions_priced(scope):
+        sym = risk_inputs.position_yf_symbol(pos)
         px = pos.get("current_price") or pos.get("price_entry")
         if not sym or not px:
             continue
@@ -2312,484 +2234,6 @@ def stress_test(
     return {"scenarios": sorted(results, key=lambda x: x["portfolio_loss_thb"])}
 
 
-# ── Trade guard (fast-turnover rules) ────────────────────────────────────────
-#
-# Rules live in backend/trade_guard.py (pure). This section only does I/O:
-# open lots, live prices, ATR history, cash, real-NAV drawdown, overrides.
-
-_guard_cache: TTLCache = TTLCache(ttl=900, maxsize=32)
-
-
-def _guard_lots(account_id: Optional[str], open_only: bool) -> tuple[list[dict], list[dict]]:
-    """Trade rows (open or closed) with `yf_symbol` + `currency` resolved."""
-    where, params = ["t.win_loss = 'P'" if open_only else "t.win_loss != 'P'"], []
-    if not open_only:
-        where.append("t.price_exit > 0")
-    _scope_sql, _scope_params = account_scope.where(account_id, "t.account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT t.*, a.currency acc_currency FROM trades t "
-            "JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(where)}",
-            params,
-        ).fetchall()
-    lots, skipped = [], []
-    for r in rows:
-        lot = dict(r)
-        yf_sym = _position_yf_symbol(lot)
-        if not yf_sym:
-            skipped.append({"symbol": lot.get("symbol"), "reason": "no market symbol (option?)"})
-            continue
-        lot["yf_symbol"] = yf_sym
-        lot["currency"] = trade_currency(lot)
-        lots.append(lot)
-    return lots, skipped
-
-
-def _guard_atr(asof_by_symbol: dict[str, Optional[str]], timeout: float = 15) -> tuple[dict, list[str]]:
-    """ATR fraction per symbol at the given date (None = latest bar)."""
-    import trade_guard
-    from market_requests import collect
-    from market_snapshots import history_future
-
-    symbols = sorted(asof_by_symbol)
-    if not symbols:
-        return {}, []
-    frames, statuses = collect(
-        {s: history_future(s, "2y", "1d", ttl=900) for s in symbols}, timeout=timeout
-    )
-    atr = {s: trade_guard.atr_pct_asof(frames.get(s), asof_by_symbol[s]) for s in symbols}
-    pending = sorted(s for s in symbols if atr.get(s) is None
-                     and statuses.get(s, {}).get("status") != "ready")
-    return atr, pending
-
-
-def _guard_overrides(account_id: Optional[str], active_only: bool = True) -> list[dict]:
-    q = "SELECT * FROM guard_overrides"
-    clauses, params = [], []
-    if active_only:
-        clauses.append("cleared_at IS NULL")
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    clauses.append(_scope_sql)
-    params.extend(_scope_params)
-    if clauses:
-        q += " WHERE " + " AND ".join(clauses)
-    with get_db() as conn:
-        rows = [dict(r) for r in conn.execute(q + " ORDER BY created_at", params).fetchall()]
-    for r in rows:
-        try:
-            r["codes"] = json.loads(r.get("codes") or "[]")
-        except ValueError:
-            r["codes"] = []
-    return rows
-
-
-def _summary_value(account_id: Optional[str], base: str, field: str,
-                   summ: Optional[dict] = None) -> Optional[float]:
-    """`field` (cash_base, options_mv_base) of the scope, in `base`, from the same
-    summary the header shows: the book's total, or one account's row. None = unknown."""
-    if summ is None:
-        try:
-            from routers.portfolio_v2 import get_summary
-            summ = get_summary(base_currency=base, account_id=account_id)
-        except Exception as exc:
-            logger.warning("book summary missing: %s", exc)
-            return None
-    if not account_scope.account_of(account_id):
-        v = summ.get(f"total_{field}")
-        return float(v) if v is not None else None
-    for a in summ.get("accounts") or []:
-        acct = a.get("account")
-        acct_id = acct.get("id") if isinstance(acct, dict) else (acct or a.get("id") or a.get("account_id"))
-        if str(acct_id or "") == account_id:
-            v = a.get(field)
-            return float(v) if v is not None else None
-    return None
-
-
-def _guard_cash(account_id: Optional[str], base: str, summ: Optional[dict] = None) -> Optional[float]:
-    """Cash in `base` from the same summary the header shows (None = unknown)."""
-    return _summary_value(account_id, base, "cash_base", summ)
-
-
-def _guard_nav_drawdown(account_id: Optional[str], base: str) -> Optional[float]:
-    """Current drawdown of the REAL time-weighted NAV index from its 1y peak, %.
-
-    Not /risk/metrics' drawdown — that one replays today's basket backwards.
-    """
-    key = f"navdd:{account_id or 'all'}:{base}"
-    hit = _guard_cache.get(key)
-    if hit is not None:
-        return hit.get("v")
-    value = None
-    failed = False
-    try:
-        d = nav_history.index(account_id=None if account_scope.is_all(account_id) else account_id,
-                          days=365, benchmark="SPY", base_currency=base)
-        idx = [float(p["port_index"]) for p in d.get("points") or []
-               if p.get("port_index") is not None]
-        if len(idx) >= 2:
-            value = (idx[-1] / max(idx) - 1) * 100
-    except Exception:
-        logger.warning("guard: NAV drawdown failed for %s", account_id or "all", exc_info=True)
-        value, failed = None, True
-    if not failed:  # a failure retries next call instead of sticking for 15 min
-        _guard_cache.set(key, {"v": value})
-    return value
-
-
-def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
-    """Full guard evaluation — shared by the endpoint, sizing and the notifier."""
-    import trade_guard
-
-    base = report_currency(base_currency)
-    lots, skipped = _guard_lots(account_id, open_only=True)
-    positions = trade_guard.aggregate_lots(lots)
-    atr, pending = _guard_atr({p["yf_symbol"]: p["first_entry"] for p in positions})
-
-    symbols = sorted({p["yf_symbol"] for p in positions})
-    prices = position_quotes.batch_fetch_prices(symbols) if symbols else {}
-    fx_cache: dict[str, float] = {}
-    for p in positions:
-        snap = prices.get(p["yf_symbol"])
-        snap = snap if isinstance(snap, dict) else {"price": snap}
-        p["price"] = snap.get("price")
-        p["prev_close"] = snap.get("prev_close")
-        ccy = p.get("currency") or base
-        if ccy not in fx_cache:
-            fx_cache[ccy] = convert_amount(1.0, ccy, base) or 1.0
-        p["fx"] = fx_cache[ccy]
-
-    overrides = {
-        trade_guard.override_key(o["account_id"], o["yf_symbol"], o["first_entry"]): o
-        for o in _guard_overrides(account_id)
-    }
-    closed, _ = _guard_lots(account_id, open_only=False)
-    nav_dd = _guard_nav_drawdown(account_id, base)
-    try:
-        from routers.portfolio_v2 import get_summary
-        summ = get_summary(base_currency=base, account_id=account_id)
-    except Exception:
-        logger.warning("guard: summary failed for %s", account_id or "all", exc_info=True)
-        summ = {}                                   # cash unknown → NAV unknown, sizes on stocks
-    # The NAV PORT and RISK show, every lot in it — not only the ones the rules judge.
-    # The stops of the stocks are judged even when the options cannot be read; the NAV is
-    # then unknown, as it is without the cash.
-    cash = _guard_cash(account_id, base, summ)
-    try:
-        option_lots, options_read = _option_lots(account_id, base), True
-    except HTTPException as exc:
-        option_lots, options_read = [], False
-        skipped = [*skipped, {"symbol": "OPTIONS", "reason": str(exc.detail)}]
-    totals = _book_of(_open_positions_priced(account_id), option_lots, cash, base)[1]
-    out = trade_guard.evaluate(
-        positions, atr,
-        overrides=overrides,
-        nav_drawdown_pct=nav_dd,
-        streak=trade_guard.loss_streak(closed),
-        cash_value=cash,
-        option_value=totals["options"],
-        nav_value=totals["nav"] if totals["cash_known"] and options_read else None,
-        options=trade_guard.option_rows(option_lots, totals["exposure"], totals["risk_nav"],
-                                        datetime.now(ZoneInfo("America/New_York")).date()),
-        # Holdings but no drawdown = unknown, which sizes as half (fail closed).
-        nav_drawdown_unknown=nav_dd is None and bool(positions),
-    )
-    out["skipped"] = skipped + out["skipped"]
-    out["base_currency"] = base
-    out["atr_pending"] = pending
-    import guard_scheduler
-    out["scan"] = guard_scheduler.status()
-    return out
-
-
-@router.get("/guard")
-def get_trade_guard(
-    account_id: Optional[str] = Query(None),
-    base_currency: str = Query("THB"),
-):
-    """Traffic light + per-position stops for a fast-turnover book.
-
-    Every open long gets a stop without the user entering one (manual
-    `price_stoploss` wins; else 2×ATR14 at the entry date, clamped 5–12%).
-    Book-level: day loss, real-NAV drawdown (−5% half size, −10% stop) and a
-    losing streak. History frames still loading leave that symbol on the 8%
-    default stop — `atr_pending` names them.
-    """
-    return _guard_snapshot(account_id, base_currency)
-
-
-class GuardOverrideIn(BaseModel):
-    account_id: str
-    yf_symbol: str
-    first_entry: str
-    symbol: Optional[str] = None
-    codes: list[str]
-    reason: str = ""
-    # When the hold ends by itself. Omitted → HOLD_REVIEW_DAYS / stop − 1R.
-    review_days: Optional[int] = None
-    floor_price: Optional[float] = None
-
-
-@router.post("/guard/override")
-def create_guard_override(body: GuardOverrideIn):
-    """Record "hold anyway" for one holding period. The flag stays on the row;
-    the action drops to INFO and stops colouring the light — until the review
-    date or until price breaks the floor, then it is loud again."""
-    import risk_journal
-    import trade_guard
-
-    codes = sorted({c.upper() for c in body.codes if c})
-    if not codes:
-        return {"ok": False, "error": "codes required"}
-    if not body.reason.strip():
-        # The UI already insists; the API must too (MCP, scripts).
-        return {"ok": False, "error": "reason required"}
-    days = body.review_days if body.review_days is not None else trade_guard.HOLD_REVIEW_DAYS
-    try:
-        review_on = risk_journal.review_date(days)
-    except ValueError as e:
-        return {"ok": False, "error": str(e)}
-    if body.floor_price is not None and body.floor_price <= 0:
-        return {"ok": False, "error": "floor_price must be > 0"}
-    oid = str(uuid.uuid4())
-    with get_db() as conn:
-        # One live decision per holding: a new HOLD (or an edited one) replaces the
-        # previous one, in the journal as well, or it lists two live HOLDs of one lot.
-        conn.execute(
-            "UPDATE risk_decisions SET cleared_at = ? WHERE source = 'guard' AND cleared_at IS NULL "
-            "AND ref_id IN (SELECT id FROM guard_overrides WHERE account_id = ? AND yf_symbol = ? "
-            "AND first_entry = ? AND cleared_at IS NULL)",
-            (datetime.now().isoformat(timespec="seconds"),
-             body.account_id, body.yf_symbol.upper(), body.first_entry[:10]),
-        )
-        conn.execute(
-            "UPDATE guard_overrides SET cleared_at = datetime('now') "
-            "WHERE account_id = ? AND yf_symbol = ? AND first_entry = ? AND cleared_at IS NULL",
-            (body.account_id, body.yf_symbol.upper(), body.first_entry[:10]),
-        )
-        conn.execute(
-            "INSERT INTO guard_overrides (id, account_id, yf_symbol, symbol, first_entry, codes, reason, "
-            "review_on, floor_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (oid, body.account_id, body.yf_symbol.upper(), body.symbol, body.first_entry[:10],
-             json.dumps(codes), body.reason.strip()[:500], review_on, body.floor_price),
-        )
-        # The same decision in the journal that also holds rebalance and
-        # stop-level decisions, so "why did I not sell" is one list.
-        risk_journal.record(
-            conn, kind="STOP", decision="HOLD", reason=body.reason, account_id=body.account_id,
-            symbol=body.symbol or body.yf_symbol, yf_symbol=body.yf_symbol,
-            snapshot={"codes": codes, "floor_price": body.floor_price, "first_entry": body.first_entry[:10]},
-            review_on=review_on, ref_id=oid, source="guard",
-        )
-        conn.commit()
-    return {"ok": True, "id": oid, "codes": codes, "review_on": review_on,
-            "floor_price": body.floor_price}
-
-
-@router.delete("/guard/override/{override_id}")
-def delete_guard_override(override_id: str):
-    """UNDO a hold (a mis-click), so the report never counts it. A hold that
-    was superseded by a newer one keeps its row with `cleared_at` set."""
-    with get_db() as conn:
-        cur = conn.execute("DELETE FROM guard_overrides WHERE id = ?", (override_id,))
-        # An undone mis-click was never a decision: its journal row goes too.
-        conn.execute("DELETE FROM risk_decisions WHERE ref_id = ? AND source = 'guard'", (override_id,))
-        conn.commit()
-    return {"ok": True, "deleted": cur.rowcount}
-
-
-@router.get("/guard/size")
-def get_guard_size(
-    symbol: str = Query(..., description="Yahoo symbol, e.g. AOT.BK / AAPL"),
-    price: Optional[float] = Query(None, description="Planned entry; default = last price"),
-    currency: Optional[str] = Query(None, description="Instrument currency; default inferred"),
-    account_id: Optional[str] = Query(None),
-    base_currency: str = Query("THB"),
-    stop: Optional[float] = Query(None, description="Manual stop, if the user has one"),
-    risk: Optional[float] = Query(None, description="Money the user accepts to lose, in base_currency"),
-    notional: Optional[float] = Query(None, description="Money the user wants to put in, in base_currency"),
-    risk_stop: Optional[float] = Query(None, description="Stop the form holds (auto or typed) — sizes the risk plan's STOP row"),
-):
-    """S / M / L volumes for a planned entry — pre-trade layer of the guard.
-
-    NAV = invested market value + cash + option premium of `account_id` (all
-    accounts if none), scaled by the guard's size multiplier (half after −5% NAV drawdown or a
-    losing streak, zero after −10%).
-
-    With `risk` the response also carries `risk_plan` (trade_guard.risk_size):
-    the volume per stop distance that loses exactly `risk`, buy + sell fees
-    included when the account has a fee schedule, and — with `notional` — the
-    stop that amount implies. The guard multiplier is NOT applied to it: the
-    user named the money; the multiplier is reported beside it instead.
-    """
-    import trade_guard
-    from portfolio_currency import infer_instrument_currency
-
-    base = report_currency(base_currency)
-    sym = symbol.strip().upper()
-    snap = _guard_snapshot(account_id, base)
-    nav = snap.get("nav_value") or snap.get("invested_value") or 0.0
-
-    px = price
-    if not px:
-        q = position_quotes.batch_fetch_prices([sym]).get(sym)
-        px = (q.get("price") if isinstance(q, dict) else q) or None
-    if not px or px <= 0:
-        return {"ok": False, "error": f"no price for {sym}"}
-    ccy = normalize_currency(currency) if currency else None
-    if not ccy:
-        ccy = normalize_currency(infer_instrument_currency(None, sym)) or "USD"
-    fx = convert_amount(1.0, ccy, base) or 1.0
-    atr, pending = _guard_atr({sym: None}, timeout=10)
-
-    out = trade_guard.size_buckets(
-        nav, float(px), fx, atr.get(sym),
-        multiplier=snap.get("size_multiplier", 1.0), manual_stop=stop,
-        lot=100.0 if sym.endswith(".BK") else 0.0,   # SET board lot
-    )
-    if risk and risk > 0:
-        import broker_fees
-        fee_fn = None
-        profile = None
-        if account_scope.account_of(account_id):
-            with get_db() as conn:
-                profile = broker_fees.profile_for(conn, account_id, ccy)
-        if profile:
-            def fee_fn(side: str, qty: float, price_: float, _p: str = profile) -> float:
-                return broker_fees.estimate(_p, side, qty, price_)["total"]
-        out["risk_plan"] = {
-            **trade_guard.risk_size(
-                float(risk), float(px), fx, atr.get(sym), nav_base=nav or None,
-                fee_fn=fee_fn, lot=100.0 if sym.endswith(".BK") else 0.0,
-                manual_stop=risk_stop or stop, notional_base=notional,
-            ),
-            "fee_profile": profile,
-        }
-    return {
-        "ok": True, "symbol": sym, "price": float(px), "currency": ccy, "fx": fx,
-        "base_currency": base, "nav_value": nav,
-        "nav_includes_cash": snap.get("cash_value") is not None,
-        "light": snap.get("light"),
-        "multiplier_why": snap.get("size_multiplier_why", []),
-        "atr_pending": bool(pending),
-        **out,
-    }
-
-
-@router.get("/guard/report")
-def get_guard_report(account_id: Optional[str] = Query(None)):
-    """Closed trades in R-multiples: expectancy, rule breaks, followed vs broke,
-    monthly and per-strategy. Cached 15 min (one ATR history per symbol)."""
-    import trade_guard
-
-    key = f"report:{account_id or 'all'}"
-    hit = _guard_cache.get(key)
-    if hit is not None:
-        return hit
-    closed, skipped = _guard_lots(account_id, open_only=False)
-    # ATR measured at each symbol's EARLIEST closed entry is a simplification
-    # only when one symbol was traded in very different regimes; per-lot ATR
-    # would multiply the history work for a report that is read monthly.
-    first: dict[str, str] = {}
-    for c in closed:
-        d = str(c.get("date_entry") or "")[:10]
-        if c["yf_symbol"] not in first or d < first[c["yf_symbol"]]:
-            first[c["yf_symbol"]] = d
-    atr, pending = _guard_atr(first, timeout=25)
-    overridden = {
-        trade_guard.override_key(o["account_id"], o["yf_symbol"], o["first_entry"])
-        for o in _guard_overrides(account_id, active_only=False)
-    }
-    # Raw (unadjusted) bars so a replayed stop compares with broker fills; a
-    # dividend-adjusted series sits below the prices actually traded.
-    from market_requests import collect
-    from market_snapshots import history_future
-    raw, raw_status = collect(
-        {sym: history_future(sym, "2y", "1d", ttl=900, auto_adjust=False) for sym in first},
-        timeout=25,
-    )
-    out = trade_guard.trade_report(closed, atr, overridden, frames=raw)
-    out["atr_pending"] = pending
-    out["bars_pending"] = sorted(s_ for s_, st in raw_status.items() if st.get("status") == "pending")
-    out["skipped"] = skipped
-    if not pending and not out["bars_pending"]:
-        _guard_cache.set(key, out)
-    return out
-
-
-class GuardApplyStopsIn(BaseModel):
-    account_id: Optional[str] = None
-    dry_run: bool = True
-
-
-def _backup_db(tag: str) -> str:
-    """Online SQLite backup under backend/backups/ before a bulk write."""
-    import sqlite3
-    from pathlib import Path
-
-    from db import connect
-
-    dst = Path(__file__).resolve().parent.parent / "backups" / (
-        f"portfolio.db.bak-{datetime.now():%Y%m%d-%H%M%S}-{tag}")
-    dst.parent.mkdir(exist_ok=True)
-    src = connect(readonly=True)
-    out = sqlite3.connect(dst)  # db-ok: fresh backup file, not the book
-    try:
-        src.backup(out)
-    finally:
-        out.close()
-        src.close()
-    return str(dst)
-
-
-@router.post("/guard/apply-stops")
-def apply_guard_stops(body: GuardApplyStopsIn):
-    """Write the guard's ATR auto stop into `price_stoploss` of every OPEN lot
-    that has none, so the stop lives on the trade (TradeEdit, exports, MCP)
-    instead of only being recomputed by the guard.
-
-    Only ATR stops are written — an 8% DEFAULT (no price history yet) is a
-    placeholder, not a decision. Lots with a stop already are left alone.
-    `dry_run` (default) lists what would change; a real run backs the DB up first.
-    """
-    snap = _guard_snapshot(body.account_id, "THB")
-    plan, skipped = [], []
-    lots, _ = _guard_lots(body.account_id, open_only=True)
-    for r in snap.get("positions", []):
-        if r.get("stop_source") != "ATR":
-            if r.get("stop_source") == "DEFAULT":
-                skipped.append({"symbol": r["symbol"], "reason": "no ATR history (8% default)"})
-            continue
-        ids = [l["id"] for l in lots
-               if l["account_id"] == r["account_id"] and l["yf_symbol"] == r["yf_symbol"]
-               and not float(l.get("price_stoploss") or 0) > 0]
-        if ids:
-            plan.append({"symbol": r["symbol"], "account_id": r["account_id"],
-                         "stop": round(float(r["stop"]), 4), "stop_distance_pct": r["stop_distance_pct"],
-                         "price": r["price"], "below_stop": "STOP_HIT" in r.get("flags", []),
-                         "lot_ids": ids})
-    if body.dry_run or not plan:
-        return {"dry_run": True, "plan": plan, "skipped": skipped,
-                "lots": sum(len(p["lot_ids"]) for p in plan)}
-
-    backup = _backup_db("pre-guard-stops")
-    n = 0
-    with get_db() as conn:
-        for p in plan:
-            for tid in p["lot_ids"]:
-                cur = conn.execute(
-                    "UPDATE trades SET price_stoploss = ? WHERE id = ? AND win_loss = 'P' "
-                    "AND (price_stoploss IS NULL OR price_stoploss <= 0)",
-                    (p["stop"], tid),
-                )
-                n += cur.rowcount
-        conn.commit()
-    return {"dry_run": False, "backup": backup, "plan": plan, "skipped": skipped, "lots": n}
-
-
 # ── Stop-discipline simulator ────────────────────────────────────────────────
 
 # Home-market factor per holding. Gold and crypto are their own market.
@@ -2843,7 +2287,7 @@ def _sim_inputs(account_id: Optional[str], fresh: bool = False) -> dict:
     if hit is not None:
         return hit
 
-    snap = _guard_snapshot(account_id, "THB")
+    snap = guard_book.snapshot(account_id, "THB")
     rows = snap.get("positions", [])
     if not rows:
         return {"rows": [], "holdings": [], "note": "no open positions"}
@@ -3117,17 +2561,16 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     if hit is not None:
         return hit
 
-    positions = _open_positions_priced(account_id)
+    positions = risk_inputs.open_positions_priced(account_id)
     try:
-        from routers.portfolio_v2 import get_summary
-        summ = get_summary(base_currency=base, account_id=account_id)
+        summ = book_summary.summary(base_currency=base, account_id=account_id)
     except Exception as exc:
         logger.warning("book summary missing from Monte Carlo: %s", exc)
         summ = None
-    cash, opt = _risk_extras(account_id, base, summ)
+    cash, opt = risk_inputs.extras(account_id, base, summ)
 
     # Same book as /risk/metrics: one row per market symbol, base-currency value.
-    lot_values, totals, held = _book_of(positions, opt, cash, base)
+    lot_values, totals, held = risk_inputs.book_of(positions, opt, cash, base)
     value = {e["key"]: e["net"] for e in held}
     label = {e["key"]: e["label"] for e in held}
     ccy = {e["key"]: e["currency"] for e in held}
@@ -3135,7 +2578,7 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     nav = totals["risk_nav"]
     by_account: dict[str, dict[str, float]] = {}
     for pos, v in zip(positions, lot_values):
-        sym = _position_yf_symbol(pos)
+        sym = risk_inputs.position_yf_symbol(pos)
         if sym and v:
             acct = by_account.setdefault(str(pos["account_id"]), {})
             acct[sym] = acct.get(sym, 0.0) + v
@@ -3292,20 +2735,6 @@ def get_monte_carlo(
 
 # ── Take-profit rebalance ────────────────────────────────────────────────────
 
-_rebal_cache: TTLCache = TTLCache(ttl=300, maxsize=16)
-
-
-def _rebalance_rules():
-    import rebalance
-
-    with get_db() as conn:
-        row = conn.execute("SELECT rules_json FROM rebalance_rules WHERE id = 1").fetchone()
-    try:
-        return rebalance.Rules.from_dict(json.loads(row["rules_json"]) if row else None)
-    except (ValueError, TypeError):
-        logger.warning("rebalance_rules row is invalid — using defaults")
-        return rebalance.Rules()
-
 
 def _rebalance_dates(account_id: Optional[str]) -> tuple[dict, dict]:
     """symbol → first open-lot entry date, symbol → last sell date (closed lots)."""
@@ -3351,16 +2780,16 @@ def _rebalance_plan(account_id: Optional[str], fresh: bool = False) -> dict:
     import rebalance
     from routers.portfolio_v2 import get_allocation_detail
 
-    rules = _rebalance_rules()
+    rules = rebalance_rules.load()
     key = f"{account_id or 'all'}:{json.dumps(rules.as_dict(), sort_keys=True)}"
-    hit = None if fresh else _rebal_cache.get(key)
+    hit = None if fresh else rebalance_rules.plans.get(key)
     if hit is not None:
         return hit
     alloc = get_allocation_detail(account_id=account_id, base_currency="THB")
     symbols = alloc.get("symbols", [])
     for s in symbols:
         if s.get("instrument") != "option":
-            s["yf_symbol"] = _position_yf_symbol(s) or s["symbol"]
+            s["yf_symbol"] = risk_inputs.position_yf_symbol(s) or s["symbol"]
     total = float(alloc.get("totals", {}).get("market_value") or 0)
     first, last = _rebalance_dates(account_id)
     today = date.today()
@@ -3380,7 +2809,7 @@ def _rebalance_plan(account_id: Optional[str], fresh: bool = False) -> dict:
         holds = risk_journal.rebalance_holds(conn, account_id)
     out = rebalance.apply_holds(out, holds, today)
     out["base_currency"] = "THB"
-    _rebal_cache.set(key, out)
+    rebalance_rules.plans.set(key, out)
     return out
 
 
@@ -3393,49 +2822,15 @@ def get_rebalance(account_id: Optional[str] = Query(None), fresh: bool = Query(F
     return _rebalance_plan(account_id, fresh)
 
 
-class RebalanceRulesIn(BaseModel):
-    min_gain_pct: Optional[float] = None
-    band_abs_pp: Optional[float] = None
-    band_rel_pct: Optional[float] = None
-    rebal_to: Optional[str] = None
-    min_hold_days: Optional[int] = None
-    min_gap_days: Optional[int] = None
-    earn_before_days: Optional[int] = None
-    earn_after_days: Optional[int] = None
-
-
 @router.put("/rebalance/rules")
-def put_rebalance_rules(body: RebalanceRulesIn):
+def put_rebalance_rules(body: rebalance_rules.RebalanceRulesIn):
     """Merge into the saved rules. Fields left out keep their value."""
-    import rebalance
-    from fastapi import HTTPException
-
-    cur = _rebalance_rules().as_dict()
-    cur.update({k: v for k, v in body.model_dump().items() if v is not None})
-    try:
-        rules = rebalance.Rules.from_dict(cur)
-    except (ValueError, TypeError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    with get_db() as conn:
-        conn.execute(
-            "INSERT INTO rebalance_rules (id, rules_json, updated_at) VALUES (1, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET rules_json = excluded.rules_json, updated_at = excluded.updated_at",
-            (json.dumps(rules.as_dict()), datetime.now().isoformat(timespec="seconds")),
-        )
-        conn.commit()
-    _rebal_cache.clear()
-    return {"rules": rules.as_dict()}
+    return rebalance_rules.save(body)
 
 
 @router.delete("/rebalance/rules")
 def reset_rebalance_rules():
-    import rebalance
-
-    with get_db() as conn:
-        conn.execute("DELETE FROM rebalance_rules")
-        conn.commit()
-    _rebal_cache.clear()
-    return {"rules": rebalance.Rules().as_dict()}
+    return rebalance_rules.reset()
 
 
 # ── Risk decision journal ────────────────────────────────────────────────────
@@ -3504,7 +2899,7 @@ def post_risk_decision(body: RiskDecisionIn):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if kind == "REBALANCE":
-        _rebal_cache.clear()
+        rebalance_rules.plans.clear()
     return {"ok": True, "id": did, "review_on": review_on}
 
 
@@ -3526,7 +2921,7 @@ def end_risk_decision(decision_id: str):
         conn.execute("UPDATE risk_decisions SET cleared_at = ? WHERE id = ?",
                      (datetime.now().isoformat(timespec="seconds"), decision_id))
         conn.commit()
-    _rebal_cache.clear()
+    rebalance_rules.plans.clear()
     return {"ok": True}
 
 
@@ -3587,22 +2982,21 @@ _FACTOR_COL = "F:"       # factor legs ride in the close frame under this prefix
 def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
     """The open book on the NAV basis `_compute_portfolio_risk` uses: value per
     yf symbol in `base_currency` (lots summed, shorts negative, options as
-    delta-equivalent underlying) over the engine's NAV (`_book_of`)."""
+    delta-equivalent underlying) over the engine's NAV (`risk_inputs.book_of`)."""
     base = report_currency(base_currency)
-    positions = _open_positions_priced(account_id)
+    positions = risk_inputs.open_positions_priced(account_id)
     try:
-        from routers.portfolio_v2 import get_summary
-        summ = get_summary(base_currency=base, account_id=account_id)
+        summ = book_summary.summary(base_currency=base, account_id=account_id)
     except Exception as exc:
         logger.warning("book summary missing from the risk book: %s", exc)
         summ = None
-    cash, opt = _risk_extras(account_id, base, summ)
-    lot_values, totals, held = _book_of(positions, opt, cash, base)
+    cash, opt = risk_inputs.extras(account_id, base, summ)
+    lot_values, totals, held = risk_inputs.book_of(positions, opt, cash, base)
 
     sector: dict[str, str] = {}
     lots: dict[str, list[tuple[str, str, float]]] = {}   # yf → (trade id, symbol, value)
     for pos, val in zip(positions, lot_values):
-        yf_sym = _position_yf_symbol(pos)
+        yf_sym = risk_inputs.position_yf_symbol(pos)
         if not yf_sym or val == 0:
             continue
         if str(pos.get("sector") or "").strip():
@@ -3854,8 +3248,8 @@ def _record_var_forecast(account_id: str = "all", confidence: float = 0.95) -> O
             (today, account_id),
         ).fetchone():
             return None
-    positions = _open_positions_priced(account_id)
-    cash, opt = _risk_extras(account_id, "THB")
+    positions = risk_inputs.open_positions_priced(account_id)
+    cash, opt = risk_inputs.extras(account_id, "THB")
     m = _compute_portfolio_risk(positions, 252, confidence, "THB",
                                 cash_base=cash, option_lots=opt)
     assets = m.get("assets") or []
@@ -3863,7 +3257,7 @@ def _record_var_forecast(account_id: str = "all", confidence: float = 0.95) -> O
         return None
     ccy = {}
     for p in positions:
-        y = _position_yf_symbol(p)
+        y = risk_inputs.position_yf_symbol(p)
         if y:
             ccy.setdefault(y, trade_currency(p))
     holdings = {a["yf_symbol"]: {"w": a["weight_pct"] / 100, "ccy": ccy.get(a["yf_symbol"], "THB")}

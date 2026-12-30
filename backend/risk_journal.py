@@ -2,7 +2,7 @@
 Risk decision journal — why a rule was not followed, followed, or changed.
 
 One row per decision in `risk_decisions`, written by:
-    TRADE GUARD HOLD            kind STOP       decision HOLD    (routers/risk.py, mirrors guard_overrides)
+    TRADE GUARD HOLD            kind STOP       decision HOLD    (guard_book.py, mirrors guard_overrides)
     a stop-loss level edited    kind STOP       decision CHANGE  (routers/portfolio_v2.py patch_trade)
     REBALANCE "not yet"         kind REBALANCE  decision HOLD    (POST /risk/decisions)
     anything typed by hand      any kind        FOLLOW / CHANGE / NOTE

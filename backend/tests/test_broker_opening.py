@@ -8,7 +8,9 @@ from datetime import date
 
 import pytest
 
+import book_summary
 import nav_history
+import portfolio_options
 from routers import cash
 
 O = "2026-06-01"        # Monday: the opening day
@@ -46,8 +48,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: LIVE)
     monkeypatch.setattr(book_core, "live_usd_thb", lambda: LIVE)
     monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: LIVE)
-    monkeypatch.setattr(pv2, "open_option_positions", lambda *a, **k: [])
-    monkeypatch.setattr(pv2, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: LIVE)
+    for module in (pv2, portfolio_options):
+        monkeypatch.setattr(module, "open_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as c:
         c.execute("DELETE FROM fx_rates")
         for d, r in RATES.items():

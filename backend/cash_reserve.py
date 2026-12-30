@@ -30,6 +30,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 import account_scope
+import book_summary
 import dividend_history
 import loans
 import native_ext
@@ -136,7 +137,7 @@ def book() -> dict:
         at["units"] += float(lot["volume"] or 0)
         worth = lot.get("market_value_base")
         at["value"] = None if worth is None or at["value"] is None else at["value"] + float(worth)
-    return {"cash": pv2.get_summary("THB", None)["total_cash_base"], "shares": shares}
+    return {"cash": book_summary.summary("THB", None)["total_cash_base"], "shares": shares}
 
 
 def profits(today: date) -> list[dict]:

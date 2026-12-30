@@ -11,9 +11,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import book_summary
+import risk_inputs
 import nav_history
 import price_frames
-from routers import portfolio_v2 as pv2
 from routers import risk
 
 
@@ -113,9 +114,9 @@ def test_an_empty_risk_result_carries_why_and_is_not_filed(world, monkeypatch):
     pos = {"id": "1", "symbol": "US", "resolved_symbol": "US", "currency": "USD", "account_id": "a",
            "volume": 10, "price_entry": 90.0, "current_price": 100.0, "date_entry": "2026-01-05"}
     filed = []
-    monkeypatch.setattr(risk, "_open_positions_priced", lambda acc: [pos])
-    monkeypatch.setattr(risk, "_risk_extras", lambda *a: (0.0, []))
-    monkeypatch.setattr(pv2, "get_summary", lambda **k: {})
+    monkeypatch.setattr(risk_inputs, "open_positions_priced", lambda acc: [pos])
+    monkeypatch.setattr(risk_inputs, "extras", lambda *a: (0.0, []))
+    monkeypatch.setattr(book_summary, "summary", lambda **k: {})
     monkeypatch.setattr(risk, "_get_market_regime", lambda: {})
     monkeypatch.setattr(risk, "_save_risk_snapshot", lambda *a, **k: filed.append(a))
     out = risk.get_risk_metrics("a", 0.95, 252, "THB")

@@ -52,7 +52,7 @@ stand for (delta notional, netted with the stock by the book engine) against the
 named an ETF at 15% as the largest holding of a book whose one call stood for 126%.
 They colour the light; they do not change the size of a new trade and send no alert.
 
-Pure functions; `routers/risk.py` (/risk/guard*) and `guard_scheduler.py` do the I/O.
+Pure functions; `guard_book.py` (/risk/guard*) and `guard_scheduler.py` do the I/O.
 """
 from __future__ import annotations
 

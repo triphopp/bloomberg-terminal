@@ -6,10 +6,10 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 import api_schemas
+import book_summary
 import cash_entries
 from book_guard import book_guard
 from cash_entries import CashIn, CashReconcileIn, CashTransferIn
-from routers import portfolio_v2
 
 router = APIRouter(prefix="/api/v2/portfolio", dependencies=[Depends(book_guard)])
 
@@ -47,7 +47,7 @@ def list_cash_adjustments(account_id: Optional[str] = Query(None)):
 
 @router.post("/cash/reconcile", status_code=201)
 def reconcile_cash(body: CashReconcileIn):
-    return cash_entries.reconcile(body, portfolio_v2.get_summary)
+    return cash_entries.reconcile(body, book_summary.summary)
 
 
 @router.delete("/cash/adjustments/{adj_id}")

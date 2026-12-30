@@ -33,6 +33,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+import book_summary
 import fund as fund_core
 import nav_history
 from actor import capture_actor, current_actor
@@ -62,7 +63,7 @@ def value_now(fund: dict) -> dict:
     cash. `nav` is None when a holding has no price — a value that leaves a
     position out is not a value, and the positions that could not be priced
     are named."""
-    from routers.portfolio_v2 import _get_thb_per_usd, _open_positions_enriched, get_summary
+    from routers.portfolio_v2 import _get_thb_per_usd, _open_positions_enriched
 
     scope, base = fund_core.scope_of(fund["id"]), fund["base_currency"]
     data = _open_positions_enriched(scope, base)
@@ -80,7 +81,7 @@ def value_now(fund: dict) -> dict:
             unpriced.append(str(o.get("occ_symbol") or o.get("underlying") or "option"))
         else:
             options += Decimal(str(mv))
-    summary = get_summary(base_currency=base, account_id=scope)
+    summary = book_summary.summary(base_currency=base, account_id=scope)
     cash = Decimal(str(summary.get("total_cash_base") or 0))
     nav = None if unpriced else holdings + options + cash
     return {"base_currency": base, "holdings": str(holdings), "options": str(options), "cash": str(cash),

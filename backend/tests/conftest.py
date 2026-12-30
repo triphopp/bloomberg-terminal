@@ -77,12 +77,16 @@ def _no_v7_quote_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_kept_prices():
-    """A price one test stubbed must not answer the next one (position_quotes.py, price_frames.py)."""
+    """A price one test stubbed must not answer the next one (position_quotes.py, price_frames.py,
+    guard_book.py, rebalance_rules.py)."""
     import position_quotes
     import price_frames
     for kept in (position_quotes._price_cache, position_quotes._prev_cache, position_quotes._stale_quotes,
                  price_frames._returns_cache):
         kept.clear()
+    for module, name in (("guard_book", "_cache"), ("rebalance_rules", "plans")):
+        if module in sys.modules:
+            getattr(sys.modules[module], name).clear()
 
 
 @pytest.fixture(autouse=True)

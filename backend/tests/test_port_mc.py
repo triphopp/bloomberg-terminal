@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import book_summary
+import risk_inputs
 import price_frames
 import native_ext
 import port_mc as mc
@@ -291,12 +293,11 @@ def risk_book(monkeypatch):
          "current_price": 50.0, "currency": "THB"},
     ]
     monkeypatch.setattr(
-        risk, "_open_positions_priced",
+        risk_inputs, "open_positions_priced",
         lambda acc: [p for p in positions if acc in (None, "all") or p["account_id"] == acc])
-    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (500.0, []))
+    monkeypatch.setattr(risk_inputs, "extras", lambda acc, base, summ=None: (500.0, []))
     monkeypatch.setattr(risk, "_mc_book_stamp", lambda acc: f"{acc}:{len(positions)}")
-    import routers.portfolio_v2 as pv2
-    monkeypatch.setattr(pv2, "get_summary", lambda base_currency="THB": {})
+    monkeypatch.setattr(book_summary, "summary", lambda base_currency="THB": {})
     frame = _prices(800, {"OLD": (0.02, 800), "NEW": (0.03, 150), "TH.BK": (0.01, 800),
                           "^GSPC": (0.01, 800), "TDEX.BK": (0.008, 800)})
     calls: list[list[str]] = []
@@ -327,7 +328,7 @@ def test_inputs_recover_a_lost_symbol_and_backfill_a_new_listing(risk_book):
 
 def test_nav_counts_what_options_are_worth_not_their_delta(risk_book, monkeypatch):
     risk, _ = risk_book
-    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (
+    monkeypatch.setattr(risk_inputs, "extras", lambda acc, base, summ=None: (
         500.0, [{"underlying": "OLD", "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
                  "delta": 0.5, "delta_notional_base": 4000.0, "market_value_base": 200.0,
                  "cost_basis_base": 150.0, "cost_basis_native": 150.0}]))
@@ -348,7 +349,7 @@ def _live_call(**kw):
 def test_a_priced_option_leaves_the_linear_book(risk_book, monkeypatch):
     risk, _ = risk_book
     lots = [_live_call(), _live_call(implied_volatility=None, delta_notional_base=700.0, market_value_base=0.0)]
-    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (500.0, lots))
+    monkeypatch.setattr(risk_inputs, "extras", lambda acc, base, summ=None: (500.0, lots))
     inp = risk._mc_inputs(None, "THB")
     assert inp["exposure"][0] == pytest.approx(1000 + 5700)            # ขาลง and the weights: still delta
     assert inp["linear_exposure"][0] == pytest.approx(1000 + 700)      # no IV: goes on as shares
@@ -387,8 +388,8 @@ def test_a_trade_is_in_the_next_run_without_waiting_for_the_cache(risk_book, mon
     assert risk.get_monte_carlo(account_id="dime", **kw) is before    # same book → cached
     # NEW is sold: the open lots change, and so does the book stamp
     monkeypatch.setattr(risk, "_mc_book_stamp", lambda acc: "after-the-sell")
-    held = risk._open_positions_priced
-    monkeypatch.setattr(risk, "_open_positions_priced",
+    held = risk_inputs.open_positions_priced
+    monkeypatch.setattr(risk_inputs, "open_positions_priced",
                         lambda acc: [p for p in held(acc) if p["symbol"] != "NEW"])
     after = risk.get_monte_carlo(account_id="dime", **kw)
     assert [h["symbol"] for h in after["holdings"]] == ["OLD"]
@@ -423,7 +424,7 @@ def test_book_stamp_follows_the_open_lots(tmp_path, monkeypatch):
 
 def test_endpoint_with_no_positions(risk_book, monkeypatch):
     risk, _ = risk_book
-    monkeypatch.setattr(risk, "_open_positions_priced", lambda acc: [])
+    monkeypatch.setattr(risk_inputs, "open_positions_priced", lambda acc: [])
     out = risk.get_monte_carlo(account_id="other", horizon=21, n_paths=2000, vol="current",
                                drift_annual_pct=0.0, base_currency="THB", fresh=False)
     assert out["holdings"] == [] and out["note"] == "no open positions"

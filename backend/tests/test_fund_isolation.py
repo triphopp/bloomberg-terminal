@@ -9,6 +9,8 @@ the fund's rows.
 A new endpoint that takes `account_id` belongs in PROBES.
 """
 import importlib
+import book_summary
+import risk_inputs
 import inspect
 import json
 
@@ -61,6 +63,7 @@ def book(tmp_path, monkeypatch):
     import trade_journal
     importlib.reload(trade_journal)
     monkeypatch.setattr(pv2, "_get_thb_per_usd", lambda: 35.0)
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {})
     monkeypatch.setattr(pv2, "capture_daily_greeks", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(portfolio_options, "capture_daily_greeks", lambda *a, **k: None)
@@ -167,7 +170,7 @@ def _probes(mods):
         "risk_line": lambda s: _with_conn(mods, lambda c: __import__("risk_line").build(c, s, 365, fetch=False)),
         "risk_positions": lambda s: [
             {k: p.get(k) for k in ("account_id", "symbol", "volume")}
-            for p in risk._open_positions_priced(s)],
+            for p in risk_inputs.open_positions_priced(s)],
     }
 
 

@@ -9,6 +9,7 @@ import importlib
 
 import pytest
 
+import book_summary
 import book_returns
 import nav_history
 import portfolio_options
@@ -30,10 +31,11 @@ def pv2(tmp_path, monkeypatch):
     import routers.portfolio_v2 as mod
     importlib.reload(mod)
     monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 35.0)
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.0)
     monkeypatch.setattr(portfolio_currency, "live_usd_thb", lambda: 35.0)
     for module in (mod, portfolio_options):
         monkeypatch.setattr(module, "open_option_positions", lambda *a, **k: [])
-        monkeypatch.setattr(module, "closed_option_positions", lambda *a, **k: [])
+    monkeypatch.setattr(portfolio_options, "closed_option_positions", lambda *a, **k: [])
     with db.get_db() as conn:
         conn.execute(
             "INSERT INTO portfolio_accounts (id, name, currency) VALUES ('acc', 'ACC', 'THB')"
@@ -135,6 +137,7 @@ def test_a_dollar_reconcile_lands_in_both_views_and_stays(pv2, monkeypatch, day,
     assert thb["cash_adjustment_base"] == pytest.approx(amount * booked_at, abs=0.01)
     # The dollar moves: the baht cash of an account without a dollar wallet does not.
     monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 36.0)
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 36.0)
     assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == thb["cash_base"]
 
 
@@ -344,6 +347,7 @@ def test_live_cash_counts_the_fx_gain_and_a_reconcile_does_not_double_it(pv2, mo
     assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 71500
     # The dollar moves on: only the new move is added.
     monkeypatch.setattr(mod, "_get_thb_per_usd", lambda: 35.5)
+    monkeypatch.setattr(book_summary, "live_usd_thb", lambda: 35.5)
     assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 72000
 
 

@@ -23,7 +23,7 @@ import account_scope
 import api_schemas
 import book_core
 import book_last
-import cash_entries
+import book_summary
 from book_guard import book_guard
 from pydantic import BaseModel
 
@@ -36,14 +36,12 @@ import ledger
 import market_snapshots
 import period_lock
 import position_quotes
-import sub_cash
 import trade_dates
 from trade_symbol import trade_yf_symbol
 from sub_port import account_tags, pool_of, sub_port_of, sub_port_segment
 from market_session import is_current_session, is_today_at, local_date_of, session_date_for
 from portfolio_options import (
     capture_daily_greeks,
-    closed_option_positions,
     open_option_positions,
 )
 from portfolio_currency import (
@@ -52,7 +50,6 @@ from portfolio_currency import (
     fx_rate as _fx,
     infer_instrument_currency,
     live_usd_thb,
-    usd_thb_state,
     lot_cost,
     normalize_currency,
     realized_pnl_in_report,
@@ -2039,7 +2036,7 @@ def _open_positions_enriched(account_id: Optional[str], base_currency: str) -> d
 def _scope_cash(account_id: Optional[str], base_currency: str) -> Optional[float]:
     """Idle cash of the scope from /summary, None when it cannot be had."""
     try:
-        summ = get_summary(base_currency=base_currency, account_id=account_id)
+        summ = book_summary.summary(base_currency=base_currency, account_id=account_id)
     except Exception:
         logger.warning("open positions: summary failed for %s", account_id or "all", exc_info=True)
         return None
@@ -2673,128 +2670,8 @@ def get_summary(base_currency: str = Query("THB"), account_id: Optional[str] = Q
     """`account_id` picks the book: nothing / "all" = the personal accounts,
     "fund:<id>" = that fund's accounts. The totals are sums over those
     accounts only (account_scope.py)."""
-    base_currency = report_currency(base_currency)
-    if not isinstance(account_id, str):   # called in-process: the Query default is not a value
-        account_id = None
-    with get_db() as conn:
-        # Always a whole book: one account answers with the book it sits in,
-        # so a caller looking an account up finds it beside its siblings.
-        account_id = account_scope.book_of(conn, account_id)
-        _scope_sql, _scope_params = account_scope.accounts_where(account_id)
-        accounts = [dict(r) for r in conn.execute(
-            f"SELECT * FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql}", _scope_params
-        ).fetchall()]
-
-        year_start = f"{datetime.now().year}-01-01"
-        trade_stats = conn.execute("""
-            SELECT account_id,
-                   COUNT(*) total_trades,
-                   SUM(CASE WHEN win_loss = 'W' THEN 1 ELSE 0 END) wins,
-                   SUM(CASE WHEN win_loss = 'L' THEN 1 ELSE 0 END) losses,
-                   SUM(CASE WHEN win_loss = 'P' THEN 1 ELSE 0 END) open_count,
-                   SUM(CASE WHEN win_loss != 'P' AND date_exit >= ?
-                            THEN 1 ELSE 0 END) ytd_closed
-            FROM trades
-            GROUP BY account_id
-        """, (year_start,)).fetchall()
-
-        # Realized P&L must be converted per-trade by the instrument's own market
-        # currency (a .BK trade is THB even inside a USD account), then summed —
-        # summing first and converting by account currency mis-scales cross-market
-        # positions. pnl_amount is stored in the instrument's native currency.
-        closed_pnl_rows = conn.execute("""
-            SELECT t.*, a.currency acc_currency
-            FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id
-            WHERE t.win_loss != 'P'
-        """).fetchall()
-
-        cash_stats = conn.execute("""
-            SELECT account_id,
-                   SUM(income) total_income,
-                   SUM(investment) total_invested
-            FROM cash_ledger GROUP BY account_id
-        """).fetchall()
-
-        # Cost basis of what is still open. Deliberately NOT via
-        # _open_positions_enriched: cost does not depend on today's price, and
-        # that call marks the whole book to market over the network.
-        open_cost_rows = conn.execute("""
-            SELECT t.*, a.currency acc_currency
-            FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id
-            WHERE t.win_loss = 'P'
-        """).fetchall()
-
-        dividend_rows = conn.execute("""
-            SELECT d.*, a.currency acc_currency
-            FROM dividends d JOIN portfolio_accounts a ON d.account_id = a.id
-        """).fetchall()
-
-        adjustment_rows = cash_entries.adjustment_rows(conn)
-
-    thb_per_usd = _get_thb_per_usd()
-
-    # Foreign cash at today's rate — the same term the NAV history adds
-    # (cash_fx.py), so both divide by one NAV; in THB, as the cash is summed in THB
-    # for a USD report too (bt_core::summary). An account set from the broker
-    # is its wallets instead (broker_opening.py).
-    import broker_opening
-    import cash_fx
-    with get_db() as conn:
-        ids = [a["id"] for a in accounts]
-        opened = broker_opening.openings(conn, ids)
-        wallets = broker_opening.live_wallets(conn, opened)
-        fx_reval_map = cash_fx.live_revaluation(
-            conn, [i for i in ids if i not in opened], "THB", thb_per_usd)
-
-    # ── Options ───────────────────────────────────────────────────────────────
-    # Market value is what belongs in NAV; delta notional is exposure and is
-    # reported beside it so a caller cannot mistake premium for size.
-    options_open: list[dict] = []
-    options_closed: list[dict] = []
-    try:
-        options_open = open_option_positions(account_scope.EVERY, base_currency)
-        options_closed = closed_option_positions(account_scope.EVERY)
-    except Exception:
-        logger.exception("option valuation failed; summary reports equities only")
-        options_open, options_closed = [], []
-
-    # Realized P&L, income, derived cash and their totals: bt_core::summary.
-    stats_map = {r["account_id"]: dict(r) for r in trade_stats}
-    cash_map = {r["account_id"]: dict(r) for r in cash_stats}
-    counts = ("total_trades", "open_count", "wins", "losses", "ytd_closed")
-    out = book_core.summarize(
-        [{
-            "id": a["id"],
-            "currency": a.get("currency"),
-            **{k: int(stats_map.get(a["id"], {}).get(k) or 0) for k in counts},
-            "income_thb": float(cash_map.get(a["id"], {}).get("total_income") or 0),
-            "invested_thb": float(cash_map.get(a["id"], {}).get("total_invested") or 0),
-            "cash_fx": float(fx_reval_map.get(a["id"], 0.0)),
-            "wallets": wallets.get(a["id"]),
-        } for a in accounts],
-        closed=[dict(r) for r in closed_pnl_rows],
-        opened=[dict(r) for r in open_cost_rows],
-        dividends=[dict(r) for r in dividend_rows],
-        adjustments=adjustment_rows,
-        options_open=options_open,
-        options_closed=options_closed,
-        base_currency=base_currency,
-        year_start=year_start,
-        thb_per_usd=thb_per_usd,
-    )
-    with get_db() as conn:
-        split = {a["id"]: sub_cash.live(conn, a["id"], row["cash_base"], base_currency, thb_per_usd)
-                 for a, row in zip(accounts, out["accounts"])}
-    return {
-        "accounts": [{"account": acc, **row, "sub_cash": split[acc["id"]],
-                      "cash_opening_day": opened[acc["id"]][-1]["day"] if acc["id"] in opened else None}
-                     for acc, row in zip(accounts, out["accounts"])],
-        **out["totals"],
-        "ytd_year": datetime.now().year,
-        "base_currency": base_currency,
-        "thb_per_usd": thb_per_usd,
-        **usd_thb_state(),
-    }
+    # Called in-process the Query default is not a value.
+    return book_summary.summary(base_currency, account_id if isinstance(account_id, str) else None)
 
 
 # ── Import from Excel ─────────────────────────────────────────────────────────

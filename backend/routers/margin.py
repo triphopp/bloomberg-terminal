@@ -10,7 +10,7 @@ The model lives in backend/margin.py (pure); this module only builds the
 `Book` — cash + stock lines + option lines, all in the ACCOUNT currency — from
 the same valuation the rest of PORT / PAPER uses:
   PORT   open lots  → routers.portfolio_v2._open_positions_enriched
-         cash       → routers.portfolio_v2.get_summary (derived + reconciled;
+         cash       → book_summary.summary (derived + reconciled;
                       an ESTIMATE until the account is reconciled — flagged)
   PAPER  positions  → paper_positions @ live price, cash → paper _get_cash
          options    → paper_option_positions valued by portfolio_options
@@ -25,6 +25,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+import book_summary
 import margin as mg
 from db import get_db
 
@@ -163,7 +164,7 @@ def _option_lines(valued: list[dict], ccy: str, ref_key: str = "id") -> tuple[li
 
 def port_book(account_id: str) -> tuple[mg.Book, dict]:
     from portfolio_currency import convert_amount, report_currency
-    from routers.portfolio_v2 import _open_positions_enriched, get_summary
+    from routers.portfolio_v2 import _open_positions_enriched
 
     with get_db() as conn:
         acc = _account_exists(conn, "port", account_id)
@@ -189,7 +190,7 @@ def port_book(account_id: str) -> tuple[mg.Book, dict]:
     stocks = [mg.StockLine(k, a["symbol"], a["qty"], a["price"], a["usd"], k) for k, a in agg.items() if a["qty"]]
     options, opt_missing = _option_lines(data.get("options") or [], ccy)
 
-    summary = get_summary(base_currency=ccy, account_id=account_id)
+    summary = book_summary.summary(base_currency=ccy, account_id=account_id)
     row = next((a for a in summary.get("accounts", []) if a["account"]["id"] == account_id), None)
     cash = float(row["cash_base"]) if row else 0.0
     meta = {
