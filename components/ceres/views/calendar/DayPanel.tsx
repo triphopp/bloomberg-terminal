@@ -1,6 +1,8 @@
 "use client";
+import { useSetAtom } from "jotai";
 import { whenText } from "../../alerts/calendar-alert";
 import { useOpenCash } from "../../alerts/useOpenCash";
+import { settingsAtom } from "../../atoms/settings";
 import type { Colors } from "../portfolio/helpers";
 import { NOTE_KIND_COLOR, type NoteKind } from "../portfolio/tabs/theses/types";
 import { type AddDraft, AddEventForm } from "./AddEventForm";
@@ -141,6 +143,7 @@ function EventRow({
   // A macro or company date becomes a thesis's own by writing a dated note there.
   const canTie = e.ref == null;
   const openCash = useOpenCash();
+  const openSettings = useSetAtom(settingsAtom);
   const loanId = e.ref?.type === "loan" ? e.ref.id : null;
 
   return (
@@ -229,7 +232,18 @@ function EventRow({
       )}
 
       {e.brief_state && (
-        <div className="text-[9px] text-bb-text-sec">{briefStateText(e.brief_state)}</div>
+        <div className="text-[9px] text-bb-text-sec">
+          {briefStateText(e.brief_state)}
+          {e.brief_state === "off" && (
+            <button
+              type="button"
+              onClick={() => openSettings("ai")}
+              className="ml-1.5 text-bb-accent"
+            >
+              เปิดใน SETTINGS ›
+            </button>
+          )}
+        </div>
       )}
       {e.brief && <BriefView brief={e.brief} metrics={waits} />}
       {!e.brief && waits.length > 0 && <MetricTable rows={waits} />}

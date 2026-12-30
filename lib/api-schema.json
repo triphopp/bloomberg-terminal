@@ -10884,6 +10884,243 @@
         "title": "SavedSessionsOut",
         "type": "object"
       },
+      "SettingGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingRow"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "settings"
+        ],
+        "title": "SettingGroup",
+        "type": "object"
+      },
+      "SettingKey": {
+        "additionalProperties": false,
+        "description": "An API key: whether there is one, never what it is.",
+        "properties": {
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "is_set": {
+            "title": "Is Set",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "hint",
+          "url",
+          "is_set",
+          "locked",
+          "pending"
+        ],
+        "title": "SettingKey",
+        "type": "object"
+      },
+      "SettingOption": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "SettingOption",
+        "type": "object"
+      },
+      "SettingRow": {
+        "additionalProperties": false,
+        "description": "One line of backend/.env the SETTINGS window may change (backend/app_settings.py).",
+        "properties": {
+          "decimals": {
+            "title": "Decimals",
+            "type": "integer"
+          },
+          "default": {
+            "title": "Default",
+            "type": "string"
+          },
+          "head": {
+            "description": "the heading it stands under; empty = none",
+            "title": "Head",
+            "type": "string"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "toggle",
+              "choice",
+              "number",
+              "symbols",
+              "date"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locked": {
+            "description": "set in the machine's environment, which outranks the file",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SettingOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "pending": {
+            "description": "saved, and read at the backend's next start",
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "hint",
+          "kind",
+          "value",
+          "default",
+          "options",
+          "low",
+          "high",
+          "decimals",
+          "unit",
+          "head",
+          "locked",
+          "pending"
+        ],
+        "title": "SettingRow",
+        "type": "object"
+      },
+      "SettingsOut": {
+        "additionalProperties": false,
+        "description": "GET and POST /api/settings.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SettingGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/SettingKey"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "restart": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reload",
+                  "launcher"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = only its terminal can restart it",
+            "title": "Restart"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "groups",
+          "keys",
+          "pending",
+          "restart",
+          "started_at"
+        ],
+        "title": "SettingsOut",
+        "type": "object"
+      },
       "SmeGroup": {
         "additionalProperties": false,
         "properties": {

@@ -43,6 +43,14 @@ os.environ["FEED_ENGINE"] = "python"
 os.environ["SYMBOL_LISTING"] = "off"
 # No test files its staged failures among this machine's real ones (error_log.py).
 os.environ["ERROR_LOG"] = "off"
+# The tests are written against the default risk rules, not the ones this machine's user set
+# in SETTINGS (trade_guard.rule).
+_ENV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+if os.path.exists(_ENV):
+    with open(_ENV, encoding="utf-8") as _f:
+        for _line in _f:
+            if _line.startswith(("GUARD_", "CHECK_")):
+                os.environ[_line.split("=", 1)[0].strip()] = ""
 
 
 import pytest

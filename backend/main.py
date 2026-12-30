@@ -94,6 +94,7 @@ from routers import calendar_feed as calendar_router
 from routers import rs_rating as rs_rating_router
 from routers import gcal as gcal_router
 from routers import ledger as ledger_router
+from routers import app_settings as app_settings_router
 import ledger as ledger_core
 import native_ext
 import sync
@@ -286,6 +287,7 @@ app.include_router(dcf.router, tags=["DCF"])
 app.include_router(bot.router)
 app.include_router(screener.router)
 app.include_router(config_router.router)
+app.include_router(app_settings_router.router, tags=["Settings"])
 app.include_router(circuit_breaker.router)
 app.include_router(listing_gate.router)
 app.include_router(sectors.router)

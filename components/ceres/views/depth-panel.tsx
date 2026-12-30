@@ -602,7 +602,7 @@ export function DepthPanel({ model, colors, compact = false }: DepthPanelProps) 
   else if (feed?.days_left != null && feed.days_left <= 14)
     warnings.push({
       text: feed.days_left > 0 ? `FEED ENDS IN ${feed.days_left}d` : "FEED END DATE PASSED",
-      title: `The market-data entitlement ends on ${feed.ends} (WEBULL_SUBSCRIPTION_ENDS in backend/.env — the API does not say). Renew on the Webull website → avatar → Advanced Quotes → OpenAPI, then update the date.`,
+      title: `The market-data entitlement ends on ${feed.ends} (typed in SETTINGS → แจ้งเตือน — the API does not say). Renew on the Webull website → avatar → Advanced Quotes → OpenAPI, then update the date.`,
       urgent: feed.days_left <= 3,
     });
   // Webull gave fewer levels than were asked for, and only one: the Level 1 feed.
@@ -626,7 +626,8 @@ export function DepthPanel({ model, colors, compact = false }: DepthPanelProps) 
       "WEBULL KEYS NOT SET",
       <>
         <span>
-          Put WEBULL_APP_KEY and WEBULL_APP_SECRET in backend/.env, then restart the backend.
+          Put the Webull key and secret in SETTINGS (the gear) → API key, then restart the backend
+          there.
         </span>
         <span>Both come from the Webull Thailand website → OpenAPI.</span>
       </>

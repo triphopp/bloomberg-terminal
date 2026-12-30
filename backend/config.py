@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+# Set before backend/.env is read: these outrank the file, so SETTINGS cannot change them.
+ENV_OUTSIDE = frozenset(os.environ)
 load_dotenv()
 
 # ── Index configuration ───────────────────────────────────────────────────────

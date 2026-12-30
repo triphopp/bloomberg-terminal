@@ -56,6 +56,7 @@ from pydantic import BaseModel, Field, field_validator
 import ask_pages
 import ask_research
 import ask_sessions
+import env_file
 import web_reader
 
 router = APIRouter()
@@ -144,7 +145,6 @@ _PROVIDERS: dict[str, dict] = {
 _MODEL_RE = re.compile(r"^[\w.\-:/@]{1,120}$")
 _SECRET_RE = re.compile(r"^[\x21-\x7e]{8,400}$")      # printable, no spaces or line breaks
 _URL_RE = re.compile(r"^https?://[\x21-\x7e]{3,300}$")
-_env_lock = Lock()
 
 
 def _env_values() -> dict:
@@ -221,26 +221,8 @@ def _config(provider: str | None = None, model: str | None = None) -> dict:
 
 
 def _write_env(updates: dict[str, str]) -> None:
-    """Set NAME=value lines in backend/.env, leaving every other line as it is,
-    and in this process's environment (which outranks the file)."""
-    with _env_lock:
-        try:
-            lines = _ENV_FILE.read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            lines = []
-        for name, value in updates.items():
-            pattern = re.compile(rf"^\s*(?:export\s+)?{re.escape(name)}\s*=")
-            hits = [i for i, line in enumerate(lines) if pattern.match(line)]
-            if hits:
-                lines[hits[0]] = f"{name}={value}"
-                for extra in reversed(hits[1:]):
-                    del lines[extra]
-            else:
-                lines.append(f"{name}={value}")
-            os.environ[name] = value
-        tmp = _ENV_FILE.with_suffix(".env.tmp")
-        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        os.replace(tmp, _ENV_FILE)
+    """Set NAME=value lines in backend/.env and in this process (env_file.py)."""
+    env_file.write(updates, _ENV_FILE)
 
 
 # ── Terminal tools ───────────────────────────────────────────────────────────

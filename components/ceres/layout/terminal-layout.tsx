@@ -10,6 +10,7 @@ import { KeyboardShortcuts } from "../core/keyboard-shortcuts";
 import { QuickCash } from "../core/quick-cash";
 import { ShortcutIndicator } from "../core/shortcut-indicator";
 import { ceresColors } from "../lib/theme-config";
+import { SettingsWindow } from "../settings/SettingsWindow";
 import { ErrorBoundary } from "./error-boundary";
 
 type TerminalLayoutProps = {
@@ -52,6 +53,10 @@ export function TerminalLayout({ children, shortcuts }: TerminalLayoutProps) {
       {/* Recording money that moved — available from any view */}
       <ErrorBoundary name="RECORD MONEY" variant="corner">
         <QuickCash />
+      </ErrorBoundary>
+
+      <ErrorBoundary name="SETTINGS" variant="corner">
+        <SettingsWindow />
       </ErrorBoundary>
 
       {/* RED TRADE GUARD / MARGIN events (stop hit, day-loss cap, liquidation) */}

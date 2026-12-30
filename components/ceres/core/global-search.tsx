@@ -35,6 +35,7 @@ import {
   tickerEnabledAtom,
 } from "../atoms";
 import { quickCashAtom } from "../atoms/quick-cash";
+import { settingsAtom } from "../atoms/settings";
 import { systemStatusOpenAtom } from "../atoms/system-status";
 import { usePerpSymbols } from "../hooks/usePerps";
 import { apiGet, errorText } from "../lib/api";
@@ -462,6 +463,7 @@ export function GlobalSearch() {
   const setShowYTD = useSetAtom(showYTDAtom);
   const setIsDarkMode = useSetAtom(isDarkModeAtom);
   const setStatusOpen = useSetAtom(systemStatusOpenAtom);
+  const setSettings = useSetAtom(settingsAtom);
   const setQuickCash = useSetAtom(quickCashAtom);
   const queryClient = useQueryClient();
   const colors = isDarkMode ? ceresColors.dark : ceresColors.light;
@@ -532,6 +534,7 @@ export function GlobalSearch() {
       setCurrentView("options" as any);
     },
     openStatus: () => setStatusOpen(true),
+    openSettings: () => setSettings("ai"),
     invalidate: (ks) => {
       for (const k of ks) queryClient.invalidateQueries({ queryKey: [k] });
     },

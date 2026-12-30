@@ -1817,6 +1817,58 @@ class CalNote(_Shape):
     reads: list[str]
 
 
+class SettingOption(_Shape):
+    value: str
+    label: str
+
+
+class SettingRow(_Shape):
+    """One line of backend/.env the SETTINGS window may change (backend/app_settings.py)."""
+
+    name: str
+    label: str
+    hint: str
+    kind: Literal["toggle", "choice", "number", "symbols", "date"]
+    value: str
+    default: str
+    options: list[SettingOption]
+    low: float
+    high: float
+    decimals: int
+    unit: str
+    head: str = Field(description="the heading it stands under; empty = none")
+    locked: bool = Field(description="set in the machine's environment, which outranks the file")
+    pending: bool = Field(description="saved, and read at the backend's next start")
+
+
+class SettingKey(_Shape):
+    """An API key: whether there is one, never what it is."""
+
+    name: str
+    label: str
+    hint: str
+    url: str
+    is_set: bool
+    locked: bool
+    pending: bool
+
+
+class SettingGroup(_Shape):
+    id: str
+    title: str
+    settings: list[SettingRow]
+
+
+class SettingsOut(_Shape):
+    """GET and POST /api/settings."""
+
+    groups: list[SettingGroup]
+    keys: list[SettingKey]
+    pending: int
+    restart: Literal["reload", "launcher"] | None = Field(description="null = only its terminal can restart it")
+    started_at: str
+
+
 # ── /api/peers ──────────────────────────────────────────────────────────────
 
 
@@ -1964,6 +2016,7 @@ class EpsSeriesOut(_Shape):
 SCHEMAS: list[type[BaseModel]] = [
     EpsSeriesOut,
     PeersOut, CompareOut,
+    SettingsOut,
     EarningsBrief, CompanyGuided, CalMetric, CalNote,
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
     ResearchOut, WorldBreadthOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,

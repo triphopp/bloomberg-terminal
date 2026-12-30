@@ -12,15 +12,10 @@ import {
   ChevronRight,
   ChevronUp,
   GitCompareArrows,
-  GripVertical,
   Loader2,
   Pencil,
   PictureInPicture2,
-  RefreshCw,
-  RotateCcw,
-  Save,
   Search,
-  Settings,
 } from "lucide-react";
 import {
   type DragEvent,
@@ -58,13 +53,13 @@ import {
   mktChartSymbolAtom,
   pinGroupsAtom,
   pinnedAssetsAtom,
-  showHeatmapSettingsAtom,
   stockSearchSymbolAtom,
   structureModeRequestAtom,
 } from "../atoms";
 import { chartSplitAtom, focusedSplitPaneAtom, splitChartRequestAtom } from "../atoms/chart-split";
 import { MAX_CHART_WINDOWS, chartWindowsAtom, openChartWindowAtom } from "../atoms/chart-windows";
 import { mktHeaderSlotAtom } from "../atoms/header-slot";
+import { mktLayoutAtom } from "../atoms/settings";
 import {
   BAR_INTERVALS,
   EventDetailPopover,
@@ -129,6 +124,7 @@ import { apiGet, errorText } from "../lib/api";
 import { dividendRate } from "../lib/dividend-rate";
 import { patchRowGroups } from "../lib/live-quotes";
 import { calcHurst } from "../lib/market-utils";
+import { PANEL_LABELS, type PanelId, loadLayout, saveLayout, togglePanel } from "../lib/mkt-layout";
 import { fmtPriceStd } from "../lib/number-format";
 import { resolveSymbol } from "../lib/resolve-symbol";
 import { recordSearchHit } from "../lib/search-stats";
@@ -170,48 +166,7 @@ import { fmtPerShare, wholeUnit } from "./stock/format";
 
 type MarketViewProps = { isDarkMode: boolean };
 
-// ── Layout Settings ───────────────────────────────────────────────────────────
-
-const LS_LAYOUT_KEY = "bloomberg_heatmap_layout";
 const LS_WATCHLIST_H = "bloomberg_watchlist_height";
-
-type PanelId = "watchlist" | "chart" | "tickdata";
-
-interface LayoutSettings {
-  panelOrder: PanelId[];
-  panelWidths: Record<PanelId, number>; // percentage widths (must sum to 100)
-  collapsedPanels: PanelId[];
-}
-
-const DEFAULT_LAYOUT: LayoutSettings = {
-  panelOrder: ["watchlist", "chart", "tickdata"],
-  panelWidths: { watchlist: 30, chart: 40, tickdata: 30 },
-  collapsedPanels: [],
-};
-
-function loadLayout(): LayoutSettings {
-  try {
-    const s = localStorage.getItem(LS_LAYOUT_KEY);
-    if (!s) return DEFAULT_LAYOUT;
-    const parsed = JSON.parse(s);
-    if (!parsed.panelOrder || !parsed.panelWidths) return DEFAULT_LAYOUT;
-    // Enforce minimum widths so no panel can become invisible
-    const widths = parsed.panelWidths as Record<PanelId, number>;
-    const ids: PanelId[] = ["watchlist", "chart", "tickdata"];
-    for (const id of ids) {
-      if (typeof widths[id] !== "number" || widths[id] < 15) return DEFAULT_LAYOUT;
-    }
-    // A collapsed panel is now zero-width with no rail of its own, and the only
-    // way back is the chip in the chart's header. A stored layout that folded
-    // the chart would therefore hide its own restore control, so drop it.
-    return {
-      ...parsed,
-      collapsedPanels: (parsed.collapsedPanels ?? []).filter((id: PanelId) => id !== "chart"),
-    };
-  } catch {
-    return DEFAULT_LAYOUT;
-  }
-}
 
 // ── MARKET MONITOR sections ────────────────────────────────────────────────────────
 // The board went from ~20 rows (indices only) to ~66 once the US/JP curves and
@@ -272,14 +227,6 @@ function moveTickOrder(order: TickSection[], from: number, to: number): TickSect
   const [item] = next.splice(from, 1);
   next.splice(to, 0, item);
   return next;
-}
-
-function saveLayout(layout: LayoutSettings) {
-  try {
-    localStorage.setItem(LS_LAYOUT_KEY, JSON.stringify(layout));
-  } catch {
-    /* ignore */
-  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -417,12 +364,6 @@ const LEFT_FEEDS: { key: LeftFeed; label: string; desc: string }[] = [
     desc: "One market ranked by relative strength (IBD-style, 0–99), computed after each close: S&P 500 vs SPY, or SET vs TDEX — momentum, context only",
   },
 ];
-
-const PANEL_LABELS: Record<PanelId, string> = {
-  watchlist: "WATCHLIST",
-  chart: "CHART",
-  tickdata: "MARKET MONITOR",
-};
 
 // ── MACD Calculation ─────────────────────────────────────────────────────────
 
@@ -1291,109 +1232,13 @@ function ResizeDivider({
   );
 }
 
-// ── Settings Panel ────────────────────────────────────────────────────────────
-
-function SettingsPanel({
-  layout,
-  onReorder,
-  onReset,
-  onClose,
-  colors,
-}: {
-  layout: LayoutSettings;
-  onReorder: (order: PanelId[]) => void;
-  onReset: () => void;
-  onClose: () => void;
-  colors: typeof ceresColors.dark;
-}) {
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
-
-  const movePanel = (from: number, to: number) => {
-    const newOrder = [...layout.panelOrder];
-    const [item] = newOrder.splice(from, 1);
-    newOrder.splice(to, 0, item);
-    onReorder(newOrder);
-  };
-
-  return (
-    <div
-      className="fixed z-50 w-52 border shadow-lg p-2 text-xs space-y-2"
-      style={{ background: colors.surface, borderColor: colors.border, top: "90px", right: "16px" }}
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
-          LAYOUT SETTINGS
-        </span>
-        <button type="button" onClick={onClose}>
-          <span className="text-[10px]" style={{ color: colors.textSecondary }}>
-            x
-          </span>
-        </button>
-      </div>
-
-      <div className="text-[8px] font-bold tracking-wider" style={{ color: colors.textSecondary }}>
-        PANEL ORDER (drag to reorder)
-      </div>
-      <div className="space-y-1">
-        {layout.panelOrder.map((pid, idx) => (
-          <div
-            key={pid}
-            draggable
-            onDragStart={() => setDragIdx(idx)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={() => {
-              if (dragIdx !== null && dragIdx !== idx) movePanel(dragIdx, idx);
-              setDragIdx(null);
-            }}
-            className="flex items-center gap-1.5 px-1.5 py-1 border cursor-grab active:cursor-grabbing"
-            style={{
-              borderColor: dragIdx === idx ? colors.accent : colors.border,
-              background: dragIdx === idx ? `${colors.accent}15` : colors.background,
-            }}
-          >
-            <GripVertical className="h-3 w-3 shrink-0" style={{ color: colors.textSecondary }} />
-            <span className="text-[10px] font-bold font-mono" style={{ color: colors.text }}>
-              {idx + 1}. {PANEL_LABELS[pid]}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      <div className="text-[8px] mt-1" style={{ color: colors.textSecondary }}>
-        Drag dividers between panels to resize. Changes auto-save.
-      </div>
-
-      <div className="flex gap-1 pt-1 border-t" style={{ borderColor: colors.border }}>
-        <button
-          type="button"
-          className="flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 font-bold hover:opacity-80"
-          style={{ background: "#ef444422", color: "#f87171", border: "1px solid #ef444444" }}
-          onClick={onReset}
-        >
-          <RotateCcw className="h-2.5 w-2.5" />
-          RESET
-        </button>
-        <button
-          type="button"
-          className="flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 font-bold hover:opacity-80 ml-auto"
-          style={{ background: "#22c55e22", color: "#4ade80", border: "1px solid #22c55e44" }}
-          onClick={onClose}
-        >
-          <Save className="h-2.5 w-2.5" />
-          DONE
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ── Main Component ────────────────────────────────────────────────────────────
 
 export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   const [isDark] = useAtom(isDarkModeAtom);
   const colors = isDark ? ceresColors.dark : ceresColors.light;
 
-  const { marketData, refreshData, isLoading: marketLoading } = useMarketDataQuery();
+  const { marketData } = useMarketDataQuery();
   const queryClient = useQueryClient();
 
   // MARKET MONITOR cross-asset sections — indices come from useMarketDataQuery above,
@@ -1586,50 +1431,44 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     setTickDropTarget(null);
   }, []);
 
-  // Layout settings
-  const [layout, setLayout] = useState<LayoutSettings>(DEFAULT_LAYOUT);
-  const [showSettings, setShowSettings] = useAtom(showHeatmapSettingsAtom);
+  // The three panels — also changed in SETTINGS
+  const [layout, setLayout] = useAtom(mktLayoutAtom);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Load layout from localStorage
   useEffect(() => {
     setLayout(loadLayout());
-  }, []);
+  }, [setLayout]);
 
-  const updateLayout = useCallback((updates: Partial<LayoutSettings>) => {
-    setLayout((prev) => {
-      const next = { ...prev, ...updates };
-      saveLayout(next);
-      return next;
-    });
-  }, []);
-
-  const toggleCollapsed = useCallback((panelId: PanelId) => {
-    setLayout((prev) => {
-      const collapsed = prev.collapsedPanels.includes(panelId)
-        ? prev.collapsedPanels.filter((p) => p !== panelId)
-        : [...prev.collapsedPanels, panelId];
-      const next = { ...prev, collapsedPanels: collapsed };
-      saveLayout(next);
-      return next;
-    });
-  }, []);
+  const toggleCollapsed = useCallback(
+    (panelId: PanelId) => {
+      setLayout((prev) => {
+        const next = togglePanel(prev, panelId);
+        saveLayout(next);
+        return next;
+      });
+    },
+    [setLayout]
+  );
 
   // Resize handler
-  const handleResize = useCallback((leftPanel: PanelId, rightPanel: PanelId, deltaX: number) => {
-    if (!containerRef.current) return;
-    const containerW = containerRef.current.offsetWidth;
-    const deltaPct = (deltaX / containerW) * 100;
+  const handleResize = useCallback(
+    (leftPanel: PanelId, rightPanel: PanelId, deltaX: number) => {
+      if (!containerRef.current) return;
+      const containerW = containerRef.current.offsetWidth;
+      const deltaPct = (deltaX / containerW) * 100;
 
-    setLayout((prev) => {
-      const newWidths = { ...prev.panelWidths };
-      newWidths[leftPanel] = Math.max(15, Math.min(60, newWidths[leftPanel] + deltaPct));
-      newWidths[rightPanel] = Math.max(15, Math.min(60, newWidths[rightPanel] - deltaPct));
-      const next = { ...prev, panelWidths: newWidths };
-      saveLayout(next);
-      return next;
-    });
-  }, []);
+      setLayout((prev) => {
+        const newWidths = { ...prev.panelWidths };
+        newWidths[leftPanel] = Math.max(15, Math.min(60, newWidths[leftPanel] + deltaPct));
+        newWidths[rightPanel] = Math.max(15, Math.min(60, newWidths[rightPanel] - deltaPct));
+        const next = { ...prev, panelWidths: newWidths };
+        saveLayout(next);
+        return next;
+      });
+    },
+    [setLayout]
+  );
 
   /**
    * The panel that absorbs leftover width — everything else keeps the size the
@@ -2585,22 +2424,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
                 </span>
               ) : (
                 <Pencil className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
-              )}
-            </button>
-            <button
-              type="button"
-              title="Refresh"
-              className="p-0.5 hover:opacity-70"
-              onClick={refreshData}
-              disabled={marketLoading}
-            >
-              {marketLoading ? (
-                <Loader2
-                  className="h-2.5 w-2.5 animate-spin"
-                  style={{ color: colors.textSecondary }}
-                />
-              ) : (
-                <RefreshCw className="h-2.5 w-2.5" style={{ color: colors.textSecondary }} />
               )}
             </button>
             <button type="button" className="p-0.5" onClick={() => toggleCollapsed("tickdata")}>
@@ -4088,20 +3911,6 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
       className="h-full flex flex-col overflow-hidden relative"
       style={{ backgroundColor: "#000", color: colors.text }}
     >
-      {showSettings && (
-        <SettingsPanel
-          layout={layout}
-          onReorder={(order) => updateLayout({ panelOrder: order })}
-          onReset={() => {
-            localStorage.removeItem(LS_LAYOUT_KEY);
-            setLayout(DEFAULT_LAYOUT);
-            saveLayout(DEFAULT_LAYOUT);
-          }}
-          onClose={() => setShowSettings(false)}
-          colors={colors}
-        />
-      )}
-
       {isMobile ? (
         // Phone: the three columns can't share 375px (the chart got squeezed
         // to nothing), so show one at a time. Desktop panel order, widths and

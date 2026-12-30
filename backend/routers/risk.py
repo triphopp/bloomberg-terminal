@@ -3304,7 +3304,7 @@ def _what_if_suggestions(rows: list[dict]) -> list[dict]:
             cap_value = trade_guard.MAX_WEIGHT * total
             target = vol * min(1.0, cap_value / float(r["market_value"]))
             out.append({"key": key, "code": "OVERWEIGHT", "target_volume": round(target, 7),
-                        "text": f"ลดเหลือ {trade_guard.MAX_WEIGHT * 100:.0f}% ของพอร์ต "
+                        "text": f"ลดเหลือ {trade_guard.MAX_WEIGHT * 100:g}% ของพอร์ต "
                                 f"(ตอนนี้ {r['weight_pct']:.1f}%)",
                         "overridden": bool(r.get("override"))})
     return out

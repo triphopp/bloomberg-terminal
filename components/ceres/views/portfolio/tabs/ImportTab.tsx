@@ -1260,7 +1260,7 @@ export function ImportTab({
                     title="RISK & SIZE"
                     hint={
                       stopRequired
-                        ? "a buy needs a stop — 2×ATR is filled in · max loss sizes the volume"
+                        ? "a buy needs a stop — the ATR stop is filled in · max loss sizes the volume"
                         : undefined
                     }
                     colors={colors}

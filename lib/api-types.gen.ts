@@ -4415,6 +4415,107 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** SettingGroup */
+        SettingGroup: {
+            /** Id */
+            id: string;
+            /** Settings */
+            settings: components["schemas"]["SettingRow"][];
+            /** Title */
+            title: string;
+        };
+        /**
+         * SettingKey
+         * @description An API key: whether there is one, never what it is.
+         */
+        SettingKey: {
+            /** Hint */
+            hint: string;
+            /** Is Set */
+            is_set: boolean;
+            /** Label */
+            label: string;
+            /** Locked */
+            locked: boolean;
+            /** Name */
+            name: string;
+            /** Pending */
+            pending: boolean;
+            /** Url */
+            url: string;
+        };
+        /** SettingOption */
+        SettingOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * SettingRow
+         * @description One line of backend/.env the SETTINGS window may change (backend/app_settings.py).
+         */
+        SettingRow: {
+            /** Decimals */
+            decimals: number;
+            /** Default */
+            default: string;
+            /**
+             * Head
+             * @description the heading it stands under; empty = none
+             */
+            head: string;
+            /** High */
+            high: number;
+            /** Hint */
+            hint: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "toggle" | "choice" | "number" | "symbols" | "date";
+            /** Label */
+            label: string;
+            /**
+             * Locked
+             * @description set in the machine's environment, which outranks the file
+             */
+            locked: boolean;
+            /** Low */
+            low: number;
+            /** Name */
+            name: string;
+            /** Options */
+            options: components["schemas"]["SettingOption"][];
+            /**
+             * Pending
+             * @description saved, and read at the backend's next start
+             */
+            pending: boolean;
+            /** Unit */
+            unit: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * SettingsOut
+         * @description GET and POST /api/settings.
+         */
+        SettingsOut: {
+            /** Groups */
+            groups: components["schemas"]["SettingGroup"][];
+            /** Keys */
+            keys: components["schemas"]["SettingKey"][];
+            /** Pending */
+            pending: number;
+            /**
+             * Restart
+             * @description null = only its terminal can restart it
+             */
+            restart: ("reload" | "launcher") | null;
+            /** Started At */
+            started_at: string;
+        };
         /** SmeGroup */
         SmeGroup: {
             /** Rows */

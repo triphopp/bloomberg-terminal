@@ -268,6 +268,15 @@ const SETTINGS: CommandDef[] = [
     },
   },
   {
+    name: "SETTINGS",
+    group: "setting",
+    description: "AI, alerts, background jobs, API keys, MKT panels",
+    handler: (_, ctx) => {
+      ctx.openSettings();
+      return { kind: "action" };
+    },
+  },
+  {
     name: "STATUS",
     group: "setting",
     description: "Quote provider and cloud sync: state, switch, sync now, conflicts",

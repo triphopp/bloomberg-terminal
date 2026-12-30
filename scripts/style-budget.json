@@ -102,7 +102,7 @@
     "components/ceres/views/fund/index.tsx": 7,
     "components/ceres/views/heatmap-view.tsx": 20,
     "components/ceres/views/iv-smile-panel.tsx": 23,
-    "components/ceres/views/market-view.tsx": 82,
+    "components/ceres/views/market-view.tsx": 76,
     "components/ceres/views/news/constants.ts": 44,
     "components/ceres/views/news/news-pulse-grid.tsx": 1,
     "components/ceres/views/news/newsfeed-tab.tsx": 4,
@@ -214,5 +214,5 @@
     "components/ceres/views/tail/market-events.tsx": 3,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4229
+  "styleTotal": 4214
 }

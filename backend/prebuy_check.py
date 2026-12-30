@@ -31,16 +31,18 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+import trade_guard
+
 CONFLICT, OPEN, PASS, PENDING = "CONFLICT", "OPEN", "PASS", "PENDING"
 
 RULES: dict[str, Any] = {
-    "earnings_days": 5,          # earnings this many calendar days ahead or fewer
-    "macro_days": 3,             # a high-impact macro release this close
+    "earnings_days": int(trade_guard.rule("CHECK_EARNINGS_DAYS", 5)),  # earnings this many calendar days ahead or fewer
+    "macro_days": int(trade_guard.rule("CHECK_MACRO_DAYS", 3)),        # a high-impact macro release this close
     "sma_long": 200,
     "sma_short": 50,
     "sma_slope_bars": 10,        # SMA50 "falling" = lower than 10 bars ago
-    "max_weight_pct": 10.0,      # TRADE GUARD's own caps (trade_guard.MAX_WEIGHT / MAX_SECTOR)
-    "max_sector_pct": 25.0,
+    "max_weight_pct": round(trade_guard.MAX_WEIGHT * 100, 2),          # TRADE GUARD's own caps
+    "max_sector_pct": round(trade_guard.MAX_SECTOR * 100, 2),
     "buy_bucket": "S",           # the after-buy weights assume the smallest guard size
     "conflict_quadrants": ["Lagging"],
     "tier_size": {"A": 1.0, "B": 0.5, "C": 0.0},
@@ -176,7 +178,7 @@ def check_book(book: Optional[dict]) -> list[dict]:
         out.append(_check("weight", "BOOK", OPEN, "Weight after buy", f"{now} · no size-S amount", view="RISK"))
     else:
         state = CONFLICT if wa > cap else PASS
-        title = f"Weight {wa:.1f}% after buy" + (f" — over the {cap:.0f}% cap" if state == CONFLICT else "")
+        title = f"Weight {wa:.1f}% after buy" + (f" — over the {cap:g}% cap" if state == CONFLICT else "")
         mult = book.get("guard_multiplier")
         size = f"size {RULES['buy_bucket']}" + (f" ×{mult:g} (guard)" if mult is not None and mult != 1 else "")
         out.append(_check("weight", "BOOK", state, title, f"{now} · {size}", view="RISK"))
@@ -184,7 +186,7 @@ def check_book(book: Optional[dict]) -> list[dict]:
     if sec and sa is not None:
         scap = RULES["max_sector_pct"]
         state = CONFLICT if sa > scap else PASS
-        title = f"{sec} {sa:.1f}% after buy" + (f" — over the {scap:.0f}% cap" if state == CONFLICT else "")
+        title = f"{sec} {sa:.1f}% after buy" + (f" — over the {scap:g}% cap" if state == CONFLICT else "")
         out.append(_check("sector", "BOOK", state, title, f"now {book.get('sector_pct') or 0:.1f}%",
                           view="RISK", sector=sec))
     return out

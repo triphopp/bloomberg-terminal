@@ -407,6 +407,3 @@ export const chartTypeAtom = atomWithStorage<"area" | "candle">("chart:type", "c
 
 // Focus signal for heatmap symbol search — increment to trigger focus
 export const focusHeatmapSearchAtom = atom(0);
-
-// Heatmap layout settings panel open/close
-export const showHeatmapSettingsAtom = atom(false);

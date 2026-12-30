@@ -11,11 +11,11 @@ import {
   isGlobalSearchOpenAtom,
   mktChartSymbolAtom,
   optionsSymbolAtom,
-  showHeatmapSettingsAtom,
   showYTDAtom,
   stockSearchSymbolAtom,
 } from "../atoms";
 import { quickCashAtom } from "../atoms/quick-cash";
+import { settingsAtom } from "../atoms/settings";
 import {
   addWatchlistAtom,
   closeConfirmModalAtom,
@@ -193,7 +193,7 @@ function CeresTerminal() {
   const [, setShowYTD] = useAtom(showYTDAtom);
   const [, setGlobalChartType] = useAtom(chartTypeAtom);
   const [, signalHeatmapSearch] = useAtom(focusHeatmapSearchAtom);
-  const [, setShowHeatmapSettings] = useAtom(showHeatmapSettingsAtom);
+  const openSettings = useSetAtom(settingsAtom);
   // ASK (components/ceres/ask): header icon / `c`. The module decides
   // whether that opens the drawer or focuses a column the view already has.
   const handleAsk = useSetAtom(toggleAskAtom);
@@ -434,7 +434,7 @@ function CeresTerminal() {
               <KeyIndicatorsBar data={data} colors={headerColors} />
             ) : undefined
           }
-          onSettingsClick={() => setShowHeatmapSettings((v) => !v)}
+          onSettingsClick={() => openSettings(currentView === "market" ? "layout" : "ai")}
           onBack={currentView !== "market" ? handleEscape : undefined}
         />
       </ErrorBoundary>
