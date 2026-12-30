@@ -3,6 +3,7 @@ import importlib
 
 import pytest
 
+import price_frames
 import position_quotes
 
 
@@ -164,7 +165,7 @@ def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
     idx = pd.bdate_range("2025-09-01", periods=252)
     m = rng.normal(0, 0.01, 252)
     df = pd.DataFrame({"AAA": m + rng.normal(0, 0.002, 252), "BBB": m + rng.normal(0, 0.002, 252)}, index=idx)
-    monkeypatch.setattr(risk, "_aligned_returns", lambda syms, *a, **k: (df[[s for s in syms if s in df]], []))
+    monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, *a, **k: (df[[s for s in syms if s in df]], []))
 
     def pos(sym, vol):
         return {"symbol": sym, "resolved_symbol": sym, "account_id": "x", "currency": "THB",
@@ -205,7 +206,7 @@ def test_a_leveraged_option_book_survives_a_day_worse_than_minus_100pct(risk, mo
     r = np.random.default_rng(4).normal(0, 0.01, 252)
     r[100] = np.log(0.8)
     df = pd.DataFrame({"AAA": r}, index=pd.bdate_range("2025-09-01", periods=252))
-    monkeypatch.setattr(risk, "_aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
+    monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
     lot = {"symbol": "AAA", "resolved_symbol": "AAA", "account_id": "x", "currency": "THB",
            "current_price": 100.0, "price_entry": 100.0, "volume": 1}
     m = risk._compute_portfolio_risk([lot], 252, 0.95, "THB", cash_base=800.0,
@@ -310,7 +311,7 @@ def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
     returns = pd.DataFrame({"CALM.BK": rng.normal(0, 0.005, 300), "WILD.BK": rng.normal(0, 0.03, 300)})
     monkeypatch.setattr(risk, "get_db", fake_db)
     monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
-    monkeypatch.setattr(risk, "_aligned_returns", lambda symbols, lookback: (returns[symbols], None))
+    monkeypatch.setattr(price_frames, "aligned_returns", lambda symbols, lookback: (returns[symbols], None))
     acts = {a["symbol"]: a for a in risk.get_risk_parity_allocation(account_id=None, lookback=252)["rebalance_actions"]}
     assert acts["CALM.BK"]["action"] == "BUY" and acts["WILD.BK"]["action"] == "TRIM"
     for a in acts.values():

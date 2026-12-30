@@ -18,7 +18,7 @@ a Windows path and finds nothing: set `MSYS_NO_PATHCONV=1`.
 ### A screen says "none", or a figure looks normal, while the read behind it failed (audit 2026-12-28, all but one fixed the same day)
 
 Five shapes of one mistake:
-- **One empty value with two meanings.** `risk._fx_close` answered `None` for "same currency" and for "download failed", so a
+- **One empty value with two meanings.** `price_frames.fx_close` (then `risk._fx_close`) answered `None` for "same currency" and for "download failed", so a
   missing rate left the numbers unconverted without a word (now `FxHistoryMissing`). A failed read raises or carries a flag; it is never the value of "nothing to do".
 - **`fetch` without `r.ok`** (`OptionsTab`, `OptionTradeLog`, `TradeLogTab` did): the proxy's 503 body is read as data, the list is empty.
   Use `apiGet`, and show `errorText(error)` before any "No … yet". A hook that returns `query.data ?? []` returns `error` too.
@@ -150,7 +150,7 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| EQUITY CURVE vs SPY shows no SPY line for minutes at a time; `nav-index` returns `bench_index: null` though Yahoo is healthy | `yf.download()` resets yfinance's module-global result dicts on every call, so a concurrent download in another router (here the heatmap's failing `DX=F`) wiped SPY → a 64×0 frame that `_fetch_close_frame` cached for 5 min | `_fetch_close_frame` retries once and never caches a frame with none of the requested columns. 25 other `yf.download` call sites remain exposed — `memory/reports/yf-download-global-state-race-risk-report.md` |
+| EQUITY CURVE vs SPY shows no SPY line for minutes at a time; `nav-index` returns `bench_index: null` though Yahoo is healthy | `yf.download()` resets yfinance's module-global result dicts on every call, so a concurrent download in another router (here the heatmap's failing `DX=F`) wiped SPY → a 64×0 frame that `fetch_close_frame` cached for 5 min | `fetch_close_frame` retries once and never caches a frame with none of the requested columns. 25 other `yf.download` call sites remain exposed — `memory/reports/yf-download-global-state-race-risk-report.md` |
 | ENTRY: slip pasted over another account leaves SECTOR blank/wrong (Dime SNDK got `ETRON`) | `autoFillSector` closed over the render-time `sectorList`; `fillFromSlip` switches `account_id` and looks the sector up in the same tick → previous account's list | pass the account in: `sectorListFor(accountId)` (2026-10-01). Any helper called right after a `setForm` must take the new values as arguments, not read them from the render. Changing ACCOUNT now drops a sector the new list lacks and re-resolves the symbol. **Backend backstop:** `POST /trades` + `PATCH /trades/{id}` fit the sector into the account's list (`sector_map.fit_sector` / `sector_vocab`, provider classification → GICS fallback → blank); 19 legacy rows (ICT/TECH/Electronic Tech/INDU/BOND on Dime, INDU on Finansia) refit via PATCH, reason in `trade_audit_log` |
 
 ### Historical portfolio Excel import (2026-09-26)
@@ -749,7 +749,7 @@ NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" be
 อาการที่มองเห็น: `n_days` น้อยผิดปกติ, α เป็นหลักร้อย %, β ติดลบทั้งที่ถือ risk asset
 ก่อนเชื่อเลข CAPM ให้ดู `n_days` และ `r_squared` เสมอ — R² < 0.1 แปลว่า benchmark ผิดตลาด (Finansia vs SPY = 0.010)
 
-**แก้แล้ว 2026-08-15** (`risk.py`): `_fetch_close_frame` คืน DataFrame มี DatetimeIndex, `_aligned_returns` reindex บนปฏิทินเดียว + คัดหุ้นประวัติ <60 แท่งออก (ไม่ตัดคนอื่น) + บวก FX log-return, `_regress_capm` join ตามวันที่และปฏิเสธ ndarray, เกณฑ์ขั้นต่ำ `max(20, lookback×0.6)`. UI แสดง `β` (สกุลรายงาน) + `β USD` (สกุลเดิม) + ⚠ เมื่อ R²<0.10 (หรี่ α ทิ้ง) + รายชื่อหุ้นที่ถูกคัด
+**แก้แล้ว 2026-08-15** (`risk.py`; สองตัวแรกอยู่ `price_frames.py` ตั้งแต่ 2026-12-30): `fetch_close_frame` คืน DataFrame มี DatetimeIndex, `aligned_returns` reindex บนปฏิทินเดียว + คัดหุ้นประวัติ <60 แท่งออก (ไม่ตัดคนอื่น) + บวก FX log-return, `_regress_capm` join ตามวันที่และปฏิเสธ ndarray, เกณฑ์ขั้นต่ำ `max(20, lookback×0.6)`. UI แสดง `β` (สกุลรายงาน) + `β USD` (สกุลเดิม) + ⚠ เมื่อ R²<0.10 (หรี่ α ทิ้ง) + รายชื่อหุ้นที่ถูกคัด
 **ยังค้าง:** benchmark ของขาไทย — `^SET.BK` บน Yahoo ค้างตั้งแต่ 2026-07-17 ต้องใช้ `THD` (หัก FX ก่อน) เป็น fallback
 
 **รอบที่ 2 (RET ANN / α)** — `port_returns = R @ w` ถ่วงน้ำหนัก **log return** ซึ่งผิด (log บวกข้ามเวลาได้ ไม่ใช่ข้ามสินทรัพย์) ทำให้ RET ANN ต่ำไป 53pp และ α ต่ำไป 16pp → แก้เป็น `log1p(expm1(R) @ w)`
@@ -766,7 +766,7 @@ NEWS watchlist go through `/public-search`. **Re-test any "the API ignores X" be
 ⚠️ ตาราง Damodaran ctryprem = **ERP + country default spread** สำหรับ cost-of-equity มองไปข้างหน้า **ไม่ใช่ rf** และอัปเดตปีละ 2 ครั้ง
 
 **รอบที่ 5 (2026-08-16) — ยุบเหลือ identity เดียว** `α = Rp − [rf + β(Rm − rf)]`
-`Rp` = CAGR/XIRR จาก `/returns` · `Rm` = benchmark ช่วงเดียวกันผ่าน `_index_return()` · `β` = Σwᵢβᵢ ของที่ถือวันนี้ · **ไม่มีตัวไหนใช้ `date_entry`/`date_exit` เลย**
+`Rp` = CAGR/XIRR จาก `/returns` · `Rm` = benchmark ช่วงเดียวกันผ่าน `price_frames.index_return()` · `β` = Σwᵢβᵢ ของที่ถือวันนี้ · **ไม่มีตัวไหนใช้ `date_entry`/`date_exit` เลย**
 ลบ `_realized_twr()` และ field realized/twr/t-stat ทั้งหมดออก (~4.5k อักขระ)
 ⚠️ **ต้นเหตุจริงคือข้อมูล**: 20/79 ล็อตมีวันที่ที่ราคาไม่ตรงตลาดวันนั้น (AJ.BK บันทึก 21.03 ตลาด 3.58 = ผิด 487%), closed lots 10/53 ราคาปิดไม่ตรงวันปิด → สถิติใดก็ตามที่พึ่งวันที่จะผิดเงียบ ๆ **ตรวจได้ด้วยการเทียบราคาที่บันทึกกับราคาตลาด ณ วันที่นั้น**
 ⚠️ สัมประสิทธิ์ของ rf ใน α คือ **(1−β)** — β>1 การขึ้น rf ทำให้ α **สูงขึ้น** ไม่ใช่ลดลง
@@ -2602,7 +2602,7 @@ proxy: `TDEX.BK` (SET50 ETF, THB, Thai calendar, ~248 bars/yr) or `THD` (iShares
 simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-proxy lookups.
 **Benchmark line (fixed 2026-12-27):** `/nav-index` read that one bar: no SET line on ANALYTICS → INDEX, and where the curve ran past
 the bar's date (a weekend) it was carried forward → index "+0.0 %" and the whole portfolio return shown as EXCESS. Now
-`nav_history._benchmark_closes` rebuilds it from hourly bars (`stock._fill_short_history`) and `history_fallback.covers` refuses any
+`nav_history._benchmark_closes` rebuilds it from hourly bars (`history_fallback.fill`) and `history_fallback.covers` refuses any
 series that does not reach both ends of the span: no benchmark, never 0 %. `pytest tests/test_nav_index_benchmark.py`.
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
@@ -2752,7 +2752,7 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - Fix: simulate SIMPLE returns `P·(1 + σz + drift)` with residuals standardized to mean 0 / sd 1 AFTER back-filling. Test: `test_zero_drift_is_a_martingale_even_with_fat_skewed_tails`. Rule: any simulator claiming "no drift" must assert its mean outcome is 0 within sampling error — a quantile test will not catch it.
 - Also measured: on this book FHS, a normal model and a plain bootstrap gave 95% / 99% breach rates within noise of each other (walk-forward, 1,010 days; FHS 5.0·4.0·3.6·5.3 / 1.3·1.2·1.5·1.6 at 1·10·21·63 d, normal weakest at 99%: 2.0–2.4 at 10–21 d). Past ~10 days the per-day distribution shape hardly matters; the vol level (today vs average ≈ 1 pp of NAV at 63 d) and the drift assumption (~4 pp on the median) do. Do not sell a model switch as "more accurate" without the backtest.
 
-## A joint `yf.download` can lose ONE symbol and the partial frame is cached 5 min (`_fetch_close_frame`, seen 2026-10-02)
+## A joint `yf.download` can lose ONE symbol and the partial frame is cached 5 min (`fetch_close_frame`, seen 2026-10-02)
 - Symptom: `/risk/monte-carlo` (ALL) listed COST — 11.8% of the book — as `no data` while the DIME scope, a different symbol set, had it. Nothing in `logs/upstream.jsonl` (no failure is recorded).
 - Cause: the existing whole-frame guard only retries a frame with NO columns; a frame missing one column is kept and cached under the joined-symbols key. `_compute_portfolio_risk` then drops that holding and re-spreads its weight — visible only in `excluded_symbols`.
 - Monte Carlo handles it itself (`_mc_inputs` asks for the lost symbols once more on their own and merges). `/risk/metrics`, CAPM and risk-parity do not — see `memory/reports/risk-close-frame-lost-symbol-risk-report.md`.
@@ -3334,7 +3334,7 @@ as a short — post the conversion to fix it. Dime restated TWR 16.86 → 17.84 
 one bar (2026-12-09), while the hourly series was whole and Thai stocks (PTT.BK 242/yr) were fine. Not our cache —
 yfinance called directly got the same row; at times Yahoo answered `Error occurred while retrieving timeseries, keys:
 [RedisKey … YF_HIST …]` instead (their store). Fix: `backend/history_fallback.py` — when a 1d/1wk answer has < 25% of
-the bars its range holds, `routers/stock.py` `_fill_short_history` rebuilds it from 1h bars (Yahoo keeps 730 days),
+the bars its range holds, `history_fallback.fill` rebuilds it from 1h bars (Yahoo keeps 730 days),
 keeps Yahoo's own bar for the dates it sent, adds `resampled_from: "1h"`, skips the 12 h history cache and writes a
 `stale` event `history-short:<SYM>:<interval>` to `logs/upstream.jsonl` (`fresh` when the series is whole again). The
 chart header shows `FROM 1H`. A rebuilt close is the last hourly trade, not the official close.

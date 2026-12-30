@@ -6,11 +6,12 @@ curve ran past that bar's date (a weekend) the bar was carried forward: the inde
 import pandas as pd
 import pytest
 
-import nav_history
 import api_schemas
 import history_fallback as hf
+import market_snapshots
+import nav_history
+import price_frames
 from routers import performance
-from routers import risk, stock
 
 SYM = "^SET.BK"
 START, END = "2026-01-01", "2026-12-27"          # a Sunday: past the last Thai session
@@ -52,8 +53,8 @@ def yahoo(monkeypatch):
         return out
 
     monkeypatch.setattr(nav_history, "history", lambda *a, **k: _nav_rows())
-    monkeypatch.setattr(risk, "_fetch_close_frame", lambda syms, days: state["frame"])
-    monkeypatch.setattr(stock, "get_history", history)
+    monkeypatch.setattr(price_frames, "fetch_close_frame", lambda syms, days: state["frame"])
+    monkeypatch.setattr(market_snapshots, "get_history", history)
     return state
 
 

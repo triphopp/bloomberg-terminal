@@ -8,11 +8,10 @@ All covariance uses Ledoit-Wolf shrinkage (O(n^2*T)) — no matrix inversion nee
 import json
 import logging
 import math
-import sqlite3
 import threading
 import time
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Literal, Optional
 from zoneinfo import ZoneInfo
 
@@ -28,13 +27,13 @@ import book_core
 import book_returns
 import nav_history
 import position_quotes
+import price_frames
 import risk_free
 from pydantic import BaseModel, Field
 
 from cache import TTLCache
 from db import get_db
 from portfolio_currency import (
-    USD_EQUIVALENTS,
     convert_amount,
     normalize_currency,
     report_currency,
@@ -46,8 +45,6 @@ from trade_symbol import yf_symbol
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/portfolio/risk")
-
-_returns_cache: TTLCache = TTLCache(ttl=300, maxsize=100)
 
 # ── Sector Regime Signal (5-min cache) ───────────────────────────────────────
 
@@ -103,261 +100,6 @@ def _position_yf_symbol(row: dict) -> Optional[str]:
     if resolved:
         return resolved
     return yf_symbol(str(row.get("symbol") or ""), str(row.get("account_id") or ""))
-
-
-# Minimum price history a holding needs before it may enter a regression or a
-# covariance matrix. A freshly-listed name used to drag the WHOLE book down to
-# its own length (see `_aligned_returns`), so one 19-bar IPO reduced a 252-day
-# portfolio beta to 23 observations.
-MIN_HISTORY_DAYS = 60
-
-# Symbols that trade 7 days a week (crypto). Their weekend bars must not define
-# the trading calendar for an equity book, or every equity gets ~100 fabricated
-# zero-return days a year.
-_ALWAYS_ON_BARS_PER_YEAR = 300
-
-
-def _fetch_close_frame(symbols: list[str], days: int = 252) -> "pd.DataFrame":
-    """Adjusted closes for `symbols`, indexed by DATE. Cached 5min.
-
-    Returning the DatetimeIndex is the whole point: every consumer here pairs
-    one asset's day against another's, and the previous `.values` return threw
-    the dates away — leaving callers to line series up by ROW POSITION. A Thai
-    holiday, or crypto's weekend bars, then silently paired different dates.
-    """
-    symbols = [s for s in dict.fromkeys(symbols) if s]
-    if not symbols:
-        return pd.DataFrame()
-    cache_key = f"frame:{','.join(sorted(symbols))}_{days}"
-    cached = _returns_cache.get(cache_key)
-    if cached is not None:
-        return cached
-
-    end = datetime.utcnow()
-    # 1.5x for weekends/holidays + fixed cushion so short windows (e.g. 21d ≈ 1M)
-    # still clear the observation gates below.
-    start = end - timedelta(days=int(days * 1.5) + 14)
-
-    def _download() -> "pd.DataFrame":
-        df = yf.download(
-            symbols, start=start.strftime("%Y-%m-%d"),
-            end=end.strftime("%Y-%m-%d"),
-            progress=False, auto_adjust=True, threads=True,
-        )
-        if df.empty:
-            return pd.DataFrame()
-        close = df["Close"] if "Close" in df.columns else df
-        if not hasattr(close, "columns"):          # single symbol → Series
-            close = close.to_frame(name=symbols[0])
-        return close.reindex(columns=[s for s in symbols if s in close.columns])
-
-    # yf.download() resets yfinance's MODULE-GLOBAL result dicts on every call
-    # (yfinance/multi.py: shared._DFS = {}), so a download running at the same
-    # moment in another router can wipe ours: 2026-09-27 the heatmap's failing
-    # DX=F download left nav-index a 64×0 frame, which was then cached for 5
-    # minutes and the SPY line vanished from ANALYTICS INDEX. A wipe loses
-    # every column, so a frame with NONE of our symbols is retried once and never
-    # cached. A partial frame is kept as before: one holding with no Yahoo data
-    # must not turn every CAPM call into two downloads.
-    try:
-        close = _download()
-        if close.shape[1] == 0:
-            time.sleep(0.4)
-            close = _download()
-        if close.shape[1] > 0:
-            _returns_cache.set(cache_key, close)
-        return close
-    except Exception as exc:
-        logger.warning("price history: %s", exc)
-        return pd.DataFrame()
-
-
-def _fetch_returns(symbols: list[str], days: int = 252) -> dict[str, np.ndarray]:
-    """Per-symbol log-return arrays (each on its OWN calendar).
-
-    Kept for single-symbol callers (Kelly sizing) where there is nothing to
-    align against. Anything that combines two or more series must use
-    `_aligned_returns` instead — bare arrays cannot be date-matched.
-    """
-    close = _fetch_close_frame(symbols, days)
-    if close.empty:
-        return {}
-    out: dict[str, np.ndarray] = {}
-    for sym in symbols:
-        if sym not in close.columns:
-            continue
-        s = close[sym].dropna()
-        if len(s) >= 20:
-            out[sym] = np.log(s / s.shift(1)).dropna().values[-days:]
-    return out
-
-
-class FxHistoryMissing(LookupError):
-    """No dated rate between two currencies that differ. Never `None`: that is the
-    answer for one currency, and read as such it left the figures unconverted
-    without a word (audit 2026-12-28)."""
-
-
-#: Fewer daily closes than this is a failed pull, not a rate history.
-_MIN_FX_BARS = 20
-#: Kept rates that end earlier than this say nothing about the days since.
-_KEPT_FX_MAX_AGE_DAYS = 10
-
-
-def _kept_usd_leg(ccy: str, days: int) -> Optional["pd.Series"]:
-    """`ccy` per 1 USD from `fx_rates` (what the NAV history is built on), over the
-    window `_fetch_close_frame` would have asked for. None when it is not kept."""
-    since = (datetime.utcnow() - timedelta(days=int(days * 1.5) + 14)).strftime("%Y-%m-%d")
-    try:
-        with get_db() as conn:
-            rows = conn.execute(
-                "SELECT date, rate FROM fx_rates WHERE base = 'USD' AND quote = ? AND date >= ? ORDER BY date",
-                (ccy, since),
-            ).fetchall()
-    except sqlite3.Error as exc:
-        logger.warning("kept USD/%s rates could not be read: %s", ccy, exc)
-        return None
-    if len(rows) < _MIN_FX_BARS:
-        return None
-    out = pd.Series([float(r[1]) for r in rows], index=pd.to_datetime([r[0] for r in rows]))
-    if (datetime.utcnow() - out.index[-1]).days > _KEPT_FX_MAX_AGE_DAYS:
-        return None
-    return out
-
-
-def _usd_leg(ccy: str, days: int) -> "pd.Series":
-    """Close series of `ccy` per 1 USD: Yahoo's, else the rates kept in the database.
-    Raises FxHistoryMissing when neither has it."""
-    sym = f"{ccy}=X"
-    frame = _fetch_close_frame([sym], days)
-    if not frame.empty and sym in frame.columns:
-        leg = frame[sym].dropna()
-        if len(leg) >= _MIN_FX_BARS:
-            return leg
-    kept = _kept_usd_leg(ccy, days)
-    if kept is None:
-        logger.warning("no USD/%s history from Yahoo and none kept: figures that need it are left out", ccy)
-        raise FxHistoryMissing(f"no USD/{ccy} history")
-    logger.warning("USD/%s history did not come from Yahoo: the kept rates are used (to %s)",
-                   ccy, kept.index[-1].date())
-    return kept
-
-
-def _fx_close(from_ccy: str, to_ccy: str, days: int) -> Optional["pd.Series"]:
-    """`to_ccy` units per one `from_ccy` unit, as a dated series.
-
-    Cross rates go through USD (rate = usd_to(to) / usd_to(from)), which is how
-    both legs are quoted by the provider. `None` = one currency, nothing to
-    convert, and only that; a rate that cannot be had raises FxHistoryMissing.
-    """
-    from_ccy, to_ccy = (
-        "USD" if c in USD_EQUIVALENTS else c
-        for c in ((from_ccy or "USD").upper(), (to_ccy or "USD").upper())
-    )
-    if from_ccy == to_ccy:
-        return None
-    if from_ccy == "USD":
-        return _usd_leg(to_ccy, days)
-    if to_ccy == "USD":
-        return 1.0 / _usd_leg(from_ccy, days)
-    joined = pd.concat([_usd_leg(to_ccy, days).rename("t"), _usd_leg(from_ccy, days).rename("f")],
-                       axis=1).dropna()
-    return joined["t"] / joined["f"]
-
-
-def _aligned_returns(
-    symbols: list[str],
-    days: int,
-    ccy_map: Optional[dict[str, str]] = None,
-    base_currency: Optional[str] = None,
-    calendar: Optional["pd.DatetimeIndex"] = None,
-    min_history: int = MIN_HISTORY_DAYS,
-    common_only: bool = True,
-    close: Optional["pd.DataFrame"] = None,
-) -> tuple["pd.DataFrame", list[dict]]:
-    """Date-aligned log-return matrix, optionally translated to `base_currency`.
-
-    Returns `(returns_df, excluded)`. `excluded` lists symbols dropped for want
-    of history — dropping them is what keeps ONE new listing from truncating
-    every other holding's series (the old `min_len` behaviour).
-
-    Alignment: every series is reindexed onto a single trading calendar and
-    forward-filled, so a day a market was shut reads as a 0 return for that
-    market instead of shifting its whole history by one row. The calendar is
-    the union of the non-24/7 symbols' own trading days — crypto's weekend bars
-    would otherwise invent ~100 zero-return days a year for every equity.
-
-    A holding whose exchange-rate history cannot be had empties the frame, with
-    the reason in `excluded`: left in unconverted it is another number, and
-    dropping every dollar holding would hand its weight to the baht ones.
-
-    `common_only=False` keeps the days before a symbol was listed as NaN
-    instead of cutting every symbol down to the youngest one's history (the
-    Monte Carlo fills those days itself — `port_mc.backfill`). `close` = a
-    close frame the caller already fetched (and repaired), used as is.
-    """
-    if close is None:
-        close = _fetch_close_frame(symbols, days)
-    if close.empty:
-        return pd.DataFrame(), [{"symbol": s, "reason": "no data", "bars": 0} for s in symbols]
-
-    keep, excluded = [], []
-    for sym in symbols:
-        bars = int(close[sym].dropna().shape[0]) if sym in close.columns else 0
-        if bars >= max(20, min(min_history, days)):
-            keep.append(sym)
-        else:
-            excluded.append({
-                "symbol": sym,
-                "reason": "no data" if bars == 0 else "insufficient history",
-                "bars": bars,
-            })
-    if not keep:
-        return pd.DataFrame(), excluded
-
-    if calendar is None:
-        equity_like = [s for s in keep
-                       if close[s].dropna().shape[0] <= _ALWAYS_ON_BARS_PER_YEAR * days / 252]
-        idx = None
-        for sym in (equity_like or keep):
-            days_idx = close[sym].dropna().index
-            idx = days_idx if idx is None else idx.union(days_idx)
-        calendar = idx
-
-    aligned = close[keep].reindex(calendar).ffill()
-    rets = np.log(aligned / aligned.shift(1))
-
-    if base_currency and ccy_map:
-        base = report_currency(base_currency)
-        fx_cache: dict[str, Optional[pd.Series]] = {}
-        no_rate: list[dict] = []
-        for sym in keep:
-            ccy = normalize_currency(ccy_map.get(sym) or base)
-            if ccy == base:
-                continue
-            if ccy not in fx_cache:
-                try:
-                    fx_cache[ccy] = _fx_close(ccy, base, days)
-                except FxHistoryMissing:
-                    no_rate = [{"symbol": s, "reason": f"no {ccy}/{base} rate",
-                                "bars": int(close[s].dropna().shape[0])}
-                               for s in keep if normalize_currency(ccy_map.get(s) or base) == ccy]
-                    break
-            fx = fx_cache[ccy]
-            if fx is None:
-                continue
-            # An asset's return to a base-currency investor is its local return
-            # PLUS the currency's move. Converting only the position VALUE (as
-            # the weights already do) leaves the FX out of risk entirely.
-            fx_ret = np.log(fx.reindex(calendar).ffill()).diff()
-            rets[sym] = rets[sym] + fx_ret
-        if no_rate:
-            return pd.DataFrame(), excluded + no_rate
-
-    rets = rets.dropna() if common_only else rets.dropna(how="all")
-    if len(rets) > days:
-        rets = rets.iloc[-days:]
-    return rets, excluded
 
 
 def _ledoit_wolf_shrinkage(returns: np.ndarray) -> np.ndarray:
@@ -640,7 +382,7 @@ def _compute_portfolio_risk(
     # are dropped and their weight redistributed — the old code instead cut every
     # symbol's series down to the shortest one, so a single new listing could
     # leave a 252-day request with 23 usable days.
-    returns_df, excluded = _aligned_returns(
+    returns_df, excluded = price_frames.aligned_returns(
         symbols, lookback, ccy_map=sym_ccy_map, base_currency=base_currency
     )
     valid_syms = list(returns_df.columns) if not returns_df.empty else []
@@ -1132,7 +874,7 @@ def _kelly_size(symbol: str, account_id: str, portfolio_value: float,
     if not yf_sym:
         return {"error": "Cannot resolve symbol"}
 
-    returns_map = _fetch_returns([yf_sym], lookback)
+    returns_map = price_frames.fetch_returns([yf_sym], lookback)
     if yf_sym not in returns_map:
         return {"error": "No return data"}
 
@@ -1683,7 +1425,7 @@ def get_position_sigma(
     if not symbols:
         return out
 
-    close = _fetch_close_frame(symbols, SIGMA_LOOKBACK)
+    close = price_frames.fetch_close_frame(symbols, SIGMA_LOOKBACK)
     # The frame ends at the last completed bar (its download stops before
     # today), so this is the price the day started from. A symbol Yahoo has no
     # bars for falls back to its quote — it gets no sigma, only its weight.
@@ -1701,14 +1443,14 @@ def get_position_sigma(
             "value": convert_amount(native, trade_currency(pos), base),
         })
         prices[yf_sym] = float(price)
-    px, excluded = _aligned_returns(symbols, SIGMA_LOOKBACK, common_only=False, close=close)
+    px, excluded = price_frames.aligned_returns(symbols, SIGMA_LOOKBACK, common_only=False, close=close)
     if px.empty:
         # Negative cache: without it every poll of an unreachable Yahoo is a
         # fresh download (the frame cache keeps nothing on failure).
         out["excluded"] = excluded
         _sigma_miss.set(key, out)
         return out
-    based, no_rate = _aligned_returns(symbols, SIGMA_LOOKBACK, ccy_map=ccy, base_currency=base,
+    based, no_rate = price_frames.aligned_returns(symbols, SIGMA_LOOKBACK, ccy_map=ccy, base_currency=base,
                                       common_only=False, close=close)
     if based.empty:                     # prices without the rate: no VaR in this currency
         out["excluded"] = no_rate
@@ -1833,21 +1575,6 @@ def get_risk_free(base_currency: Optional[str] = Query(None)):
     }
 
 
-def _benchmark_currency(symbol: str) -> str:
-    """Quote currency of an index/ETF ticker. Suffix-driven, like the rest of
-    the symbol handling here — no extra network call for a single field."""
-    sym = (symbol or "").upper()
-    if sym.endswith(".BK"):
-        return "THB"
-    if sym.endswith(".T"):
-        return "JPY"
-    if sym.endswith((".L",)):
-        return "GBP"
-    if sym.endswith((".HK",)):
-        return "HKD"
-    return "USD"
-
-
 def _portfolio_return_series(
     positions: list[dict],
     lookback: int,
@@ -1882,7 +1609,7 @@ def _portfolio_return_series(
 
     total = sum(value_map.values())
     symbols = list(value_map)
-    returns_df, excluded = _aligned_returns(
+    returns_df, excluded = price_frames.aligned_returns(
         symbols, lookback, calendar=calendar,
         ccy_map=ccy_map if fx_adjust else None,
         base_currency=base_currency if fx_adjust else None,
@@ -1899,47 +1626,6 @@ def _portfolio_return_series(
         for e in excluded
     ]
     return pd.Series(returns_df.values @ w, index=returns_df.index), excluded, covered
-
-
-def _index_return(symbol: str, since: Optional[str], base_currency: str) -> Optional[dict]:
-    """Benchmark total return from `since` to today, in `base_currency`.
-
-    The portfolio return this is compared against covers a specific span, so the
-    index has to cover the SAME span — an index number from a different window
-    is not a comparison, it is two unrelated facts subtracted.
-    """
-    if not since:
-        return None
-    frame = _fetch_close_frame([symbol], 900)
-    if frame.empty or symbol not in frame.columns:
-        return None
-    px = frame[symbol].dropna()
-    if len(px) < 2:
-        return None
-    base = report_currency(base_currency)
-    ccy = _benchmark_currency(symbol)
-    if ccy != base:
-        try:
-            fx = _fx_close(ccy, base, 900)
-        except FxHistoryMissing:
-            return None                 # a dollar return is not a baht one
-        if fx is not None:
-            px = (px * fx.reindex(px.index).ffill().bfill()).dropna()
-    try:
-        window = px[px.index >= pd.to_datetime(since)]
-    except Exception:
-        return None
-    if len(window) < 2:
-        return None
-    days = max((window.index[-1] - window.index[0]).days, 1)
-    cum = float(window.iloc[-1] / window.iloc[0] - 1)
-    return {
-        "cumulative_pct": round(cum * 100, 2),
-        "annual_pct": round(((1 + cum) ** (365 / days) - 1) * 100, 2),
-        "from": str(window.index[0].date()),
-        "to": str(window.index[-1].date()),
-        "days": days,
-    }
 
 
 @router.get("/capm")
@@ -2007,7 +1693,7 @@ def get_capm(
         logger.warning("CAPM positions left without a live price: %s", exc)
 
     base = report_currency(base_currency)
-    bench_ccy = _benchmark_currency(benchmark)
+    bench_ccy = price_frames.benchmark_currency(benchmark)
 
     # rf must be in the report currency — see risk_free.py.
     if rf_annual is None:
@@ -2022,7 +1708,7 @@ def get_capm(
     # The benchmark's own trading days ARE the regression calendar: every
     # holding is reindexed onto it, so a Thai holiday reads as a flat day for
     # that holding instead of shifting its entire history by a row.
-    bench_close = _fetch_close_frame([benchmark], lookback)
+    bench_close = price_frames.fetch_close_frame([benchmark], lookback)
     bench_local = bench_dated = None
     bench_last_date = bench_note = None
     if not bench_close.empty and benchmark in bench_close.columns:
@@ -2034,8 +1720,8 @@ def get_capm(
                 bench_dated = bench_local
             else:
                 try:
-                    fx = _fx_close(bench_ccy, base, lookback)
-                except FxHistoryMissing:
+                    fx = price_frames.fx_close(bench_ccy, base, lookback)
+                except price_frames.FxHistoryMissing:
                     bench_note = f"no {bench_ccy}/{base} rate history"
                 else:
                     fx_ret = 0.0 if fx is None else np.log(fx.reindex(bench_local.index).ffill()).diff()
@@ -2067,7 +1753,7 @@ def get_capm(
         hedge_notional = round(market_value * beta, 2) if beta is not None else None
 
         # ── The alpha ────────────────────────────────────────────────────────
-        idx = _index_return(benchmark, (ret or {}).get("first_date"), base)
+        idx = price_frames.index_return(benchmark, (ret or {}).get("first_date"), base)
         # XIRR, not CAGR: `/returns` divides by the SUM OF EVERY BUY, so an
         # account that recycles capital is measured against a denominator it
         # never had. Dime bought 4.70M worth over time on 763k of contributed
@@ -2124,7 +1810,7 @@ def get_capm(
         "base_currency": base,
         "lookback": lookback,
         "min_days_required": _min_regression_days(lookback),
-        "min_history_days": MIN_HISTORY_DAYS,
+        "min_history_days": price_frames.MIN_HISTORY_DAYS,
         "rf_annual": rf_annual,
         "rf_source": rf_info["source"],
         "rf_series": rf_info["series"],
@@ -2305,7 +1991,7 @@ def get_risk_parity_allocation(
     # Date-aligned covariance — same reason as the risk path: pairing two
     # markets' returns by row position mixes different dates, and one short
     # history must not truncate every other holding's.
-    returns_df, _ = _aligned_returns(symbols, lookback)
+    returns_df, _ = price_frames.aligned_returns(symbols, lookback)
     valid_syms = list(returns_df.columns) if not returns_df.empty else []
     valid_idx = [i for i, s in enumerate(symbols) if s in valid_syms]
     if len(valid_idx) < 2:
@@ -2442,7 +2128,7 @@ def get_risk_balance(
     if len(value) < 2:
         return empty
 
-    returns_df, excluded = _aligned_returns(held, lookback, ccy_map=ccy, base_currency=base)
+    returns_df, excluded = price_frames.aligned_returns(held, lookback, ccy_map=ccy, base_currency=base)
     ok = set(returns_df.columns) if not returns_df.empty else set()
     units = [u for u in value if u[1] in ok]
     if len(units) < 2:
@@ -3133,7 +2819,7 @@ def _sim_beta(asset: "pd.Series", factor: "pd.Series") -> tuple[float, float, in
     df = pd.concat([asset.rename("a"), factor.rename("f")], axis=1).dropna()
     df = np.log(df / df.shift(1)).dropna().iloc[-250:]
     n = len(df)
-    if n < MIN_HISTORY_DAYS:
+    if n < price_frames.MIN_HISTORY_DAYS:
         return 1.0, 0.02, n
     var = float(df["f"].var())
     beta = float(df["a"].cov(df["f"]) / var) if var > 0 else 1.0
@@ -3164,10 +2850,10 @@ def _sim_inputs(account_id: Optional[str], fresh: bool = False) -> dict:
 
     factor_of = {r["yf_symbol"]: _sim_factor_for(r["yf_symbol"]) for r in rows}
     factors = sorted(set(factor_of.values()))
-    close = _fetch_close_frame(sorted(set(factor_of) | set(factors) | {_SIM_TH_FALLBACK}), 400)
+    close = price_frames.fetch_close_frame(sorted(set(factor_of) | set(factors) | {_SIM_TH_FALLBACK}), 400)
     th = _SIM_FACTORS["TH"]
     if th in factors and (th not in close.columns
-                          or close[th].dropna().shape[0] < MIN_HISTORY_DAYS):
+                          or close[th].dropna().shape[0] < price_frames.MIN_HISTORY_DAYS):
         factor_of = {k: (_SIM_TH_FALLBACK if v == th else v) for k, v in factor_of.items()}
         factors = sorted(set(factor_of.values()))
 
@@ -3178,7 +2864,7 @@ def _sim_inputs(account_id: Optional[str], fresh: bool = False) -> dict:
             beta, resid, n = _sim_beta(close[r["yf_symbol"]], close[f])
         else:
             beta, resid, n = 1.0, 0.02, 0
-        if n < MIN_HISTORY_DAYS:
+        if n < price_frames.MIN_HISTORY_DAYS:
             thin.append(r["symbol"])
         holdings.append(stop_sim.Holding(
             symbol=r["symbol"], value=float(r["market_value"]), price=float(r["price"]),
@@ -3186,7 +2872,7 @@ def _sim_inputs(account_id: Optional[str], fresh: bool = False) -> dict:
             factor=f, beta=beta, resid_vol=resid, key=_sim_key(r),
         ))
 
-    fr, _ = _aligned_returns([f for f in factors if f in close.columns], 252)
+    fr, _ = price_frames.aligned_returns([f for f in factors if f in close.columns], 252)
     usable = list(fr.columns)
     missing = [f for f in factors if f not in usable]
     if missing:
@@ -3389,8 +3075,8 @@ def _mc_options(lots: list[dict], keep: list[str], close: "pd.DataFrame", calend
             continue
         ccy = normalize_currency(o.get("currency") or base)
         try:
-            fx = _fx_close(ccy, base, MC_WINDOW_DAYS) if ccy != base else None
-        except FxHistoryMissing:
+            fx = price_frames.fx_close(ccy, base, MC_WINDOW_DAYS) if ccy != base else None
+        except price_frames.FxHistoryMissing:
             fx = None                   # not `ok` below: the lot goes by its delta
         try:
             expiry = date.fromisoformat(str(o.get("expiry") or "")[:10])
@@ -3463,18 +3149,18 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     factor_of = {s: _sim_factor_for(s) for s in symbols}
     extra = sorted(set(factor_of.values()) - set(symbols))
     # A joint download can come back without one of its symbols (yfinance's
-    # shared result dict, see `_fetch_close_frame`) and the frame is then cached
+    # shared result dict, see `price_frames.fetch_close_frame`) and the frame is then cached
     # for 5 min. Here that would silently drop a holding from the simulation,
     # so whatever is missing is asked for once more on its own.
-    close = _fetch_close_frame(symbols + extra, MC_WINDOW_DAYS)
+    close = price_frames.fetch_close_frame(symbols + extra, MC_WINDOW_DAYS)
     lost = [s for s in symbols + extra if s not in close.columns or not close[s].notna().any()]
     if lost and not close.empty:
-        again = _fetch_close_frame(lost, MC_WINDOW_DAYS)
+        again = price_frames.fetch_close_frame(lost, MC_WINDOW_DAYS)
         found = [s for s in lost if s in again.columns and again[s].notna().any()]
         if found:
             close = close.drop(columns=[s for s in found if s in close.columns]).join(
                 again[found], how="outer").sort_index()
-    rets, excluded = _aligned_returns(symbols + extra, MC_WINDOW_DAYS, ccy_map=ccy,
+    rets, excluded = price_frames.aligned_returns(symbols + extra, MC_WINDOW_DAYS, ccy_map=ccy,
                                       base_currency=base, common_only=False, close=close)
     keep = [s for s in symbols if s in rets.columns]
     excluded = [e for e in excluded if e["symbol"] in value]
@@ -3967,14 +3653,14 @@ def get_factor_exposure(
 
     fset = fx.factor_set(book["symbols"])
     legs = fx.tickers(fset)
-    close = _fetch_close_frame(list(dict.fromkeys(book["symbols"] + legs)), lookback)
+    close = price_frames.fetch_close_frame(list(dict.fromkeys(book["symbols"] + legs)), lookback)
     # A factor leg the book also holds (SPY, GLD, BTC-USD) must stay in its own
     # currency while the holding is translated — so the legs get their own columns.
     for t in legs:
         if not close.empty and t in close.columns:
             close = close.assign(**{_FACTOR_COL + t: close[t]})
     leg_cols = [_FACTOR_COL + t for t in legs]
-    rets, excluded = _aligned_returns(
+    rets, excluded = price_frames.aligned_returns(
         book["symbols"] + leg_cols, lookback, ccy_map=book["ccy"], base_currency=base,
         min_history=fx.MIN_HISTORY, close=close,
     )
@@ -4075,7 +3761,7 @@ def get_risk_budget(
 
     rets, excluded = (pd.DataFrame(), [])
     if book["symbols"]:
-        rets, excluded = _aligned_returns(book["symbols"], lookback, ccy_map=book["ccy"],
+        rets, excluded = price_frames.aligned_returns(book["symbols"], lookback, ccy_map=book["ccy"],
                                           base_currency=base)
     valid = list(rets.columns) if not rets.empty else []
     out["excluded"] = excluded
@@ -4274,7 +3960,7 @@ def get_var_backtest(account_id: str = Query("all")):
             ccy.setdefault(s, v.get("ccy") or "THB")
     first = pd.Timestamp(forecasts[0]["forecast_date"])
     days = max(30, int((pd.Timestamp.now() - first).days * 0.8) + 15)
-    rets, _ = _aligned_returns(sorted(ccy), days, ccy_map=ccy, base_currency="THB", min_history=1)
+    rets, _ = price_frames.aligned_returns(sorted(ccy), days, ccy_map=ccy, base_currency="THB", min_history=1)
     out = _evaluate_var_forecasts(forecasts, rets)
     out["account_id"] = account_id
     return out

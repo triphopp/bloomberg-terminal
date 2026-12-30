@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import price_frames
+
 
 @pytest.fixture()
 def risk(monkeypatch, tmp_path):
@@ -102,7 +104,7 @@ def test_non_series_input_is_rejected(risk):
 # ── Alignment engine ─────────────────────────────────────────────────────────
 
 def _patch_closes(risk, monkeypatch, frame):
-    monkeypatch.setattr(risk, "_fetch_close_frame", lambda syms, days=252: frame[
+    monkeypatch.setattr(price_frames, "fetch_close_frame", lambda syms, days=252: frame[
         [c for c in frame.columns if c in syms]
     ])
 
@@ -119,7 +121,7 @@ def test_new_listing_is_dropped_not_allowed_to_truncate(risk, monkeypatch):
     frame.loc[frame.index[-19:], "NEW"] = _prices(idx[-19:], rng.normal(0, 0.01, 19)).values
     _patch_closes(risk, monkeypatch, frame)
 
-    rets, excluded = risk._aligned_returns(["AAA", "BBB", "NEW"], 252)
+    rets, excluded = price_frames.aligned_returns(["AAA", "BBB", "NEW"], 252)
     assert list(rets.columns) == ["AAA", "BBB"]
     assert len(rets) > 200                       # the survivors keep their history
     assert excluded[0]["symbol"] == "NEW"
@@ -137,7 +139,7 @@ def test_closed_market_day_is_a_flat_day_not_a_shift(risk, monkeypatch):
     b.loc[holidays] = np.nan                     # market B shut on those days
     _patch_closes(risk, monkeypatch, pd.DataFrame({"A": a, "B": b}))
 
-    rets, _ = risk._aligned_returns(["A", "B"], 252)
+    rets, _ = price_frames.aligned_returns(["A", "B"], 252)
     # identical underlying path → still perfectly correlated after alignment
     assert rets["A"].corr(rets["B"]) > 0.98
     assert rets.index.equals(rets.dropna().index)
@@ -151,10 +153,10 @@ def test_fx_translation_adds_the_currency_move(risk, monkeypatch):
     frame = pd.DataFrame({"US": flat, "THB=X": fx})
     _patch_closes(risk, monkeypatch, frame)
 
-    native, _ = risk._aligned_returns(["US"], 120)
+    native, _ = price_frames.aligned_returns(["US"], 120)
     assert abs(native["US"].sum()) < 1e-9
 
-    translated, _ = risk._aligned_returns(
+    translated, _ = price_frames.aligned_returns(
         ["US"], 120, ccy_map={"US": "USD"}, base_currency="THB"
     )
     assert translated["US"].sum() == pytest.approx(np.log(33.0 / 30.0), abs=1e-6)
@@ -168,8 +170,8 @@ def test_base_currency_asset_is_left_alone(risk, monkeypatch):
         "THB=X": pd.Series(np.linspace(30.0, 33.0, 120), index=idx),
     })
     _patch_closes(risk, monkeypatch, frame)
-    native, _ = risk._aligned_returns(["TH.BK"], 120)
-    translated, _ = risk._aligned_returns(
+    native, _ = price_frames.aligned_returns(["TH.BK"], 120)
+    translated, _ = price_frames.aligned_returns(
         ["TH.BK"], 120, ccy_map={"TH.BK": "THB"}, base_currency="THB"
     )
     assert np.allclose(native["TH.BK"].values, translated["TH.BK"].values)
@@ -184,7 +186,7 @@ def test_crypto_weekends_do_not_define_the_equity_calendar(risk, monkeypatch):
         _prices(cidx, rng.normal(0, 0.03, 365)).rename("BTC-USD"),
     ], axis=1)
     _patch_closes(risk, monkeypatch, frame)
-    rets, _ = risk._aligned_returns(["EQ", "BTC-USD"], 252)
+    rets, _ = price_frames.aligned_returns(["EQ", "BTC-USD"], 252)
     assert (rets.index.dayofweek < 5).all()      # no weekend rows
 
 
@@ -197,16 +199,16 @@ def test_fx_close_inverts_and_crosses(risk, monkeypatch):
         "JPY=X": pd.Series(150.0, index=idx),
     })
     _patch_closes(risk, monkeypatch, frame)
-    assert risk._fx_close("USD", "USD", 60) is None
-    assert risk._fx_close("USD", "THB", 60).iloc[-1] == pytest.approx(33.0)
-    assert risk._fx_close("THB", "USD", 60).iloc[-1] == pytest.approx(1 / 33.0)
-    assert risk._fx_close("JPY", "THB", 60).iloc[-1] == pytest.approx(33.0 / 150.0)
+    assert price_frames.fx_close("USD", "USD", 60) is None
+    assert price_frames.fx_close("USD", "THB", 60).iloc[-1] == pytest.approx(33.0)
+    assert price_frames.fx_close("THB", "USD", 60).iloc[-1] == pytest.approx(1 / 33.0)
+    assert price_frames.fx_close("JPY", "THB", 60).iloc[-1] == pytest.approx(33.0 / 150.0)
 
 
 def test_benchmark_currency_by_suffix(risk):
-    assert risk._benchmark_currency("SPY") == "USD"
-    assert risk._benchmark_currency("^SET.BK") == "THB"
-    assert risk._benchmark_currency("1306.T") == "JPY"
+    assert price_frames.benchmark_currency("SPY") == "USD"
+    assert price_frames.benchmark_currency("^SET.BK") == "THB"
+    assert price_frames.benchmark_currency("1306.T") == "JPY"
 
 
 # ── Portfolio return must weight SIMPLE returns, not log returns ────────────
@@ -253,8 +255,8 @@ def test_index_return_is_measured_over_the_same_span(risk, monkeypatch):
     prices = pd.Series(np.linspace(100.0, 200.0, 400), index=idx)   # steady doubling
     _patch_closes(risk, monkeypatch, pd.DataFrame({"SPY": prices}))
 
-    full = risk._index_return("SPY", str(idx[0].date()), "USD")
-    half = risk._index_return("SPY", str(idx[200].date()), "USD")
+    full = price_frames.index_return("SPY", str(idx[0].date()), "USD")
+    half = price_frames.index_return("SPY", str(idx[200].date()), "USD")
     assert full["cumulative_pct"] > half["cumulative_pct"]
     assert full["days"] > half["days"]
     assert full["from"] == str(idx[0].date())
@@ -268,7 +270,7 @@ def test_index_return_is_measured_over_the_same_span(risk, monkeypatch):
 def test_index_return_needs_a_start_date(risk, monkeypatch):
     idx = _bdays(100)
     _patch_closes(risk, monkeypatch, pd.DataFrame({"SPY": pd.Series(100.0, index=idx)}))
-    assert risk._index_return("SPY", None, "USD") is None
+    assert price_frames.index_return("SPY", None, "USD") is None
 
 
 def test_index_return_is_translated_to_the_report_currency(risk, monkeypatch):
@@ -279,8 +281,8 @@ def test_index_return_is_translated_to_the_report_currency(risk, monkeypatch):
         "THB=X": pd.Series(np.linspace(30.0, 33.0, 200), index=idx),
     })
     _patch_closes(risk, monkeypatch, frame)
-    assert risk._index_return("SPY", str(idx[0].date()), "USD")["cumulative_pct"] == 0.0
-    thb = risk._index_return("SPY", str(idx[0].date()), "THB")
+    assert price_frames.index_return("SPY", str(idx[0].date()), "USD")["cumulative_pct"] == 0.0
+    thb = price_frames.index_return("SPY", str(idx[0].date()), "THB")
     assert thb["cumulative_pct"] == pytest.approx(10.0, abs=0.1)   # 33/30 − 1
 
 

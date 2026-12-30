@@ -11,12 +11,17 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
+import pandas as pd
+
 import account_scope
 import broker_opening
 import cash_entries
 import dividend_core
+import history_fallback
+import market_snapshots
 import nav_pipeline
 import perf_core
+import price_frames
 from db import get_db
 from portfolio_currency import convert_amount, report_currency, to_float_or_zero
 
@@ -210,12 +215,8 @@ def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any],
     (`history_fallback`). What still does not cover it is no benchmark at all: a bar
     or two carried forward would draw a flat index and call the rest "excess".
     """
-    import history_fallback
-    import pandas as pd
-    from routers import risk, stock
-
     span_days = max((datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days + 5, 30)
-    frame = risk._fetch_close_frame([symbol], span_days)
+    frame = price_frames.fetch_close_frame([symbol], span_days)
     if not frame.empty and symbol in frame.columns:
         closes = frame[symbol].dropna()
         if history_fallback.covers(closes, start, end):
@@ -223,11 +224,11 @@ def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any],
 
     period = "1y" if (datetime.now() - datetime.strptime(start, "%Y-%m-%d")).days < 350 else "2y"
     try:
-        daily = stock.get_history(symbol, period, "1d", ttl=300)
+        daily = market_snapshots.get_history(symbol, period, "1d", ttl=300)
     except Exception as exc:  # the hourly bars may still answer
         logger.warning("benchmark %s daily bars: %s", symbol, exc)
         daily = pd.DataFrame(columns=history_fallback.OHLCV)
-    filled, source = stock._fill_short_history(symbol, daily, period, "1d")
+    filled, source = history_fallback.fill(symbol, daily, period, "1d", market_snapshots.get_history)
     if source is None:
         return None, None
     closes = filled["Close"].dropna()
@@ -292,8 +293,6 @@ def index(
         return out
 
     try:
-        from routers.risk import FxHistoryMissing, _benchmark_currency, _fx_close
-
         span_days = max(
             (datetime.strptime(points[-1]["date"], "%Y-%m-%d")
              - datetime.strptime(points[0]["date"], "%Y-%m-%d")).days + 5,
@@ -301,11 +300,11 @@ def index(
         )
         series, resampled_from = _benchmark_closes(benchmark, points[0]["date"], points[-1]["date"])
         if series is not None:
-            bccy = _benchmark_currency(benchmark)
+            bccy = price_frames.benchmark_currency(benchmark)
             out["benchmark_currency"] = bccy
             # FX translation, ffill onto the snapshot days and the rebase to 100:
             # bt_core::perf::bench_rebase (or its pandas twin in perf_core).
-            fx = _fx_close(bccy, base, span_days) if bccy != base else None
+            fx = price_frames.fx_close(bccy, base, span_days) if bccy != base else None
             b = perf_core.bench_rebase([p["date"] for p in points], series, fx, out["port_twr_pct"])
             for p, v in zip(points, b["bench_index"]):
                 p["bench_index"] = v
@@ -314,7 +313,7 @@ def index(
                 out["benchmark_resampled_from"] = resampled_from
                 out["bench_pct"] = b["bench_pct"]
                 out["excess_pct"] = b["excess_pct"]
-    except FxHistoryMissing as exc:
+    except price_frames.FxHistoryMissing as exc:
         out["note"] = f"No index line: {exc}"
     except Exception:
         logger.exception("nav-index benchmark leg failed")

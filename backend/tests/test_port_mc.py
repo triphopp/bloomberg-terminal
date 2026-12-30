@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import price_frames
 import native_ext
 import port_mc as mc
 
@@ -307,7 +308,7 @@ def risk_book(monkeypatch):
             got = [s for s in got if s != "OLD"]
         return frame[got]
 
-    monkeypatch.setattr(risk, "_fetch_close_frame", fake_frame)
+    monkeypatch.setattr(price_frames, "fetch_close_frame", fake_frame)
     return risk, calls
 
 

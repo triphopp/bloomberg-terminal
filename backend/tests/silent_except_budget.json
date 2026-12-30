@@ -48,7 +48,7 @@
  "routers/polymarket_stock.py": 2,
  "routers/portfolio.py": 1,
  "routers/portfolio_v2.py": 4,
- "routers/risk.py": 2,
+ "routers/risk.py": 1,
  "routers/rotation.py": 1,
  "routers/slip_ocr.py": 2,
  "routers/stock.py": 5,
