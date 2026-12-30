@@ -1737,6 +1737,86 @@ class AppErrorsOut(_Shape):
     errors: list[AppError]
 
 
+# ── parts of a /api/calendar event ──────────────────────────────────────────
+
+
+class BriefLine(_Shape):
+    """One sentence of an earnings brief and the lines of the release it rests on."""
+
+    th: str
+    source: list[str]
+
+
+class BriefResult(_Shape):
+    key: str
+    basis: Literal["", "GAAP", "non-GAAP"]
+    name: str
+    value: str
+    prev: str = Field(description="the quarter before; empty = not in the release")
+    year_ago: str
+    guided: str = Field(description="what the release a quarter earlier guided to for this quarter; empty = nothing to compare")
+    source: list[str]
+
+
+class BriefGuidance(_Shape):
+    key: str
+    basis: Literal["", "GAAP", "non-GAAP"]
+    name: str
+    period: str
+    scope: Literal["quarter", "year", "later"]
+    value: str
+    now: str = Field(description="the same figure of the quarter just reported; empty = none")
+    also: str = Field(description="the same guidance on the other basis, when it differs")
+    source: list[str]
+
+
+class EarningsBrief(_Shape):
+    """What a company said when it reported, in Thai (backend/earnings_briefs.py)."""
+
+    symbol: str
+    filed: str
+    url: str
+    model: str
+    period: str
+    next_period: str
+    overview: list[BriefLine]
+    results: list[BriefResult]
+    guidance: list[BriefGuidance]
+    outlook: list[BriefLine]
+    watch: list[BriefLine]
+
+
+class CompanyGuided(_Shape):
+    """Before the day: what the company itself guided to for the quarter it will report."""
+
+    period: str
+    filed: str
+    url: str
+    rows: list[BriefGuidance]
+
+
+class CalMetric(_Shape):
+    """A tracked number that waits on a date of the question calendar."""
+
+    id: str
+    ref: str | None
+    title: str
+    role: str
+    thesis_id: str | None
+    period: str
+    expected: str
+    value: str | None = Field(description="null = not recorded yet")
+    verdict: str | None = Field(description="IN_LINE · ABOVE · BELOW · OFF")
+    kill: bool
+
+
+class CalNote(_Shape):
+    """A date's own note: why it is there, and what to read on the day."""
+
+    lead: str
+    reads: list[str]
+
+
 # ── /api/peers ──────────────────────────────────────────────────────────────
 
 
@@ -1884,6 +1964,7 @@ class EpsSeriesOut(_Shape):
 SCHEMAS: list[type[BaseModel]] = [
     EpsSeriesOut,
     PeersOut, CompareOut,
+    EarningsBrief, CompanyGuided, CalMetric, CalNote,
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
     ResearchOut, WorldBreadthOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,

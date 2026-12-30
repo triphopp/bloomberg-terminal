@@ -63,13 +63,13 @@ _FRED_API_BASE = "https://api.stlouisfed.org/fred/series/observations"  # JSON A
 # Combined indicator config — FRED series ID/transform + AV function/interval as fallback
 _INDICATOR_CFG: dict[str, dict] = {
     "cpi": {
-        "fred_id":    "CPIAUCSL",        "fred_xform": "yoy_pct",
+        "fred_id":    "CPIAUCNS",        "fred_xform": "yoy_pct",   # not seasonally adjusted = the y/y BLS headlines
         "av_fn":      "CPI",             "av_interval": "monthly",
     },
     # Ex food & energy — the one the Fed's own forecasts are written in. Headline
     # CPI moves on oil and groceries, which monetary policy does not reach.
     "cpi_core": {
-        "fred_id":    "CPILFESL",        "fred_xform": "yoy_pct",
+        "fred_id":    "CPILFENS",        "fred_xform": "yoy_pct",
         "av_fn":      None,              "av_interval": "monthly",
     },
     # PCE, not CPI, is the 2% target. It differs from CPI by 0.3-0.5pp most
@@ -85,8 +85,9 @@ _INDICATOR_CFG: dict[str, dict] = {
     },
     "gdp": {
         "fred_id":    "A191RL1Q225SBEA", "fred_xform": "direct",       # FRED: SAAR % change directly
-        "av_fn":      "REAL_GDP",        "av_interval": "quarterly",
-        "av_xform":   "yoy_pct_q",       # AV: level -> YoY % (same quarter vs year ago, avoids seasonal noise)
+        # Alpha Vantage only has the unadjusted level, good for a y/y — another
+        # figure under the same name. FRED down = the last one held stays.
+        "av_fn":      None,              "av_interval": "quarterly",
     },
     "unemployment": {
         "fred_id":    "UNRATE",          "fred_xform": "direct",
@@ -201,7 +202,8 @@ def _fetch_fred_raw(series_id: str) -> list[dict]:
 # Bump when _apply_transform's output changes, so the per-series disk cache
 # drops values computed by the old code instead of serving them until the TTL.
 # v2 (2026-09-28): lags by date, not by row — see _lagged.
-_XFORM_VERSION = 2
+# v3 (2026-12-27): CPI y/y from the unadjusted index, GDP never from Alpha Vantage.
+_XFORM_VERSION = 3
 
 
 def _month_key(date: str) -> int:

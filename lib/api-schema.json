@@ -632,6 +632,157 @@
         "title": "BreadthMarket",
         "type": "object"
       },
+      "BriefGuidance": {
+        "additionalProperties": false,
+        "properties": {
+          "also": {
+            "description": "the same guidance on the other basis, when it differs",
+            "title": "Also",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "",
+              "GAAP",
+              "non-GAAP"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "now": {
+            "description": "the same figure of the quarter just reported; empty = none",
+            "title": "Now",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "quarter",
+              "year",
+              "later"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "basis",
+          "name",
+          "period",
+          "scope",
+          "value",
+          "now",
+          "also",
+          "source"
+        ],
+        "title": "BriefGuidance",
+        "type": "object"
+      },
+      "BriefLine": {
+        "additionalProperties": false,
+        "description": "One sentence of an earnings brief and the lines of the release it rests on.",
+        "properties": {
+          "source": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "array"
+          },
+          "th": {
+            "title": "Th",
+            "type": "string"
+          }
+        },
+        "required": [
+          "th",
+          "source"
+        ],
+        "title": "BriefLine",
+        "type": "object"
+      },
+      "BriefResult": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "",
+              "GAAP",
+              "non-GAAP"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "guided": {
+            "description": "what the release a quarter earlier guided to for this quarter; empty = nothing to compare",
+            "title": "Guided",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prev": {
+            "description": "the quarter before; empty = not in the release",
+            "title": "Prev",
+            "type": "string"
+          },
+          "source": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "year_ago": {
+            "title": "Year Ago",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "basis",
+          "name",
+          "value",
+          "prev",
+          "year_ago",
+          "guided",
+          "source"
+        ],
+        "title": "BriefResult",
+        "type": "object"
+      },
       "BrokerBalance": {
         "additionalProperties": false,
         "properties": {
@@ -993,6 +1144,119 @@
         "title": "BrokerYearEnd",
         "type": "object"
       },
+      "CalMetric": {
+        "additionalProperties": false,
+        "description": "A tracked number that waits on a date of the question calendar.",
+        "properties": {
+          "expected": {
+            "title": "Expected",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kill": {
+            "title": "Kill",
+            "type": "boolean"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "thesis_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thesis Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = not recorded yet",
+            "title": "Value"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IN_LINE · ABOVE · BELOW · OFF",
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "title",
+          "role",
+          "thesis_id",
+          "period",
+          "expected",
+          "value",
+          "verdict",
+          "kill"
+        ],
+        "title": "CalMetric",
+        "type": "object"
+      },
+      "CalNote": {
+        "additionalProperties": false,
+        "description": "A date's own note: why it is there, and what to read on the day.",
+        "properties": {
+          "lead": {
+            "title": "Lead",
+            "type": "string"
+          },
+          "reads": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lead",
+          "reads"
+        ],
+        "title": "CalNote",
+        "type": "object"
+      },
       "CashAdjustmentOut": {
         "additionalProperties": false,
         "description": "One row of /cash/adjustments: what an EDIT of the cash balance stored.",
@@ -1175,6 +1439,39 @@
           "thin"
         ],
         "title": "ChainQuotes",
+        "type": "object"
+      },
+      "CompanyGuided": {
+        "additionalProperties": false,
+        "description": "Before the day: what the company itself guided to for the quarter it will report.",
+        "properties": {
+          "filed": {
+            "title": "Filed",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/BriefGuidance"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "filed",
+          "url",
+          "rows"
+        ],
+        "title": "CompanyGuided",
         "type": "object"
       },
       "CompareOut": {
@@ -1726,6 +2023,86 @@
           "years"
         ],
         "title": "DividendTotalsOut",
+        "type": "object"
+      },
+      "EarningsBrief": {
+        "additionalProperties": false,
+        "description": "What a company said when it reported, in Thai (backend/earnings_briefs.py).",
+        "properties": {
+          "filed": {
+            "title": "Filed",
+            "type": "string"
+          },
+          "guidance": {
+            "items": {
+              "$ref": "#/components/schemas/BriefGuidance"
+            },
+            "title": "Guidance",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "next_period": {
+            "title": "Next Period",
+            "type": "string"
+          },
+          "outlook": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Outlook",
+            "type": "array"
+          },
+          "overview": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Overview",
+            "type": "array"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BriefResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "watch": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Watch",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "filed",
+          "url",
+          "model",
+          "period",
+          "next_period",
+          "overview",
+          "results",
+          "guidance",
+          "outlook",
+          "watch"
+        ],
+        "title": "EarningsBrief",
         "type": "object"
       },
       "EpsQuarter": {

@@ -94,8 +94,7 @@
     "components/ceres/views/calendar/AddEventForm.tsx": 4,
     "components/ceres/views/calendar/DayPanel.tsx": 11,
     "components/ceres/views/calendar/FomcDotPlot.tsx": 3,
-    "components/ceres/views/calendar/GooglePanel.tsx": 5,
-    "components/ceres/views/calendar/index.tsx": 9,
+    "components/ceres/views/calendar/GooglePanel.tsx": 3,
     "components/ceres/views/check-panel.tsx": 27,
     "components/ceres/views/depth-panel.tsx": 36,
     "components/ceres/views/discover-lists.tsx": 8,
@@ -215,5 +214,5 @@
     "components/ceres/views/tail/market-events.tsx": 3,
     "components/ceres/views/webull-market-panels.tsx": 6
   },
-  "styleTotal": 4256
+  "styleTotal": 4229
 }

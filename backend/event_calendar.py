@@ -14,6 +14,10 @@ Three sources, on purpose:
 - **Data releases come from FRED** `release/dates`, which does publish future
   dates. Cached for 12h and fail-soft: a FRED outage degrades to FOMC-only with
   `releases_ok = false`, never to an exception.
+  FRED copies next year's BEA / BLS / Census dates weeks after they publish them
+  (2026-12-27: nothing past December for GDP, PCE, CPI or payrolls), so days past
+  FRED's last one come from the publisher (`publisher_dates`): BEA's own JSON, and
+  a table typed from the BLS / Census pages, which refuse scripts.
 - **Rule dates are computed** (`rule_events`): no network, so they survive a
   FRED outage. Each carries `source: "rule"` and the rule in its label — the
   publisher can still move a date (EIA around Christmas, minutes around
@@ -174,12 +178,80 @@ def _fetch_release_dates(release_id: int, start: date, end: date) -> list[str]:
     return [x["date"] for x in r.json().get("release_dates", []) if start <= _d(x["date"]) <= end]
 
 
+# ── The publisher's own schedule, where FRED has none yet ─────────────────────
+
+BEA_SCHEDULE_URL = "https://apps.bea.gov/API/signup/release_dates.json"
+BEA_RELEASES: dict[int, str] = {53: "Gross Domestic Product", 54: "Personal Income and Outlays"}
+
+# Read from the publishers' schedule pages on 2026-12-27; add a year each December.
+PUBLISHED_DATES: dict[int, tuple[str, ...]] = {
+    10: ("2027-01-13", "2027-02-11", "2027-03-10", "2027-04-13", "2027-05-12", "2027-06-10",
+         "2027-07-14", "2027-08-11", "2027-09-14", "2027-10-14", "2027-11-10", "2027-12-10"),
+    50: ("2027-01-08", "2027-02-05", "2027-03-05", "2027-04-02", "2027-05-07", "2027-06-04",
+         "2027-07-02", "2027-08-06", "2027-09-03", "2027-10-08", "2027-11-05", "2027-12-03"),
+    46: ("2027-01-14", "2027-02-12", "2027-03-12", "2027-04-14", "2027-05-13", "2027-06-11",
+         "2027-07-15", "2027-08-10", "2027-09-10", "2027-10-15", "2027-11-12", "2027-12-15"),
+    192: ("2027-01-05", "2027-02-02", "2027-03-09", "2027-03-30", "2027-05-04", "2027-06-02",
+          "2027-06-29", "2027-08-03", "2027-08-31", "2027-10-05", "2027-11-02", "2027-12-01"),
+    9: ("2027-01-15", "2027-02-17", "2027-03-16", "2027-04-16", "2027-05-14", "2027-06-16",
+        "2027-07-16", "2027-08-16", "2027-09-16", "2027-10-15", "2027-11-16", "2027-12-15"),
+}
+
+# release id → (publisher, the page a person can open)
+PUBLISHERS: dict[int, tuple[str, str]] = {
+    53: ("BEA", "https://www.bea.gov/news/schedule"),
+    54: ("BEA", "https://www.bea.gov/news/schedule"),
+    10: ("BLS", "https://www.bls.gov/schedule/news_release/cpi.htm"),
+    50: ("BLS", "https://www.bls.gov/schedule/news_release/empsit.htm"),
+    46: ("BLS", "https://www.bls.gov/schedule/news_release/ppi.htm"),
+    192: ("BLS", "https://www.bls.gov/schedule/news_release/jolts.htm"),
+    9: ("Census", "https://www.census.gov/retail/release_schedule.html"),
+}
+
+
+def _fetch_bea_schedule() -> dict[int, list[str]]:
+    r = requests.get(BEA_SCHEDULE_URL, timeout=10)
+    r.raise_for_status()
+    body = r.json()
+    # "2027-01-28T13:30:00+00:00" = 08:30 in Washington, the same day.
+    return {rid: sorted({d[:10] for d in body[name]["release_dates"]}) for rid, name in BEA_RELEASES.items()}
+
+
+def _bea_schedule() -> dict[int, list[str]]:
+    held = _cache.get("bea")
+    if held is None and _cache.get("bea_failed", ttl=1800):
+        return {}
+    if held is None:
+        try:
+            held = _fetch_bea_schedule()
+            _cache.set("bea", held)
+        except Exception as exc:  # fail-soft: FRED's dates still stand
+            logger.warning(f"BEA schedule failed: {exc}")
+            held = {}
+            _cache.set("bea_failed", True)
+    return held
+
+
+def publisher_dates(release_id: int) -> list[str]:
+    """Every date the publisher itself has announced, as far as we read it."""
+    if release_id in BEA_RELEASES:
+        return _bea_schedule().get(release_id, [])
+    return list(PUBLISHED_DATES.get(release_id, ()))
+
+
+def release_dates(release_id: int, start: date, end: date) -> list[str]:
+    """Release days in [start, end]: FRED's, then the publisher's past FRED's last."""
+    fred = _fetch_release_dates(release_id, start, end)
+    last = max(fred, default="")
+    return fred + [d for d in publisher_dates(release_id) if d > last and start <= _d(d) <= end]
+
+
 def release_events(start: date, end: date) -> tuple[list[dict], bool]:
     """FRED data releases in [start, end]. Returns (events, all_sources_ok)."""
     def one(rid: int):
         key = f"rel:{rid}:{start}:{end}"
         try:
-            return rid, _cache.get_or_set(key, lambda: _fetch_release_dates(rid, start, end))
+            return rid, _cache.get_or_set(key, lambda: release_dates(rid, start, end))
         except Exception as exc:  # fail-soft: FOMC still reported
             logger.warning(f"FRED release {rid} failed: {exc}")
             return rid, None

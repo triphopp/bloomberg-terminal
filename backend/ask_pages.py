@@ -27,6 +27,8 @@ import json
 import re
 from typing import Any, Callable
 
+import earnings_briefs
+
 SCREEN_CHARS = 24_000
 
 # Longest series a section may return, and what `points` falls back to.
@@ -177,7 +179,7 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                    "what is coming up, nearest first — macro releases (FOMC, CPI, NFP …), earnings and ex-dividend "
                    "dates of every thesis symbol and holding, the dated notes, question dates and tracked numbers "
                    "the theses are waiting on, option expiries; each with its source, whether the date is only "
-                   "estimated, and the theses it belongs to"),
+                   "estimated, the theses it belongs to, and for earnings what the company reported and guided to"),
     },
     "stock": {
         "overview": ("/api/stock/{symbol}", {},
@@ -666,7 +668,7 @@ def _calendar(data: Any, points: int) -> Any:
             out["done"] = True
         if e.get("theses"):
             out["theses"] = [t.get("symbol") for t in e["theses"]]
-        return out
+        return {**out, **earnings_briefs.short(e)}
 
     return {
         "as_of": today, "window": [data.get("start"), data.get("end")],

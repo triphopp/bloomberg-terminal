@@ -33,6 +33,8 @@ os.environ["NEWS_ARCHIVE"] = "off"
 os.environ["RS_RATING"] = "off"
 # No test reads the real themes or sends a headline to the model (macro_themes.py, theme_labels.py).
 os.environ["MACRO_THEMES"] = "off"
+# Nor an earnings release (earnings_briefs.py).
+os.environ["EARNINGS_BRIEF"] = "off"
 # No test files an option chain on this machine or the Drive (chain_store.py).
 os.environ["OPTIONS_CHAIN_STORE"] = "off"
 # No test asks the running ceres-stream for a feed: it would fetch the real site (rss.py).
@@ -110,6 +112,14 @@ def _no_real_alpaca(monkeypatch):
     import config
     monkeypatch.setattr(config, "ALPACA_API_KEY_ID", "")
     monkeypatch.setattr(config, "ALPACA_API_SECRET_KEY", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_earnings_briefs(tmp_path, monkeypatch):
+    """No test reads this machine's saved earnings briefs."""
+    import earnings_briefs
+    monkeypatch.setattr(earnings_briefs, "LOCAL_ROOT", tmp_path / "earnings-briefs")
+    earnings_briefs._held.clear()
 
 
 @pytest.fixture(autouse=True)

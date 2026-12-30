@@ -30,7 +30,7 @@ deletes what the other just added until sync brings it level.
 
 What goes up is the user's choice per category (settings.json beside the
 token). PORT — option expiries, HOLD reviews, loan payments — is off until switched on: it is
-the book, and it would sit in Google.
+the book, and it would sit in Google. `loans` sends the payment days alone.
 """
 from __future__ import annotations
 
@@ -64,7 +64,8 @@ DEFAULT_SCOPE = "https://www.googleapis.com/auth/calendar.app.created"
 CALENDAR_NAME = "ceres"
 CATEGORIES = ("MACRO", "COMPANY", "THESIS", "PORT")
 IMPACTS = ("high", "medium", "all")
-DEFAULT_SETTINGS = {"categories": ["MACRO", "COMPANY", "THESIS"], "macro_impact": "medium"}
+# `loans`: the payment days of the user's loans alone, without the rest of PORT.
+DEFAULT_SETTINGS = {"categories": ["MACRO", "COMPANY", "THESIS"], "macro_impact": "medium", "loans": False}
 
 BACK_DAYS = 7               # a missed day stays visible for a week
 DEFAULT_AHEAD_DAYS = 120
@@ -149,11 +150,16 @@ def _write(name: str, data: dict, private: bool = False) -> None:
     tmp.replace(path)
 
 
-def _remove(name: str) -> None:
+def _remove(name: str) -> bool:
+    """Gone from this machine. False (logged) when the file is still there."""
     try:
-        (token_dir() / name).unlink()
-    except (OSError, GcalError):
+        (token_dir() / name).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("google calendar: %s not deleted: %s", name, exc)
+        return False
+    except GcalError:
         pass
+    return True
 
 
 def load_token() -> Optional[dict]:
@@ -169,7 +175,7 @@ def get_settings() -> dict:
 def clean_settings(s: dict) -> dict:
     cats = [c for c in CATEGORIES if c in (s.get("categories") or [])]
     impact = s.get("macro_impact") if s.get("macro_impact") in IMPACTS else DEFAULT_SETTINGS["macro_impact"]
-    return {"categories": cats, "macro_impact": impact}
+    return {"categories": cats, "macro_impact": impact, "loans": s.get("loans") is True}
 
 
 def save_settings(s: dict) -> dict:
@@ -196,14 +202,22 @@ def _shared_file() -> Optional[Path]:
         return folder / "calendar.json"
 
 
-def shared_calendar_id() -> Optional[str]:
+def shared_calendar_id(strict: bool = False) -> Optional[str]:
+    """The calendar another machine made. `strict`: a file that is there and cannot be read
+    is an error, not "none made" — else a second calendar would be."""
     path = _shared_file()
     if path is None:
         return None
     try:
         cid = json.loads(path.read_text(encoding="utf-8")).get("calendar_id")
         return cid if isinstance(cid, str) and cid else None
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError) as exc:
+        logger.warning("google calendar: the shared calendar id was not read: %s", exc)
+        if strict:
+            raise GcalError(424, "The Drive file that names the shared calendar could not be read — "
+                                 "try again when Google Drive has synced") from exc
         return None
 
 
@@ -302,7 +316,7 @@ def _access_token_locked() -> str:
 def disconnect(delete_calendar: bool = False) -> dict:
     with _sync_lock, _token_lock:
         token = load_token()
-        deleted = False
+        deleted, revoked = False, True
         if token:
             if delete_calendar and token.get("calendar_id"):
                 try:
@@ -310,13 +324,18 @@ def disconnect(delete_calendar: bool = False) -> dict:
                     deleted = True
                 except GcalError as exc:
                     logger.warning("google calendar not deleted: %s", exc)
+            # The local copy goes regardless. 400 = Google had ended the grant already.
             try:
-                _session.post(REVOKE_URL, params={"token": token["refresh_token"]}, timeout=_TIMEOUT)
-            except requests.RequestException:
-                pass                                # the local copy goes regardless
-        _remove("token.json")
+                r = _session.post(REVOKE_URL, params={"token": token["refresh_token"]}, timeout=_TIMEOUT)
+                revoked = r.status_code in (200, 400)
+            except requests.RequestException as exc:
+                revoked = False
+                logger.warning("google calendar: the grant was not ended at Google (%s)", type(exc).__name__)
+        gone = _remove("token.json")
         _remove("state.json")
-    return {"connected": False, "calendar_deleted": deleted}
+    if not gone:
+        raise GcalError(500, "The Google token could not be deleted from this machine — still connected")
+    return {"connected": False, "calendar_deleted": deleted, "revoked": revoked}
 
 
 # ── API ──────────────────────────────────────────────────────────────────────
@@ -358,7 +377,7 @@ def _api(method: str, path: str, params: Optional[dict] = None, body: Optional[d
 def ensure_calendar() -> str:
     """This app's calendar: the one held here, else the one another machine made, else a new one."""
     token = load_token() or {}
-    for cid in (token.get("calendar_id"), shared_calendar_id()):
+    for cid in (token.get("calendar_id"), shared_calendar_id(strict=not token.get("calendar_id"))):
         if cid and _api("GET", f"/calendars/{_q(cid)}", ok_404=True) is not None:
             break
     else:
@@ -388,6 +407,8 @@ def event_id(cal_id: str) -> str:
 
 
 def wanted(e: dict, settings: dict) -> bool:
+    if e["kind"] == "LOAN" and settings.get("loans"):
+        return True
     if e["category"] not in settings["categories"]:
         return False
     if e["category"] == "MACRO":
@@ -397,6 +418,106 @@ def wanted(e: dict, settings: dict) -> bool:
         if imp == "medium" and e.get("impact") not in ("high", "medium"):
             return False
     return True
+
+
+_CAT_TH = {"MACRO": "มหภาค", "COMPANY": "บริษัท", "THESIS": "thesis", "PORT": "พอร์ต"}
+_VERDICT_TH = {"IN_LINE": "ตามคาด", "ABOVE": "สูงกว่าคาด", "BELOW": "ต่ำกว่าคาด", "OFF": "ไม่ตรงคาด"}
+RESULTS_SHOWN = 5               # the whole table is on the CAL page
+MAX_DESCRIPTION = 7500          # Google takes 8192 characters
+
+
+def _figure(name: str, value: str, *beside: tuple[str, Optional[str]]) -> str:
+    """One row of a table. A phone wraps lines and has no fixed-width type, so a row is
+    "name: value" with what it is compared with on the line under it."""
+    more = " · ".join(f"{k} {v}" for k, v in beside if v)
+    return f"• {name}: {value}" + (f"\n   {more}" if more else "")
+
+
+def _basis(r: dict) -> str:
+    return f"{r['name']} · {r['basis']}" if r.get("basis") else r["name"]
+
+
+def sections(e: dict) -> list[tuple[str, list[str]]]:
+    """What the description says as (heading, lines), the most important first: what happened,
+    the numbers a thesis waits on, the figures, the guidance, what to follow, the questions.
+    Plain text: Google rewrites HTML, and the copy would then never equal ours."""
+    out: list[tuple[str, list[str]]] = []
+    ref, brief, guided = e.get("ref") or {}, e.get("brief"), e.get("guided")
+    detail = e.get("detail") or ""
+
+    if brief:
+        out.append((f"สรุปงบ {brief['period']}".strip(), [r["th"] for r in brief["overview"]]))
+    metrics = ref.get("metrics") or []
+    if metrics:
+        out.append(("ตัวเลขที่ thesis รอ", [
+            _figure(m["title"], f"{m['value']} — " + ("ชนเส้น kill" if m["kill"] else _VERDICT_TH.get(m["verdict"], "ออกแล้ว")),
+                    ("คาดไว้", m["expected"])) if m["value"] else _figure(m["title"], f"รอ — คาดไว้ {m['expected']}")
+            for m in metrics]))
+    if brief and brief["results"]:
+        out.append(("ผลงบ", [_figure(_basis(r), r["value"], ("guidance เดิม", r["guided"]), ("ไตรมาสก่อน", r["prev"]),
+                                    ("ปีก่อน", r["year_ago"])) for r in brief["results"][:RESULTS_SHOWN]]))
+    if brief:
+        ahead = brief.get("next_period") or ""
+        rows = [_figure(_basis(g) + (f" {g['period']}" if g["period"] != ahead else ""), g["value"], ("ไตรมาสนี้", g["now"]), ("และ", g["also"]))
+                for g in brief["guidance"]]
+        out.append((f"Guidance ที่บริษัทให้ {ahead}".strip(), (rows or ["เอกสารนี้ไม่มี guidance เป็นตัวเลข"]) + [f"• {r['th']}" for r in brief["outlook"]]))
+        out.append(("ต้องตามต่อ", [f"{i}. {r['th']}" for i, r in enumerate(brief["watch"], 1)]))
+    if guided:
+        out.append((f"บริษัทเคยบอกไว้ว่า {guided['period']} จะได้".strip(),
+                    [_figure(_basis(g), g["value"], ("ไตรมาสก่อนหน้า", g["now"]), ("และ", g["also"])) for g in guided["rows"]]
+                    + [f"(จากเอกสารวันที่ {guided['filed']})"]))
+
+    # A macro release: its figures as rows instead of the one-line detail.
+    printed, expected = e.get("actual") or [], e.get("forecast") or []
+    if printed:
+        told = {f["series"]: f for f in expected}
+        out.append(("ตัวเลขที่ออก", [
+            _figure(f"{a['label']} {a['period']}".strip(), a["text"],
+                    ("คาดไว้", (told.get(a["series"]) or {}).get("text")), ("ครั้งก่อน", a["prev_text"])) for a in printed]))
+    elif expected:
+        out.append(("ค่าคาดการณ์", [_figure(f"{f['label']} {f['period']}".strip(), f["text"], ("ครั้งก่อน", f["prev_text"]))
+                                  for f in expected]
+                    + [f"(แบบจำลอง {expected[0]['source']} ณ {expected[0]['as_of']} — ไม่ใช่ consensus)"]))
+
+    note = ref.get("note") or {}
+    if note.get("lead"):
+        out.append(("", [note["lead"]]))
+    if note.get("reads"):
+        out.append(("อ่านอะไรในวันนั้น", [f"• {x}" for x in note["reads"]]))
+    if ref.get("questions"):
+        out.append(("คำถามที่รอคำตอบ", [f"• {q['ref']} {q['title']}" + (f"\n   ดู: {q['reads']}" if q["reads"] else "")
+                                      for q in ref["questions"]]))
+    if detail and not (metrics or note.get("lead") or note.get("reads")):
+        # "FRED release 10 · the terminal reads …" is for whoever debugs the source, not for a phone.
+        detail = "" if printed or expected else detail.split("FRED release")[0].rstrip(" ·")
+        if detail:
+            out.append(("", [re.sub(r"\*\*|__|^#+ ", "", detail)]))
+    return [(head, lines) for head, lines in out if lines]
+
+
+def description(e: dict) -> str:
+    """Sections with an empty line between them; the end says where it comes from."""
+    blocks = ["\n".join(([f"■ {head}"] if head else []) + lines) for head, lines in sections(e)]
+    foot = []
+    if e.get("estimated"):
+        foot.append("≈ วันประมาณ — ต้นทางยังไม่ยืนยัน")
+    for t in e.get("theses") or []:
+        foot.append(f"thesis: {t.get('symbol')} — {t.get('title')}")
+    links = [("ที่มา", e.get("source"), e.get("source_url"))]
+    told = e.get("brief") or e.get("guided")
+    if told:
+        links.append(("เอกสารงบ", "SEC EDGAR · สรุปโดย AI ตรวจตัวเลขกับเอกสารแล้ว" if e.get("brief") else "SEC EDGAR", told["url"]))
+    for label, name, url in links:
+        if name or url:
+            foot.append(f"{label}: {name or ''}".rstrip() + (f"\n{url}" if url else ""))
+    impact = {"high": "ผลต่อตลาดสูง", "medium": "ผลต่อตลาดปานกลาง", "low": "ผลต่อตลาดต่ำ"}.get(e.get("impact") or "")
+    foot.append(" · ".join(x for x in ("ceres", _CAT_TH.get(e["category"], e["category"]), e["kind"], impact) if x))
+    end = "\n".join(foot)
+    text = "\n\n".join(blocks)
+    room = MAX_DESCRIPTION - len(end) - 4
+    if len(text) > room:            # cut at a line, never through one
+        text = text[:room].rsplit("\n", 1)[0] + "\n…"
+    return f"{text}\n\n{end}" if text else end
 
 
 def event_body(e: dict) -> dict:
@@ -414,28 +535,19 @@ def event_body(e: dict) -> dict:
         summary = "≈ " + summary
     if e.get("done"):
         summary = "✓ " + summary
-    lines = [e["detail"]] if e.get("detail") else []
-    meta = [e["category"], e["kind"]] + ([f"impact {e['impact']}"] if e.get("impact") else [])
-    lines.append(" · ".join(meta))
-    if e.get("estimated"):
-        lines.append("≈ estimated date — not confirmed by the source yet")
-    for t in e.get("theses") or []:
-        lines.append(f"thesis: {t.get('symbol')} — {t.get('title')}")
-    if e.get("source"):
-        lines.append(f"source: {e['source']}")
-    if e.get("source_url"):
-        lines.append(e["source_url"])
-    lines.append("— ceres · CAL (key 7)")
     day = date.fromisoformat(e["date"][:10])
     body = {
         "summary": summary[:250],
-        "description": "\n".join(lines)[:4000],
+        "description": description(e),
         "start": {"date": day.isoformat()},
         "end": {"date": (day + timedelta(days=1)).isoformat()},
         "colorId": COLOR.get(e["category"], "8"),
         "transparency": "transparent",          # a date to know, not a meeting: never "busy"
         "status": "confirmed",
     }
+    if e["kind"] == "LOAN" and not e.get("done"):
+        # A payment is worth a word from the phone: 09:00 the day before (all-day events count back from midnight).
+        body["reminders"] = {"useDefault": False, "overrides": [{"method": "popup", "minutes": 15 * 60}]}
     body["extendedProperties"] = {"private": {"bt": "1", "bt_h": content_hash(body)}}
     return body
 

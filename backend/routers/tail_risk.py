@@ -1760,10 +1760,11 @@ def _macro_context() -> dict:
     try:
         macro = get_macro()
         ind = macro.get("indicators") or {}
+        forecasts = _forecasts(today)
         out["indicators"] = {
             k: ({"value": i.get("value"), "prev": i.get("prev"), "date": i.get("date"),
                  "released": i.get("released"), "new": bool(i.get("new")),
-                 "pending": bool(i.get("pending"))} if i else None)
+                 "pending": bool(i.get("pending")), "forecast": forecasts.get(k)} if i else None)
             for k, i in ind.items()
         }
         yc = macro.get("yield_curve") or {}
@@ -1789,6 +1790,20 @@ def _macro_context() -> dict:
                    ism_proxy_components=None, macro_ok=False)
         out["macro_read"] = _macro_read(None, None, out["oil"])
     return out
+
+
+def _forecasts(today) -> dict[str, dict]:
+    """{indicator: {"next", "last"}} — the estimates CAL shows (fred_release_dates),
+    under the names the prints table uses. Answered from what is held."""
+    import fred_release_dates
+    from routers.macro import _INDICATOR_CFG
+
+    try:
+        board = fred_release_dates.forecast_board(today)
+    except Exception as exc:
+        logger.warning(f"macro forecasts failed: {exc}")
+        return {}
+    return {k: board[c["fred_id"]] for k, c in _INDICATOR_CFG.items() if c["fred_id"] in board}
 
 
 @router.get("/macro-context")

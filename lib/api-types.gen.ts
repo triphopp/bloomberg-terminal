@@ -332,6 +332,77 @@ export interface components {
              */
             usd: "down" | "mixed" | "up";
         };
+        /** BriefGuidance */
+        BriefGuidance: {
+            /**
+             * Also
+             * @description the same guidance on the other basis, when it differs
+             */
+            also: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "" | "GAAP" | "non-GAAP";
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Now
+             * @description the same figure of the quarter just reported; empty = none
+             */
+            now: string;
+            /** Period */
+            period: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "quarter" | "year" | "later";
+            /** Source */
+            source: string[];
+            /** Value */
+            value: string;
+        };
+        /**
+         * BriefLine
+         * @description One sentence of an earnings brief and the lines of the release it rests on.
+         */
+        BriefLine: {
+            /** Source */
+            source: string[];
+            /** Th */
+            th: string;
+        };
+        /** BriefResult */
+        BriefResult: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "" | "GAAP" | "non-GAAP";
+            /**
+             * Guided
+             * @description what the release a quarter earlier guided to for this quarter; empty = nothing to compare
+             */
+            guided: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Prev
+             * @description the quarter before; empty = not in the release
+             */
+            prev: string;
+            /** Source */
+            source: string[];
+            /** Value */
+            value: string;
+            /** Year Ago */
+            year_ago: string;
+        };
         /** BrokerBalance */
         BrokerBalance: {
             /**
@@ -481,6 +552,48 @@ export interface components {
             state: "soon" | "due";
         };
         /**
+         * CalMetric
+         * @description A tracked number that waits on a date of the question calendar.
+         */
+        CalMetric: {
+            /** Expected */
+            expected: string;
+            /** Id */
+            id: string;
+            /** Kill */
+            kill: boolean;
+            /** Period */
+            period: string;
+            /** Ref */
+            ref: string | null;
+            /** Role */
+            role: string;
+            /** Thesis Id */
+            thesis_id: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Value
+             * @description null = not recorded yet
+             */
+            value: string | null;
+            /**
+             * Verdict
+             * @description IN_LINE · ABOVE · BELOW · OFF
+             */
+            verdict: string | null;
+        };
+        /**
+         * CalNote
+         * @description A date's own note: why it is there, and what to read on the day.
+         */
+        CalNote: {
+            /** Lead */
+            lead: string;
+            /** Reads */
+            reads: string[];
+        };
+        /**
          * CashAdjustmentOut
          * @description One row of /cash/adjustments: what an EDIT of the cash balance stored.
          */
@@ -546,6 +659,20 @@ export interface components {
              * @description under half of them: the minutes after the open, or a shut market
              */
             thin: boolean;
+        };
+        /**
+         * CompanyGuided
+         * @description Before the day: what the company itself guided to for the quarter it will report.
+         */
+        CompanyGuided: {
+            /** Filed */
+            filed: string;
+            /** Period */
+            period: string;
+            /** Rows */
+            rows: components["schemas"]["BriefGuidance"][];
+            /** Url */
+            url: string;
         };
         /**
          * CompareOut
@@ -774,6 +901,34 @@ export interface components {
             total: components["schemas"]["DividendAmounts"];
             /** Years */
             years: components["schemas"]["DividendPeriod"][];
+        };
+        /**
+         * EarningsBrief
+         * @description What a company said when it reported, in Thai (backend/earnings_briefs.py).
+         */
+        EarningsBrief: {
+            /** Filed */
+            filed: string;
+            /** Guidance */
+            guidance: components["schemas"]["BriefGuidance"][];
+            /** Model */
+            model: string;
+            /** Next Period */
+            next_period: string;
+            /** Outlook */
+            outlook: components["schemas"]["BriefLine"][];
+            /** Overview */
+            overview: components["schemas"]["BriefLine"][];
+            /** Period */
+            period: string;
+            /** Results */
+            results: components["schemas"]["BriefResult"][];
+            /** Symbol */
+            symbol: string;
+            /** Url */
+            url: string;
+            /** Watch */
+            watch: components["schemas"]["BriefLine"][];
         };
         /** EpsQuarter */
         EpsQuarter: {

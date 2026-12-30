@@ -43,6 +43,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 import account_scope
+import earnings_briefs
 import event_calendar as ec
 import fed_board_calendar
 import fomc_decisions
@@ -103,7 +104,8 @@ def _event(eid: str, day: str, category: str, kind: str, title: str, *, symbol: 
            impact: Optional[str] = None, estimated: bool = False, source: str = "",
            source_url: str = "", detail: str = "", done: bool = False, due: bool = False,
            theses: Optional[list[dict]] = None, ref: Optional[dict] = None,
-           tag: Optional[str] = None, actual: Optional[list[dict]] = None) -> dict:
+           tag: Optional[str] = None, actual: Optional[list[dict]] = None,
+           forecast: Optional[list[dict]] = None, forecast_note: Optional[str] = None) -> dict:
     return {
         "id": eid, "date": day, "category": category, "kind": kind, "title": title,
         "symbol": symbol, "impact": impact, "estimated": estimated,
@@ -112,6 +114,8 @@ def _event(eid: str, day: str, category: str, kind: str, title: str, *, symbol: 
         # MACRO from FRED, once its day has come: the figures it published
         # ([] = not held yet); None everywhere else.
         "actual": actual,
+        # What it was expected to print (macro_forecasts.py): GDP, CPI and PCE only.
+        "forecast": forecast, "forecast_note": forecast_note,
     }
 
 
@@ -143,21 +147,28 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
         if eid in out:  # ISM prints two reports on some days; keep them apart
             eid = f"{eid}:{hashlib.sha1(e['label'].encode()).hexdigest()[:6]}"
         rid = e.get("release_id")
+        # A coming date the publisher itself has announced is quoted from there.
+        by = ec.PUBLISHERS.get(rid) if rid and day > day0.isoformat() and day in ec.publisher_dates(rid) else None
         printed = "; ".join(
             f"{a['label']} {a['text']} ({a['period']}" + (f", prev {a['prev_text']})" if a["prev_text"] else ")")
             for a in e.get("actual") or [])
+        expected = "; ".join(
+            f"{f['label']} expected {f['text']} ({f['period']}, {f['source']} {f['as_of']}"
+            + (f", surprise {f['surprise_text']})" if f["surprise_text"] else ")")
+            for f in e.get("forecast") or [])
         out[eid] = _event(
             eid, day, "MACRO", e["kind"], e["label"], impact=e.get("impact"),
             # A rule date is the scheduled day, not the publisher's confirmation.
             estimated=e.get("source") == "rule",
-            source=e.get("source") or "",
-            source_url=(fomc_decisions.source_url(day, e.get("sep", False)) if e.get("actual")
+            source=by[0] if by else e.get("source") or "",
+            source_url=by[1] if by else (fomc_decisions.source_url(day, e.get("sep", False)) if e.get("actual")
                         else FOMC_URL) if e["kind"] == "FOMC" else
             fred_release_dates.release_url(rid) if rid else "",
-            detail=(f"{printed} · " if printed else "") + (
+            detail=(f"{printed} · " if printed else "") + (f"{expected} · " if expected else "") + (
                 (f"FRED release {rid}" + (f" · the terminal reads {', '.join(e['series'])}"
                                           if e.get("series") else "")) if rid else ""),
             actual=e.get("actual"),
+            forecast=e.get("forecast"), forecast_note=e.get("forecast_note"),
         )
 
     # Fed Board speeches / testimony / Beige Book: pulled behind the request too.
@@ -175,6 +186,8 @@ def macro_events(start: date, end: date, *, fetch: bool = True, force: bool = Fa
     return list(out.values()), {
         "ok": fred["ok"], "releases_ok": fred["ok"],
         "fred_releases": fred["releases"], "pending": fred["pending"], "failed": fred["failed"],
+        # {pull: ok | pending | error} of the expected figures (macro_forecasts.py).
+        "forecasts": fred.get("forecasts") or {},
         # FOMC meetings whose statement / dot plot is still being read.
         "fomc_pending": fomc_pending,
         "fomc_through": ec.FOMC_CALENDAR_THROUGH,
@@ -503,6 +516,29 @@ def note_events(conn, by_id: dict[str, dict], start: date, end: date) -> list[di
     return out
 
 
+def _metric_weight(mw: tuple[dict, dict]) -> tuple:
+    """What a thesis falls on first: a crossed kill line, a miss, a killer, then the rest."""
+    m, w = mw
+    r = w["reading"]
+    return (not (r and r["kill"]), not (r and r["verdict"] not in (None, "", "IN_LINE")),
+            m["role"] != "KILLER", m["ref"] or "")
+
+
+def _metric_row(m: dict, w: dict) -> dict:
+    """A tracked number under its date, in fields a table can show."""
+    r = w["reading"]
+    return {"id": m["id"], "ref": m["ref"], "title": m["title"], "role": m["role"],
+            "thesis_id": m["thesis_id"], "period": w["period"], "expected": w["expected"],
+            "value": r["value_text"] if r else None, "verdict": r["verdict"] if r else None,
+            "kill": bool(r and r["kill"])}
+
+
+def _note_parts(note: Optional[str]) -> dict:
+    """A date's own note, "why · อ่าน: this · that", as a sentence and a list of what to read."""
+    lead, _, reads = " ".join((note or "").split()).partition("อ่าน:")
+    return {"lead": _short(lead.strip(" ·"), 400), "reads": [x.strip() for x in reads.split(" · ") if x.strip()]}
+
+
 def question_date_events(conn, by_id: dict[str, dict], by_symbol: dict[str, list[dict]],
                          start: date, end: date) -> list[dict]:
     """Rows of the question calendar, with the questions and tracked numbers
@@ -535,7 +571,8 @@ def question_date_events(conn, by_id: dict[str, dict], by_symbol: dict[str, list
         for q in r["questions"]:
             link(theses, q["thesis_id"], "question")
         unread = False
-        for m, w in waits.get(r["id"], []):
+        hanging = sorted(waits.get(r["id"], []), key=_metric_weight)
+        for m, w in hanging:
             link(theses, m["thesis_id"], "metric")
             unread = unread or (w["reading"] is None and not m["retired_at"])
             bits.append(f"{m['ref']} {m['title']} — expected: {w['expected']}"
@@ -551,6 +588,7 @@ def question_date_events(conn, by_id: dict[str, dict], by_symbol: dict[str, list
             done=arrived and not r["due"] and not unread and bool(bits or r["questions"]),
             theses=list(theses.values()),
             ref={"type": "question_date", "id": r["id"], "ref": r["ref"],
+                 "note": _note_parts(r["note"]), "metrics": [_metric_row(m, w) for m, w in hanging],
                  "questions": [{"id": q["id"], "ref": q["ref"], "title": q["title"],
                                 "thesis_id": q["thesis_id"], "status": q["status"],
                                 "reads": q["reads"]}
@@ -635,7 +673,7 @@ def subscription_events(conn, start: date, end: date) -> list[dict]:
         out.append(_event(
             f"sub:{r['id']}:{c['date']}", c["date"], "PORT", "RENEWAL",
             f"{'ตัดเงินค่าสมาชิก' if r['cycle_months'] else 'จ่าย'} {_short(r['name'], 60)}",
-            detail=f"{c['price']:,.2f} {r['currency']}", source="subscriptions",
+            detail=f"{c['price']:,.2f} {r['currency']}", source="subscriptions", tag=_short(r['name'], 60),
             done=c["date"] < today.isoformat()))
     for i in cost["items"]:
         if i["renew_on"] and start.isoformat() <= i["renew_on"] <= end.isoformat():
@@ -644,7 +682,8 @@ def subscription_events(conn, start: date, end: date) -> list[dict]:
             out.append(_event(
                 f"sub:{r['id']}:{i['renew_on']}", i["renew_on"], "PORT", "RENEWAL",
                 f"ครบกำหนดต่อสมาชิก {_short(r['name'], 60)}",
-                detail=f"{i['next_price']:,.2f} {r['currency']} ถ้าต่อ", source="subscriptions"))
+                detail=f"{i['next_price']:,.2f} {r['currency']} ถ้าต่อ", source="subscriptions",
+                tag=_short(r['name'], 60)))
     return out
 
 
@@ -730,6 +769,12 @@ def build(start: date, end: date, today: Optional[date] = None, *, fetch: bool =
     rows, sources["company"] = company_events(universe, by_symbol, start, end,
                                               fetch=fetch, force=force)
     events += rows
+    try:
+        elsewhere = {u["display"].upper() for u in universe.values() if "." in u["symbol"]}
+        sources["briefs"] = earnings_briefs.attach(events, today, fetch=fetch, elsewhere=elsewhere)
+    except Exception as exc:  # noqa: BLE001 — the dates stand without the summaries
+        logger.warning("earnings briefs: %s", exc)
+        sources["briefs"] = {"ok": False, "error": type(exc).__name__}
 
     for e in events:
         e["days_until"] = (_d(e["date"]) - today).days
@@ -768,12 +813,20 @@ FIELDS = {
     "kind": "what it is inside the category (CPI, FOMC, FEDSPEAK, TESTIMONY, BEIGE, EARNINGS, DIVIDEND, NOTE, QDATE, TRACK, EXPIRY, REVIEW, RENEWAL, LOAN, …). "
             "FEDSPEAK / TESTIMONY = a Fed Board member (Chair, Vice Chair, Governor) speaking or before Congress; "
             "the twelve Reserve Bank presidents are NOT on this calendar",
-    "tag": "sub-kind: a note's kind (CATALYST, RISK, …), a question date's kind (EARNINGS, FILING, …), a metric's role, "
+    "tag": "sub-kind: a note's kind (CATALYST, RISK, …), a question date's kind (EARNINGS, FILING, …), a metric's role, a charge's name, "
            "a Fed speaker's surname (kind=COOK finds Cook's appearances)",
     "estimated": "true = the date is not announced by its publisher (a rule, Yahoo's calendar, an agent's estimate) — say so when quoting it",
     "impact": "MACRO only: high / medium / low",
     "source": "where the date came from; `source_url` when there is a link",
+    "actual": "MACRO releases whose day has come: the figures as first printed that day",
+    "forecast": "GDP, CPI and PCE only: what the figure was expected to be, by the last estimate made before the day — a Fed Bank's model "
+                "(Atlanta Fed GDPNow, Cleveland Fed nowcast), NOT the economists' consensus. `miss` = how far that source usually ends "
+                "from the first print; `surprise` = printed minus expected",
+    "forecast_note": "why there is no number: revision = the period is already out (2nd / 3rd GDP estimate) · not_started = no estimate for that period yet",
     "detail": "what hangs on the date: the note's body, the tracked numbers and their forecasts, a dividend amount",
+    "earnings_brief": "EARNINGS of a US filer that has reported: its own release told in Thai — results, guidance given, what to follow. "
+                      "Written by a model and checked line by line against the release at source_url; quote figures from there",
+    "company_guidance": "EARNINGS still ahead: what the company itself guided to for that quarter in its last release",
     "due": "true = the day has come and something linked to it has not been read since",
     "done": "true = the day has passed and what waited on it was dealt with",
     "theses": "the theses the event belongs to, and `via` — note, question, metric or symbol",
@@ -791,7 +844,8 @@ RULES = [
 def _brief(e: dict) -> dict:
     """One event without what is empty: None, "", False and [] are left out."""
     out = {k: v for k, v in e.items()
-           if k not in ("theses", "ref") and v not in (None, "", False) and v != []}
+           if k not in ("theses", "ref", "brief", "guided", "brief_state") and v not in (None, "", False) and v != []}
+    out.update(earnings_briefs.short(e))
     if e.get("theses"):
         out["theses"] = [{"id": t["id"], "symbol": t["symbol"], "via": t.get("via")} for t in e["theses"]]
     ref = e.get("ref")

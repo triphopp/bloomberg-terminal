@@ -14,6 +14,7 @@ import event_calendar as ec
 @pytest.fixture(autouse=True)
 def _fresh_cache(monkeypatch):
     monkeypatch.setattr(ec, "_cache", ec.TTLCache(ttl=60))
+    monkeypatch.setattr(ec, "_fetch_bea_schedule", lambda: {})
 
 
 def _fake_fred(dates_by_release):
@@ -159,3 +160,20 @@ def test_macro_context_marks_itself_uncounted(monkeypatch):
     assert out["fed"] == {"rate": 4.1, "stance": "CUTTING"}
     assert "series" not in out["indicators"]["cpi"]
     assert out["calendar"]["next_fomc"]["date"] >= "2026-01-28"
+
+
+def test_the_publisher_goes_on_where_fred_stops(monkeypatch):
+    monkeypatch.setattr(ec, "_fetch_bea_schedule", lambda: {
+        53: ["2026-12-22", "2026-12-23", "2027-01-28"], 54: []})
+    monkeypatch.setattr(ec, "_fetch_release_dates", _fake_fred({53: ["2026-12-23"]}))
+    # Only past FRED's last date: the publisher's 12-22 is not added beside FRED's 12-23.
+    assert ec.release_dates(53, date(2026, 12, 1), date(2027, 2, 1)) == ["2026-12-23", "2027-01-28"]
+    assert ec.release_dates(10, date(2027, 1, 1), date(2027, 1, 31)) == ["2027-01-13"]
+
+
+def test_bea_down_leaves_freds_dates(monkeypatch):
+    def boom():
+        raise RuntimeError("down")
+    monkeypatch.setattr(ec, "_fetch_bea_schedule", boom)
+    monkeypatch.setattr(ec, "_fetch_release_dates", _fake_fred({53: ["2026-12-23"]}))
+    assert ec.release_dates(53, date(2026, 12, 1), date(2027, 2, 1)) == ["2026-12-23"]

@@ -15,7 +15,12 @@ export interface GcalStatus {
   shared_calendar: boolean;
   connected_at: number | null;
   scope: string;
-  settings: { categories: CalCategory[]; macro_impact: "high" | "medium" | "all" };
+  settings: {
+    categories: CalCategory[];
+    macro_impact: "high" | "medium" | "all";
+    /** The days loans are paid, alone — with PORT on they go up anyway. */
+    loans: boolean;
+  };
   last_sync: {
     at: number;
     ok: boolean;
@@ -69,7 +74,7 @@ async function errorText(r: Response): Promise<string> {
 }
 
 /** CAL → Google Calendar: connect, what goes up, push now. One way — nothing comes back. */
-export function GooglePanel({ colors }: { colors: Colors }) {
+export function GooglePanel({ colors, size = "text-[9px]" }: { colors: Colors; size?: string }) {
   const qc = useQueryClient();
   const { data: st, isError } = useGcalStatus(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -144,14 +149,24 @@ export function GooglePanel({ colors }: { colors: Colors }) {
     void run("disconnect", async () => {
       const r = await fetch(`/api/gcal/disconnect?delete_calendar=${drop}`, { method: "POST" });
       if (!r.ok) throw new Error(await errorText(r));
-      setMsg({ text: drop ? "เลิกเชื่อมและลบปฏิทินแล้ว" : "เลิกเชื่อมแล้ว — ปฏิทินยังอยู่ใน Google" });
+      const d = (await r.json()) as { calendar_deleted: boolean; revoked?: boolean };
+      const kept = drop
+        ? "ลบปฏิทินใน Google ไม่สำเร็จ ต้องลบเองใน Google Calendar"
+        : "ปฏิทินยังอยู่ใน Google";
+      setMsg({
+        text:
+          (d.calendar_deleted ? "เลิกเชื่อมและลบปฏิทินแล้ว" : `เลิกเชื่อมแล้ว — ${kept}`) +
+          (d.revoked === false
+            ? " · Google ยังไม่ได้ถอนสิทธิ์ ถอนได้ที่ myaccount.google.com/permissions"
+            : ""),
+      });
     });
   };
 
   const dim = { color: colors.textSecondary };
   const chip =
     "text-[9px] px-1.5 py-0.5 font-bold whitespace-nowrap hover:opacity-80 disabled:opacity-40";
-  const sep = <span style={{ color: colors.border }}>│</span>;
+  const row = "flex items-center flex-wrap gap-x-1";
 
   let body: React.ReactNode;
   if (isError || !st) {
@@ -163,10 +178,8 @@ export function GooglePanel({ colors }: { colors: Colors }) {
   } else if (!st.configured) {
     body = (
       <span style={dim}>
-        ยังไม่ได้ตั้งค่า — ใส่ <code>GOOGLE_CALENDAR_CLIENT_ID</code> และ{" "}
-        <code>GOOGLE_CALENDAR_CLIENT_SECRET</code> (OAuth client แบบ Desktop app, เปิด Google
-        Calendar API) ใน <code>backend/.env</code> แล้ว restart backend — ขั้นตอนอยู่ใน{" "}
-        <code>backend/.env.example</code>
+        ยังไม่ได้ตั้งค่า — ใส่ client id และ secret ของ Google Calendar (OAuth client แบบ Desktop app, เปิด
+        Google Calendar API) ที่ SETTINGS → API key — ขั้นตอนอยู่ใน <code>backend/.env.example</code>
       </span>
     );
   } else if (!st.connected) {
@@ -193,42 +206,55 @@ export function GooglePanel({ colors }: { colors: Colors }) {
     const last = st.last_sync;
     body = (
       <>
-        <span className="font-bold" style={{ color: "#4ade80" }}>
-          ● เชื่อมแล้ว
-        </span>
-        {sep}
-        <span style={dim}>ส่งขึ้น</span>
-        {CATEGORIES.map((c) => {
-          const active = s.categories.includes(c);
-          return (
-            <button
-              type="button"
-              key={c}
-              aria-pressed={active}
-              className={`${chip} flex items-center gap-1`}
-              style={{ color: active ? CAT_COLOR[c] : colors.textDimmed }}
-              disabled={busy !== null}
-              title={
-                c === "PORT"
-                  ? "วันหมดอายุ option, HOLD review วันจ่ายต้นทุนการลงทุน และวันจ่ายเงินกู้ — ข้อมูลพอร์ตจะไปอยู่ใน Google"
-                  : undefined
-              }
-              onClick={() =>
-                void save({
-                  ...s,
-                  categories: active ? s.categories.filter((x) => x !== c) : [...s.categories, c],
-                })
-              }
-            >
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: CAT_COLOR[c] }} />
-              {CAT_LABEL[c]}
-            </button>
-          );
-        })}
+        <div className={row}>
+          <span className="w-[56px] text-bb-text-sec">ส่งขึ้น</span>
+          {CATEGORIES.map((c) => {
+            const active = s.categories.includes(c);
+            return (
+              <button
+                type="button"
+                key={c}
+                aria-pressed={active}
+                className={`${chip} flex items-center gap-1`}
+                style={{ color: active ? CAT_COLOR[c] : colors.textDimmed }}
+                disabled={busy !== null}
+                title={
+                  c === "PORT"
+                    ? "วันหมดอายุ option, HOLD review วันตัดเงินค่าสมาชิก และวันจ่ายเงินกู้ — ข้อมูลพอร์ตจะไปอยู่ใน Google"
+                    : undefined
+                }
+                onClick={() =>
+                  void save({
+                    ...s,
+                    categories: active ? s.categories.filter((x) => x !== c) : [...s.categories, c],
+                  })
+                }
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: CAT_COLOR[c] }} />
+                {CAT_LABEL[c]}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            aria-pressed={s.loans || s.categories.includes("PORT")}
+            className={`${chip} ${
+              s.loans || s.categories.includes("PORT") ? "text-bb-accent" : "text-bb-text-dim"
+            }`}
+            disabled={busy !== null || s.categories.includes("PORT")}
+            title={
+              s.categories.includes("PORT")
+                ? "ส่งไปพร้อมหมวดพอร์ตอยู่แล้ว"
+                : "ส่งเฉพาะวันจ่ายเงินกู้ และเตือนในมือถือ 9 โมงเช้าของวันก่อนหน้า — ชื่อเงินกู้และยอดจ่ายจะไปอยู่ใน Google"
+            }
+            onClick={() => void save({ ...s, loans: !s.loans })}
+          >
+            วันจ่ายเงินกู้
+          </button>
+        </div>
         {s.categories.includes("MACRO") && (
-          <>
-            {sep}
-            <span style={dim}>มหภาค</span>
+          <div className={row}>
+            <span className="w-[56px] text-bb-text-sec">มหภาค</span>
             {IMPACT.map(([id, text]) => (
               <button
                 type="button"
@@ -242,20 +268,10 @@ export function GooglePanel({ colors }: { colors: Colors }) {
                 {text}
               </button>
             ))}
-          </>
+          </div>
         )}
-        {sep}
-        <button
-          type="button"
-          className={chip}
-          style={{ color: colors.accent }}
-          disabled={busy !== null}
-          onClick={() => void syncNow()}
-        >
-          {busy === "sync" ? "กำลังส่ง…" : "SYNC NOW"}
-        </button>
-        <span
-          style={last && !last.ok ? { color: "#f87171" } : dim}
+        <div
+          className={last && !last.ok ? "text-bb-down-soft" : "text-bb-text-sec"}
           title={
             last?.error ??
             `ช่วง ${st.window_days[0]} วันก่อน ถึง ${st.window_days[1]} วันข้างหน้า · ส่งเองทุกรอบของ calendar scheduler`
@@ -266,29 +282,38 @@ export function GooglePanel({ colors }: { colors: Colors }) {
               ? `ส่งล่าสุด ${ago(last.at)} · ${last.events ?? 0} เหตุการณ์${last.requests != null ? ` · ${last.requests} req` : ""}`
               : `ส่งล่าสุดพลาด ${ago(last.at)}: ${last.error ?? ""}`
             : "ยังไม่เคยส่ง"}
-        </span>
-        <span className="flex-1" />
-        <button
-          type="button"
-          className={chip}
-          style={dim}
-          disabled={busy !== null}
-          onClick={disconnect}
-        >
-          DISCONNECT
-        </button>
+        </div>
+        <div className={row}>
+          <button
+            type="button"
+            className={chip}
+            style={{ color: colors.accent }}
+            disabled={busy !== null}
+            onClick={() => void syncNow()}
+          >
+            {busy === "sync" ? "กำลังส่ง…" : "SYNC NOW"}
+          </button>
+          <span className="flex-1" />
+          <button
+            type="button"
+            className={chip}
+            style={dim}
+            disabled={busy !== null}
+            onClick={disconnect}
+          >
+            DISCONNECT
+          </button>
+        </div>
       </>
     );
   }
 
   return (
-    <div
-      className="shrink-0 px-2 py-0.5 border-b flex items-center flex-wrap gap-x-2 text-[9px]"
-      style={{ borderColor: colors.border }}
-    >
-      <span className="font-bold" style={{ color: colors.text }}>
-        GOOGLE CALENDAR
-      </span>
+    <div className={`flex flex-col gap-1 ${size}`}>
+      <div className="flex items-baseline justify-between">
+        <span className="font-bold text-bb-text">GOOGLE CALENDAR</span>
+        {st?.connected && <span className="text-bb-up-soft">● เชื่อมแล้ว</span>}
+      </div>
       {body}
       {msg && <span style={{ color: msg.bad ? "#f87171" : colors.textSecondary }}>{msg.text}</span>}
     </div>
