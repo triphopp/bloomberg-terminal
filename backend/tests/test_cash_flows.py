@@ -11,6 +11,8 @@ import importlib
 import pytest
 from fastapi import HTTPException
 
+from routers import cash
+
 
 @pytest.fixture()
 def pv2(tmp_path, monkeypatch):
@@ -41,8 +43,8 @@ def _cash(mod):
 
 def test_withdraw_reduces_invested_and_cash(pv2):
     mod, _ = pv2
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-01", flow_type="DEPOSIT", amount=100000))
-    r = mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-01", flow_type="WITHDRAW", amount=30000))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-01", flow_type="DEPOSIT", amount=100000))
+    r = cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-01", flow_type="WITHDRAW", amount=30000))
     assert r["investment"] == -30000
     a = _cash(mod)
     assert a["total_invested"] == 70000
@@ -51,15 +53,15 @@ def test_withdraw_reduces_invested_and_cash(pv2):
 
 def test_list_labels_every_direction(pv2):
     mod, db = pv2
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-01", flow_type="deposit", amount=500))
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-02", flow_type="WITHDRAW", amount=200))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-01", flow_type="deposit", amount=500))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-02", flow_type="WITHDRAW", amount=200))
     # legacy row: a withdrawal known only by its sign
     with db.get_db() as conn:
         conn.execute(
             "INSERT INTO cash_ledger (id, account_id, date, income, investment) "
             "VALUES ('old', 'acc', '2025-12-01', 50, -50)"
         )
-    types = {r["date"]: r["flow_type"] for r in mod.list_cash(account_id="acc")}
+    types = {r["date"]: r["flow_type"] for r in cash.list_cash(account_id="acc")}
     assert types == {"2026-01-01": "DEPOSIT", "2026-01-02": "WITHDRAW", "2025-12-01": "WITHDRAW"}
 
 
@@ -71,21 +73,21 @@ def test_list_labels_every_direction(pv2):
 def test_rejects_bad_flow(pv2, kw):
     mod, _ = pv2
     with pytest.raises(HTTPException) as e:
-        mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-01", **kw))
+        cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-01", **kw))
     assert e.value.status_code == 400
 
 
 def test_unknown_account_rejected(pv2):
     mod, _ = pv2
     with pytest.raises(HTTPException) as e:
-        mod.add_cash(mod.CashIn(account_id="nope", date="2026-01-01", flow_type="DEPOSIT", amount=1))
+        cash.add_cash(cash.CashIn(account_id="nope", date="2026-01-01", flow_type="DEPOSIT", amount=1))
     assert e.value.status_code == 404
 
 
 def test_edit_flips_direction(pv2):
     mod, _ = pv2
-    r = mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-01", flow_type="DEPOSIT", amount=1000))
-    mod.update_cash(r["id"], mod.CashIn(account_id="acc", date="2026-01-01", flow_type="WITHDRAW", amount=1000))
+    r = cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-01", flow_type="DEPOSIT", amount=1000))
+    cash.update_cash(r["id"], cash.CashIn(account_id="acc", date="2026-01-01", flow_type="WITHDRAW", amount=1000))
     assert _cash(mod)["total_invested"] == -1000
 
 
@@ -93,17 +95,17 @@ def test_transfer_leg_cannot_be_edited_alone(pv2):
     mod, db = pv2
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('b', 'B', 'THB')")
-    t = mod.transfer_cash(mod.CashTransferIn(from_account_id="acc", to_account_id="b",
+    t = cash.transfer_cash(cash.CashTransferIn(from_account_id="acc", to_account_id="b",
                                              date="2026-01-01", amount=100))
     with pytest.raises(HTTPException) as e:
-        mod.update_cash(t["ids"][0], mod.CashIn(account_id="acc", date="2026-01-01",
+        cash.update_cash(t["ids"][0], cash.CashIn(account_id="acc", date="2026-01-01",
                                                 flow_type="WITHDRAW", amount=999))
     assert e.value.status_code == 409
 
 
 def test_legacy_two_column_post_still_works(pv2):
     mod, _ = pv2
-    r = mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-01", income=10, investment=10))
+    r = cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-01", income=10, investment=10))
     assert r["entry_type"] == "CASH"
     assert _cash(mod)["total_invested"] == 10
 
@@ -112,5 +114,5 @@ def test_empty_row_rejected(pv2):
     """What an old client (or a new client on an old server) produces: no amount."""
     mod, _ = pv2
     with pytest.raises(HTTPException) as e:
-        mod.add_cash(mod.CashIn(account_id="acc", date="2026-01-01"))
+        cash.add_cash(cash.CashIn(account_id="acc", date="2026-01-01"))
     assert e.value.status_code == 400

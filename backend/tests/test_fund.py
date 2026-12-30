@@ -297,10 +297,12 @@ def test_an_agent_reads_but_does_not_record_money(fx):
 
 def _client(fx):
     import book_guard
+    from routers import cash
     importlib.reload(book_guard)
     importlib.reload(fx.pv2)
     app = FastAPI()
     app.include_router(fx.pv2.router)
+    app.include_router(cash.router)
     return TestClient(app)
 
 

@@ -51,7 +51,7 @@ def book(tmp_path, monkeypatch):
     importlib.reload(portfolio_options)
     import routers.portfolio_v2 as pv2
     importlib.reload(pv2)
-    from routers import dividends
+    from routers import cash, dividends
     import routers.trade_history as th
     importlib.reload(th)
     import routers.risk as risk
@@ -71,7 +71,7 @@ def book(tmp_path, monkeypatch):
     import routers.ledger as ledger_router
     importlib.reload(ledger_router)
     return {"db": db, "pv2": pv2, "th": th, "risk": risk, "ledger": ledger, "ledger_router": ledger_router,
-            "journal": trade_journal, "dividends": dividends}
+            "journal": trade_journal, "dividends": dividends, "cash": cash}
 
 
 def _account(conn, account_id, currency, fund_id=None):
@@ -122,13 +122,13 @@ def _with_conn(mods, fn):
 
 
 def _probes(mods):
-    pv2, th, risk, dividends = mods["pv2"], mods["th"], mods["risk"], mods["dividends"]
+    pv2, th, risk, dividends, cash = (mods[k] for k in ("pv2", "th", "risk", "dividends", "cash"))
     return {
         "accounts": lambda s: _call(pv2.list_accounts, account_id=s),
         "summary": lambda s: _call(pv2.get_summary, account_id=s),
         "trades": lambda s: _call(pv2.list_trades, account_id=s),
-        "cash": lambda s: _call(pv2.list_cash, account_id=s),
-        "cash_adjustments": lambda s: _call(pv2.list_cash_adjustments, account_id=s),
+        "cash": lambda s: _call(cash.list_cash, account_id=s),
+        "cash_adjustments": lambda s: _call(cash.list_cash_adjustments, account_id=s),
         "dividends": lambda s: _call(dividends.list_dividends, account_id=s),
         "dividend_totals": lambda s: _call(dividends.get_dividend_totals, account_id=s),
         "dividend_reinvest": lambda s: _call(dividends.get_dividend_reinvest, account_id=s),
@@ -225,8 +225,8 @@ def test_the_fund_scope_holds_the_fund_and_only_the_fund(book):
     trades = _call(pv2.list_trades, account_id=scope)
     rows = trades["trades"] if isinstance(trades, dict) else trades
     assert sorted(r["id"] for r in rows) == ["closed-f1", "closed-f2", "open-f1", "open-f2"]
-    assert sorted(r["id"] for r in _call(pv2.list_cash, account_id=scope)) == ["cash-f1", "cash-f2"]
-    assert sorted(r["id"] for r in _call(pv2.list_cash_adjustments, account_id=scope)) == ["adj-f1", "adj-f2"]
+    assert sorted(r["id"] for r in _call(book["cash"].list_cash, account_id=scope)) == ["cash-f1", "cash-f2"]
+    assert sorted(r["id"] for r in _call(book["cash"].list_cash_adjustments, account_id=scope)) == ["adj-f1", "adj-f2"]
     divs = _call(book["dividends"].list_dividends, account_id=scope)
     divs = divs["dividends"] if isinstance(divs, dict) else divs
     assert sorted(r["id"] for r in divs) == ["div-f1", "div-f2"]
@@ -237,13 +237,13 @@ def test_the_fund_scope_holds_the_fund_and_only_the_fund(book):
 
 def test_one_account_is_still_one_account(book):
     _add_fund(book["db"])
-    pv2 = book["pv2"]
-    rows = _call(pv2.list_cash, account_id="kongsi-th")
+    cash = book["cash"]
+    rows = _call(cash.list_cash, account_id="kongsi-th")
     assert [r["id"] for r in rows] == ["cash-f1"]
-    rows = _call(pv2.list_cash, account_id="finansia")
+    rows = _call(cash.list_cash, account_id="finansia")
     assert [r["id"] for r in rows] == ["cash-p1"]
 
 
 def test_a_fund_that_does_not_exist_is_empty_not_everything(book):
     _add_fund(book["db"])
-    assert _call(book["pv2"].list_cash, account_id="fund:nope") == []
+    assert _call(book["cash"].list_cash, account_id="fund:nope") == []

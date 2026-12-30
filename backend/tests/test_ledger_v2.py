@@ -14,6 +14,8 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from routers import cash
+
 TODAY = date.today().isoformat()
 
 
@@ -201,7 +203,7 @@ def _buy(pv2, **kw):
 
 def test_shadow_projects_every_legacy_write_in_the_same_transaction(env):
     db, L, pv2 = env
-    pv2.add_cash(pv2.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
+    cash.add_cash(cash.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
     with db.get_db() as c:
         out = L.set_mode(c, "fin", "SHADOW")
     assert out["projection"]["post"] == 1
@@ -219,7 +221,7 @@ def test_shadow_projects_every_legacy_write_in_the_same_transaction(env):
 
 def test_shadow_refuses_a_legacy_edit_into_a_closed_period(env):
     db, L, pv2 = env
-    pv2.add_cash(pv2.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
+    cash.add_cash(cash.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
     with db.get_db() as c:
         L.set_mode(c, "fin", "SHADOW")
     tid = _buy(pv2)["id"]
@@ -277,7 +279,7 @@ def test_http_correction_header_and_409(env):
     app.add_exception_handler(L.LedgerError, lambda req, exc: JSONResponse(status_code=exc.status,
                                                                            content=exc.as_dict()))
     client = TestClient(app)
-    pv2.add_cash(pv2.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
+    cash.add_cash(cash.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
     assert client.put("/api/v2/ledger/accounts/fin/mode", json={"mode": "SHADOW"}).status_code == 200
     tid = _buy(pv2)["id"]
     r = client.post("/api/v2/ledger/close", json={"account_id": "fin", "wallet": "THB", "as_of": D2,
@@ -390,7 +392,7 @@ def test_a_move_sent_twice_is_booked_once(env):
 # ── cutover: start from a statement, not from history ────────────────────────
 def test_cutover_starts_from_opening_and_flags_later_history_edits(env):
     db, L, pv2 = env
-    pv2.add_cash(pv2.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
+    cash.add_cash(cash.CashIn(account_id="fin", date=D1, flow_type="DEPOSIT", amount=100000))
     tid = _buy(pv2)["id"]  # dated D1, before the cutover
     with db.get_db() as c:
         out = L.set_mode(c, "fin", "SHADOW", cutover_date=D2)
@@ -473,8 +475,8 @@ def test_deposit_goes_to_the_chosen_thb_wallet(env):
         _dime_wallets(L, c)
         L.set_wallet(c, "dime", "BANK", "THB")
         L.set_mode(c, "dime", "SHADOW", cutover_date=D1)
-    pv2.add_cash(pv2.CashIn(account_id="dime", date=D2, flow_type="DEPOSIT", amount=1000, wallet="BANK"))
-    pv2.add_cash(pv2.CashIn(account_id="dime", date=D2, flow_type="DEPOSIT", amount=500))
+    cash.add_cash(cash.CashIn(account_id="dime", date=D2, flow_type="DEPOSIT", amount=1000, wallet="BANK"))
+    cash.add_cash(cash.CashIn(account_id="dime", date=D2, flow_type="DEPOSIT", amount=500))
     with db.get_db() as c:
         assert {b["wallet"]: b["balance"] for b in L.balances(c, "dime")} == {"BANK": "1000", "SAVE": "500"}
 

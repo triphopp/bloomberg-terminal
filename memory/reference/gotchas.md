@@ -476,7 +476,7 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | BOT API calls | `backend/routers/bot.py` | `_bot_get()` helper |
 | SEC old portal routes | `backend/routers/sec.py` | — |
 | SEC new portal routes | `backend/routers/sec_v2.py` | 52 routes |
-| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` |
+| Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` |
 | Risk metrics (VaR/CVaR) | `backend/routers/risk.py` | — |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 

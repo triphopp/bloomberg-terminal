@@ -9,6 +9,8 @@ import json
 
 import pytest
 
+from routers import cash
+
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
@@ -93,8 +95,8 @@ def test_reason_is_attached_and_cleared(env):
 
 def test_reconcile_and_undo_are_logged_and_listed(env):
     mod, db = env
-    res = mod.reconcile_cash(mod.CashReconcileIn(account_id="acc", actual_balance=500, note="broker stmt"))
-    mod.delete_cash_adjustment(res["id"])
+    res = cash.reconcile_cash(cash.CashReconcileIn(account_id="acc", actual_balance=500, note="broker stmt"))
+    cash.delete_cash_adjustment(res["id"])
 
     out = mod.list_audit_events(account_id="acc", table_name="cash_adjustments",
                                 row_id=None, action=None, before=None, limit=50)

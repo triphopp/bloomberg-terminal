@@ -8,6 +8,8 @@ from datetime import date
 
 import pytest
 
+from routers import cash
+
 O = "2026-06-01"        # Monday: the opening day
 BEFORE = "2026-05-04"
 AFTER = "2026-06-02"
@@ -321,9 +323,9 @@ def test_the_opening_is_not_undone_by_a_side_door(env):
             L.reverse(c, eid, "no")
         adj = c.execute("SELECT id FROM cash_adjustments").fetchone()[0]
     with pytest.raises(HTTPException):
-        pv2.delete_cash_adjustment(adj)
+        cash.delete_cash_adjustment(adj)
     with pytest.raises(HTTPException):
-        pv2.reconcile_cash(pv2.CashReconcileIn(account_id="us", actual_balance=1, currency="THB", note="x",
+        cash.reconcile_cash(cash.CashReconcileIn(account_id="us", actual_balance=1, currency="THB", note="x",
                                                category="BROKER_OPENING"))
 
 

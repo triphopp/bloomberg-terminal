@@ -11,6 +11,8 @@ import sqlite3
 
 import pytest
 
+from routers import cash
+
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
@@ -124,7 +126,7 @@ def test_cash_check_ignores_same_day_trades_typed_after_the_target(env):
 
 def test_withdrawal_is_a_cash_event(env):
     mod, db, lb = env
-    mod.add_cash(mod.CashIn(account_id="acc", date="2026-02-02", flow_type="WITHDRAW", amount=300))
+    cash.add_cash(cash.CashIn(account_id="acc", date="2026-02-02", flow_type="WITHDRAW", amount=300))
     ev = [e for e in _events(db, lb)["events"] if e.type == "WITHDRAW"]
     assert [(e.net_cash, e.currency) for e in ev] == [(-300, "THB")]
 

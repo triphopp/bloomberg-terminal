@@ -9,6 +9,8 @@ import importlib
 
 import pytest
 
+from routers import cash
+
 
 @pytest.fixture()
 def pv2(tmp_path, monkeypatch):
@@ -58,7 +60,7 @@ def test_derived_cash_without_adjustment(pv2):
 
 def test_reconcile_stores_offset_and_keeps_deriving(pv2):
     mod, db = pv2
-    res = mod.reconcile_cash(mod.CashReconcileIn(
+    res = cash.reconcile_cash(cash.CashReconcileIn(
         account_id="acc", actual_balance=69500, currency="THB", date="2026-02-01", note="fees",
     ))
     assert res["amount"] == -500
@@ -78,14 +80,14 @@ def test_reconcile_stores_offset_and_keeps_deriving(pv2):
     assert _acct(s)["cash_base"] == pytest.approx(102500)
 
     # A second reconcile stacks on the first rather than replacing it.
-    res = mod.reconcile_cash(mod.CashReconcileIn(
+    res = cash.reconcile_cash(cash.CashReconcileIn(
         account_id="acc", actual_balance=102000, currency="THB",
     ))
     assert res["amount"] == -500
     assert mod.get_summary(base_currency="THB")["accounts"][0]["cash_base"] == 102000
 
     # Undo restores the previous balance.
-    mod.delete_cash_adjustment(res["id"])
+    cash.delete_cash_adjustment(res["id"])
     assert mod.get_summary(base_currency="THB")["accounts"][0]["cash_base"] == 102500
 
 
@@ -102,7 +104,7 @@ def test_reconcile_in_usd_converts(pv2):
         _store_rates(conn, [("2026-01-01", 35.0)])
     # The baht cash at the live rate, though the lot was bought at another one.
     assert _acct(mod.get_summary(base_currency="USD"))["cash_base"] == 2000
-    res = mod.reconcile_cash(mod.CashReconcileIn(
+    res = cash.reconcile_cash(cash.CashReconcileIn(
         account_id="acc", actual_balance=1990, currency="USD",
     ))
     assert res["amount"] == -10
@@ -118,7 +120,7 @@ def test_a_dollar_reconcile_lands_in_both_views_and_stays(pv2, monkeypatch, day,
     with db.get_db() as conn:
         conn.execute("DELETE FROM fx_rates")
         _store_rates(conn, [("2026-01-01", 35.0), ("2026-02-02", 32.0), ("2026-03-02", 34.0)])
-    mod.reconcile_cash(mod.CashReconcileIn(account_id="acc", actual_balance=1990, currency="USD", date=day))
+    cash.reconcile_cash(cash.CashReconcileIn(account_id="acc", actual_balance=1990, currency="USD", date=day))
     thb, usd = (_acct(mod.get_summary(base_currency=c)) for c in ("THB", "USD"))
     assert usd["cash_base"] == pytest.approx(1990, abs=0.01)
     assert thb["cash_base"] == pytest.approx(1990 * 35, abs=0.35)
@@ -331,7 +333,7 @@ def test_live_cash_counts_the_fx_gain_and_a_reconcile_does_not_double_it(pv2, mo
     assert _acct(s)["cash_derived_base"] == 70000
 
     # The offset is typed balance - cash on screen, so the gain is in it once.
-    res = mod.reconcile_cash(mod.CashReconcileIn(account_id="acc", actual_balance=71500, currency="THB"))
+    res = cash.reconcile_cash(cash.CashReconcileIn(account_id="acc", actual_balance=71500, currency="THB"))
     assert res["amount"] == 500
     assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 71500
     # The dollar moves on: only the new move is added.
@@ -389,7 +391,7 @@ def split_book(pv2):
 
 
 def _edit(mod, total, subs, **kw):
-    return mod.reconcile_cash(mod.CashReconcileIn(
+    return cash.reconcile_cash(cash.CashReconcileIn(
         account_id="acc", actual_balance=total, date="2026-02-01", sub_balances=subs, **kw))
 
 
@@ -399,7 +401,7 @@ def test_an_edit_keeps_what_each_sub_account_held(split_book):
     res = _edit(mod, 65000, {"1000001": 60000, "1000002": 5000}, note="stmt (Feb)", category="FEE")
     assert res["amount"] == -5000
     assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 65000
-    row, = mod.list_cash_adjustments(account_id="acc")
+    row, = cash.list_cash_adjustments(account_id="acc")
     assert row["sub_balances"] == {"1000001": 60000, "1000002": 5000} and row["note"] == "stmt (Feb)"
     api_schemas.CashAdjustmentOut.model_validate(row)
 
@@ -412,7 +414,7 @@ def test_a_split_of_an_unchanged_total_is_kept_and_moves_nothing(split_book):
     assert res["id"] and res["amount"] == 0
     after = _acct(mod.get_summary(base_currency="THB"))
     assert after["cash_base"] == before["cash_base"] and after["cash_adjustment_base"] == 0
-    assert mod.list_cash_adjustments(account_id="acc")[0]["sub_balances"]["1000002"] == -0.5
+    assert cash.list_cash_adjustments(account_id="acc")[0]["sub_balances"]["1000002"] == -0.5
     with db.get_db() as conn:
         events, _ = ledger_backfill.build_events(conn)
     assert not [e for e in events if e.type == "ADJUST"]
@@ -428,7 +430,7 @@ def test_a_split_that_is_not_whole_is_refused(split_book, total, subs):
     mod, _ = split_book
     with pytest.raises(HTTPException) as e:
         _edit(mod, total, subs)
-    assert e.value.status_code == 422 and mod.list_cash_adjustments(account_id="acc") == []
+    assert e.value.status_code == 422 and cash.list_cash_adjustments(account_id="acc") == []
 
 
 def test_an_account_without_sub_accounts_takes_no_split(pv2):
