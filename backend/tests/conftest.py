@@ -43,6 +43,11 @@ os.environ["FEED_ENGINE"] = "python"
 os.environ["SYMBOL_LISTING"] = "off"
 # No test files its staged failures among this machine's real ones (error_log.py).
 os.environ["ERROR_LOG"] = "off"
+# `import main` starts the app's loops, and they outlive the test that imported it: the TAIL
+# recorder pulled FRED for real and answered in the middle of another test (CI, 2026-12-30).
+for _loop in ("ALERT_SCAN", "TRADE_GUARD_SCAN", "MARGIN_SCAN", "CALENDAR_SCAN", "WEBULL_SCAN", "SYSTEM_STATUS",
+              "DIVIDEND_AUTO", "TAIL_SNAPSHOT", "IV_SNAPSHOT", "OI_SNAPSHOT"):
+    os.environ[f"{_loop}_INTERVAL"] = "0"
 # The tests are written against the default risk rules, not the ones this machine's user set
 # in SETTINGS (trade_guard.rule).
 _ENV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
