@@ -105,9 +105,8 @@ def test_the_rows_say_which_are_money(pv2):
 def test_the_totals_route_answers_its_model(pv2):
     _book()
     app = FastAPI()
-    app.include_router(pv2.router, prefix="/api/v2/portfolio") if not pv2.router.prefix else app.include_router(pv2.router)
-    path = next(r.path for r in app.routes if getattr(r, "path", "").endswith("/dividends/totals"))
-    body = TestClient(app).get(path, params={"base_currency": "USD"}).json()
+    app.include_router(pv2.router)
+    body = TestClient(app).get("/api/v2/portfolio/dividends/totals", params={"base_currency": "USD"}).json()
     assert api_schemas.DividendTotalsOut.model_validate(body).months
 
 
