@@ -25,18 +25,18 @@ drawdown(AAPL, 1y)
 drawdown(NVDA, 1y)
 drawdown(TSLA, 1y)
 
-# หรือดูพร้อมกันด้วย compare
-compare(AAPL, NVDA, TSLA, MSFT, 1y)
+# หรือดูพร้อมกันเป็นตารางด้วย rank
+rank(AAPL, NVDA, TSLA, MSFT, RETURN, 1y)
 ```
 
-Output `compare`:
+Output `rank` (ตัวเลขสมมุติ):
 ```
-COMPARE  [1y]
-SYMBOL  RETURN    VOL      SHARPE  DRAWDOWN
-NVDA    +184.32%  +36.77%  2.43    -21.43%
-AAPL    +28.41%   +24.82%  1.12    -12.18%
-MSFT    +22.14%   +22.31%  0.98    -14.62%
-TSLA    -8.32%    +61.24%  -0.23   -43.21%
+RANK by RETURN  [1y]
+#  SYMBOL  RETURN    VOL      SHARPE  DRAWDOWN
+1  NVDA    +184.32%  +36.77%  2.43    -21.43%
+2  AAPL    +28.41%   +24.82%  1.12    -12.18%
+3  MSFT    +22.14%   +22.31%  0.98    -14.62%
+4  TSLA    -8.32%    +61.24%  -0.23   -43.21%
 ```
 
 ---
@@ -147,14 +147,14 @@ rank(SPY, AGG, GLD, TLT, SHARPE, 5y)
 เปรียบเทียบตลาดหลักทั่วโลก
 
 ```bash
-# Global indices 6 เดือน
-compare(^GSPC, ^N225, ^FTSE, ^SET.BK, ^HSI, 6m)
+# Global indices บนกราฟเดียว
+compare(^GSPC, ^N225, ^FTSE, ^SET.BK, ^HSI)
 
 # Asian markets
-compare(^SET.BK, ^HSI, ^KS11, ^STI, 1y)
+compare(^SET.BK, ^HSI, ^KS11, ^STI)
 
 # EM vs DM
-compare(EEM, SPY, VEA, 3y)
+compare(EEM, SPY, VEA)
 ```
 
 ---
@@ -211,14 +211,16 @@ corr(SYMBOL, EXISTING_HOLDING, 1y)
 ```bash
 # เปลี่ยน view เร็ว
 MKT     → market chart + watchlist
-NEWS    → news + social feed
-PORT    → portfolio tracker
-MACRO   → macro dashboard
+NEWS    → ข่าวรายหุ้น + มหภาค
+PORT    → พอร์ต
+TAIL    → ความเสี่ยงของตลาด + ภาพมหภาค
+CAL     → ปฏิทิน
+heatmap(TH)   → แผนที่หุ้นไทย
+options(NVDA) → หน้า options
 
 # Settings
 ALERT OFF    → ปิด ticker ที่กวนใจ
-DARK         → dark mode
-LIGHT        → light mode
+SETTINGS     → หน้าต่างตั้งค่า
 
 # Info
 REGIME  → market regime summary
@@ -264,7 +266,7 @@ vol(AAPL, MSFT, 1y)
 → ERROR: vol takes at most 2 args. Usage: vol(symbol, period?)
 
 # Stock lookup fallback
-AAPL → opens stock analysis view (9 tabs)
+AAPL → opens the company page
 ```
 
 ---

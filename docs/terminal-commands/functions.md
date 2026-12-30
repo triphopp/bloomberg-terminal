@@ -15,7 +15,9 @@
 | `6m` | 6 เดือน | `6mo` |
 | `1y` | 1 ปี | `1y` |
 | `2y` | 2 ปี | `2y` |
+| `3y` | 3 ปี | `3y` |
 | `5y` | 5 ปี | `5y` |
+| `10y` | 10 ปี | `10y` |
 
 Default period แต่ละฟังก์ชันระบุในส่วนนั้นๆ
 
@@ -276,7 +278,7 @@ sharpe(symbol, period)
 | symbol | symbol | ✓ | — |
 | period | period | ✗ | `1y` |
 
-**Risk-free rate:** 4.3% ต่อปี (US 3-month T-bill proxy — อัปเดตใน `analytics.py` ตัวแปร `_RF_ANNUAL`)
+**Risk-free rate:** ดอกเบี้ยระยะสั้นล่าสุดของสกุลเงินที่หุ้นซื้อขาย จาก `backend/risk_free.py` (USD: T-bill 3 เดือน · THB: ดอกเบี้ยนโยบาย ธปท.) ค่าที่ใช้จริงอยู่ในผลลัพธ์ตรง `rf=`
 
 **คำนวณ:**
 
@@ -421,42 +423,31 @@ rsi(^SET.BK)            → SET index RSI
 
 ---
 
-## compare — Side-by-Side Table
+## compare — กราฟเทียบหลายตัว
 
 **Syntax:**
 ```
 compare(A, B, C, ...)
-compare(A, B, C, period)
 ```
 
 **Aliases:** `cmp`
 
-**Parameters:**
-| Parameter | Type | Required | Default |
-|-----------|------|----------|---------|
-| symbols... | symbol (1–8) | ✓ | — |
-| period | period | ✗ | `1y` |
+| Parameter | Type | Required |
+|-----------|------|----------|
+| symbols... | symbol 2–10 ตัว ไม่ซ้ำกัน | ✓ |
 
-**คำนวณ:** รวม return + vol + sharpe + drawdown สำหรับทุก symbol
+เปิดกราฟเทียบบนหน้า MKT ทุกเส้นเริ่มที่ 0% ที่ขอบซ้าย **ไม่รับ period** เพราะเลือกช่วงเวลาได้ที่แถบใต้กราฟ
+ใส่ period มาจะขึ้น `Usage: compare(A, B, ...). Choose 2–10 distinct symbols.`
 
-**Output:**
-```
-COMPARE  [1y]
-SYMBOL  RETURN    VOL      SHARPE  DRAWDOWN
-NVDA    +184.32%  +36.77%  2.43    -21.43%
-AAPL    +28.41%   +24.82%  1.12    -12.18%
-MSFT    +22.14%   +22.31%  0.98    -14.62%
-TSLA    -8.32%    +61.24%  -0.23   -43.21%
-```
+![กราฟเทียบ](../images/chart-compare.png)
 
-> Sort: return descending อัตโนมัติ
+ต้องการตารางตัวเลขข้างกัน → ใช้ `rank` (ด้านล่าง) ซึ่งแสดง return, vol, sharpe และ drawdown ของทุกตัว
 
 **ตัวอย่าง:**
 ```
-compare(AAPL, MSFT, NVDA, GOOGL, 1y)
-compare(^SET.BK, ^GSPC, ^N225, 6m)        → cross-market
-compare(GLD, BTC-USD, SLV, 1y)            → commodity comparison
-cmp(SCB.BK, KBANK.BK, BBL.BK, 1y)         → Thai banks
+compare(AAPL, MSFT, NVDA, GOOGL)
+compare(^SET.BK, ^GSPC, ^N225)         → cross-market
+cmp(SCB.BK, KBANK.BK, BBL.BK)          → Thai banks
 ```
 
 ---
@@ -536,7 +527,7 @@ Default period: `1y`
 | VaR 95% | percentile ที่ 5 ของ return (historical, ไม่ใช่ parametric) |
 | CVaR 95% | ค่าเฉลี่ยของ return ที่แย่กว่า VaR — Expected Shortfall |
 | Max drawdown | peak-to-trough สูงสุด พร้อมวันที่ trough |
-| Sharpe (ann) | `(annual_return − rf) / annual_vol`, rf = 4.3% |
+| Sharpe (ann) | `(annual_return − rf) / annual_vol`, rf = ดอกเบี้ยระยะสั้นล่าสุด |
 | Sortino (ann) | เหมือน Sharpe แต่หารด้วย downside deviation |
 | Downside dev | σ ของเฉพาะ return ที่ต่ำกว่า rf (annualised) |
 
@@ -598,7 +589,7 @@ stat(SCB.BK, 2y)        → หุ้นไทย
 | ADF ใช้ constant ไม่มี trend | เหมาะกับ return; ถ้าเอาไปใช้กับ price levels ควรใช้ trend spec |
 | Diagnostic ต้องการ n ≥ 30 | period สั้น (`5d`, `1m`) จะไม่แสดงผลทดสอบ |
 | ไม่มี intraday | vol/RSI ใช้ end-of-day — ไม่ใช่ tick data |
-| Risk-free rate | hardcode 4.3% — ไม่ใช่ live T-bill rate |
+| หุ้นที่มีทั้งใน SET และสหรัฐ | ชื่อย่อเปล่าอ่านเป็นหุ้นไทย: `PG` = `PG.BK` |
 | Sharpe ลำเอียงกับ period สั้น | น้อยกว่า 60 วัน — ตีความระวัง |
 | yfinance rate limit | หลาย request พร้อมกัน อาจช้า — cache 5 นาที |
 | Symbol SET | ใช้ suffix `.BK` เช่น `SCB.BK`, `^SET.BK` |

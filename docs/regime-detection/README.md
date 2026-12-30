@@ -2,6 +2,8 @@
 
 US Sector Correlation & Geometric Regime Detection module ใน ceres
 
+เปิดที่ MKT (`1`) → แผง **STRUCTURE** (ชื่อเดิม REGIME) → โหมด **CORR** หรือ **GEOM**
+
 ---
 
 ## ไฟล์ในโฟลเดอร์นี้
@@ -83,10 +85,10 @@ components/ceres/views/
 ## UI Controls
 
 ```
-REGIME  [CORR|GEOM]  [MTX|SPC*]  [1m|3m|6m|1y]  [⤢]
-         ↑              ↑            ↑               ↑
-      mode toggle    sub-view    lookback       expand modal
-                   (GEOM only)
+STRUCTURE  [CORR|GEOM]  [MTX|SPC*]  [1m|3m|6m|1y]  [⤢]
+            ↑              ↑            ↑               ↑
+         mode toggle    sub-view    lookback       expand modal
+                      (GEOM only)
 
 * MTX = Matrix view  |  SPC = Wedge Space PCA view
 ```

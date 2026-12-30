@@ -1,311 +1,331 @@
 # ceres
 
-ceres is a personal financial terminal for local use: cross-asset market data, a
-keyboard-driven chart workstation, bond/credit and tail-risk monitors, a portfolio book with
-accounting checks, an investment-research workspace (theses, open questions, tracked numbers,
-Zettelkasten) — and **ASK**, a chat panel on every view that answers from the terminal's own live
-data. One dark UI backed by a Python data service.
+**ceres is a personal financial terminal that runs on your own machine.** It puts live markets, options, credit
+and tail risk, a full portfolio book and an investment-research workspace behind one dark, keyboard-driven screen —
+and a chat panel, **ASK**, that answers from the terminal's own data on every page.
 
-> **Local by design.** There is no authentication layer. Writes to `/api/**` are accepted only from
-> the app's own page, but anyone who can reach the frontend port can read and write everything.
-> Do not expose it to the internet; on a network that is not yours start it with `--local-only`.
+It is built around three habits:
 
-![ceres](README.png)
+- **Measure before you buy.** The chart carries its own CHECK: what we can measure that argues against the trade.
+- **Know what you hold.** One accounting engine works out cost, NAV, exposure and risk; every page reads the same figures.
+- **Argue with yourself in writing.** A thesis has open questions, tracked numbers and an anti-thesis, each asking for evidence.
+
+It shows facts and holds you to the rules you set, such as a stop or a cap on one position. It does not pick trades.
+
+![MKT: watchlist, CHECK panel, chart and market monitor](docs/images/mkt.png)
+
+> **The pictures use sample data.** The portfolio, theses, loan and headlines are invented, and the option chain
+> (`TSTK`) has altered numbers. Market prices are real, taken on 30 December 2026. Parts of the interface are in Thai.
+
+> **Local by design.** There is no login. Anyone who can reach the frontend port can read and write everything:
+> do not expose it to the internet, and use `--local-only` on a network that is not yours.
+> See [Security and privacy](#security-and-privacy).
+
+**Contents:** [Views](#views) · [A look around](#a-look-around) · [Quick start](#quick-start) · [Run](#run) ·
+[Configuration](#configuration) · [How it is built](#how-it-is-built) · [Agents](#agents-mcp) ·
+[When something is wrong](#when-something-is-wrong) · [Tests](#tests) · [Documentation](docs/README.md)
 
 ---
 
 ## Views
 
-| Key | View | What it shows |
-|-----|------|---------------|
-| `1` | **MKT** | Watchlist (WATCH / FREQ / ACTIVE feeds), main chart with indicators, STRUCTURE panel (DEPTH · CORR · GEOM · ROT · IV), MARKET MONITOR board (indices, US/JP rates, volatility, FX) |
-| `2` | **NEWS** | Per-ticker news from 7 sources grouped by sector, topic feed, survey RESEARCH, Polymarket column; ASK as a column of the view |
-| `3` / `b` | **BOND** | MARKET: 10Y yield decomposition, Treasury and credit legs, corporate issuance (SEC 424B filings) with an event study, Treasury auctions, debt stock, CFTC Treasury-futures positioning · CONDITIONS: crisis level, financial-stress indices, breakevens, mortgage and delinquency data |
-| `4` / `p` | **PORT** | PORTFOLIO (positions, options, trades, cash, entry) · ANALYTICS (P&L, TWR growth, XIRR) · RISK (VaR/CVaR, trade guard, what-if, margin) · TOOLS (THESES · QUESTIONS · TRACK · IMPORT · AUDIT) |
-| `5` | **FUND** | The pooled fund, a book apart from PORT: members, deposits, holdings, trades, entry, setup, plus ANALYTICS and RISK on the fund's own scope |
-| `6` / `t` | **TAIL** | **NOW**: risk level and why, 6 risk dimensions, named market events, next dates, last 90 sessions · **BACKDROP** (never counted): business cycle, stock markets that are falling, macro prints, energy balance, CFTC crowding, sector turnover |
-| `7` | **CAL** | One calendar over every dated thing: macro releases, earnings / ex-dividend dates of thesis symbols and holdings, what the theses wait on (notes, question dates, tracked numbers), option expiries; month grid or agenda, reminders in the alert strip |
-| `h` | **HMAP** | One equity market as a sector treemap sized by market cap (`heatmap(US)`, `heatmap(TH, 52w)` …) |
-| `c` | **ASK** | Chat drawer over any view (see below) |
+| Key | View | What it answers | Guide |
+|-----|------|-----------------|-------|
+| `1` | **MKT** | What is moving, and what argues against this chart? | [market](docs/guide/market.md) |
+| `2` | **NEWS** | What is being told about my symbols and the economy? | [news](docs/guide/news.md) |
+| `3` `b` | **BOND** | Why are yields where they are, and who is borrowing? | [bonds](docs/guide/bonds.md) |
+| `4` `Shift+O` | **OPT** | What do options price in, by strike and by date? | [options](docs/guide/options.md) |
+| `5` `p` | **PORT** | How is the book doing, what can it lose, why do I hold it? | [portfolio](docs/guide/portfolio.md) · [research](docs/guide/research.md) |
+| `6` `t` | **TAIL** | How stressed are markets, and which signal says so? | [tail risk](docs/guide/tail.md) |
+| `7` | **CAL** | What is dated, and which thesis waits on it? | [calendar](docs/guide/calendar.md) |
+| `h` | **HMAP** | Which sectors carry the market today? | [market](docs/guide/market.md#hmap-the-whole-market-on-one-page) |
+| `/` | **Equity page** | What is this company worth, next to its rivals? | [equity analysis](docs/guide/equity.md) |
+| `c` | **ASK** | Anything above, in words | [ASK](docs/guide/ask.md) |
 
-Any symbol opens the **stock view** from global search (`/` or `Ctrl+K`): financials, outlook
-(SEC EDGAR), estimates, options, earnings quality, DCF, rate stress, per-symbol regime, and a COT
-tab when the symbol maps to a CFTC contract. Views are real links (`?view=bonds`), so they open in
-new tabs and survive Back/Forward, and shortcuts work on a Thai keyboard layout.
-
----
-
-## ASK — chat with the terminal
-
-The header icon or `c` opens ASK on any view (NEWS hosts it as a column). A question goes to a
-model of your choice — DeepSeek by default; OpenAI, Anthropic, Gemini, OpenRouter, Groq or any
-OpenAI-compatible server — which answers with **read-only tools**: quotes, history, the market
-board, macro data and calendar, Polymarket, SEC filings, the text of the view you are looking at
-and the data behind it, your theses / open questions / tracked numbers / research notes, news
-search and page reading (web search with a Tavily or Brave key).
-
-- Answers stream with their sources; pictures can be pasted, dropped or attached; formulas render with KaTeX.
-- **HISTORY** keeps every conversation as a file outside the repository — in the Google Drive folder the
-  portfolio syncs through, or the app-data folder of this machine (**STORAGE**). Conversations are grouped by
-  day, can be filtered, pinned, deleted to a **TRASH** (restore, or erase for good) and continued later; a
-  resumed conversation is told when each question was asked, so old figures are not repeated as today's.
-  ASK can also search and read earlier conversations itself.
-- Safety: ASK never writes. Once it has read private data, it opens only links a tool returned or you typed;
-  tool results share a size budget per question.
-
-Keys and the model are set from **MODEL ▸** in the panel (written to `backend/.env`, never shown again).
+Views are real links (`?view=options`): they open in new tabs and survive Back and Forward. Shortcuts work on a Thai
+keyboard layout. `?` lists them all.
 
 ---
 
-## Stack
+## A look around
 
-| Layer | Tech |
-|-------|------|
-| Frontend | Next.js 16 (App Router), React 19, TypeScript |
-| State | Jotai atoms + TanStack React Query |
-| Charts | lightweight-charts (custom `chartkit/`) + Recharts |
-| Styling | Tailwind CSS |
-| Backend | Rust compute kernels, accounting core and live-quote service (`backend/native/`) behind a Python FastAPI shell — 98 routers in `backend/routers/`. New backend work is Rust first |
-| Database | SQLite (`backend/portfolio.db`); op-log sync between machines through a Google Drive folder |
-| Market data | yfinance (through a provider registry and an app-wide Yahoo request gate), Yahoo pricing WebSocket for live quotes |
-| Macro / rates | FRED, NY Fed ACM, Japan MOF, CBOE volatility CSVs, Treasury fiscaldata, EIA |
-| Filings / positioning | SEC EDGAR (XBRL, 8-K, EFTS), CFTC Commitments of Traders |
-| Other sources | Polymarket, Binance aggTrades, World Bank, BOT and SEC Thailand APIs, Fiscal.ai, Google Trends |
-| AI | ASK (DeepSeek / OpenAI-compatible providers), Claude API (portfolio AI), MCP server for agents |
+### Options: volatility by strike and expiry, dealer gamma
+
+The fitted volatility surface on listed strikes, gamma exposure by strike, expected move, and the chain below. Outside
+US hours the page replays the last saved session instead of drawing Yahoo's placeholder quotes.
+
+![OPT: volatility surface, gamma exposure and the chain](docs/images/opt.png)
+
+### Portfolio: one book, several accounts and currencies
+
+Lots at average cost, options with their Greeks, dividends, cash, loans and what investing costs you. Returns are
+time-weighted and money-weighted, and deposits never count as profit.
+
+![PORT, ANALYTICS: growth, monthly returns and capital](docs/images/analytics.png)
+
+RISK opens on what needs action: stops hit, positions over their cap, limits used.
+
+![PORT, RISK: six figures and the action list](docs/images/risk.png)
+
+### Research: a thesis that has to defend itself
+
+Each belief stands beside its negation and is attacked from five angles. An objection cannot be dismissed without
+evidence. The numbers a thesis depends on are forecast before they are released, then compared.
+
+![PORT, TOOLS: the anti-thesis board](docs/images/anti-thesis.png)
+
+### ASK: chat with the page you are looking at
+
+![ASK answering a question about the sample book](docs/images/ask.png)
+
+ASK reads the screen, the data behind it, your theses, filings, news and the web, and names the source under each
+fact. It cannot write anything.
+
+### Tail risk: a level, and the reason for it
+
+![TAIL: risk level, six dimensions and the VIX curve](docs/images/tail.png)
+
+### More
+
+| | |
+|---|---|
+| ![Heatmap](docs/images/heatmap.png)<br>**HMAP**: a market by sector and size | ![Compare](docs/images/compare.png)<br>**Equity page**: a company against the same business |
+| ![Bonds](docs/images/bond.png)<br>**BOND**: what moved the 10-year yield | ![Calendar](docs/images/calendar.png)<br>**CAL**: macro, company, thesis and book dates |
+| ![News](docs/images/news.png)<br>**NEWS**: tone by ticker and hour, stories, prediction markets | ![Track](docs/images/track.png)<br>**TRACK**: forecast against result, with kill lines |
+| ![Loans](docs/images/loans.png)<br>**CASH**: loans and instalments | ![Rotation](docs/images/mkt-rotation.png)<br>**ROT**: sector and theme rotation against SPY |
 
 ---
 
-## Requirements
+## Quick start
 
-- Python 3.11+
-- Node.js 20+
-- A free [FRED API key](https://fred.stlouisfed.org/docs/api/api_key.html) — macro, rates, credit and TAIL need it
-- For ASK: a key for one model provider (e.g. `DEEPSEEK_API_KEY`) — can be pasted in the panel
-- Everything else is optional (see [Environment variables](#environment-variables))
-
----
-
-## Setup
-
-One script, any machine (macOS / Linux terminal, or Git Bash on Windows):
+You need a free [FRED API key](https://fred.stlouisfed.org/docs/api/api_key.html). The script asks for it, and
+installs whatever is missing after a yes: Node.js ≥ 20.9, Python ≥ 3.11 and Rust.
 
 ```bash
-bash scripts/setup.sh           # installs what is missing, then asks for the API keys
-bash scripts/setup.sh --check   # report only
-bash scripts/setup.sh --keys    # only the keys
+git clone https://github.com/triphopp/bloomberg-terminal.git ceres
+cd ceres
+bash scripts/setup.sh           # macOS, Linux, or Git Bash on Windows
 ```
 
-It checks Node 20.9+, Python 3.11+ and Rust (offers Homebrew / apt / winget / rustup for what is
-missing, each after a yes), installs `backend/requirements.txt` (macOS / Linux into `.venv/`),
-runs `npm install`, builds the Rust kernels (`backend/native/bt_native`), creates `.env.local` and
-`backend/.env` from their templates, asks for each key with hidden typing (FRED required; ASK,
-search and EIA recommended; the rest optional) and writes them to `backend/.env` only. Safe to run
-again after a pull: every step skips itself when done. `--help` lists the flags.
+Then start it: `start.bat` on Windows, `npm run dev:no-ollama` on macOS and Linux. The first run of `start.bat` builds the
+tray launcher. Open **http://ceres.localhost:9318**. Browsers resolve `*.localhost` themselves, so no hosts entry is needed.
 
-By hand:
+| Setup flag | What it does |
+|---|---|
+| `--check` | Reports what is missing; installs nothing, asks nothing |
+| `--keys` | Only the API-key step; typed hidden, written to `backend/.env` only |
+| `--yes` | Answers yes to every install question |
+
+The script is safe to run again after a pull: finished steps skip themselves.
+
+<details>
+<summary>Set it up by hand</summary>
 
 ```bash
 # backend
 cd backend
 pip install -r requirements.txt
-cp .env.example .env          # add FRED_API_KEY at minimum
-python native/bt_native/build.py  # the Rust kernels (needs rustup)
+cp .env.example .env                 # add FRED_API_KEY at least
+python native/bt_native/build.py     # the Rust kernels
+cargo build --release --manifest-path native/ceres_stream/Cargo.toml   # live quotes (optional)
 
-# frontend (repo root)
+# frontend, from the repository root
 npm install
 cp .env.local.example .env.local
 ```
+</details>
 
 ## Run
 
 | How | Command |
-|-----|---------|
-| Windows tray launcher | `ceres.exe` in the repo root (build with `tools\launcher\build.bat`; `start.bat` builds it on first run) |
-| Everything, one command | `npm run dev:all` (backend + frontend + Ollama) or `npm run dev:no-ollama` |
-| Two terminals | `cd backend && python dev_server.py --port 9317` and `npm run dev` |
+|---|---|
+| Windows, in the tray | `ceres.exe` in the repository root (`start.bat` builds it the first time) |
+| macOS and Linux, one command | `npm run dev:no-ollama`, or `npm run dev:all` with Ollama |
+| Any system, two terminals | `cd backend && python dev_server.py --port 9317` and `npm run dev` |
 
-The UI opens at **http://ceres.localhost:9318** (or `localhost:9318`). The backend listens on
-**9317**. The launcher starts both servers hidden, writes `logs\backend.log` / `logs\frontend.log`,
-restarts a crashed server and auto-reloads the backend through `backend/dev_server.py` (a saved
-`.py` file is live in ~6 s; `--no-reload` to opt out). `--local-only` (or `npm run dev:local`) binds
-the frontend to this machine — by default the LAN can open it, which is how a phone does. To start
-it at log-on use `scripts\win\install-startup-task.ps1`.
+| Port | Service |
+|---|---|
+| **9317** | Python backend (API docs at `/docs`) |
+| **9318** | Frontend |
+| **9319** | `ceres-stream`, live quotes and news feeds; this machine only, optional |
 
-In `next dev` a strip at the top of the page says **RUNNING OLD CODE** (with a RESTART button) or
-**BACKEND DOWN** when the Python server is not the code on disk — check it before debugging a
-"missing" route. `GET /api/dev/status` gives the same answer.
+The Windows launcher runs the servers without console windows, restarts one that dies, and reports problems from the
+tray. It serves the built frontend, which uses far less memory than `next dev`; after a UI change run `npm run build`
+and restart the servers from the tray. Details: [tools/launcher/README.md](tools/launcher/README.md).
 
-**Pulled and nothing changed?** `.env.local` and `backend/.env` are gitignored and an env var always
-beats the default in code, so a port or key migration can silently not apply on another machine.
-`npm run doctor` reports the drift (it also runs before `dev` and after a pull or branch switch);
-`npm run doctor:fix` applies what it can.
+**Pulled and nothing changed?** `.env.local` and `backend/.env` never travel with a pull. `npm run doctor` reports what
+drifted and `npm run doctor:fix` repairs what it can.
 
 ---
 
-## Environment variables
+## Configuration
 
-`backend/.env` (copy from `backend/.env.example`, which documents every key):
+Most settings are in the app: the gear in the header, or the command `SETTINGS`. It covers the screen, chart defaults,
+your risk rules, alerts, AI, Google Calendar, background jobs, data plans and API keys. A key goes in and is never
+shown again.
 
-| Variable | Needed for |
-|----------|-----------|
-| `FRED_API_KEY` | **Required.** Macro, US rates, credit, TAIL, BOND |
-| `DEEPSEEK_API_KEY` (or `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `NEWS_AI_CUSTOM_URL`) | ASK; `NEWS_AI_PROVIDER` / `NEWS_AI_MODEL` pick the default |
-| `TAVILY_API_KEY`, `BRAVE_API_KEY` | ASK general web search (optional, free tiers) |
-| `ASK_SESSIONS_STORE`, `ASK_SESSIONS_DIR` | Where this machine keeps ASK conversations (`auto` · `drive` · `local` · `off`, or a folder outside the repo) |
-| `ANTHROPIC_API_KEY` | Portfolio AI (`CLAUDE_MODEL`, `CLAUDE_MAX_TOKENS` optional); also an ASK provider |
-| `ALPHA_VANTAGE_API_KEY` | Macro fallback when FRED is unreachable |
-| `EIA_API_KEY` | TAIL oil balance (unset = public demo key, 10 calls/h) |
-| `FISCAL_AI_API_KEY` | Fiscal.ai fundamentals and transcripts (MCP) |
-| `BINANCE_API_KEY` | Crypto order-footprint indicator (read-only key) |
-| `THESES_DIR`, `SOURCES_DIR`, `OBSIDIAN_WIKI_DIR`, `GRAPHS_DIR` | Thesis import/export, Zettelkasten export, analysis pages |
-| `BOT_API_TOKEN`, `BOT_IR_TOKEN`, `BOT_FX_TOKEN`, `BOT_STATS_TOKEN` | Bank of Thailand API |
-| `SEC2_API_KEY` | SEC Thailand open data (Fund v2, Bond v2, One Report) |
-| `SYNC_DIR`, `OPLOG_ENABLED`, `OPLOG_DEVICE_ID` … | Sync between machines (op-log through the cloud folder) |
-| `YAHOO_MAX_CONCURRENT` | App-wide cap on in-flight Yahoo requests (default 6) |
-| `IV_SNAPSHOT_INTERVAL`, `IV_SNAPSHOT_SYMBOLS` | Background ATM-IV recorder |
-| `PORTFOLIO_DB` | Database file (default `portfolio.db`) |
+Everything else is in `backend/.env`; [`backend/.env.example`](backend/.env.example) explains each line.
 
-`.env.local`: `PYTHON_API_URL=http://localhost:9317` (every Next.js proxy imports it from
-`lib/constants.ts`); `DEV_ORIGINS` = extra host names the terminal is opened by (tunnel, VPN).
+| You want | Set | Without it |
+|---|---|---|
+| Macro, rates, credit, TAIL, BOND | `FRED_API_KEY` | **Required** |
+| ASK, news themes, earnings told in Thai | `DEEPSEEK_API_KEY`; ASK also takes OpenAI, Anthropic, Gemini, OpenRouter, Groq or any compatible server | Those parts are off |
+| ASK searching the whole web | `TAVILY_API_KEY` or `BRAVE_API_KEY` | News search and page reading only |
+| US order flow on the chart, OPT → TAPE | `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | Off; the free plan runs 15 minutes behind |
+| Order book and prints (DEPTH) | `WEBULL_APP_KEY`, `WEBULL_APP_SECRET` | DEPTH is off |
+| Calendar in your Google account | `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` | CAL works; nothing is sent |
+| Oil and energy balance | `EIA_API_KEY` | A shared demo key, 10 calls an hour |
+| Thai macro and fund data | `BOT_*_TOKEN`, `SEC2_API_KEY` | Those series are missing |
+| The same book on two machines | `SYNC_DIR` (a cloud folder) | This machine only |
 
 ---
 
-## Project structure
+## How it is built
+
+```mermaid
+flowchart LR
+  B[Browser] --> N["Next.js 16 · React 19<br/>:9318"]
+  N -->|"/api"| P["FastAPI<br/>:9317"]
+  N -->|live quotes| S["ceres-stream · Rust<br/>:9319"]
+  P -->|news feeds| S
+  P --> K["bt_native · bt_core<br/>Rust kernels"]
+  P --> D[("SQLite")]
+  P --> V["Yahoo · FRED · SEC · CFTC …"]
+  A["Claude and other agents"] -->|MCP| P
+```
+
+| Layer | Built with |
+|---|---|
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, Jotai, TanStack Query |
+| Charts | lightweight-charts with its own indicator engine on typed arrays; Recharts elsewhere |
+| Backend | FastAPI, 97 routers in `backend/routers/` |
+| Arithmetic | Rust. [`bt_native`](backend/native/bt_native/README.md) holds 21 kernels (option trees, volatility fits, gamma, simulations, rolling statistics, search); `bt_core` holds the accounting: lots, currencies, NAV, dividends, loans |
+| Live data | [`ceres-stream`](backend/native/ceres_stream/README.md) keeps the quote stream alive while the backend restarts, and spaces requests to news sites |
+| Storage | SQLite; optional sync between machines through a Google Drive folder |
+
+**Rust first.** New arithmetic is written as a Rust kernel with fixed-answer tests. Python fetches, stores and serves.
+
+**Where the data comes from**
+
+| Kind | Sources |
+|---|---|
+| Prices, statements, options | Yahoo Finance (shared request limiter, provider failover), Alpaca SIP, Webull, Binance |
+| Macro and rates | FRED, New York Fed, Cleveland and Atlanta Fed, Japan MOF, US Treasury, World Bank, Bank of Thailand |
+| Filings and positioning | SEC EDGAR, SEC Thailand, CFTC Commitments of Traders |
+| News and expectations | RSS feeds, TrendForce, Polymarket, Google Trends |
+| Energy and volatility | EIA, CBOE |
+
+<details>
+<summary>Project structure</summary>
 
 ```
 ceres/
-├── app/api/                  Next.js proxy routes → Python backend (never call Yahoo from here)
-├── proxy.ts                  Next 16 middleware: refuses cross-site writes to /api/**
+├── app/api/                 Next.js proxies to the backend
+├── proxy.ts                 refuses writes to /api/** from any other site
 ├── components/ceres/
-│   ├── ask/                  ASK — the only chat code (drawer, column, history, model panel)
-│   ├── atoms/                Jotai state
-│   ├── chart/ · chartkit/    chart engine, indicators, event rail, floating chart windows
-│   ├── core/                 global search, shortcuts, backend status banner, shared UI
-│   ├── hooks/ · lib/         data hooks, pure helpers (market session, number format …)
-│   ├── layout/               terminal shell, header, view navigation
-│   ├── terminal/             command registry (heatmap(US), ALERT …)
-│   └── views/                market · news/ · bonds/ · heatmap · portfolio/ · tail/ · calendar/ · stock/
+│   ├── ask/                 ASK: the only chat code
+│   ├── chart/ · chartkit/   chart engine, indicators, split view, chart windows
+│   ├── core/                search, shortcuts, status, quick money form
+│   ├── layout/              shell, header, error boundaries
+│   ├── settings/            the SETTINGS window
+│   ├── terminal/            command language
+│   └── views/               market · news · bonds · options · portfolio · tail · calendar · stock
 ├── backend/
-│   ├── main.py               app init + router mounting
-│   ├── dev_server.py         auto-reload runner (uvicorn's reloader without the Windows stall)
-│   ├── routers/              98 routers (market, stock, bonds, cot, portfolio_v2, news_ai, tail_risk …)
-│   ├── ask_*.py · web_reader.py   ASK: page data, research reads, saved conversations, page reading
-│   ├── analytics/            quantitative models (regime, market state, DCF, SVI, payoff …)
-│   ├── sources/ · sync/      quote provider registry · op-log sync
-│   ├── scripts/              maintenance: backfills, reconciliation, upstream report …
-│   ├── tests/                pytest suite
-│   └── mcp_server.py         MCP server for agents (docs/mcp-server.md)
-├── tools/launcher/           Windows tray launcher (C)
-├── scripts/                  env-doctor, icons, install/start scripts
-├── docs/                     MCP, regime detection, terminal commands
-└── memory/                   project knowledge base for agents (start at memory/INDEX.md)
+│   ├── main.py              app and router mounting
+│   ├── dev_server.py        runner that reloads on save
+│   ├── routers/             97 thin routers
+│   ├── analytics/           quantitative models
+│   ├── native/              Rust: bt_native · bt_core · ceres_stream
+│   ├── alerts/ · sync/      alert rules · sync between machines
+│   ├── scripts/             reports, replays, backfills
+│   ├── tests/               pytest suite
+│   └── mcp_server.py        MCP server for agents
+├── tools/launcher/          Windows tray launcher (C)
+├── scripts/                 setup, env-doctor, icons
+├── docs/                    guides and reference (start at docs/README.md)
+└── memory/                  knowledge base for coding agents (start at memory/INDEX.md)
 ```
+</details>
 
 ---
 
-## Portfolio book
+## Agents (MCP)
 
-- **Multi-account, multi-currency** (THB and USD), average-cost (AVCO) lots, options with Greeks,
-  dividends, cash ledger with deposits/withdrawals/transfers and reasoned cash corrections.
-- **Returns**: time-weighted NAV index (flows removed; capital that arrives on a non-trading day
-  counts from the next open), XIRR from trades and from capital, period returns.
-- **Portfolio takeover**: lots received in kind are carried at fair value on the transfer date
-  (fund practice), with the previous owner's cost kept as a memo.
-- **Risk**: VaR/CVaR with an out-of-sample backtest, TRADE GUARD (auto stops, sizing, alerts),
-  what-if simulation, Reg T margin per account.
-- **Accounting checks** (`GET /api/v2/portfolio/ledger/check`): reconstructed stock cards, cash
-  identity, broker statement and execution evidence, audit log of every money edit.
+`backend/mcp_server.py` gives Claude Code, Claude Desktop or any MCP client **85 tools** over the running backend:
+prices, filings, news, the calendar, positions and trade history to read; theses, questions, tracked numbers and the
+note base to work on.
 
-## Research workspace
-
-PORT → TOOLS: **THESES** (thesis text, notes, Zettelkasten, research pages), **QUESTIONS** (what a
-thesis does not know yet; an answer needs evidence) and **TRACK** (the numbers a thesis stands or
-falls on: forecast vs reading, kill lines). Agents work on the same data through the MCP server;
-ASK reads it.
-
----
-
-## Data health
-
-Every outbound call is observed by `backend/upstream_health.py` and written to
-`logs/upstream.jsonl`. When data is missing, stale or slow, read that log first:
-
-```bash
-python backend/scripts/upstream_report.py            # last 6h: failures, top targets, stale data
-curl -s http://localhost:9317/api/health/upstream     # live state
-```
-
----
-
-## Agent access (MCP)
-
-`backend/mcp_server.py` (75 tools) lets Claude Code / Claude Desktop read and edit investment
-theses, open questions, tracked numbers, the anti-thesis board and the Zettelkasten, and pull the
-terminal's own portfolio, trade history, price, news and filing data over stdio. It talks to the running backend, so the event log and sync stay
-identical to the UI. Setup: [docs/mcp-server.md](docs/mcp-server.md).
+Writes pass the same checks as the interface, and each one carries the agent's name. No tool deletes, accepts an
+answer, moves a kill line or runs SQL: those stay with you. Setup and the tool list: [docs/mcp-server.md](docs/mcp-server.md).
 
 ---
 
 ## Keyboard
 
 | Key | Action |
-|-----|--------|
-| `1` `2` `3` `4` `5` `6` `7` | MKT · NEWS · BOND · PORT · FUND · TAIL · CAL |
-| `b` `p` `t` `h` | BOND · PORT · TAIL · HMAP |
+|---|---|
+| `1` … `7` | MKT · NEWS · BOND · OPT · PORT · TAIL · CAL |
+| `b` `p` `t` `h` `Shift+O` | BOND · PORT · TAIL · HMAP · OPT on the chart's symbol |
 | `c` | ASK |
-| `/`, `Ctrl+K` | Global symbol search |
-| `i` | Focus the MKT symbol search |
-| `y` | %Chg YTD ↔ daily (THB ↔ USD inside PORT) |
-| `Alt+1…9` | Tab within the current view |
-| `Esc` | Back / close overlay (closes ASK first) |
+| `/` or `Ctrl+K` | Search a symbol, or type a command such as `corr(AAPL, MSFT, 1y)` |
+| `m` / `Shift+M` | Record money that moved / record a trade, from any view |
+| `i` | Symbol box of the MKT chart |
+| `↑` `↓` / `←` `→` | MKT chart: bar size / range |
+| `Alt+1` … `Alt+9` | Tab of the current view |
+| `y` | Day ↔ year to date; THB ↔ USD in PORT |
+| `Esc` | Back, or close what is open |
 | `?` | All shortcuts |
+
+The command language is described in [docs/terminal-commands](docs/terminal-commands/README.md).
+
+---
+
+## When something is wrong
+
+Start with the two reports. Both read local logs and send nothing.
+
+```bash
+python backend/scripts/error_report.py       # what broke in the app, last 24 h
+python backend/scripts/upstream_report.py    # which data source failed or went stale, last 6 h
+```
+
+| What you see | What to do |
+|---|---|
+| Empty panels, search finds nothing | The backend is not answering: read `logs/backend.log`, then the upstream report |
+| A strip says RUNNING OLD CODE or BACKEND DOWN | Press RESTART, or start the backend |
+| The bottom strip shows NATIVE | The Rust kernels are missing or old: `python backend/native/bt_native/build.py` |
+| OPT is blank or shows a past session | The US market is shut and Yahoo clears its quotes; the page says which session it shows |
+| ASK is disabled | No model key: open the model panel in ASK, or SETTINGS |
+| `npm ci` complains about peer dependencies | Keep `.npmrc` (`legacy-peer-deps=true`) |
+| Sync reports conflicts | Type `STATUS` in the search box and review them |
 
 ---
 
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q    # ~1,660 tests (tests/ + slip_ocr/tests/)
-npm run typecheck                     # tsc --noEmit
-npm run test:chart                    # chart engine, event rail, regression
-npm run test:session                  # market sessions, pure helpers
-npm run test:views                    # market state, portfolio helpers
-npm run test:alerts                   # alert rule engine
-npm run test:watchlist                # market-data client/proxy
-npm run test:ask                      # ASK history, sessions, math, proxy rules
-npm run lint                          # biome
+cd backend && python -m pytest -q      # backend, about 4,500 tests
+npm test                               # frontend, every suite
+npm run typecheck && npm run lint      # TypeScript, Biome
 ```
 
-A pre-commit hook runs Biome and the type check on staged TypeScript (and re-adds the whole file,
-so partial staging of a TS file does not survive it). CI runs the backend suite and the type
-check on every pull request.
+CI builds the Rust kernels, then runs all of these and a production build on each pull request.
 
 ---
 
-## Troubleshooting
+## Security and privacy
 
-- **Empty data / search returns nothing** — the backend must be running; check the status strip,
-  then `logs/upstream.jsonl`. A mobile hotspot can block or rate-limit Yahoo.
-- **ASK box disabled** — no model key: open **MODEL ▸** in the panel, or set one in `backend/.env`.
-- **Volume Profile greyed out** — calculated indices, yields and FX report zero volume on Yahoo;
-  chart a tradeable proxy (`VIXY`, `TLT`, `FXE`).
-- **`npm ci` peer-dependency error** — keep `.npmrc` (`legacy-peer-deps=true`).
-- **First run shows no symbols** — `symbol_lists` is seeded from `config.py` on backend start;
-  check `logs/backend.log`.
-- **Sync shows conflicts** — the header chip → REVIEW; `GET /api/sync/conflicts` lists them.
-
----
-
-## Security notes
-
-- No authentication. `proxy.ts` refuses writes to `/api/**` from any other site, but the frontend
-  listens on the LAN by default — use `--local-only` on networks you do not control.
-- `backend/.env`, `.env.local`, `backend/portfolio.db`, `backend/backups/` and `backend/cache/` are
-  gitignored; ASK conversations are kept outside the repository (a folder inside it is refused).
-- The upstream log never contains URLs with keys; analysis pages render under a strict CSP.
+- **No authentication.** Writes to `/api/**` are accepted only from the app's own page, but the frontend listens on
+  your network by default so that a phone can open it. `--local-only` (launcher) or `npm run dev:local` binds it to
+  this machine.
+- **Your data stays local.** The database, keys, logs and caches are gitignored. ASK conversations are kept outside the
+  repository, and a folder inside it is refused.
+- **What leaves the machine:** requests to the data sources above; and, when you use ASK, your question together with
+  what it reads to answer, which goes to the model provider you chose. That can include your portfolio.
+- **Google Calendar is one way** and sees only the calendar ceres made. Dates from your book are off by default.
 
 ---
 
 ## License
 
-MIT — personal/educational use. Not financial advice.
+MIT. For personal and educational use. Nothing here is financial advice.

@@ -28,6 +28,10 @@ Overlay จะเปิดขึ้น — มี 2 โหมด:
 
 ---
 
+![rank ในช่องค้นหา](../images/command-rank.png)
+
+---
+
 ## 2 โหมดหลัก
 
 ### 1. Command Mode (คำสั่ง / ฟังก์ชัน)
@@ -45,7 +49,7 @@ HELP                     → แสดง command ทั้งหมด
 
 ### 2. Stock Search Mode (default)
 
-เมื่อ input ไม่ตรง command ใด → search หุ้นจาก yfinance
+เมื่อ input ไม่ตรง command ใด → ค้นหุ้นจากรายชื่อหุ้นไทย สหรัฐ ญี่ปุ่นในเครื่อง แล้วเติมด้วย Yahoo
 
 ```
 AAPL                     → แสดง Apple + company name + exchange
@@ -81,27 +85,29 @@ ALERT → Tab → ALERT CLEAR (first match)
 | `zscore(A, period?)` | Z-score vs rolling mean |
 | `rsi(A, window?)` | RSI (Wilder) |
 | `stat(A, period?)` | Full stats: descriptive + risk + diagnostic tests |
-| `compare(A,B,C, period?)` | Side-by-side table |
+| `compare(A,B,C)` | เปิดกราฟเทียบ 2–10 ตัวบน MKT |
 | `rank(A,B,C, METRIC, period?)` | Sorted ranking |
 
 ### Period values
 
 ```
-5d  1m  3m  6m  1y  2y  5y
+5d  1m  3m  6m  1y  2y  3y  5y  10y
 ```
 
 ### Navigation
 
 ```
-MKT   NEWS   GMOV   CLIP   MACRO   CRDT   PORT
+MKT   NEWS   BOND   OPTIONS   PORT   TAIL   CAL   HMAP
 ```
 
 ### Settings
 
 ```
+SETTINGS   STATUS
 ALERT ON / OFF / CLEAR
-DARK / LIGHT
 YTD ON / YTD OFF
+AREA / CANDLE
+<สกุล>_scaling
 ```
 
 ### Info
@@ -116,7 +122,7 @@ REGIME    HELP    PING
 
 ```
 corr(AAPL, ^SET.BK, 1y)
-compare(AAPL, MSFT, NVDA, TSLA, 6m)
+compare(AAPL, MSFT, NVDA, TSLA)
 rank(AAPL, MSFT, NVDA, SHARPE, 1y)
 beta(SCB.BK, ^SET.BK, 3m)
 zscore(GLD, 2y)
