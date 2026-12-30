@@ -2,7 +2,8 @@
 //!
 //!   holdings on day d = lots with date_entry <= d < date_exit (or still open)
 //!   total_value       = Σ qty × close(d) (× USD/THB close for USD lots), THB
-//!   open_cost_basis   = Σ cost of the held lots at entry FX
+//!   open_cost_basis   = Σ cost of the held lots at entry FX, as it was that day
+//!                       (`FxTable::dated_cost_thb`)
 //!   realized_pnl      = Σ realized of lots exited on or before d (exit FX)
 //!                       − buy fees of lots entered on or before d
 //!
@@ -14,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::currency::{trade_currency, Ccy, FxTable, When};
+use crate::currency::{trade_currency, Ccy, FxTable};
 use crate::dates::{format_iso, parse_iso, weekday};
 use crate::lot::Lot;
 
@@ -75,8 +76,10 @@ pub fn replay_nav(
     book: &str,
 ) -> NavReplay {
     let thb = Ccy::THB;
-    let closes: HashMap<&str, Series> =
-        closes.iter().map(|(k, v)| (k.as_str(), sorted(v))).collect();
+    let closes: HashMap<&str, Series> = closes
+        .iter()
+        .map(|(k, v)| (k.as_str(), sorted(v)))
+        .collect();
     let usd_thb_close = sorted(usd_thb_close);
 
     // Per lot, date-independent: realized once exited, the buy fee, the cost.
@@ -95,10 +98,7 @@ pub fn replay_nav(
             _ => None,
         })
         .collect();
-    let cost_thb: Vec<f64> = lots
-        .iter()
-        .map(|t| fx.trade_value_in_report(t, t.cost_native(), thb, When::Entry))
-        .collect();
+    let cost_thb: Vec<(f64, f64)> = lots.iter().map(|t| fx.dated_cost_thb(t)).collect();
     let is_usd: Vec<bool> = lots.iter().map(|t| trade_currency(t) == Ccy::USD).collect();
 
     let mut out = NavReplay::default();
@@ -119,14 +119,15 @@ pub fn replay_nav(
                 if !de.is_empty() && de <= ds {
                     realized -= fee_thb[i].unwrap_or(0.0);
                 }
-                if de.is_empty() || de > ds || (!dx.is_empty() && dx <= ds) {
+                if de.is_empty() || de > ds || t.is_option_symbol() {
                     continue;
                 }
-                if t.is_option_symbol() {
+                if !dx.is_empty() && dx <= ds {
+                    cost += cost_thb[i].1;
                     continue;
                 }
                 let vol = t.volume.unwrap_or(0.0);
-                let c = cost_thb[i];
+                let c = cost_thb[i].0;
                 cost += c;
                 let px = t
                     .yf_symbol
@@ -176,7 +177,11 @@ pub fn replay_nav(
 pub fn trading_days(start: &str, end: &str, closes: &HashMap<String, Series>) -> Vec<String> {
     let have: BTreeSet<&str> = closes
         .values()
-        .flat_map(|s| s.iter().filter(|(_, v)| v.is_some()).map(|(d, _)| d.as_str()))
+        .flat_map(|s| {
+            s.iter()
+                .filter(|(_, v)| v.is_some())
+                .map(|(d, _)| d.as_str())
+        })
         .collect();
     let Some(mut d) = parse_iso(start) else {
         return Vec::new();
@@ -205,7 +210,15 @@ mod tests {
     use super::*;
     use crate::currency::FxRow;
 
-    fn lot(id: &str, sym: &str, ccy: &str, entry: &str, exit: Option<&str>, vol: f64, px: f64) -> Lot {
+    fn lot(
+        id: &str,
+        sym: &str,
+        ccy: &str,
+        entry: &str,
+        exit: Option<&str>,
+        vol: f64,
+        px: f64,
+    ) -> Lot {
         Lot {
             id: id.into(),
             account_id: "a".into(),
@@ -223,16 +236,40 @@ mod tests {
 
     #[test]
     fn holds_between_entry_and_exit_and_ffills_closes() {
-        let fx = FxTable::new(vec![FxRow("2026-01-01".into(), "USD".into(), "THB".into(), Some(30.0))], 33.0);
+        let fx = FxTable::new(
+            vec![FxRow(
+                "2026-01-01".into(),
+                "USD".into(),
+                "THB".into(),
+                Some(30.0),
+            )],
+            33.0,
+        );
         let lots = vec![
             lot("1", "X.BK", "THB", "2026-01-05", None, 10.0, 5.0),
-            lot("2", "Y", "USD", "2026-01-05", Some("2026-01-07"), 2.0, 100.0),
+            lot(
+                "2",
+                "Y",
+                "USD",
+                "2026-01-05",
+                Some("2026-01-07"),
+                2.0,
+                100.0,
+            ),
         ];
         let mut closes = HashMap::new();
-        closes.insert("X.BK".to_string(), vec![("2026-01-05".into(), Some(6.0)), ("2026-01-06".into(), None)]);
+        closes.insert(
+            "X.BK".to_string(),
+            vec![
+                ("2026-01-05".into(), Some(6.0)),
+                ("2026-01-06".into(), None),
+            ],
+        );
         closes.insert("Y".to_string(), vec![("2026-01-06".into(), Some(110.0))]);
         let usd = vec![("2026-01-06".to_string(), Some(31.0))];
-        let days: Vec<String> = ["2026-01-05", "2026-01-06", "2026-01-07"].map(String::from).to_vec();
+        let days: Vec<String> = ["2026-01-05", "2026-01-06", "2026-01-07"]
+            .map(String::from)
+            .to_vec();
         let r = replay_nav(&["a".to_string()], &lots, &closes, &usd, &days, &fx, "all");
 
         // day 1: X at 6; Y has no close yet → carried at cost (100×2×30) and unpriced
@@ -257,6 +294,9 @@ mod tests {
                 ("2026-12-08".into(), Some(1.0)), // Tue
             ],
         );
-        assert_eq!(trading_days("2026-12-04", "2026-12-08", &closes), vec!["2026-12-04", "2026-12-08"]);
+        assert_eq!(
+            trading_days("2026-12-04", "2026-12-08", &closes),
+            vec!["2026-12-04", "2026-12-08"]
+        );
     }
 }

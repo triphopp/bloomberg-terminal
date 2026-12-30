@@ -1,6 +1,7 @@
 "use client";
 import { Loader2, Pencil, RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { apiGet, errorText } from "../../../lib/api";
 import { type Colors, fmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
 
@@ -49,6 +50,8 @@ const num = (v: number | null | undefined, d: number) =>
 export function OptionTradeLog({ accountId, colors }: { accountId: string; colors: Colors }) {
   const [trades, setTrades] = useState<OptionTrade[]>([]);
   const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+  const tradesFor = useRef<string | null>(null);
   const [editing, setEditing] = useState<OptionTrade | null>(null);
 
   const load = useCallback(async () => {
@@ -56,11 +59,13 @@ export function OptionTradeLog({ accountId, colors }: { accountId: string; color
     try {
       const qs = new URLSearchParams();
       if (accountId !== "all") qs.set("account_id", accountId);
-      const r = await fetch(`/api/options/trades?${qs}`);
-      const d = await r.json();
+      const d = await apiGet<OptionTrade[]>(`/api/options/trades?${qs}`);
       setTrades(Array.isArray(d) ? d : []);
-    } catch {
-      /* ignore */
+      tradesFor.current = accountId;
+      setErr("");
+    } catch (e) {
+      if (tradesFor.current !== accountId) setTrades([]); // another account's
+      setErr(errorText(e) ?? "no answer");
     } finally {
       setLoading(false);
     }
@@ -114,7 +119,13 @@ export function OptionTradeLog({ accountId, colors }: { accountId: string; color
         </div>
       )}
 
-      {trades.length === 0 && !loading ? (
+      {err && (
+        <div className="py-1 text-[10px] text-bb-down-soft" role="alert">
+          Option trades could not be read — {err}
+        </div>
+      )}
+
+      {trades.length === 0 && err ? null : trades.length === 0 && !loading ? (
         <div className="text-center py-8 text-[10px]" style={{ color: colors.textSecondary }}>
           No option trades yet
         </div>

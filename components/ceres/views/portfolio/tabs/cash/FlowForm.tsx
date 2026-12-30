@@ -2,7 +2,8 @@
 import { useRef, useState } from "react";
 import { newRequestId, sendWrite } from "../../cash-write";
 import { BLANK_CASH } from "../../constants";
-import { type Colors, fmtAmt } from "../../helpers";
+import { type Colors, composeNote, fmtAmt } from "../../helpers";
+import { splitNote } from "../../sub-ports";
 import type { CashEntry, CashFlowForm, Summary } from "../../types";
 import { NumInput } from "../../ui/NumInput";
 import type { TransferHint } from "../../ui/SlipReader";
@@ -141,7 +142,8 @@ export function FlowForm({
           <AccountSelect
             id="cash-account"
             value={f.account_id}
-            onChange={(account_id) => setF({ ...f, account_id })}
+            // The tag names a sub-account of the account left behind.
+            onChange={(account_id) => setF({ ...f, account_id, note: splitNote(f.note).rest })}
             accounts={accounts}
           />
         </Field>
@@ -165,11 +167,13 @@ export function FlowForm({
             }
           />
         </Field>
-        <Field id="cash-sub" label="Sub-port (optional)">
+        <Field id="cash-sub" label="Sub-account">
           <SubPortSelect
             accountId={f.account_id}
-            value={f.note}
-            onChange={(note) => setF((cur) => ({ ...cur, note }))}
+            value={splitNote(f.note).subPort}
+            onChange={(sub) =>
+              setF((cur) => ({ ...cur, note: composeNote(sub, splitNote(cur.note).rest) }))
+            }
             colors={colors}
             inputStyle={FIELD_STYLE}
           />

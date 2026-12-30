@@ -103,6 +103,17 @@ const fmtQty = (q: number) => {
   return `${q < 0 ? "−" : "+"}${Number.isInteger(a) ? a : Number(a.toFixed(4))}`;
 };
 
+/** The open lots on one symbol, expired but never closed ones included. */
+export function openLotsOn(lots: readonly OpenOptionLot[], symbol: string): OpenOptionLot[] {
+  const sym = symbol.trim().toUpperCase();
+  return lots.filter(
+    (l) =>
+      String(l.underlying ?? "")
+        .trim()
+        .toUpperCase() === sym && Number(l.quantity) !== 0
+  );
+}
+
 /**
  * Lines for one symbol. `today` (YYYY-MM-DD) drops contracts already past
  * expiry that were never closed in the book — they have no level left to reach.
@@ -113,16 +124,8 @@ export function buildOptionLevels(
   spot: number | null,
   today?: string
 ): OptionLevel[] {
-  const sym = symbol.trim().toUpperCase();
   const year = today ? Number(today.slice(0, 4)) : undefined;
-  const mine = lots.filter(
-    (l) =>
-      String(l.underlying ?? "")
-        .trim()
-        .toUpperCase() === sym &&
-      Number(l.quantity) !== 0 &&
-      (!today || String(l.expiry) >= today)
-  );
+  const mine = openLotsOn(lots, symbol).filter((l) => !today || String(l.expiry) >= today);
   const dist = (p: number) => (spot && spot > 0 ? (p / spot - 1) * 100 : null);
 
   // Net contracts per (expiry, strike, type) — two lots of one contract are one

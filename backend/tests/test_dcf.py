@@ -56,6 +56,18 @@ def test_auto_router_uses_specialized_models(corporate_inputs):
     assert choose_model(cycle)["model"] == "normalized_cycle"
 
 
+def test_a_commodity_price_year_is_not_carried_forward(corporate_inputs):
+    # PTT, December 2026: 12.6% over the last 12 months, 6.6% in the middle of its own years.
+    oil = {**corporate_inputs, "sector": "Energy", "ebit_margin": 0.126, "normalized_margin": 0.066}
+    assert choose_model(oil)["model"] == "normalized_cycle"
+    assert run_valuation(oil)["assumptions"]["target_margin"] == pytest.approx(0.066)
+    # A trough is as little a level as a peak; an ordinary year is left alone, and so is a company
+    # that sells no commodity (its margin may simply have grown).
+    assert choose_model({**oil, "ebit_margin": 0.03})["model"] == "normalized_cycle"
+    assert choose_model({**oil, "ebit_margin": 0.08})["model"] == "fcff"
+    assert choose_model({**oil, "sector": "Industrials"})["model"] == "fcff"
+
+
 def test_fcff_bridge_adds_cash_and_subtracts_debt(corporate_inputs):
     out = run_valuation(corporate_inputs, model="fcff")
     summary = out["summary"]

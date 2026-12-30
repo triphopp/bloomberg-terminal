@@ -32,6 +32,7 @@ Logged by upstream_health through `requests` (SEC, OpenFIGI). Read-only, no tabl
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -42,6 +43,8 @@ from typing import Iterable
 import requests
 
 from cache import TTLCache
+
+logger = logging.getLogger("company_debt")
 
 _cache = TTLCache(ttl=6 * 3600, maxsize=64)
 _figi_cache = TTLCache(ttl=24 * 3600, maxsize=128)
@@ -501,7 +504,8 @@ def _sec_text(url: str) -> str:
         r = _SESSION.get(url, timeout=_TIMEOUT)
         time.sleep(0.11)  # SEC asks for ≤ 10 requests a second
         return r.text if r.ok else ""
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        logger.warning("SEC text: %s", exc)
         return ""
 
 
@@ -512,7 +516,8 @@ def _sec_json(url: str) -> dict | None:
         r = _SESSION.get(url, timeout=_TIMEOUT)
         time.sleep(0.11)
         return r.json() if r.ok else None
-    except (requests.RequestException, ValueError):
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("SEC json: %s", exc)
         return None
 
 
@@ -538,11 +543,13 @@ def _notes_from(cik: str, filing: dict) -> dict | None:
     if lab:
         try:
             labels = parse_labels(_sec_text(_folder(cik, filing) + lab))
-        except ET.ParseError:
+        except ET.ParseError as exc:
+            logger.warning("XBRL labels unreadable: %s", exc)
             labels = {}
     try:
         parsed = parse_instance(xml, labels)
-    except ET.ParseError:
+    except ET.ParseError as exc:
+        logger.warning("XBRL instance unreadable: %s", exc)
         return None
     return {**parsed, "form": filing["form"], "filed": filing["filed"], "url": filing["url"]}
 
@@ -573,7 +580,8 @@ def _yahoo_totals(symbol: str) -> dict | None:
         t = market_data.get_ticker(symbol)
         bs = t.quarterly_balance_sheet
         inc = t.quarterly_income_stmt
-    except Exception:  # noqa: BLE001 — the totals are context; the notes stand without them
+    except Exception as exc:  # noqa: BLE001 — the totals are context; the notes stand without them
+        logger.warning("Yahoo totals %s: %s", symbol, exc)
         return None
 
     def row(df, name, i):

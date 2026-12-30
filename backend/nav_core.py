@@ -25,13 +25,16 @@ from native_ext import load_logged
 
 logger = logging.getLogger(__name__)
 
-KERNEL_VERSION = 6  # bt_core::CORE_VERSION (2: + perf, 3: + subscriptions, 4: + loans, 5: loans share, what-if,
-#                     6: mark takes its day, a dividend paid later is not in it)
+KERNEL_VERSION = 10  # bt_core::CORE_VERSION (2: + perf, 3: + subscriptions, 4: + loans, 5: loans share, what-if,
+#                     6: mark takes its day, a dividend paid later is not in it,
+#                     7: loans in periods, planned loans, the cash reserve, 8: each instalment paid or not,
+#                     9: the reserve as a jar for the instalments, without cuts and planned purchases,
+#                     10: what the jar is kept in, cash or a share)
 _native, ENGINE = load_logged("acct", KERNEL_VERSION)
 
 LOT_TEXT = ("currency", "market", "resolved_symbol", "acc_currency",
             "date_entry", "date_exit", "win_loss")
-LOT_NUM = ("volume", "price_entry", "amount", "fee_entry", "pnl_amount",
+LOT_NUM = ("volume", "price_entry", "lot_price", "amount", "fee_entry", "pnl_amount",
            "exchange_rate", "exit_exchange_rate")
 
 
@@ -78,6 +81,8 @@ def lot_in_current_units(t: dict, splits: Iterable[tuple[str, float]]) -> dict:
     vol, px = _num(t.get("volume")), _num(t.get("price_entry"))
     out["volume"] = None if vol is None else vol * f
     out["price_entry"] = None if px is None else px / f
+    paid = _num(t.get("lot_price"))
+    out["lot_price"] = None if paid is None else paid / f
     return out
 
 
@@ -231,7 +236,7 @@ def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, opti
     """The capture's arithmetic as it was inline in `_maybe_capture_nav`."""
     import account_scope
     import dividend_core
-    from portfolio_currency import (entry_fee_in_report, realized_pnl_in_report,
+    from portfolio_currency import (entry_fee_in_report, lot_cost, realized_pnl_in_report,
                                     trade_value_in_report)
 
     active = {a["id"]: a for a in accounts}
@@ -252,8 +257,7 @@ def _mark_twin(accounts, closed_rows, open_rows, open_prices, options_open, opti
             continue
         vol = _f0(p["volume"])
         entry = _f0(p["price_entry"])
-        cost_native = _f0(p["amount"]) or entry * vol
-        cost_thb = trade_value_in_report(p, cost_native, "THB", when="entry")
+        cost_thb = trade_value_in_report(p, lot_cost(p), "THB", when="entry")
         cost[p["account_id"]] += cost_thb
         price = open_prices[i] if i < len(open_prices) else None
         market = None

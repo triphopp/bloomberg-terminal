@@ -147,7 +147,7 @@ def test_session_quote_returns_empty_when_never_seen(monkeypatch):
     assert pv2._fetch_session_quote("NEVERSEEN") == {}
 
 
-def _book(monkeypatch, symbols):
+def _book(monkeypatch, symbols, underlyings=()):
     from contextlib import contextmanager
 
     class _Conn:
@@ -165,6 +165,7 @@ def _book(monkeypatch, symbols):
     monkeypatch.setattr(pv2, "get_db", fake_db)
     monkeypatch.setattr(pv2, "_trade_yf_symbol", lambda pos: pos["symbol"])
     monkeypatch.setattr(pv2.overnight_quotes, "quotes", lambda _syms: {})
+    monkeypatch.setattr(pv2.portfolio_options, "open_underlyings", lambda _acc=None: list(underlyings))
 
 
 def test_premarket_reads_the_whole_book_in_one_request(monkeypatch):
@@ -196,6 +197,38 @@ def test_premarket_reads_the_whole_book_in_one_request(monkeypatch):
     assert quotes["ODD"]["regular_price"] == 5.0
     pv2.get_premarket(account_id=None)
     assert len(batches) == 1 and singles == ["ODD"]
+
+
+def test_premarket_carries_the_stocks_behind_the_options(monkeypatch):
+    """An underlying that is not held gets its session quote in the same request, in a
+    map of its own: the Thai OR and the US OR are two stocks."""
+    import time
+
+    import api_schemas
+    import market_snapshots as ms
+    _clear_caches()
+    now = int(time.time())
+    batches = []
+
+    def fetch(chunk):
+        batches.append(sorted(chunk))
+        return [{"symbol": s, "regularMarketPrice": 100.0, "marketState": "PRE",
+                 "exchangeTimezoneName": "America/New_York",
+                 "preMarketPrice": 101.0 if s == "OR" else 102.0,
+                 "preMarketChange": 1.0 if s == "OR" else 2.0, "preMarketTime": now} for s in chunk]
+
+    monkeypatch.setattr(ms, "_v7_fetch", fetch)
+    _book(monkeypatch, ["OR"], underlyings=["OR", "ZZZ"])
+    monkeypatch.setattr(pv2, "_trade_yf_symbol", lambda pos: pos["symbol"] + ".BK")
+    monkeypatch.setattr(pv2.overnight_quotes, "quotes",
+                        lambda _s: {"ZZZ": {"overnightPrice": 103.0, "overnightChange": 3.0,
+                                            "overnightChangePercent": 3.0}})
+    body = pv2.get_premarket(account_id=None)
+    api_schemas.PremarketOut.model_validate(body)
+    assert batches == [["OR", "OR.BK", "ZZZ"]]
+    assert list(body["quotes"]) == ["OR"] and body["quotes"]["OR"]["pre_price"] == 102.0
+    assert body["underlyings"]["OR"]["pre_price"] == 101.0 and body["underlyings"]["OR"]["ovn_price"] is None
+    assert body["underlyings"]["ZZZ"]["ovn_price"] == 103.0
 
 
 def test_session_last_good_expires_next_day(monkeypatch):

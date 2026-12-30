@@ -79,6 +79,8 @@ export interface TerminalCtx {
   openOptions: (symbol?: string) => void;
   /** Open the SYSTEM STATUS window (quote provider, cloud sync). */
   openStatus: () => void;
+  /** Open the SETTINGS window. */
+  openSettings: () => void;
   invalidate: (keys: string[]) => void;
   close: () => void;
 }

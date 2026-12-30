@@ -1,18 +1,19 @@
 "use client";
 
 /**
- * MARKET EVENTS — what is happening, named.
+ * WHAT HAPPENED — named events, newest session first.
  *
- * Each card: formal name · severity, one short Thai line, and the three or
- * four numbers that raised it. Everything longer — the full reading, the
- * definition, the readings that did NOT confirm, the rule — opens on click.
- * The first version printed all of it at 6.5–8.5px and was unreadable.
+ * Each line: formal name · severity · what the name means, then the numbers that
+ * raised it. A click opens the readings that did NOT confirm it and the rule.
+ * The page is in English (2026-12-27), so it reads `definition`; the longer Thai
+ * `headline` / `summary` still go to the status strip and ASK.
  *
  * Source: `events` / `event_log` / `risk_basis` on /api/tail-risk/signals,
  * built by `backend/tail_events.py`. Unvalidated rules — no backtest.
  */
 
 import { useState } from "react";
+import { Sub, md } from "./ui";
 
 export type EventSeverity = "WATCH" | "ACTIVE" | "SEVERE";
 
@@ -66,71 +67,57 @@ export const SEVERITY_COLOR: Record<EventSeverity, string> = {
   WATCH: "#E6C34D",
 };
 
-const MUTED = "#8a8a8a";
-const DIM = "#5a5a5a";
+const THAI = /[\u0e00-\u0e7f]/;
 
 /** "10Y +15.1bp 3.7σ" — label, move, and how unusual the move is. */
 function chip(e: EventEvidence): string {
   const lbl = e.short ?? e.key;
-  if (e.change == null) return e.value != null ? `${lbl} ${e.value}` : lbl;
-  const d = e.unit === "bp" ? 1 : e.unit === "$" ? 2 : 1;
-  const unit = e.unit === "$" ? "$" : e.unit;
-  const mv = `${e.change >= 0 ? "+" : ""}${e.change.toFixed(d)}${unit}`;
+  if (e.change == null) {
+    if (e.value != null) return `${lbl} ${e.value}`;
+    return e.note && !THAI.test(e.note) ? e.note : lbl;
+  }
+  const mv = `${e.change >= 0 ? "+" : ""}${e.change.toFixed(e.unit === "$" ? 2 : 1)}${e.unit}`;
   const z = e.z == null ? "" : ` ${Math.abs(e.z).toFixed(1)}σ`;
-  return `${lbl} ${mv}${e.horizon > 1 ? ` ${e.horizon}d` : ""}${z}`;
+  return `${lbl} ${mv}${e.horizon > 1 ? ` in ${e.horizon} days` : ""}${z}`;
 }
 
-function EventCard({ ev }: { ev: MarketEvent }) {
+function EventLine({ ev }: { ev: MarketEvent }) {
   const [open, setOpen] = useState(false);
-  const c = SEVERITY_COLOR[ev.severity];
-  const main = ev.evidence.filter((e) => e.role !== "context" && e.change != null).slice(0, 4);
+  const raised = ev.evidence.filter((e) => e.role !== "context").slice(0, 4);
   const checked = ev.evidence.filter((e) => e.role === "context");
-
   return (
-    <div
-      className="flex flex-col gap-1 py-1.5 pl-2.5 pr-2"
-      style={{ borderLeft: `2px solid ${c}`, backgroundColor: "#0b0b0b" }}
-      title={open ? undefined : ev.summary}
-    >
-      {/* The header is the toggle: a real <button>, so it works from the
-          keyboard too. Text-only styling per the app-wide control rule. */}
+    <div className="border-b border-bb-border-mid py-2 first:pt-0 last:border-b-0">
       <button
         type="button"
-        className="flex items-baseline gap-2 flex-wrap w-full text-left cursor-pointer"
-        onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full flex-wrap items-baseline gap-x-2 text-left"
       >
-        <span style={{ color: c, fontSize: 12, fontWeight: "bold" }}>{ev.name}</span>
-        <span style={{ color: c, fontSize: 9 }}>{ev.severity}</span>
-        {ev.catalyst && <span style={{ color: "#C08040", fontSize: 9 }}>· {ev.catalyst}</span>}
-        <span className="ml-auto" style={{ color: DIM, fontSize: 9 }}>
-          {ev.channel_label} {open ? "▾" : "▸"}
+        <span className="text-[11px] font-bold" style={{ color: SEVERITY_COLOR[ev.severity] }}>
+          {ev.name}
+        </span>
+        <span className="text-[9px]" style={{ color: SEVERITY_COLOR[ev.severity] }}>
+          {ev.severity}
+        </span>
+        {ev.catalyst && !THAI.test(ev.catalyst) && (
+          <span className="text-[9px] text-orange-500">{ev.catalyst}</span>
+        )}
+        <span className="ml-auto text-[9px] text-bb-text-sec">
+          {ev.channel_label.toLowerCase()} {open ? "▾" : "▸"}
         </span>
       </button>
-
-      <span style={{ color: "#C8C8C8", fontSize: 11 }}>{ev.headline || ev.summary}</span>
-
-      {main.length > 0 && (
-        <div className="flex flex-wrap gap-x-3" style={{ fontSize: 10, color: MUTED }}>
-          {main.map((e, i) => (
-            <span key={`${e.key}-${i}`} title={e.note}>
-              {chip(e)}
-            </span>
+      <div className="pt-1 text-bb-text">{ev.definition}</div>
+      {raised.length > 0 && (
+        <div className="flex flex-wrap gap-x-4 pt-1 text-[9px] tabular-nums text-bb-text-sec">
+          {raised.map((e) => (
+            <span key={`${e.key}-${e.horizon}`}>{chip(e)}</span>
           ))}
         </div>
       )}
-
       {open && (
-        <div className="flex flex-col gap-1 pt-1" style={{ fontSize: 10, color: MUTED }}>
-          <span style={{ color: "#AAAAAA", lineHeight: 1.5 }}>{ev.summary}</span>
-          {checked.length > 0 && (
-            <span>
-              <span style={{ color: DIM }}>ตรวจแล้ว: </span>
-              {checked.map((e) => e.note || chip(e)).join(" · ")}
-            </span>
-          )}
-          <span style={{ color: DIM }}>{ev.definition}</span>
-          <span style={{ color: "#444", fontSize: 9 }}>{ev.rule}</span>
+        <div className="flex flex-col gap-0.5 pt-1 text-[9px] text-bb-text-sec">
+          {checked.length > 0 && <span>Did not confirm: {checked.map(chip).join(" · ")}</span>}
+          <span>Rule: {ev.rule}</span>
         </div>
       )}
     </div>
@@ -141,7 +128,6 @@ export function MarketEventsPanel({
   events,
   log,
   asof,
-  basis,
   ok,
   staleHours,
   partial,
@@ -149,7 +135,6 @@ export function MarketEventsPanel({
   events: MarketEvent[] | undefined;
   log: EventLogEntry[] | undefined;
   asof: string | null | undefined;
-  basis: RiskBasis | undefined;
   ok: boolean | undefined;
   staleHours?: number | null;
   partial?: boolean;
@@ -158,62 +143,53 @@ export function MarketEventsPanel({
   const past = (log ?? []).filter((l) => l.date !== asof).slice(0, 5);
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline gap-3" style={{ fontSize: 10, color: DIM }}>
-        <span>{asof ?? "--"}</span>
-        {partial && (
-          <span style={{ color: "#C08040" }} title="ตลาดสหรัฐยังเปิดอยู่ — ตัวเลขวันนี้ยังไม่ปิดแท่ง อาจเปลี่ยน">
-            ระหว่างวัน
+    <div className="flex min-w-0 flex-col gap-5 font-mono text-[10px]">
+      <div>
+        <Sub>
+          Session of {asof ?? "—"}
+          {partial && (
+            <span className="text-amber-400"> · market still open, figures may change</span>
+          )}
+          {staleHours != null && (
+            <span className="text-amber-400"> · Yahoo did not answer, {staleHours} hours old</span>
+          )}
+        </Sub>
+        {ok === false ? (
+          <span className="text-amber-400">
+            NO DATA — cross-asset prices did not answer, asked again in about 5 minutes
           </span>
+        ) : list.length === 0 ? (
+          <span className="text-bb-up-soft">Nothing out of the ordinary</span>
+        ) : (
+          <div className="pt-1">
+            {list.map((ev) => (
+              <EventLine key={ev.id} ev={ev} />
+            ))}
+          </div>
         )}
-        {basis?.driver === "events" && (
-          <span style={{ color: "#C08040" }} title={basis.events_rule}>
-            ระดับ {basis.final} มาจากเหตุการณ์
-          </span>
-        )}
-        {staleHours != null && (
-          <span style={{ color: "#C08040" }} title="Yahoo ไม่ตอบ ใช้ข้อมูลชุดล่าสุดที่ดึงได้">
-            ข้อมูลเก่า {staleHours} ชม.
-          </span>
-        )}
-        <span
-          className="ml-auto"
-          title="z ของการเปลี่ยนแปลง 1/5 วัน เทียบการเปลี่ยนแปลงปกติของตัวเองย้อนหลัง 1 ปี · ยังไม่มี backtest"
-        >
-          UNVALIDATED
-        </span>
       </div>
 
-      {ok === false ? (
-        <span style={{ color: "#C08040", fontSize: 11 }}>
-          ไม่มีข้อมูลข้ามสินทรัพย์ (Yahoo ไม่ตอบ) — ลองใหม่ทุก ~5 นาที
-        </span>
-      ) : list.length === 0 ? (
-        <span style={{ color: "#4f8f63", fontSize: 11 }}>ไม่มีเหตุการณ์ผิดปกติ</span>
-      ) : (
-        <div
-          className="grid gap-2 content-start items-start"
-          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}
-        >
-          {list.map((ev) => (
-            <EventCard key={ev.id} ev={ev} />
-          ))}
-        </div>
-      )}
-
       {past.length > 0 && (
-        <div className="flex flex-col gap-0.5 pt-1" style={{ fontSize: 10 }}>
-          <span style={{ color: DIM, fontSize: 9, letterSpacing: "0.12em" }}>ก่อนหน้า</span>
+        <div>
+          <Sub
+            right={(["SEVERE", "ACTIVE", "WATCH"] as const).map((s) => (
+              <span key={s} className="ml-2 text-[8px]">
+                <span style={{ color: SEVERITY_COLOR[s] }}>●</span> {s.toLowerCase()}
+              </span>
+            ))}
+          >
+            Earlier sessions with an event
+          </Sub>
           {past.map((l) => (
-            <div key={l.date} className="flex items-baseline gap-2 flex-wrap">
-              <span style={{ color: DIM, width: 36 }}>{l.date.slice(5)}</span>
-              {l.events.map((e, i) => (
-                <span key={e.id} style={{ color: "#8a8a8a" }} title={e.severity}>
-                  <span style={{ color: SEVERITY_COLOR[e.severity] }}>● </span>
-                  {e.name}
-                  {i < l.events.length - 1 && <span style={{ color: "#444" }}> </span>}
-                </span>
-              ))}
+            <div key={l.date} className="flex items-baseline gap-3 py-[2px]">
+              <span className="w-9 shrink-0 text-bb-text-sec">{md(l.date)}</span>
+              <span className="flex min-w-0 flex-wrap gap-x-3">
+                {l.events.map((e) => (
+                  <span key={e.id} title={e.severity}>
+                    <span style={{ color: SEVERITY_COLOR[e.severity] }}>●</span> {e.name}
+                  </span>
+                ))}
+              </span>
             </div>
           ))}
         </div>

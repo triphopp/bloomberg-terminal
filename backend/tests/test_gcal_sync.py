@@ -221,7 +221,19 @@ def test_settings_choose_what_goes_up():
     high = gc.clean_settings({"categories": ["MACRO"], "macro_impact": "high"})
     assert not gc.wanted(macro("medium"), high)
     assert gc.clean_settings({"categories": ["NOPE", "PORT"], "macro_impact": "x"}) == {
-        "categories": ["PORT"], "macro_impact": "medium"}
+        "categories": ["PORT"], "macro_impact": "medium", "loans": False}
+
+
+def test_loan_days_go_up_alone_when_only_they_are_switched_on():
+    loan, option = ev("loan:x", category="PORT", kind="LOAN"), ev("opt", category="PORT", kind="EXPIRY")
+    off = gc.clean_settings({"categories": ["MACRO"]})
+    on = gc.clean_settings({"categories": ["MACRO"], "loans": True})
+    assert not gc.wanted(loan, off)
+    assert gc.wanted(loan, on) and not gc.wanted(option, on)
+    assert gc.wanted(loan, gc.clean_settings({"categories": ["PORT"]}))        # part of PORT, as before
+    assert gc.clean_settings({"loans": "yes"})["loans"] is False
+    assert gc.event_body(loan)["reminders"]["overrides"] == [{"method": "popup", "minutes": 900}]
+    assert "reminders" not in gc.event_body({**loan, "done": True}) and "reminders" not in gc.event_body(option)
 
 
 def test_plan_deletes_only_our_own_events():
@@ -393,7 +405,7 @@ def test_not_connected_is_quiet_for_the_scheduler(google):
 def test_disconnect_forgets_the_token(google):
     cid = connect()["calendar_id"]
     out = gc.disconnect(delete_calendar=True)
-    assert out == {"connected": False, "calendar_deleted": True}
+    assert out == {"connected": False, "calendar_deleted": True, "revoked": True}
     assert gc.load_token() is None and cid not in google.calendars
 
 
@@ -431,3 +443,64 @@ def test_status_route_never_has_the_token(google):
     connect()
     body = _client().get("/api/gcal/status").text
     assert "rt-secret" not in body and "at-" not in body
+
+
+# ── what could not be read or deleted ────────────────────────────────────────
+
+def test_a_shared_id_that_cannot_be_read_never_makes_a_second_calendar(google, tmp_path):
+    connect()
+    shared = tmp_path / "drive" / "google-calendar" / "calendar.json"
+    shared.write_text("{half a file", encoding="utf-8")
+    token = gc.load_token()
+    token.pop("calendar_id")
+    gc._write("token.json", token, private=True)
+    before = len(google.calendars)
+    with pytest.raises(gc.GcalError):
+        gc.ensure_calendar()
+    assert len(google.calendars) == before
+    assert gc.shared_calendar_id() is None          # the status page still answers
+
+
+def test_a_token_that_stays_on_the_disk_is_not_called_disconnected(google, monkeypatch):
+    connect()
+    real = gc.Path.unlink
+
+    def held(self, *a, **k):
+        if self.name == "token.json":
+            raise PermissionError(13, "used by another process")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(gc.Path, "unlink", held)
+    with pytest.raises(gc.GcalError):
+        gc.disconnect()
+    assert gc.load_token() is not None
+
+
+# ── what the description says ────────────────────────────────────────────────
+
+def test_the_description_is_sections_with_what_matters_first():
+    metric = {"id": "m", "ref": "K-1", "title": "GM", "role": "KILLER", "thesis_id": "t", "period": "FQ1",
+              "expected": "≥ 86%", "value": "87.0%", "verdict": "IN_LINE", "kill": False}
+    e = ev("qdate:1", category="THESIS", kind="QDATE", title="MU reports", detail="K-1 GM — expected: ≥ 86% → 87.0%",
+           ref={"type": "question_date", "note": {"lead": "", "reads": []},
+                "metrics": [metric, {**metric, "id": "n", "title": "DIO", "value": None, "verdict": None}],
+                "questions": [{"ref": "Q-1", "title": "When?", "reads": "the date"}]},
+           brief={"period": "FQ1 FY27", "next_period": "FQ2 FY27", "url": "https://sec/x", "overview": [{"th": "รายได้สูงสุด"}],
+                  "results": [{"name": "รายได้", "basis": "", "value": "$63.61B", "guided": "$61.5B", "prev": "", "year_ago": "$13.64B"}],
+                  "guidance": [{"name": "EPS", "basis": "non-GAAP", "period": "FQ2 FY27", "value": "$43.50", "now": "$39.93", "also": ""}],
+                  "outlook": [], "watch": [{"th": "ดู EPS"}]})
+    text = gc.description(e)
+    heads = [s for s in text.splitlines() if s.startswith("■")]
+    assert heads == ["■ สรุปงบ FQ1 FY27", "■ ตัวเลขที่ thesis รอ", "■ ผลงบ", "■ Guidance ที่บริษัทให้ FQ2 FY27", "■ ต้องตามต่อ",
+                     "■ คำถามที่รอคำตอบ"]
+    assert "• GM: 87.0% — ตามคาด\n   คาดไว้ ≥ 86%" in text and "• DIO: รอ — คาดไว้ ≥ 86%" in text
+    assert "• รายได้: $63.61B\n   guidance เดิม $61.5B · ปีก่อน $13.64B" in text
+    assert "K-1 GM — expected" not in text and "https://sec/x" in text      # the one-line form is not said again
+
+
+def test_a_long_description_is_cut_at_a_line_and_keeps_its_source():
+    e = ev("note:1", detail="", source="Micron", source_url="https://x",
+           ref={"type": "question_date", "metrics": [], "questions": [],
+                "note": {"lead": "", "reads": [f"item {i} " + "x" * 80 for i in range(200)]}})
+    text = gc.description(e)
+    assert len(text) <= gc.MAX_DESCRIPTION and "\n…\n\n" in text and "ที่มา: Micron\nhttps://x" in text

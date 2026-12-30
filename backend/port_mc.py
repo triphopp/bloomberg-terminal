@@ -58,9 +58,22 @@ NAV sum differs in the last bits (BLAS vs a plain sum — tests/test_paths_nativ
 bear_paths.py runs its paths through the same engine.
 The price history download is the slow part — the caller caches it.
 
-Not modelled: trades and stops (WHAT-IF does that), option gamma (options enter
-as delta-equivalent exposure), interest on cash, and any single day worse than
-the window holds after it is re-scaled to today's volatility.
+Options (2026-12-24, `OptionBook`): every lot is priced again on every day of
+every path — it was its delta in shares, which let a bought call lose more than
+it was worth and said nothing of what a sold one can owe. The share and its
+currency are simulated apart (a move of the currency reaches the premium, not
+the shares behind it). A lot starts at its price today; its IV then follows the
+volatility its own path has met — the average GARCH variance expected until
+expiry, against today's. On its expiry day it settles in cash at its exercise
+value and stays cash: nothing is bought with it. Black–Scholes, an American put
+floored at its exercise value, dividends inside its life left out. Rust only:
+without a build a book that holds options has no Monte Carlo (503 `rust_build`).
+The mean is then no longer 0: an option bought above the volatility simulated
+loses on average, as it would.
+
+Not modelled: trades and stops (WHAT-IF does that), interest on cash, and any
+single day worse than the window holds after it is re-scaled to today's
+volatility.
 
 numpy (+ the optional Rust path loop); routers/risk.py GET /risk/monte-carlo does the I/O.
 """
@@ -68,14 +81,16 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Any, Optional
 
 import numpy as np
 
-from native_ext import load_logged
+from native_ext import load_logged, require
 
 #: Version of the `paths` kernel calls this module makes (native/bt_native/src/paths.rs).
-PATHS_KERNEL_VERSION = 1
+PATHS_KERNEL_VERSION = 2
 _native, NATIVE_STATUS = load_logged("paths", PATHS_KERNEL_VERSION)
 
 ALPHA, BETA = 0.06, 0.92      # shock half-life ≈ 34 trading days
@@ -240,6 +255,45 @@ def fhs_paths(
                    bool(alpha_first), slot, nav, growth, mdd)
 
 
+@dataclass
+class OptionLot:
+    """One open lot, as POSITIONS values it."""
+    owner: int              # the holding (column of `exposure`) its result is counted under
+    spot_col: int           # columns of OptionBook.Z: the share in its own currency …
+    fx_col: int             # … and that currency in the book's (-1 = the same one)
+    units: float            # signed contracts × multiplier × currency rate today
+    spot: float
+    strike: float
+    iv: float
+    mark: float             # price of one share of it today
+    is_call: bool
+    american: bool
+    expiry: date
+
+
+@dataclass
+class OptionBook:
+    """The open option lots and the residual days of what moves them, on the
+    same rows as the holdings' Z (one drawn day moves everything together)."""
+    lots: list[OptionLot]
+    Z: np.ndarray
+    s2_start: np.ndarray
+    lr_var: np.ndarray
+    rate: float
+    today: date
+
+    def clock(self, horizon: int) -> np.ndarray:
+        """(lots, horizon + 1) years left after each trading day (weekdays), the
+        expiry day counted in full until its close; 0 from there on."""
+        d, days = self.today, [self.today]
+        while len(days) <= horizon:
+            d += timedelta(days=1)
+            if d.weekday() < 5:
+                days.append(d)
+        return np.array([[(o.expiry - x).days + 1 if t == 0 or x < o.expiry else 0 for t, x in enumerate(days)]
+                         for o in self.lots], dtype=float).clip(min=0.0) / 365.0
+
+
 def _block_picks(job: tuple[np.random.SeedSequence, int], H: int, T: int, out: np.ndarray) -> np.ndarray:
     """Fill `out` (n, H) with the days one block draws — its own stream, one call per day."""
     rng, n = np.random.default_rng(job[0]), job[1]
@@ -259,11 +313,12 @@ def simulate(
     seed: int = 7,
     drift_daily: float = 0.0,
     groups: Optional[dict[str, np.ndarray]] = None,
+    options: Optional[OptionBook] = None,
 ) -> dict[str, Any]:
     """Run the book forward. See the module docstring.
 
     exposure (m,)  signed base-currency exposure per holding (a short is
-                   negative; an option leg is its delta-equivalent value)
+                   negative), without the options in `options`
     nav0           NAV today = holdings + cash; NAV_t = nav0 + Σ exposure·(P_t/P_0 − 1)
     drift_daily    expected simple return per day, every holding (0 = no view)
     Z (T, m)       residual days to draw from (no NaN — see `backfill`)
@@ -271,12 +326,24 @@ def simulate(
                    `lr_var` (the long-run average)
     groups         {key: exposure (m,)} — slices of `exposure` (accounts); each
                    gets its share of the worst-5% loss
+    options        the open option lots, priced again along every path; with
+                   `groups` they are a slice of their own, "options"
 
     Every % is of NAV; `bands` / `sample_paths` are a NAV index (100 = today).
     """
     exposure = np.asarray(exposure, dtype=float)
     Z = np.ascontiguousarray(Z, dtype=float)
-    T, m = Z.shape
+    T, held = Z.shape
+    lr_var, s2_start = np.asarray(lr_var, dtype=float), np.asarray(s2_start, dtype=float)
+    if options is not None and options.lots:
+        # What moves the lots walks beside the holdings, at weight 0.
+        Z = np.ascontiguousarray(np.hstack([Z, options.Z]))
+        lr_var = np.concatenate([lr_var, options.lr_var])
+        s2_start = np.concatenate([s2_start, options.s2_start])
+        exposure = np.concatenate([exposure, np.zeros(options.Z.shape[1])])
+    else:
+        options = None
+    m = Z.shape[1]
     N, H = int(n_paths), int(horizon)
     step = max(1, -(-H // MAX_POINTS))
     days = list(range(step, H + 1, step))
@@ -286,15 +353,24 @@ def simulate(
     for k, d in enumerate(days):
         slot[d - 1] = k + 1
 
-    om = (1 - ALPHA - BETA) * np.asarray(lr_var, dtype=float)
-    cap = S2_CAP * np.asarray(lr_var, dtype=float)
-    s2_0 = np.ascontiguousarray(np.minimum(np.asarray(s2_start, dtype=float), cap))
+    om = (1 - ALPHA - BETA) * lr_var
+    cap = S2_CAP * lr_var
+    s2_0 = np.ascontiguousarray(np.minimum(s2_start, cap))
     w = exposure / nav0
     rest = 1.0 - w.sum()                       # cash and anything not simulated
 
     nav = np.empty((N, len(days) + 1))
     growth = np.empty((N, m))                  # P_H/P_0 − 1
     mdd = np.empty(N)
+    if options is not None:
+        kernel = require("paths", PATHS_KERNEL_VERSION)
+        lots = options.lots
+        opt = np.empty((N, len(lots)))         # each lot's result at H, a fraction of NAV
+        lot_cols = np.array([(held + o.spot_col, held + o.fx_col if o.fx_col >= 0 else -1) for o in lots],
+                            dtype=np.int64)
+        lot_terms = np.array([(o.units / nav0, o.spot, o.strike, o.iv, o.mark) for o in lots], dtype=float)
+        lot_flags = np.array([(o.is_call, o.american) for o in lots], dtype=bool)
+        tau = np.ascontiguousarray(options.clock(H))
 
     # Fixed-size blocks, each with its own seeded stream: the answer does not
     # depend on how many threads ran them. A block's draws are ≤ BLOCK × H
@@ -309,8 +385,13 @@ def simulate(
         picks = np.empty((b - a, H), dtype=np.int64)
         for i in ids:
             _block_picks(jobs[i], H, T, picks[starts[i] - a:starts[i] - a + sizes[i]])
-        fhs_paths(Z, picks, s2_0, om, cap, w, rest, slot, nav[a:b], growth[a:b], mdd[a:b],
-                  shift=1.0 + drift_daily)
+        if options is not None:
+            kernel.fhs_options(Z, picks, s2_0, om, cap, w, float(rest), 1.0 + drift_daily, ALPHA, BETA, slot,
+                               lot_cols, lot_terms, lot_flags, tau, float(options.rate),
+                               nav[a:b], growth[a:b], opt[a:b], mdd[a:b])
+        else:
+            fhs_paths(Z, picks, s2_0, om, cap, w, rest, slot, nav[a:b], growth[a:b], mdd[a:b],
+                      shift=1.0 + drift_daily)
 
     if _native is not None:
         # The kernel threads over paths itself: as many blocks per call as keep
@@ -336,7 +417,14 @@ def simulate(
 
     tail = fin <= np.percentile(fin, 5)
     cvar = float(-fin[tail].mean())
-    contrib = (growth[tail] * w).mean(axis=0)              # sums to −cvar95
+    contrib = (growth[tail] * w).mean(axis=0)              # with the lots: sums to −cvar95
+    lot_tail = opt[tail].mean(axis=0) if options is not None else np.zeros(0)
+    for o, c in zip(options.lots if options is not None else (), lot_tail):
+        contrib[o.owner] += c
+    slices = [(key, float((growth[tail][:, :held] @ (np.asarray(g, dtype=float) / nav0)).mean()))
+              for key, g in (groups or {}).items()]
+    if slices and options is not None:
+        slices.append(("options", float(lot_tail.sum())))
     a_q = np.percentile(growth, [5, 50, 95], axis=0) * 100
 
     def share(c: float) -> float:
@@ -378,11 +466,10 @@ def simulate(
             {"tail_contrib_pct": round(float(contrib[j]) * 100, 3), "tail_share_pct": share(contrib[j]),
              "ret_p5": round(float(a_q[0, j]), 2), "ret_p50": round(float(a_q[1, j]), 2),
              "ret_p95": round(float(a_q[2, j]), 2)}
-            for j in range(m)
+            for j in range(held)
         ],
         "groups": [
             {"key": key, "tail_contrib_pct": round(c * 100, 3), "tail_share_pct": share(c)}
-            for key, c in ((key, float((growth[tail] @ (np.asarray(g, dtype=float) / nav0)).mean()))
-                           for key, g in (groups or {}).items())
+            for key, c in slices
         ],
     }

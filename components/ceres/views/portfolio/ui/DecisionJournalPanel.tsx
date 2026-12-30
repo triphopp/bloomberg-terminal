@@ -6,7 +6,7 @@
  *
  * Rows arrive from three places and are never edited:
  *   TRADE GUARD → HOLD          (stop not followed, with its review date and floor)
- *   REBALANCE → ยังไม่ขาย        (take-profit declined for now, with a review date)
+ *   REBALANCE → NOT YET        (take-profit declined for now, with a review date)
  *   a stop level edited on a lot (PORT → trade edit, with the reason typed there)
  * and anything typed here by hand: followed the plan, changed it, or a note.
  *
@@ -19,7 +19,7 @@ import { useState } from "react";
 
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx } from "../helpers";
-import { Shell } from "./WhatIfSimPanel";
+import { Shell } from "./Section";
 
 export type DecisionKind = "STOP" | "REBALANCE" | "BUDGET" | "OTHER";
 export type DecisionType = "HOLD" | "FOLLOW" | "CHANGE" | "NOTE";
@@ -51,15 +51,15 @@ interface DecisionsData {
 export const KIND_LABEL: Record<DecisionKind, string> = {
   STOP: "STOP LOSS",
   REBALANCE: "REBALANCE",
-  BUDGET: "งบความเสี่ยง",
-  OTHER: "อื่นๆ",
+  BUDGET: "Risk budget",
+  OTHER: "Other",
 };
 
 export const DECISION_LABEL: Record<DecisionType, string> = {
-  HOLD: "ไม่ทำตาม · ถือต่อ",
-  FOLLOW: "ทำตาม",
-  CHANGE: "เปลี่ยนแผน",
-  NOTE: "บันทึก",
+  HOLD: "Not followed · kept",
+  FOLLOW: "Followed",
+  CHANGE: "Plan changed",
+  NOTE: "Note",
 };
 
 const KINDS: DecisionKind[] = ["STOP", "REBALANCE", "BUDGET", "OTHER"];
@@ -118,22 +118,22 @@ function snapshotLine(d: RiskDecision): string {
   const target = num(s.target_pct);
   if (weight != null)
     parts.push(
-      `น้ำหนัก ${weight.toFixed(2)}%${target != null ? ` → เป้า ${target.toFixed(2)}%` : ""}`
+      `weight ${weight.toFixed(2)}%${target != null ? ` → target ${target.toFixed(2)}%` : ""}`
     );
   const gain = num(s.growth_pct);
-  if (gain != null) parts.push(`กำไร ${gain >= 0 ? "+" : ""}${gain.toFixed(2)}%`);
+  if (gain != null) parts.push(`gain ${gain >= 0 ? "+" : ""}${gain.toFixed(2)}%`);
   const sell = num(s.sell_value);
-  if (sell != null && sell > 0) parts.push(`แผนขาย ฿${fmtAmt(sell)}`);
+  if (sell != null && sell > 0) parts.push(`to sell ฿${fmtAmt(sell)}`);
   const from = num(s.stop_from);
   const to = num(s.stop_to);
   if (from != null || to != null)
-    parts.push(`stop ${from != null ? fmtPx(from) : "—"} → ${to != null ? fmtPx(to) : "ยกเลิก"}`);
+    parts.push(`stop ${from != null ? fmtPx(from) : "—"} → ${to != null ? fmtPx(to) : "removed"}`);
   if (Array.isArray(s.codes) && s.codes.length)
     parts.push(s.codes.join(" + ").replaceAll("_", " "));
   const floor = num(s.floor_price);
   if (floor != null) parts.push(`floor ${fmtPx(floor)}`);
   const price = num(s.price);
-  if (price != null) parts.push(`ราคา ${fmtPx(price)}`);
+  if (price != null) parts.push(`price ${fmtPx(price)}`);
   return parts.join(" · ");
 }
 
@@ -210,7 +210,7 @@ export function DecisionJournalPanel({
   return (
     <Shell
       colors={colors}
-      title={`บันทึกการตัดสินใจ · STOP LOSS / REBALANCE${data?.active_holds ? ` · ถือต่ออยู่ ${data.active_holds}` : ""}`}
+      title={`DECISION JOURNAL · STOP LOSS / REBALANCE${data?.active_holds ? ` · ${data.active_holds} HOLD open` : ""}`}
       right={
         <>
           <button
@@ -219,7 +219,7 @@ export function DecisionJournalPanel({
             onClick={() => setFilter("ALL")}
             style={opt(filter === "ALL")}
           >
-            ทั้งหมด {all.length}
+            ALL {all.length}
           </button>
           {KINDS.filter((k) => data?.counts[k]).map((k) => (
             <button
@@ -238,7 +238,7 @@ export function DecisionJournalPanel({
             onClick={() => setAdding((v) => !v)}
             style={{ color: colors.accent }}
           >
-            {adding ? "▾ เพิ่มบันทึก" : "+ เพิ่มบันทึก"}
+            {adding ? "▾ ADD ENTRY" : "+ ADD ENTRY"}
           </button>
         </>
       }
@@ -249,7 +249,7 @@ export function DecisionJournalPanel({
           style={{ background: colors.surfaceDeep, fontSize: 9.5 }}
         >
           <div className="flex items-center gap-2 flex-wrap">
-            <span style={{ color: colors.textSecondary }}>เรื่อง</span>
+            <span style={{ color: colors.textSecondary }}>Subject</span>
             {KINDS.map((k) => (
               <button
                 aria-pressed={kind === k}
@@ -262,7 +262,7 @@ export function DecisionJournalPanel({
               </button>
             ))}
             <span className="ml-2" style={{ color: colors.textSecondary }}>
-              ทำอะไร
+              Decision
             </span>
             {MANUAL_TYPES.map((t) => (
               <button
@@ -280,7 +280,7 @@ export function DecisionJournalPanel({
             <input
               className="w-24 border px-1 outline-none uppercase"
               style={iStyle}
-              placeholder="หุ้น (ถ้ามี)"
+              placeholder="Symbol (if any)"
               aria-label="Symbol (optional)"
               value={symbol}
               onChange={(e) => setSymbol(e.target.value.toUpperCase())}
@@ -288,7 +288,7 @@ export function DecisionJournalPanel({
             <input
               className="min-w-0 flex-1 border px-1 outline-none"
               style={iStyle}
-              placeholder="เหตุผล — ทำไมถึงทำตาม / ไม่ทำตาม / เปลี่ยนแผน"
+              placeholder="Reason — why you followed it, did not, or changed the plan"
               aria-label="Reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -306,31 +306,40 @@ export function DecisionJournalPanel({
                 color: reason.trim() ? colors.accent : colors.textSecondary,
               }}
             >
-              {busy ? "…" : "บันทึก"}
+              {busy ? "…" : "SAVE"}
             </button>
           </div>
           <span style={{ color: colors.textSecondary, opacity: 0.8, fontSize: 8.5 }}>
-            "ไม่ทำตาม · ถือต่อ" บันทึกจากที่ตัวหุ้นอยู่: TRADE GUARD → HOLD (stop) หรือ REBALANCE → ยังไม่ขาย —
-            เพราะต้องมีวันทบทวน
+            "Not followed · kept" is recorded where the holding is listed: TRADE GUARD → HOLD (stop)
+            or Also worth a look → NOT YET — because it needs a review date
           </span>
         </div>
       )}
       {err && <span style={{ color: colors.negative }}>{err}</span>}
       {error ? (
-        <span style={{ color: colors.negative }}>โหลดบันทึกไม่ได้ — {String(error)}</span>
+        <span style={{ color: colors.negative }}>Could not load the journal — {String(error)}</span>
       ) : !data ? (
-        <span style={{ color: colors.textSecondary }}>กำลังโหลดบันทึก…</span>
+        <span style={{ color: colors.textSecondary }}>Loading the journal…</span>
       ) : rows.length === 0 ? (
         <span style={{ color: colors.textSecondary }}>
-          ยังไม่มีบันทึก — เมื่อกด HOLD ใน TRADE GUARD, "ยังไม่ขาย" ใน REBALANCE หรือแก้ stop ของไม้ที่เปิดอยู่
-          เหตุผลจะมาอยู่ที่นี่
+          No entries yet — press HOLD in TRADE GUARD or NOT YET on a winner past its slice, or
+          change the stop of an open lot, and the reason is kept here
         </span>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full" style={{ fontSize: 9.5 }}>
             <thead>
               <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
-                {["วันที่", "เรื่อง", "หุ้น", "ตัดสินใจ", "เหตุผล", "ตัวเลขตอนนั้น", "ทบทวน", ""].map((h, i) => (
+                {[
+                  "DATE",
+                  "SUBJECT",
+                  "SYMBOL",
+                  "DECISION",
+                  "REASON",
+                  "FIGURES THEN",
+                  "REVIEW",
+                  "",
+                ].map((h, i) => (
                   <th
                     // biome-ignore lint/suspicious/noArrayIndexKey: fixed header list
                     key={i}
@@ -386,10 +395,10 @@ export function DecisionJournalPanel({
                       {d.decision !== "HOLD"
                         ? "—"
                         : d.active
-                          ? `ถึง ${day(d.review_on)}`
+                          ? `until ${day(d.review_on)}`
                           : d.cleared_at
-                            ? `จบ ${day(d.cleared_at)}`
-                            : `ครบ ${day(d.review_on)}`}
+                            ? `ended ${day(d.cleared_at)}`
+                            : `due ${day(d.review_on)}`}
                     </td>
                     <td className="px-1 whitespace-nowrap text-right">
                       {d.active && d.source !== "guard" && (
@@ -397,9 +406,9 @@ export function DecisionJournalPanel({
                           type="button"
                           onClick={() => void end(d.id)}
                           style={{ color: colors.textSecondary }}
-                          title="จบการถือต่อเดี๋ยวนี้ — แถวยังอยู่ในบันทึก และ REBALANCE กลับมาเตือน"
+                          title="End the HOLD now — the row stays in the journal and the warning returns"
                         >
-                          จบ HOLD
+                          END HOLD
                         </button>
                       )}
                       {ended && d.source === "guard" && (
@@ -421,12 +430,12 @@ export function DecisionJournalPanel({
           className="self-start"
           style={{ color: colors.accent, fontSize: 9 }}
         >
-          {showAll ? "▾ ย่อ" : `▸ ดูทั้งหมด (${rows.length})`}
+          {showAll ? "▾ LESS" : `▸ SHOW ALL (${rows.length})`}
         </button>
       )}
       <div style={{ color: colors.textSecondary, opacity: 0.75, fontSize: 8.5 }}>
-        แถวไม่ถูกแก้หรือลบ — การเปลี่ยนใจคือแถวใหม่ · เก็บในฐานข้อมูลของเครื่องนี้ (ตาราง risk_decisions ยังไม่ sync
-        ข้ามเครื่อง)
+        Rows are never edited or deleted — a change of mind is a new row · Kept in this machine's
+        database (risk_decisions is not synced between machines yet)
       </div>
     </Shell>
   );

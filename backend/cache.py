@@ -14,6 +14,7 @@ Usage:
     _cache.set(key, data)
 """
 
+import logging
 import pickle
 import re
 import sys
@@ -23,6 +24,10 @@ import weakref
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
+
+import call_origin
+
+logger = logging.getLogger("cache")
 
 #: Where `get_or_refresh(persist=...)` keeps the last good value across
 #: restarts — the same gitignored folder `last_good.py` writes to.
@@ -109,14 +114,9 @@ class TTLCache:
             fn:  Zero-argument callable that computes the value (may be slow).
             ttl: Override TTL for this entry (seconds).  None → default TTL.
         """
-        # Fast path — no locking
-        val = self.get(key, ttl=ttl)
-        if val is not None:
-            return val
-
-        # Slow path — one creator, N waiters per key
+        # One creator, N waiters per key. An expired entry stays until it is replaced:
+        # get_or_refresh may serve it to a page meanwhile.
         with self._lock:
-            # Re-check inside lock (another thread may have just set it)
             entry = self._store.get(key)
             effective_ttl = ttl if ttl is not None else self._ttl
             if entry is not None and time.time() - entry["ts"] < effective_ttl:
@@ -133,8 +133,12 @@ class TTLCache:
                 waiter = False
 
         if waiter:
-            event.wait(timeout=30)
-            # Read whatever the creator stored (None on error)
+            # A waiter fails as its creator did. Until 2026-12-28 it was handed None, which
+            # a route sent on as a 200 with nothing in it.
+            if not event.wait(timeout=30):
+                logger.warning("%s: %s not ready after 30 s, answered with nothing", self.origin, key)
+            if (error := getattr(event, "error", None)) is not None:
+                raise error
             return self.get(key, ttl=ttl)
 
         # We are the creator
@@ -142,6 +146,9 @@ class TTLCache:
             data = fn()
             self.set(key, data)
             return data
+        except Exception as exc:
+            event.error = exc
+            raise
         finally:
             with self._lock:
                 self._inflight.pop(key, None)
@@ -201,6 +208,29 @@ class TTLCache:
             self.delete(key)  # a failure is not a hit: the next request retries
         return data
 
+    def get_within(self, key: str, fn: Callable[[], Any], wait_s: float, *,
+                   max_stale: float) -> Any:
+        """`get_or_refresh` for a caller that has another answer: with nothing usable
+        held it waits `wait_s` at most, then gets None while the pull goes on behind."""
+        held = self.peek(key)
+        if held is not None:
+            return held
+        self._refresh_in_background(key, fn, None, None)
+        held = self.peek(key, ttl=max_stale)
+        if held is not None:
+            return held
+        with self._lock:
+            pulling = self._inflight.get(key)
+        if pulling is not None:
+            pulling.wait(wait_s)
+        return self.peek(key, ttl=max_stale)
+
+    def stored_at(self, key: str) -> float | None:
+        """When the held value was read (epoch seconds), expired or not."""
+        with self._lock:
+            entry = self._store.get(key)
+        return entry["ts"] if entry else None
+
     def _refresh_in_background(self, key, fn, persist, valid) -> None:
         with self._lock:
             if key in self._inflight or time.time() < self._retry_at.get(key, 0):
@@ -220,7 +250,7 @@ class TTLCache:
                     with self._lock:
                         self._retry_at[key] = time.time() + REFRESH_RETRY_S
             except Exception as exc:  # noqa: BLE001 — the stale value keeps serving
-                print(f"[cache] background refresh of {key} failed: {type(exc).__name__}: {exc}")
+                logger.warning(f"background refresh of {key} failed: {type(exc).__name__}: {exc}")
                 with self._lock:
                     self._retry_at[key] = time.time() + REFRESH_RETRY_S
             finally:
@@ -228,7 +258,8 @@ class TTLCache:
                     self._inflight.pop(key, None)
                 event.set()
 
-        threading.Thread(target=run, name=f"cache-refresh:{key}"[:60], daemon=True).start()
+        threading.Thread(target=call_origin.carry(run, behind=True),
+                         name=f"cache-refresh:{key}"[:60], daemon=True).start()
 
     @classmethod
     def drop_persisted(cls, name: str) -> None:
@@ -252,7 +283,7 @@ class TTLCache:
             tmp.write_bytes(pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL))
             tmp.replace(path)
         except Exception as exc:  # noqa: BLE001 — persistence is best effort
-            print(f"[cache] could not persist {name}: {type(exc).__name__}")
+            logger.warning(f"could not persist {name}: {type(exc).__name__}")
 
     def _load_persisted(self, key: str, name: str, max_stale: float | None):
         """Seed the in-memory entry from disk, dated by the file's mtime."""
@@ -265,7 +296,7 @@ class TTLCache:
                 return None
             data = pickle.loads(path.read_bytes())
         except Exception as exc:  # noqa: BLE001 — a bad file is just a cold cache
-            print(f"[cache] could not read {path.name}: {type(exc).__name__}")
+            logger.warning(f"could not read {path.name}: {type(exc).__name__}")
             return None
         with self._lock:
             entry = self._store.get(key)

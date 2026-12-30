@@ -25,12 +25,15 @@ import io
 from dataclasses import dataclass, field
 from datetime import datetime
 
+import logging
 import numpy as np
 import pandas as pd
 import requests
 
 import last_good
 from cache import TTLCache
+
+logger = logging.getLogger("vol_indices")
 
 _CBOE_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
 
@@ -110,20 +113,20 @@ def _load_one(name: str) -> tuple[pd.Series, str]:
                 if not s.empty:
                     return s, "yfinance"
             except Exception as exc:
-                print(f"[vol_indices] yfinance {name} failed: {exc}")
+                logger.warning(f"yfinance {name} failed: {exc}")
             return pd.Series(dtype=float, name=name), "none"
         try:
             s = _fetch_cboe(name)
             if not s.empty:
                 return s, "cboe"
         except Exception as exc:  # network / parse / HTTP
-            print(f"[vol_indices] CBOE {name} failed: {exc}")
+            logger.warning(f"CBOE {name} failed: {exc}")
         try:
             s = _fetch_yf(name)
             if not s.empty:
                 return s, "yfinance"
         except Exception as exc:
-            print(f"[vol_indices] yfinance {name} failed: {exc}")
+            logger.warning(f"yfinance {name} failed: {exc}")
         return pd.Series(dtype=float, name=name), "none"
 
     key = f"idx:{name}"

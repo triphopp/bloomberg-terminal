@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { BookOpen, FlaskConical, Loader2, MoreHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type WriteMethod, apiSend, errorText, readJson } from "../../../../lib/api";
+import { type WriteMethod, apiGet, apiSend, errorText, readJson } from "../../../../lib/api";
 import { sseJson } from "../../../../lib/sse";
 import type { Colors } from "../../helpers";
 import { fmtAmt, fmtQty, pnlColor } from "../../helpers";
@@ -82,6 +82,7 @@ export function ThesesTab({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [positions, setPositions] = useState<Trade[]>([]);
+  const [positionsErr, setPositionsErr] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [streamText, setStreamText] = useState("");
   const [banner, setBanner] = useState<string | null>(null);
@@ -130,10 +131,16 @@ export function ThesesTab({
     const ac = new AbortController();
     const qs = new URLSearchParams();
     if (accountId && accountId !== "all") qs.set("account_id", accountId);
-    fetch(`/api/v2/portfolio/open-positions?${qs}`, { signal: ac.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setPositions(Array.isArray(d?.positions) ? d.positions : []))
-      .catch(() => {});
+    apiGet<{ positions?: Trade[] }>(`/api/v2/portfolio/open-positions?${qs}`, ac.signal)
+      .then((d) => {
+        setPositions(Array.isArray(d?.positions) ? d.positions : []);
+        setPositionsErr("");
+      })
+      .catch((e) => {
+        if (ac.signal.aborted) return;
+        setPositions([]);
+        setPositionsErr(errorText(e) ?? "no answer");
+      });
     return () => ac.abort();
   }, [accountId]);
 
@@ -470,7 +477,10 @@ export function ThesesTab({
                     }`,
                     color: pnlColor(livePosition.pnl),
                   }
-                : { label: "ถืออยู่", value: "ไม่ได้ถือ" },
+                : {
+                    label: "ถืออยู่",
+                    value: positionsErr ? `อ่านพอร์ตไม่ได้ (${positionsErr})` : "ไม่ได้ถือ",
+                  },
             ]
           : []),
         { label: "แก้ล่าสุด", value: (thesis.updated_at ?? "").slice(0, 10) },

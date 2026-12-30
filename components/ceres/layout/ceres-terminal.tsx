@@ -1,21 +1,21 @@
 "use client";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import dynamic from "next/dynamic";
 import { Suspense, memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
-import { askDrawerShownAtom, askOpenAtom, toggleAskAtom } from "../ask";
+import { askDrawerShownAtom, askOpenAtom, askUnsavedAtom, toggleAskAtom } from "../ask";
 import {
   chartTypeAtom,
   focusHeatmapSearchAtom,
   isGlobalSearchOpenAtom,
   mktChartSymbolAtom,
   optionsSymbolAtom,
-  showHeatmapSettingsAtom,
   showYTDAtom,
   stockSearchSymbolAtom,
 } from "../atoms";
 import { quickCashAtom } from "../atoms/quick-cash";
+import { settingsAtom } from "../atoms/settings";
 import {
   addWatchlistAtom,
   closeConfirmModalAtom,
@@ -52,6 +52,8 @@ import {
   viewHref,
 } from "../layout/view-navigation";
 import { renderMode } from "../lib/render-mode";
+import { installErrorReporter } from "../lib/report-error";
+import type { ReloadHost } from "../lib/stale-build";
 import { ceresColors } from "../lib/theme-config";
 import { ErrorBoundary } from "./error-boundary";
 import { SystemStatus } from "./system-status";
@@ -104,7 +106,11 @@ const VIEW_NAMES: Record<string, string> = {
   options: "OPT",
 };
 
+/** The equity page's symbol, across the reload that loads a new build (the URL has only the view). */
+const RELOAD_SYMBOL_KEY = "ceres_reload_symbol";
+
 function CeresTerminal() {
+  const store = useStore();
   const {
     isDarkMode,
     currentView,
@@ -141,10 +147,34 @@ function CeresTerminal() {
       /* private mode */
     }
     setCurrentView(initialView(window.location.search, stored));
+    try {
+      const symbol = sessionStorage.getItem(RELOAD_SYMBOL_KEY);
+      if (symbol) store.set(stockSearchSymbolAtom, symbol);
+      sessionStorage.removeItem(RELOAD_SYMBOL_KEY);
+    } catch {
+      /* private mode */
+    }
     setUrlReady(true);
     window.addEventListener("popstate", readLocation);
     return () => window.removeEventListener("popstate", readLocation);
-  }, [setCurrentView]);
+  }, [setCurrentView, store]);
+
+  // When a view's file went with a new build, its boundary loads that build by itself,
+  // unless a form is open or ASK holds something that is not saved.
+  const autoReload = useMemo<ReloadHost>(
+    () => ({
+      hold: () => store.get(askUnsavedAtom) || document.querySelector('[role="dialog"]') !== null,
+      before: () => {
+        const symbol = store.get(stockSearchSymbolAtom);
+        try {
+          if (symbol) sessionStorage.setItem(RELOAD_SYMBOL_KEY, symbol);
+        } catch {
+          /* private mode: the page comes back without its symbol */
+        }
+      },
+    }),
+    [store]
+  );
 
   // Shortcuts, search, and terminal commands also change views without clicking a link.
   useEffect(() => {
@@ -170,6 +200,9 @@ function CeresTerminal() {
     (window as unknown as { __BT_MOUNTED__?: boolean }).__BT_MOUNTED__ = true;
   }, []);
 
+  // What breaks in this page is filed in logs/errors.jsonl (lib/report-error.ts).
+  useEffect(() => installErrorReporter(), []);
+
   // Prefetch tier-1 view chunks when idle after mount
   useEffect(() => {
     prefetchTier1();
@@ -193,7 +226,7 @@ function CeresTerminal() {
   const [, setShowYTD] = useAtom(showYTDAtom);
   const [, setGlobalChartType] = useAtom(chartTypeAtom);
   const [, signalHeatmapSearch] = useAtom(focusHeatmapSearchAtom);
-  const [, setShowHeatmapSettings] = useAtom(showHeatmapSettingsAtom);
+  const openSettings = useSetAtom(settingsAtom);
   // ASK (components/ceres/ask): header icon / `c`. The module decides
   // whether that opens the drawer or focuses a column the view already has.
   const handleAsk = useSetAtom(toggleAskAtom);
@@ -355,6 +388,12 @@ function CeresTerminal() {
       description: "Record money (deposit · withdraw · transfer · convert)",
     },
     {
+      key: "M",
+      shiftKey: true,
+      action: () => setQuickCash({ text: "", tab: "trade" }),
+      description: "Record a trade (stock · option, or read a slip)",
+    },
+    {
       key: "O",
       shiftKey: true,
       action: openOptionsView,
@@ -390,7 +429,7 @@ function CeresTerminal() {
   const headerColors = isDarkMode ? ceresColors.dark : ceresColors.light;
 
   const VIEW_SUBTITLES: Record<string, string> = {
-    news: "NEWS & SOCIAL",
+    news: "NEWS",
     movers: "GLOBAL MARKET MOVERS",
     portfolio: "PORTFOLIO",
     stock: "STOCK ANALYSIS",
@@ -428,7 +467,7 @@ function CeresTerminal() {
               <KeyIndicatorsBar data={data} colors={headerColors} />
             ) : undefined
           }
-          onSettingsClick={() => setShowHeatmapSettings((v) => !v)}
+          onSettingsClick={() => openSettings(currentView === "market" ? "layout" : "ai")}
           onBack={currentView !== "market" ? handleEscape : undefined}
         />
       </ErrorBoundary>
@@ -511,6 +550,7 @@ function CeresTerminal() {
         <ErrorBoundary
           name={VIEW_NAMES[shownView] ?? shownView.toUpperCase()}
           resetKey={shownView === "stock" ? `stock:${stockSymbol}` : shownView}
+          autoReload={autoReload}
         >
           <Suspense fallback={<ViewSkeleton />}>{viewElement}</Suspense>
         </ErrorBoundary>

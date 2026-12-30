@@ -261,7 +261,7 @@ def test_charge_days_are_on_the_calendar(app, monkeypatch):
     assert [(e["date"], e["done"]) for e in rows] == [
         ("2026-11-28", True), ("2026-12-28", False), ("2027-01-28", False)]
     assert rows[1]["id"] == f"sub:{sid}:2026-12-28" and rows[1]["kind"] == "RENEWAL"
-    assert rows[1]["detail"] == "20.00 USD"
+    assert rows[1]["detail"] == "20.00 USD" and rows[1]["tag"] == "ข่าวตัวอย่าง"
 
 
 def test_the_day_to_renew_is_on_the_calendar(app, monkeypatch):
@@ -272,7 +272,7 @@ def test_the_day_to_renew_is_on_the_calendar(app, monkeypatch):
     with app.db.get_db() as conn:
         rows = calendar_feed.port_events(conn, {}, date(2026, 11, 1), date(2027, 1, 31))
     assert [(e["date"], e["done"]) for e in rows] == [("2026-11-28", True), ("2026-12-28", False)]
-    assert "ต่อสมาชิก" in rows[1]["title"]
+    assert "ต่อสมาชิก" in rows[1]["title"] and rows[1]["tag"] == rows[0]["tag"]
 
 
 def test_rust_and_python_agree(app):

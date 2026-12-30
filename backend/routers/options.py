@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 from bisect import bisect_left, bisect_right
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any, Literal, Optional, Sequence
 
 import pandas as pd
@@ -841,9 +841,26 @@ def _surface_quotes(surface: list[dict], spot: float) -> dict:
                          [p for p in surface if p["type"] == "put"], spot)
 
 
-def _saved_surface(symbol: str, doc: dict, reason: str) -> dict:
+#: The surface reads this many expiries, whatever their span.
+SURFACE_EXPIRIES = 10
+#: `reach=` on the surface: also the expiries up to the first one at least that many days out.
+Reach = Annotated[Optional[int], Query(ge=1, le=120, description="read on to the first expiry ≥ this many days out")]
+
+
+def _surface_expiries(listed: Sequence[str], today: date, reach: int | None = None) -> list[str]:
+    """The first ten, and with `reach` every one after them up to the first at least `reach`
+    days out: a name with daily expiries (SPY) fills ten inside a month."""
+    out = list(listed[:SURFACE_EXPIRIES])
+    for exp in listed[SURFACE_EXPIRIES:] if reach else ():
+        if (date.fromisoformat(out[-1]) - today).days >= reach:
+            break
+        out.append(exp)
+    return out
+
+
+def _saved_surface(symbol: str, doc: dict, reason: str, reach: int | None = None) -> dict:
     surface = []
-    expiries = chain_store.expirations(doc)[:10]
+    expiries = _surface_expiries(chain_store.expirations(doc), date.fromisoformat(doc["session"]), reach)
     for exp in expiries:
         row = chain_store.slice_for(doc, exp)
         if row is not None:
@@ -864,13 +881,56 @@ def _keep_chain_of(symbol: str) -> None:
         _capture_in_background(symbol)
 
 
+def _surface_to(symbol: str, base: dict, reach: int) -> dict:
+    """The live surface with the expiries it lacks up to `reach` days. `base` is the answer the
+    page already has, untouched, so both give one ±1σ for an expiry they share."""
+    today = us_session.session_date()
+    have = base["expirations"]
+    if len(have) < SURFACE_EXPIRIES or (date.fromisoformat(have[-1]) - today).days >= reach:
+        return base
+    key = f"surface:{symbol}:{reach}:{base['freshness'].get('fetched_at')}"
+    cached = _options_surface_cache.get(key)
+    if cached is not None:
+        return cached
+    more: list[dict] = []
+    read: list[str] = []
+    try:
+        ticker = market_data.get_ticker(symbol)
+        listed = ticker.options
+        if not listed:  # it had ten a moment ago: throttled, not a symbol without options
+            raise UpstreamRateLimited("Yahoo Finance", symbol)
+        wanted = [e for e in _surface_expiries(listed, today, reach) if e > have[-1]]
+    except UpstreamRateLimited:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not list the expiries of {symbol}: {exc}")
+    for exp in wanted:
+        try:
+            chain = ticker.option_chain(exp)
+        except Exception:  # noqa: BLE001 — one expiry missing leaves a wider gap, not no answer
+            logger.info("surface %s: expiry %s not read", symbol, exp)
+            continue
+        more += _surface_points(exp, chain.calls, chain.puts, base["spot"])
+        read.append(exp)
+    if wanted and not read:
+        raise HTTPException(status_code=502, detail=f"Yahoo did not answer for the later expiries of {symbol}")
+    surface = base["surface"] + more
+    data = {**base, "surface": surface, "expirations": [*have, *read],
+            "quotes": _surface_quotes(surface, base["spot"])}
+    _options_surface_cache.set(key, data)
+    return data
+
+
 @router.get("/api/options/{symbol}/surface")
-def get_options_surface(symbol: str, saved: Saved = None):
-    """Get volatility surface data with freshness metadata."""
+def get_options_surface(symbol: str, saved: Saved = None, reach: Reach = None):
+    """Get volatility surface data with freshness metadata. The first ten expiries;
+    `reach=45` reads on until one is at least 45 days out (OPT → CONE)."""
     symbol = symbol.upper()
     picked = chain_source.pick(symbol, saved, get_options_chain)
     if picked:
-        return _saved_surface(symbol, *picked)
+        return _saved_surface(symbol, *picked, reach)
+    if reach:
+        return _surface_to(symbol, get_options_surface(symbol), reach)
     _keep_chain_of(symbol)
     cache_key = f"surface:{symbol}"
 
@@ -896,12 +956,13 @@ def get_options_surface(symbol: str, saved: Saved = None):
             raise HTTPException(status_code=500, detail=f"Could not determine spot price for {symbol}")
 
         surface = []
-        target_expirations = list(expirations[:10])
+        target_expirations = _surface_expiries(expirations, us_session.session_date())
 
         for exp in target_expirations:
             try:
                 chain = ticker.option_chain(exp)
-            except Exception:
+            except Exception as exc:
+                logger.warning("expiry %s left out of the surface: %s", exp, exc)
                 continue
 
             surface += _surface_points(exp, chain.calls, chain.puts, spot)
@@ -1295,6 +1356,54 @@ def options_oi_profile(symbol: str,
     return {**out, "refreshing": refreshing}
 
 
+def proxy_levels_answer(symbol: str) -> dict:
+    """The body of `/proxy-levels`; also what proxy_levels.record files once a session."""
+    import option_oi
+    import proxy_levels
+
+    symbol = symbol.upper()
+    fund = proxy_levels.fund_of(symbol)
+    if fund is None:
+        raise HTTPException(status_code=404, detail=f"No fund levels for {symbol}.")
+    notes: list[str] = []
+    empty = {"symbol": symbol, "proxy": fund, "available": False, "reason": None, "ratio": None,
+             "oiAsOf": None, "capturedAt": None, "live": False, "maxDte": option_oi.MAX_DTE,
+             "bandPct": proxy_levels.BAND * 100, "levels": [], "notes": notes}
+    # GEX first: it takes the capture when one is due, so both read the same snapshot.
+    gex = None
+    try:
+        gex = options_gex(fund, max_dte=option_oi.MAX_DTE, refresh=False, sign="convention",
+                          cells=False, saved=None)
+    except HTTPException as exc:
+        notes.append(f"Walls and zero gamma left out: {exc.detail}")
+    snap = option_oi.load(fund)
+    if not snap:
+        return {**empty, "reason": _NO_OI_SNAPSHOT}
+    if gex is None or not gex.get("available") or gex.get("capturedAt") != snap.get("capturedAt"):
+        gex = None
+    try:
+        ratio = proxy_levels.price_ratio(symbol, fund)
+    except HTTPException as exc:
+        return {**empty, "reason": f"{symbol} ÷ {fund} could not be read: {exc.detail}"}
+    if ratio is None:
+        return {**empty, "reason": f"{symbol} and {fund} share no 15-minute bar in the last days."}
+    return {
+        **empty, "available": True, "ratio": ratio,
+        "oiAsOf": proxy_levels.oi_session(snap), "capturedAt": snap["capturedAt"],
+        "live": chain_store.is_open(datetime.now(us_session.ET)) and snap["sessionDate"] == et_today(),
+        "levels": proxy_levels.build(snap, gex, ratio["ratio"], date.fromisoformat(et_today())),
+    }
+
+
+@router.get("/api/options/{symbol}/proxy-levels",
+            responses={200: {"model": api_schemas.ProxyLevelsOut}})
+def options_proxy_levels(symbol: str):
+    """Open-interest levels of a future with no option chain here, read on the fund that holds
+    the same thing and carried over by the ratio of their prices (proxy_levels.py: GC=F ← GLD).
+    Lines of the MKT chart. Where contracts are piled; not support, resistance or a direction."""
+    return proxy_levels_answer(symbol)
+
+
 @router.get("/api/options/{symbol}/dte-buckets")
 def options_dte_buckets(symbol: str, refresh: bool = Query(False), saved: Saved = None):
     """0–1 DTE against 30–45 DTE from the last OI snapshot (analytics/dte_buckets.py):
@@ -1393,6 +1502,16 @@ IV_SNAPSHOT_TARGET_DTE = 30
 IV_SANITY_MIN = 0.032
 IV_SANITY_MAX = 5.0
 
+#: How long after the bell a chain still replaces the day's reading. Later Yahoo blanks
+#: the quotes and the IVs come from old last prices: over the stored rows of 7+ days to expiry (2026-12-27)
+#: the 90th percentile of the move against the day before is 21 % for a reading of the
+#: session or the four hours after it, 130 % for one of the eight hours after those.
+IV_QUOTES_LAST = timedelta(hours=4)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
 
 def pick_snapshot_expiry(
     expirations: Sequence[str],
@@ -1434,7 +1553,9 @@ def _record_iv_snapshot(
 
     Called from the chain endpoint, so a schema problem or a locked DB must not
     take the chain down with it — the snapshot is a side effect, not the answer.
-    Re-fetching the same day overwrites: the later read is the fresher one.
+    Re-fetching the same day overwrites while the chain carries quotes
+    (IV_QUOTES_LAST): the later read is the fresher one. After that the stored
+    reading is kept, and only a day nobody read is filed. True = the day is held.
 
     The row is dated by the US session the chain shows (us_session.py), never by
     `date.today()` — this machine's date turns at 13:00 ET, and two machines
@@ -1449,6 +1570,9 @@ def _record_iv_snapshot(
     if dte < 0:
         return False
 
+    now = _utcnow()
+    session = us_session.session_date(now)
+    replaces = now <= us_session.close_utc(session) + IV_QUOTES_LAST
     try:
         with get_db() as conn:
             conn.execute(
@@ -1465,10 +1589,11 @@ def _record_iv_snapshot(
                     iv_put     = excluded.iv_put,
                     iv_mid     = excluded.iv_mid,
                     created_at = datetime('now')
+                WHERE ?
                 """,
                 (
                     symbol.upper(),
-                    us_session.session_date().isoformat(),
+                    session.isoformat(),
                     expiry,
                     dte,
                     float(spot),
@@ -1476,6 +1601,7 @@ def _record_iv_snapshot(
                     float(iv_call) if iv_call is not None else None,
                     float(iv_put) if iv_put is not None else None,
                     float(iv_mid),
+                    replaces,
                 ),
             )
         # The σ-band answer is derived from exactly the rows just changed, and its
@@ -1485,7 +1611,8 @@ def _record_iv_snapshot(
         # which is precisely the moment the user is looking at it.
         _sd_bands_cache.delete_prefix(f"sd:{symbol.upper()}:")
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("IV snapshot not saved %s: %s", symbol, exc)
         return False
 
 
@@ -1684,7 +1811,8 @@ async def get_sd_bands(
                     "SELECT COUNT(*) FROM iv_snapshots WHERE symbol = ? AND iv_mid > 0",
                     (symbol,),  # raw count, deliberately unfiltered
                 ).fetchone()[0]
-        except Exception:
+        except Exception as exc:
+            logger.warning("IV snapshot count %s: %s", symbol, exc)
             raw = 0
 
         base["rawSnapshotCount"] = raw

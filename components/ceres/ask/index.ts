@@ -13,5 +13,12 @@
  * ask-panel.tsx. Change ASK there — never copy any of it into a view.
  */
 export { AskBar, AskColumn, AskDock, useAskColumnShown, useAskContext } from "./ask-panel";
-export { askBusyAtom, askDrawerShownAtom, askOpenAtom, toggleAskAtom } from "./store";
+export {
+  askBusyAtom,
+  askDrawerShownAtom,
+  askOpenAtom,
+  askUnsavedAtom,
+  openAskSettingsAtom,
+  toggleAskAtom,
+} from "./store";
 export type { AskPageContext } from "./types";

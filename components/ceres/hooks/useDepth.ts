@@ -364,10 +364,12 @@ export function useDepth(symbol: string | null, enabled: boolean) {
     qc.invalidateQueries({ queryKey: ["webull", "status"] });
     qc.invalidateQueries({ queryKey: ["webull", "depth"] });
   };
+  // error-ok: both are shown under the buttons (depth-panel.tsx)
   const requestToken = useMutation<unknown, DepthError>({
     mutationFn: () => fetch("/api/webull/token", { method: "POST" }).then((r) => read(r)),
     onSettled: refresh,
   });
+  // error-ok: depth-panel.tsx
   const checkToken = useMutation<unknown, DepthError>({
     mutationFn: () => fetch("/api/webull/token/check", { method: "POST" }).then((r) => read(r)),
     onSettled: refresh,

@@ -31,12 +31,31 @@ os.environ["SIP_ARCHIVE"] = "off"
 # into the real backend/cache/news-tone. tests/test_news_archive.py turns it on.
 os.environ["NEWS_ARCHIVE"] = "off"
 os.environ["RS_RATING"] = "off"
+# No test reads the real themes or sends a headline to the model (macro_themes.py, theme_labels.py).
+os.environ["MACRO_THEMES"] = "off"
+# Nor an earnings release (earnings_briefs.py).
+os.environ["EARNINGS_BRIEF"] = "off"
 # No test files an option chain on this machine or the Drive (chain_store.py).
 os.environ["OPTIONS_CHAIN_STORE"] = "off"
 # No test asks the running ceres-stream for a feed: it would fetch the real site (rss.py).
 os.environ["FEED_ENGINE"] = "python"
 # No test searches this machine's saved listing, or reads Yahoo's screener (symbol_listing.py).
 os.environ["SYMBOL_LISTING"] = "off"
+# No test files its staged failures among this machine's real ones (error_log.py).
+os.environ["ERROR_LOG"] = "off"
+# `import main` starts the app's loops, and they outlive the test that imported it: the TAIL
+# recorder pulled FRED for real and answered in the middle of another test (CI, 2026-12-30).
+for _loop in ("ALERT_SCAN", "TRADE_GUARD_SCAN", "MARGIN_SCAN", "CALENDAR_SCAN", "WEBULL_SCAN", "SYSTEM_STATUS",
+              "DIVIDEND_AUTO", "TAIL_SNAPSHOT", "IV_SNAPSHOT", "OI_SNAPSHOT"):
+    os.environ[f"{_loop}_INTERVAL"] = "0"
+# The tests are written against the default risk rules, not the ones this machine's user set
+# in SETTINGS (trade_guard.rule).
+_ENV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+if os.path.exists(_ENV):
+    with open(_ENV, encoding="utf-8") as _f:
+        for _line in _f:
+            if _line.startswith(("GUARD_", "CHECK_")):
+                os.environ[_line.split("=", 1)[0].strip()] = ""
 
 
 import pytest
@@ -109,10 +128,26 @@ def _no_real_alpaca(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_earnings_briefs(tmp_path, monkeypatch):
+    """No test reads this machine's saved earnings briefs."""
+    import earnings_briefs
+    monkeypatch.setattr(earnings_briefs, "LOCAL_ROOT", tmp_path / "earnings-briefs")
+    earnings_briefs._held.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_rotation_themes(tmp_path, monkeypatch):
     """No test reads or writes the user's own theme list (portfolio_themes.py)."""
     import portfolio_themes
     monkeypatch.setattr(portfolio_themes, "LOCAL_ROOT", tmp_path / "rotation-themes")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_proxy_levels(tmp_path, monkeypatch):
+    """No test files levels in this machine's cache or on the Drive (proxy_levels.py)."""
+    import proxy_levels
+    monkeypatch.setattr(proxy_levels, "CACHE_DIR", tmp_path / "proxy-levels")
+    monkeypatch.setattr(proxy_levels, "drive_root", lambda: None)
 
 
 @pytest.fixture(autouse=True)

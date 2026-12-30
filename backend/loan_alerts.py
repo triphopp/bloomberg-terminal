@@ -2,8 +2,9 @@
 
   kind            when                                                   again
   DUE             a payment is 7 days away, then 1                       each step
+  DUE_TODAY       …and on its day, said aloud, with a button for "paid"  once
   OVERDUE         its day passed and it is not recorded as paid          every week
-  MATURITY        the lump at the end is 90, 30, 7 days away, then 1     each step
+  MATURITY        the lump at the end is 90, 30, 7 days away, 1, today   each step
   UNPAID_MONTH    pay-what-you-can: the month ends with nothing paid     monthly
   BELOW_INTEREST  …or with less than a month's interest: the debt grows  monthly
   OFF_PACE        …and what is paid lately will not be enough in time    monthly
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 SYMBOL = "LOAN"
 DUE_STEPS = (1, 7)
-MATURITY_STEPS = (1, 7, 30, 90)
+MATURITY_STEPS = (0, 1, 7, 30, 90)
 MONTH_END_DAYS = 5
 
 
@@ -44,12 +45,26 @@ def _step(steps: tuple[int, ...], days: int) -> Optional[int]:
 
 def maturity(row: dict, cost: dict) -> Optional[str]:
     """The day a lump falls due; None for a loan paid off bit by bit."""
-    if row["method"] == "INTEREST_ONLY":
-        return cost["schedule"][-1]["date"] if cost["schedule"] else None
+    if row["method"] in ("INTEREST_ONLY", "PERIODS"):
+        return cost["schedule"][-1]["date"] if cost["schedule"] and loans.ends_in_a_lump(row, cost) else None
     return row["due_date"] if row["method"] in ("BULLET", "FLEXIBLE") else None
 
 
-def _pays_from(row: dict) -> Optional[str]:
+def _short_day(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.day} {d:%b}"
+
+
+def _short_of(cost: dict, today: date) -> str:
+    """Which instalments are late, and by how much."""
+    late = [i for i in cost["installments"] if i["left"] > 0 and i["date"] < today.isoformat()]
+    said = [f"{_short_day(i['date'])}: {_money(i['left'])} short of {_money(i['amount'])}" if i["paid"]
+            else f"{_short_day(i['date'])}: {_money(i['left'])} not recorded as paid" for i in late[:2]]
+    more = [f"and {len(late) - 2} more, {_money(cost['arrears'])} in all"] if len(late) > 2 else []
+    return " · ".join([*said, *more]) or f"{_money(cost['arrears'])} not recorded as paid"
+
+
+def pays_from(row: dict) -> Optional[str]:
     """The account the last payment came out of; None = the user's own pocket."""
     paid = [e for e in row["events"] if e["kind"] == "PAYMENT" and not e["reversed"]]
     return paid[-1]["account_id"] if paid and paid[-1]["paid_from"] == "BOOK" else None
@@ -76,15 +91,18 @@ def wanted(rows: list[dict], costs: list[dict], today: date,
         if c["arrears"] > 0:
             since = c["overdue_since"] or ends or today.isoformat()
             week = (today - date.fromisoformat(since)).days // 7
-            say("OVERDUE", f"{since}#w{week}", "payment overdue",
-                f"{_money(c['arrears'])} not recorded as paid", since)
-        if due and due != ends and (step := _step(DUE_STEPS, c["days_left"])):
+            say("OVERDUE", f"{since}#w{week}", "payment overdue", _short_of(c, today), since)
+        if due and due != ends and amount and c["days_left"] == 0:
+            say("DUE_TODAY", due, "payment due today", _money(amount), due)
+            # One press can record it, unless an older one is short: money goes to that first.
+            out[-1]["snapshot"]["one_press"] = c["arrears"] == 0 and row["method"] != "FLEXIBLE"
+        elif due and due != ends and (step := _step(DUE_STEPS, c["days_left"])):
             say("DUE", f"{due}#{step}", "payment due", _money(amount), due)
         if ends and (step := _step(MATURITY_STEPS, (date.fromisoformat(ends) - today).days)):
             lump = c["schedule"][-1]["amount"] if c["schedule"] and row["method"] != "FLEXIBLE" else c["owed"]
             say("MATURITY", f"{ends}#{step}", "has to be paid back",
                 _money(lump) if row["method"] != "FLEXIBLE" else f"{_money(lump)} owed today", ends)
-        account = _pays_from(row)
+        account = pays_from(row)
         if account and due and amount and c["days_left"] <= DUE_STEPS[-1]:
             cash = cash_of(account)
             if cash is not None and cash < amount:
@@ -106,14 +124,15 @@ def wanted(rows: list[dict], costs: list[dict], today: date,
     return out
 
 
-def apply(conn, rows: list[dict], now: Optional[datetime] = None) -> list[dict]:
-    """Write `rows`, bring standing ones up to date, acknowledge those that no longer hold.
-    Returns the rows that were new."""
+def apply(conn, rows: list[dict], now: Optional[datetime] = None, *, symbol: str = SYMBOL, family: str = "loan",
+          kinds: Optional[set[str]] = None) -> list[dict]:
+    """Write `rows`, bring standing ones up to date, acknowledge those that no longer hold —
+    of `kinds` only, when not every kind could be judged. Returns the rows that were new."""
     now = now or datetime.now(timezone.utc)
     new = []
     for r in rows:
         text = json.dumps(r["snapshot"], ensure_ascii=False)
-        key = (r["rule_id"], SYMBOL, r["bar_time"])
+        key = (r["rule_id"], symbol, r["bar_time"])
         if conn.execute("INSERT OR IGNORE INTO alert_events (rule_id, symbol, bar_time, fired_at, snapshot_json) "
                         "VALUES (?, ?, ?, ?, ?)", (*key, now.isoformat(), text)).rowcount:
             new.append(r)
@@ -122,8 +141,8 @@ def apply(conn, rows: list[dict], now: Optional[datetime] = None) -> list[dict]:
                          "WHERE rule_id = ? AND symbol = ? AND bar_time = ? AND snapshot_json != ?", (text, *key, text))
     keep = {(r["rule_id"], r["bar_time"]) for r in rows}
     for e in conn.execute("SELECT id, rule_id, bar_time FROM alert_events "
-                          "WHERE acked = 0 AND rule_id LIKE 'loan:%'").fetchall():
-        if (e["rule_id"], e["bar_time"]) not in keep:
+                          "WHERE acked = 0 AND rule_id LIKE ? || ':%'", (family,)).fetchall():
+        if (e["rule_id"], e["bar_time"]) not in keep and (kinds is None or e["rule_id"].split(":", 1)[1] in kinds):
             conn.execute("UPDATE alert_events SET acked = 1 WHERE id = ?", (e["id"],))
     conn.commit()
     return new

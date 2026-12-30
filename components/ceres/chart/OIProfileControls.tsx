@@ -70,7 +70,7 @@ export function OIProfileControls({ shown, maxDte, onToggle, onMaxDte, border, m
           type="button"
           className="text-[7px] px-0.5 py-0 font-bold border"
           aria-pressed={lines}
-          title="Run the MAX / C / P strikes as faint lines across the price pane (and through the VP strip)"
+          title="Run the MAX / C / P strikes as lines across the price pane (and through the VP strip). Solid = high open interest: the MAX strike, or one with at least two thirds of its contracts. Dashed = the most calls or puts, but a smaller pile."
           style={chip(lines)}
           onClick={() => setLines((v) => !v)}
         >

@@ -28,6 +28,7 @@
 mod decode;
 mod feeds;
 mod hub;
+mod logline;
 mod sessions;
 
 use std::collections::HashMap;
@@ -47,6 +48,7 @@ use serde_json::{json, Value};
 
 use decode::Session;
 use hub::{Hub, Refs};
+use logline::logln;
 use sessions::Registry;
 
 const TICK_S: f64 = 1.0;
@@ -330,21 +332,21 @@ async fn main() {
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("ceres-stream: cannot bind {addr}: {e}");
+            logln!("ceres-stream: cannot bind {addr}: {e}");
             std::process::exit(2);
         }
     };
-    eprintln!("ceres-stream {} listening on {addr} (max {max_symbols} symbols)", env!("CARGO_PKG_VERSION"));
+    logln!("ceres-stream {} listening on {addr} (max {max_symbols} symbols)", env!("CARGO_PKG_VERSION"));
     // No graceful drain: SSE streams never end on their own, so a drain would
     // hang. Clients reconnect (EventSource does) and sessions resume.
     tokio::select! {
         r = axum::serve(listener, router) => {
             if let Err(e) = r {
-                eprintln!("ceres-stream: server error: {e}");
+                logln!("ceres-stream: server error: {e}");
                 std::process::exit(1);
             }
         }
-        _ = tokio::signal::ctrl_c() => eprintln!("ceres-stream: stopping"),
+        _ = tokio::signal::ctrl_c() => logln!("ceres-stream: stopping"),
     }
 }
 

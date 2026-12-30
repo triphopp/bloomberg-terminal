@@ -1,9 +1,10 @@
-import type { Platform, Sentiment } from "./types";
+import type { Sentiment } from "./types";
 
 // ── localStorage keys ─────────────────────────────────────────────────────────
 
 export const TOPICS_KEY = "bloomberg_news_topics";
-export const SOCIAL_KEY = "bloomberg_social_handles";
+/** "0" = MACRO THEMES show names only. */
+export const THEMES_FULL_KEY = "bloomberg_news_themes_full";
 export const WL_SOURCES_KEY = "bloomberg_news_wl_sources";
 /** Every source id this browser has been offered — a source added later is switched on
  *  once for a saved selection instead of staying off because it was not there to pick. */
@@ -162,18 +163,4 @@ export const SENTIMENT_GLYPH: Record<Sentiment, string> = {
   POS: "▲",
   NEG: "▼",
   NEU: "·",
-};
-
-// ── Social platforms ──────────────────────────────────────────────────────────
-
-export const PLATFORMS: Platform[] = ["twitter", "youtube", "reddit", "rss"];
-
-export const PLATFORM_INFO: Record<
-  Platform,
-  { label: string; color: string; placeholder: string }
-> = {
-  twitter: { label: "X", color: "#999999", placeholder: "@handle  or  handle" },
-  youtube: { label: "YT", color: "#FF0000", placeholder: "UCxxxxx  or  @ChannelHandle" },
-  reddit: { label: "REDDIT", color: "#FF4500", placeholder: "wallstreetbets  or  r/investing" },
-  rss: { label: "RSS", color: "#F26522", placeholder: "https://example.com/feed.rss" },
 };

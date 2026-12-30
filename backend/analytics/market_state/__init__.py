@@ -26,6 +26,7 @@ carries that split explicitly (`basis` on each block) so the UI cannot blur it.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 import numpy as np
@@ -111,6 +112,7 @@ def get_market_state(
     try:
         fm = hmm.fit(values, fs.used, n_states=n_states)
     except Exception as exc:
+        logging.getLogger("market_state").warning("state model of %s not fitted: %s", symbol, exc)
         return {
             "symbol": symbol.upper(),
             "status": "error",

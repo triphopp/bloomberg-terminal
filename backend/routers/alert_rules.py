@@ -588,8 +588,11 @@ def _guard_name(rule_id: str) -> str | None:
     """Display name for TRADE GUARD events (rule_id "guard:<CODE>"), MARGIN
     events (rule_id "margin:<LEVEL>", margin_scheduler.py), CALENDAR
     reminders (rule_id "cal:<KIND>", calendar_scheduler.py), WEBULL notices
-    (rule_id "webull:<KIND>", webull_scheduler.py) and loans (rule_id
-    "loan:<KIND>", loan_alerts.py)."""
+    (rule_id "webull:<KIND>", webull_scheduler.py), loans (rule_id
+    "loan:<KIND>", loan_alerts.py) and the money kept back for them (rule_id
+    "reserve:<KIND>", reserve_alerts.py)."""
+    if str(rule_id).startswith("reserve:"):
+        return f"RESERVE · {str(rule_id).split(':', 1)[1].replace('_', ' ')}"
     if str(rule_id).startswith("loan:"):
         return f"LOAN · {str(rule_id).split(':', 1)[1].replace('_', ' ')}"
     if str(rule_id).startswith("cal:"):
@@ -619,8 +622,8 @@ def _ruleless_notify(rule_id: str, snapshot: dict) -> list[str]:
     if rid.startswith("cal:") and snapshot.get("thesis_id"):
         return ["ticker", "toast"]
     # Something that has stopped working is said once aloud; a date coming up
-    # stays on the strip.
-    if rid in ("webull:TOKEN_ENDED", "webull:FEED_ENDED", "loan:OVERDUE", "loan:CASH_SHORT"):
+    # stays on the strip, but for the day a payment is due.
+    if rid in ("webull:TOKEN_ENDED", "webull:FEED_ENDED", "loan:DUE_TODAY", "loan:OVERDUE", "loan:CASH_SHORT", "reserve:SPENT"):
         return ["ticker", "toast"]
     return ["ticker"]
 

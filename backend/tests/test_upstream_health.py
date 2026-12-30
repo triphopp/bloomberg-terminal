@@ -92,20 +92,21 @@ def test_incidents_collapse_bursts_and_hold_no_url():
 
 def test_requests_hook_records_and_reraises(monkeypatch):
     """The installed Session.send wrapper sees a DNS failure raised by the
-    transport, records it under FRED, and re-raises it unchanged."""
+    transport, records it under its source, and re-raises it unchanged. A host no
+    other test asks: a FRED pull an earlier test left running once answered here."""
     import requests
 
     assert uh.install() is True
 
     def dns_fail(self, request, **kw):
-        raise requests.exceptions.ConnectionError("Failed to resolve 'api.stlouisfed.org'")
+        raise requests.exceptions.ConnectionError("Failed to resolve 'hook-test.example.org'")
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", dns_fail)
     with pytest.raises(requests.exceptions.ConnectionError):
-        requests.get("https://api.stlouisfed.org/fred/x?api_key=SECRET", timeout=1)
+        requests.get("https://hook-test.example.org/x?api_key=SECRET", timeout=1)
     snap = uh.snapshot()
     src = {s["source"]: s for s in snap["sources"]}
-    assert src["FRED"]["last_kind"] == "dns"
+    assert src["hook-test.example.org"]["last_kind"] == "dns"
     assert "SECRET" not in str(snap)
 
 

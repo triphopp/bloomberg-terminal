@@ -113,11 +113,6 @@ export const portfolioTabRequestAtom = atom<"portfolio" | "analytics" | "risk" |
   null
 );
 
-// PORT → RISK page another component asks to open with it (a guard:REBALANCE
-// alert → "rebalance"). RiskTab consumes it and resets it to null.
-export type RiskSubTabRequest = "summary" | "rebalance" | "exposure" | "whatif" | "mc" | "options";
-export const riskSubTabRequestAtom = atom<RiskSubTabRequest | null>(null);
-
 // PORT → TOOLS place another component asks to open: a thesis (a calendar
 // date or a CALENDAR alert → the thesis it belongs to, on NOTES at that note)
 // or a question. PortfolioView consumes it and resets it to null.
@@ -126,9 +121,14 @@ export type ToolsRequest =
   | { sub: "questions"; thesisId: string | null; questionId: string };
 export const toolsRequestAtom = atom<ToolsRequest | null>(null);
 
-// PORT → CASH at one loan (a LOAN alert, a loan's day on the calendar).
-// PortfolioView turns to CASH; LoansPanel picks the loan and resets it to null.
+// PORT → CASH at one loan (a LOAN alert, a loan's day on the calendar), or at the
+// reserve when `loanId` is empty. PortfolioView turns to CASH; LoansPanel picks the loan
+// (ReservePanel: comes into sight) and resets it to null.
 export const cashRequestAtom = atom<{ loanId: string } | null>(null);
+
+// PORT → OPTIONS (it hangs under POSITIONS, so it has no tab to request) — OPT's
+// title when the book holds options on its symbol. PortfolioView consumes it.
+export const portfolioOptionsRequestAtom = atom(false);
 
 // A day (and category) the CAL view is asked to open on — an alert no thesis
 // claims, TAIL's event strip. CalendarView consumes it and resets it to null.
@@ -239,6 +239,14 @@ export const chartRegressionOptsAtom = atomWithStorage<{
 }>(
   "chart:regression-opts",
   { mode: "stddev", stdDevMult: 2, tauPct: 10, extend: true },
+  undefined,
+  { getOnInit: true }
+);
+
+/** Chart → GLD OI: GLD's open-interest strikes on the GC=F chart (`chart/ProxyLevels.tsx`). */
+export const chartShowProxyLevelsAtom = atomWithStorage<boolean>(
+  "chart:proxy-levels",
+  true,
   undefined,
   { getOnInit: true }
 );
@@ -399,6 +407,3 @@ export const chartTypeAtom = atomWithStorage<"area" | "candle">("chart:type", "c
 
 // Focus signal for heatmap symbol search — increment to trigger focus
 export const focusHeatmapSearchAtom = atom(0);
-
-// Heatmap layout settings panel open/close
-export const showHeatmapSettingsAtom = atom(false);

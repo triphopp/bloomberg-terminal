@@ -9,6 +9,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import logging
 import json
 import threading
 import time
@@ -23,6 +24,8 @@ from analytics.sector_confluence import (
 )
 from analytics.sector_factor import compute_factor
 from db import get_db
+
+logger = logging.getLogger("sector")
 
 router = APIRouter(prefix="/api/sector", tags=["sector"])
 
@@ -55,8 +58,8 @@ def get_signal():
         result = compute_sector_signal()
         try:
             _store_signal(result)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("signal not stored: %s", exc)
         return result
 
     return _cached("signal", _CACHE_TTL, compute)

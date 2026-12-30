@@ -29,6 +29,14 @@
 //!   rotation — cap-weighted group index + weekly RRG ratio / momentum (rotation_calc.py)
 //!   riskline — the portfolio risk line: daily exposure, ex-ante σ / CVaR, risk added by trades,
 //!              behaviour after gains and in drawdowns (risk_line.py)
+//!   strikemap — a fund's open interest as price levels of what it tracks: the price ratio on
+//!               shared bars, the heaviest strikes, walls, zero gamma (proxy_levels.py; no twin)
+//!   errlog — logs/errors.jsonl: one group per problem, repeats counted, rotation, and the
+//!            report over it (error_log.py, scripts/error_report.py; no twin)
+//!   breadth — markets below / above both their 50- and 200-day averages, per day, in dollars or
+//!             in their own currency (world_breadth.py; no twin)
+//!   peers — a company's place among others per measure, the middle and quarter marks, the
+//!           companies nearest in size (peers.py; no twin)
 //!
 //! A new kernel: src/<name>.rs with `pub fn register`, one line below, its
 //! numpy twin + equivalence test in backend/tests, and a row in README.md.
@@ -37,17 +45,22 @@ use pyo3::prelude::*;
 
 mod acct;
 mod book;
+mod breadth;
+mod eps;
+mod errlog;
 mod evstudy;
 mod gex;
 mod hedgesim;
 mod hmm;
 mod iv;
 mod paths;
+mod peers;
 mod rolling;
 mod riskline;
 mod rotation;
 mod signals;
 mod sip;
+mod strikemap;
 mod svi;
 mod symsearch;
 mod tape;
@@ -112,5 +125,20 @@ fn bt_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let riskline_mod = PyModule::new(py, "riskline")?;
     riskline::register(&riskline_mod)?;
     m.add_submodule(&riskline_mod)?;
+    let strikemap_mod = PyModule::new(py, "strikemap")?;
+    strikemap::register(&strikemap_mod)?;
+    m.add_submodule(&strikemap_mod)?;
+    let errlog_mod = PyModule::new(py, "errlog")?;
+    errlog::register(&errlog_mod)?;
+    m.add_submodule(&errlog_mod)?;
+    let breadth_mod = PyModule::new(py, "breadth")?;
+    breadth::register(&breadth_mod)?;
+    m.add_submodule(&breadth_mod)?;
+    let peers_mod = PyModule::new(py, "peers")?;
+    peers::register(&peers_mod)?;
+    m.add_submodule(&peers_mod)?;
+    let eps_mod = PyModule::new(py, "eps")?;
+    eps::register(&eps_mod)?;
+    m.add_submodule(&eps_mod)?;
     Ok(())
 }

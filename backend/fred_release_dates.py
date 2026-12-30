@@ -2,7 +2,8 @@
 Release dates of the FRED data the terminal reads — for the CAL view.
 
 FRED publishes the schedule of every release ahead (`fred/release/dates` with
-`include_release_dates_with_no_data`), so nothing here is a hand-kept date. Each
+`include_release_dates_with_no_data`); past its last date the publisher's own
+schedule goes on (`event_calendar.release_dates`). Each
 row of RELEASES is one FRED release, the kind CAL files it under, and the series
 the backend actually reads from it (asked of FRED with `fred/series/release`,
 2026-11-25). A series added to the backend whose release is not in the table
@@ -25,19 +26,26 @@ A release day that has come also carries what it published (HEADLINES: GDP
 q/q saar, CPI y/y, payrolls …) as first printed that day — read from the FRED
 vintage in force on the date, one call per series per year, same worker, kept
 in `backend/cache/calendar_fred_values.json`.
+
+GDP, CPI and PCE also carry what they were expected to print (macro_forecasts.py:
+GDPNow, Cleveland Fed), before the day and beside the figure after it.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
-from datetime import date
+from datetime import date, timedelta
 from typing import NamedTuple, Optional
 
 import requests
 
 import event_calendar as ec
+import macro_forecasts
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("fred_release_dates")
 
 
 class Release(NamedTuple):
@@ -51,7 +59,7 @@ class Release(NamedTuple):
 # the series the backend reads from each.
 _READS: dict[int, tuple[str, ...]] = {
     9: ("RSXFS",),
-    10: ("CPIAUCSL", "CPILFESL"),
+    10: ("CPIAUCNS", "CPILFENS", "CPIAUCSL"),
     50: ("PAYEMS", "UNRATE", "MANEMP"),
     53: ("GDPC1", "GDPDEF", "A191RL1Q225SBEA"),
     54: ("PCEPI", "PCEPILFE"),
@@ -125,8 +133,10 @@ _IDX = "{:.2f}"
 
 HEADLINES: dict[int, tuple[Headline, ...]] = {
     9: (Headline("RSXFS", "Retail sales m/m", "mom_pct", _SPCT),),
-    10: (Headline("CPIAUCSL", "CPI y/y", "yoy_pct", _PCT),
-         Headline("CPILFESL", "Core CPI y/y", "yoy_pct", _PCT)),
+    # y/y on the index that is NOT seasonally adjusted: the one BLS headlines
+    # (Nov 2026: 3.68%, the adjusted index gives 3.73%).
+    10: (Headline("CPIAUCNS", "CPI y/y", "yoy_pct", _PCT),
+         Headline("CPILFENS", "Core CPI y/y", "yoy_pct", _PCT)),
     46: (Headline("PPIFIS", "PPI final demand y/y", "yoy_pct", _PCT),),
     50: (Headline("PAYEMS", "Nonfarm payrolls", "mom_diff", "{:+,.0f}k"),
          Headline("UNRATE", "Unemployment rate", "direct", _PCT)),
@@ -269,6 +279,61 @@ def actual(rid: int, day: str) -> Optional[list[dict]]:
     return out
 
 
+def _printed(series: str) -> dict[str, list]:
+    """{day: [value, previous, period]} of every year held."""
+    out: dict[str, list] = {}
+    for y in range(date.today().year - 3, date.today().year + 1):
+        out.update((_vstore.get(_vkey(series, y)) or {}).get("vals") or {})
+    return out
+
+
+def _dates(rid: int, near: int) -> list[str]:
+    """Every held date of the release in the years around `near`."""
+    return [d for y in (near - 1, near, near + 1)
+            for d in ((_store.get(_key(rid, y)) or {}).get("dates") or ())]
+
+
+def forecast(rid: int, day: str) -> tuple[Optional[list[dict]], Optional[str]]:
+    """(what release `rid` was expected to print on `day`, why there is no number).
+    None = nobody we read estimates this release. Each row: the last estimate made
+    before the day, the figure before it, and — once printed — the surprise."""
+    heads = [h for h in HEADLINES.get(rid, ()) if h.series in macro_forecasts.SOURCES]
+    if not heads:
+        return None, None
+    rows, note = [], None
+    for h in heads:
+        printed = _printed(h.series)
+        got, why = macro_forecasts.expected(h.series, day, _dates(rid, int(day[:4])), printed)
+        note = note or why
+        if got is None:
+            continue
+        actual_v, prev = (printed[day][0], printed[day][1]) if day in printed else (
+            None, printed[max(printed)][0])
+        # From the figures as shown, so the page adds up.
+        gap = None if actual_v is None else round(round(actual_v, 2) - round(got["value"], 2), 2)
+        rows.append({**got, "series": h.series, "label": h.label, "value": round(got["value"], 4),
+                     "text": _text(h, got["value"]), "prev_text": _text(h, prev),
+                     "miss_text": None if got["miss"] is None else f"{got['miss']:.2f} pp",
+                     "surprise": gap, "surprise_text": None if gap is None else f"{gap:+.2f} pp"})
+    return rows, None if rows else note
+
+
+def forecast_board(today: date) -> dict[str, dict]:
+    """{series: {"next": …, "last": …}} — the coming release that has an estimate and
+    the latest one that printed against one, each a `forecast` row with its `date`."""
+    rows, _ = events(today - timedelta(days=120), today + timedelta(days=120), today=today)
+    out: dict[str, dict] = {}
+    for e in sorted(rows, key=lambda e: e["date"]):
+        for f in e.get("forecast") or ():
+            slot = out.setdefault(f["series"], {"next": None, "last": None})
+            row = {**f, "date": e["date"]}
+            if f["surprise"] is not None:
+                slot["last"] = row
+            elif slot["next"] is None and not e.get("actual"):
+                slot["next"] = row
+    return out
+
+
 # ── Background pull (dates and values share one worker) ──────────────────────
 
 # More dates than a weekly release has in a year: the release turned daily.
@@ -306,7 +371,7 @@ def _vkey(series: str, year: int) -> str:
 def _fetch(rid: int, year: int) -> list[str]:
     """One release's dates in one calendar year. Raises on any failure."""
     try:
-        dates = ec._fetch_release_dates(rid, date(year, 1, 1), date(year, 12, 31))
+        dates = ec.release_dates(rid, date(year, 1, 1), date(year, 12, 31))
     except ValueError:
         # A 200 that is not JSON (FRED's maintenance page) passes the requests
         # hook as a success; say so in logs/upstream.jsonl.
@@ -340,9 +405,12 @@ def _pull(key: str) -> None:
             fetch = lambda: _fetch(rid, year)  # noqa: E731
         prev = store.get(key)
         try:
-            entry = {field: fetch(), "ts": now, "tried": now, "fails": 0, "error": None}
+            got = fetch()
+            if not got and prev and prev.get(field):
+                raise RuntimeError("empty answer where dates or figures were held")
+            entry = {field: got, "ts": now, "tried": now, "fails": 0, "error": None}
         except Exception as exc:  # noqa: BLE001 — recorded, retried on the negative-cache clock
-            print(f"[fred_release_dates] {key} failed: {type(exc).__name__}: {exc}")
+            logger.warning(f"{key} failed: {type(exc).__name__}: {exc}")
             # Keep the last good answer, and its age: a fallback that is never
             # refreshed must still expire.
             entry = {field: prev.get(field) if prev else None,
@@ -422,6 +490,7 @@ def events(start: date, end: date, *, fetch: bool = True, force: bool = False,
     failed: dict[str, str] = {}
     blank = False   # a release that failed with no last-good dates to show
     if fetch:
+        macro_forecasts.ensure(force)
         _schedule([k for k in keys if force or _due(_store.get(k), now)])
     with _lock:
         inflight = set(_inflight)
@@ -441,11 +510,14 @@ def events(start: date, end: date, *, fetch: bool = True, force: bool = False,
             if not start <= date.fromisoformat(d[:10]) <= end:
                 continue
             dated.append((rid, d))
+            expect, why_not = forecast(rid, d)
             out.append({"date": d, "kind": rel.kind, "label": rel.label, "impact": rel.impact,
                         "source": "FRED", "release_id": rid, "series": list(rel.series),
                         # Figures exist only once the day has come.
-                        "actual": actual(rid, d) if d <= today.isoformat() else None})
+                        "actual": actual(rid, d) if d <= today.isoformat() else None,
+                        "forecast": expect, "forecast_note": why_not})
     if fetch:
         _schedule(_value_keys_due(dated, years, today, now, force))
     # A failure with last-good dates still on screen is only listed under `failed`.
-    return out, {"ok": not blank, "releases": len(RELEASES), "pending": pending, "failed": failed}
+    return out, {"ok": not blank, "releases": len(RELEASES), "pending": pending, "failed": failed,
+                 "forecasts": macro_forecasts.status()}

@@ -13,6 +13,7 @@ import { OIProfileControls } from "./OIProfileControls";
 import { OptionLevelsButton, type OptionLevelsState } from "./OptionLevels";
 import { OrderFlowToggles } from "./OrderFlowToggles";
 import { PriceRangeControls } from "./PriceRangeControls";
+import { ProxyLevelsButton, type ProxyLevelsState } from "./ProxyLevels";
 import { RegressionControls } from "./RegressionControls";
 import { ToolFolder, ToolRow } from "./ToolFolder";
 import { TrendLineControls } from "./TrendLineControls";
@@ -77,6 +78,8 @@ export interface ChartToolFoldersProps {
   flow: Bare<typeof OrderFlowToggles>;
   /** null = the chart draws lines of its own instead. */
   levels: OptionLevelsState | null;
+  /** A fund's open interest on a future's chart (GC=F ← GLD); null as for `levels`. */
+  proxyLevels: ProxyLevelsState | null;
   /** null = no listed options. */
   oi: Bare<typeof OIProfileControls> | null;
   regression: Bare<typeof RegressionControls>;
@@ -94,6 +97,7 @@ export function ChartToolFolders({
   volume,
   flow,
   levels,
+  proxyLevels,
   oi,
   regression,
   trend,
@@ -168,7 +172,11 @@ export function ChartToolFolders({
           colors={colors}
           active={names(
             [(levels?.shown && levels.levels.length > 0) ?? false, "K/BE"],
-            [oi?.shown ?? false, "OI"]
+            [oi?.shown ?? false, "OI"],
+            [
+              (proxyLevels?.eligible && proxyLevels.lines.length > 0) ?? false,
+              `${proxyLevels?.proxy} OI`,
+            ]
           )}
         >
           {levels && (
@@ -179,6 +187,11 @@ export function ChartToolFolders({
           {oi && (
             <ToolRow name="Open interest">
               <OIProfileControls {...oi} {...look} />
+            </ToolRow>
+          )}
+          {proxyLevels?.eligible && (
+            <ToolRow name={`Open interest of ${proxyLevels.proxy}`}>
+              <ProxyLevelsButton state={proxyLevels} />
             </ToolRow>
           )}
         </ToolFolder>

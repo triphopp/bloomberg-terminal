@@ -1,13 +1,7 @@
 "use client";
 
 import type { components } from "@/lib/api-types.gen";
-import {
-  keepPreviousData,
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 import { apiGet } from "../../lib/api";
 import type { ThemeCounts, ThemeHistoryRun, ThemesStatus } from "./macro-themes";
@@ -18,8 +12,6 @@ import type {
   RotationMemberNewsResponse,
   RotationNewsResponse,
   SectorScreenResponse,
-  SocialHandle,
-  SocialPost,
 } from "./types";
 
 // Server data for the NEWS tabs. These used to be `fetch` + `useState` inside
@@ -28,6 +20,13 @@ import type {
 
 const FIVE_MIN = 5 * 60_000;
 const POLY_REFRESH = 2 * 60_000;
+
+/** For a reader outside NEWS that stays mounted (the tape, useThemeTape.ts). */
+interface Reader {
+  enabled?: boolean;
+  /** Ask again this often; a tab asks when it is opened. */
+  pollMs?: number;
+}
 
 /**
  * `refetch()` that also tells the backend to skip its own 5-min cache.
@@ -54,23 +53,34 @@ export function useFreshFlag() {
  *  that stays down must not turn this into a poll loop). */
 const MAX_FOLLOW_UPS = 3;
 
-export function useNewsFeed(topics: string[]) {
+interface FeedAnswer {
+  articles: Article[];
+  refreshing?: boolean;
+  /** Headlines the model is still to read; their theme goes by keywords until then. */
+  labelling?: number;
+}
+
+/** No topics = the RSS front pages alone; topics only add searches to them. */
+export function useNewsFeed(topics: string[], { enabled = true, pollMs }: Reader = {}) {
   const key = topics.join(",");
   const fresh = useFreshFlag();
   const followUps = useRef(0);
-  const query = useQuery<{ articles: Article[]; refreshing?: boolean }>({
+  const query = useQuery<FeedAnswer>({
     queryKey: ["news-feed", key],
-    enabled: topics.length > 0,
+    enabled,
     staleTime: FIVE_MIN,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      q.state.data?.refreshing && followUps.current <= MAX_FOLLOW_UPS ? 2000 : false,
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (followUps.current > MAX_FOLLOW_UPS) return pollMs ?? false;
+      return d?.refreshing ? 2000 : d?.labelling ? 5000 : (pollMs ?? false);
+    },
     queryFn: async ({ signal }) => {
-      const data = await apiGet<{ articles: Article[]; refreshing?: boolean }>(
+      const data = await apiGet<FeedAnswer>(
         `/api/news/feed?topics=${encodeURIComponent(key)}&limit=150&swr=1${fresh.take() ? "&fresh=1" : ""}`,
         signal
       );
-      followUps.current = data.refreshing ? followUps.current + 1 : 0;
+      followUps.current = data.refreshing || data.labelling ? followUps.current + 1 : 0;
       return data;
     },
   });
@@ -82,7 +92,7 @@ export function useNewsFeed(topics: string[]) {
 }
 
 /** A cold start reads two workbooks and five pages: ~10 s. Past this many looks, wait for the next poll. */
-const RESEARCH_FOLLOW_UPS = 12;
+const RESEARCH_FOLLOW_UPS = 30; // BofA stories are read ten at a time, ~15 s a round
 
 /** RESEARCH tab. The backend answers with what it holds and names the sources it
  *  is still reading (`pending`); ask again while there are any. */
@@ -111,52 +121,6 @@ export function useResearch() {
     return query.refetch();
   }, [fresh, query.refetch]);
   return { ...query, refresh };
-}
-
-/** Posts kept per handle, and in the merged feed. The backend used to split
- *  80 across all handles, which tied every handle's request to the count. */
-const SOCIAL_PER_HANDLE = 20;
-const SOCIAL_LIMIT = 80;
-
-/**
- * One query per handle: adding a handle fetches just that one, removing one
- * fetches nothing, and a slow Nitter instance no longer holds up the rest.
- */
-export function useSocialFeed(handles: SocialHandle[]) {
-  const fresh = useFreshFlag();
-  const results = useQueries({
-    queries: handles.map(({ platform, handle }) => ({
-      queryKey: ["news-social", platform, handle],
-      staleTime: FIVE_MIN,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        apiGet<{ posts: SocialPost[]; errors?: string[] }>(
-          `/api/news/social?handles=${encodeURIComponent(JSON.stringify({ [platform]: [handle] }))}` +
-            `&limit=${SOCIAL_PER_HANDLE}${fresh.peek() ? "&fresh=1" : ""}`,
-          signal
-        ),
-    })),
-  });
-
-  const posts = results
-    .flatMap((r) => r.data?.posts ?? [])
-    .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
-    .slice(0, SOCIAL_LIMIT);
-  const errors = results.flatMap((r, i) =>
-    r.error
-      ? [`${handles[i].platform}/${handles[i].handle}: ${String(r.error)}`]
-      : (r.data?.errors ?? [])
-  );
-  const isFetching = results.some((r) => r.isFetching);
-
-  const refresh = async () => {
-    fresh.arm();
-    try {
-      await Promise.all(results.map((r) => r.refetch()));
-    } finally {
-      fresh.take();
-    }
-  };
-  return { posts, errors, isFetching, refresh };
 }
 
 /** Polymarket board: re-read every 2 min (= the backend's rebuild), and every
@@ -266,20 +230,23 @@ export function useSectorScreen(market: "US" | "TH", group: string, enabled: boo
 // ── MACRO themes (backend/macro_themes.py) ────────────────────────────────────
 
 /** The theme dictionary + what waits for review. Changes weekly or on a review. */
-export function useMacroThemes() {
+export function useMacroThemes({ enabled = true, pollMs }: Reader = {}) {
   return useQuery<ThemesStatus>({
     queryKey: ["news-themes"],
+    enabled,
     staleTime: FIVE_MIN,
     // A run started by switching ON goes on in the backend: ask again until it ends.
-    refetchInterval: (q) => (q.state.data?.running ? 5000 : false),
+    refetchInterval: (q) => (q.state.data?.running ? 5000 : (pollMs ?? false)),
     queryFn: ({ signal }) => apiGet("/api/news/themes", signal),
   });
 }
 
 /** MACRO headlines per day and per active theme, from the archive (for the trend arrow). */
-export function useMacroThemeCounts(days = 7) {
+export function useMacroThemeCounts(days = 7, { enabled = true, pollMs }: Reader = {}) {
   return useQuery<ThemeCounts>({
     queryKey: ["news-themes-counts", days],
+    enabled,
+    refetchInterval: pollMs ?? false,
     staleTime: 10 * 60_000,
     queryFn: ({ signal }) => apiGet(`/api/news/themes/counts?days=${days}`, signal),
   });
@@ -306,12 +273,15 @@ export function useMacroThemeHistory(enabled: boolean) {
   });
 }
 
-function useThemesWrite<B>(path: string) {
+/** `failed` = the toast when the caller shows no error of its own. */
+function useThemesWrite<B>(path: string, failed?: string) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed },
     mutationFn: (body: B) => postJson<ThemesStatus>(path, body),
     onSuccess: (data) => {
       qc.setQueryData(["news-themes"], data);
+      qc.invalidateQueries({ queryKey: ["news-feed"] }); // each article carries its theme
       qc.invalidateQueries({ queryKey: ["news-themes-counts"] });
     },
   });
@@ -324,16 +294,21 @@ export function useDropTheme() {
 
 /** ON / OFF. OFF = no model call, no strip. ON with an old last run starts one at once. */
 export function useThemesPower() {
-  return useThemesWrite<{ on: boolean }>("/api/news/themes/power");
+  return useThemesWrite<{ on: boolean }>(
+    "/api/news/themes/power",
+    "Themes were not switched on or off"
+  );
 }
 
 /** Design the week's themes now (one to two minutes). */
 export function useRunThemes() {
   const qc = useQueryClient();
+  // error-ok: the themes panel shows it beside RUN NOW
   return useMutation({
     mutationFn: () => postJson<ThemesStatus & { run: unknown }>("/api/news/themes/run"),
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["news-themes"] });
+      qc.invalidateQueries({ queryKey: ["news-feed"] });
       qc.invalidateQueries({ queryKey: ["news-themes-counts"] });
       qc.invalidateQueries({ queryKey: ["news-themes-history"] });
     },

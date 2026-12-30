@@ -12,6 +12,7 @@ References:
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,6 +23,8 @@ import numpy as np
 from sources import market_data
 
 from .sector_bc import SECTOR_ETFS  # shared constant
+
+logger = logging.getLogger("sector_mom")
 
 # ── Cache ──────────────────────────────────────────────────────────────────────
 
@@ -72,7 +75,7 @@ def _compute_one_momentum(ticker: str) -> dict:
             "error":         None,
         }
     except Exception as e:
-        print(f"[sector_mom] {ticker}: {e}")
+        logger.warning(f"{ticker}: {e}")
         return {"ticker": ticker, "error": str(e)}
 
 

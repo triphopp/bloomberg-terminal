@@ -1,6 +1,7 @@
 """
 Snapshot export + atomic JSON write + content hashing.
 """
+import logging
 import hashlib
 import json
 import os
@@ -10,6 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import SCHEMA_VER, SYNC_TABLES, TABLE_PK
+from absent import warn_unless_absent
+
+logger = logging.getLogger("sync.snapshot")
 
 
 def _utcnow() -> str:
@@ -29,7 +33,8 @@ def export_snapshot(conn: sqlite3.Connection, device: str) -> dict:
     for table, pk in SYNC_TABLES:
         try:
             rows = [dict(r) for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            warn_unless_absent(logger, exc, "%s goes into the snapshot empty", table)
             rows = []  # table not present yet
         # stable order → deterministic hash
         rows.sort(key=lambda r: tuple(str(r.get(c, "")) for c in pk))
@@ -39,7 +44,8 @@ def export_snapshot(conn: sqlite3.Connection, device: str) -> dict:
         tombs = [dict(r) for r in conn.execute(
             "SELECT table_name, row_id, deleted_at FROM sync_tombstones"
         ).fetchall()]
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "deletions left out of the snapshot")
         tombs = []
     tombs.sort(key=lambda t: (t["table_name"], t["row_id"]))
 
@@ -73,7 +79,8 @@ def read_snapshot(path: Path) -> dict | None:
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        warn_unless_absent(logger, exc, "snapshot unreadable %s", path.name)
         return None
     if data.get("schema_ver") != SCHEMA_VER:
         return None

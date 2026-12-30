@@ -27,6 +27,8 @@ import json
 import re
 from typing import Any, Callable
 
+import earnings_briefs
+
 SCREEN_CHARS = 24_000
 
 # Longest series a section may return, and what `points` falls back to.
@@ -53,15 +55,20 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
     },
     "tail": {
         "signals": ("/api/tail-risk/signals", {},
-                    "composite risk level and its six dimensions, named market events and their inputs, event log"),
+                    "NOW tab: composite risk level and its six dimensions, named market events and their inputs, event log"),
         "macro": ("/api/macro", {},
-                  "MACRO CONTEXT: Fed funds and stance, curve, regime, latest inflation / labour / growth prints"),
+                  "BACKDROP tab, MACRO: Fed funds and stance, curve, regime, latest inflation / labour / growth prints"),
         "cycle": ("/api/cycle", {},
-                  "BUSINESS CYCLE: official indicators by their published definitions — NBER, Sahm rule, recession "
+                  "BACKDROP tab, BUSINESS CYCLE: official indicators by their published definitions — NBER, Sahm rule, recession "
                   "probability, CFNAI, GDP-based index, yield-curve probit, OECD CLI phase, output and unemployment gap, "
                   "PCE against the 2% goal, policy rate against the SEP longer-run median and Taylor (1993), NFCI; each "
                   "with its rule, source, track record against NBER recessions and the S&P 500 after past signals; "
                   "WHAT FOLLOWS lines (know / do / don't)"),
+        "breadth": ("/api/world-breadth", {},
+                    "BACKDROP tab, STOCK MARKETS THAT ARE FALLING: of 42 country funds, how many sit below both their "
+                    "50-day and 200-day averages (down), above both (up) or between (mixed), in each market's own "
+                    "currency (local) and in US dollars (usd), which markets, and the count over the past year. Our own "
+                    "count, not BofA's Global Breadth Rule; context, not in the risk level, never a buy or sell signal"),
     },
     "market": {
         "indices": ("/api/market-data", {}, "MARKET MONITOR board: equity indices by region, last and change"),
@@ -131,18 +138,18 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                   "how big an ordinary day is: daily sigma (EWMA) of each holding, account, sub-port and the book, "
                   "with 1-day VaR and CVaR at 95% — divide today's % move by sigma_pct to say if the day is unusual"),
         "guard": ("/api/v2/portfolio/risk/guard", {"base_currency": "THB"},
-                  "TRADE GUARD: light, required actions, per-position and per-sector risk, heat, drawdown, sizing multiplier"),
+                  "TRADE GUARD: light, required actions, open options (size as shares in % of NAV, days left, what is left to lose), per-position and per-sector risk, heat, drawdown, sizing multiplier"),
         "factors": ("/api/v2/portfolio/risk/factors", {"base_currency": "THB"},
-                    "RISK → BUDGET · FACTOR: the book's beta to US / Thai equity, size, value, momentum, rates, credit, USD/THB, oil, "
+                    "the book's beta to US / Thai equity, size, value, momentum, rates, credit, USD/THB, oil, "
                     "gold, Bitcoin; each factor's share of the book's risk, the effect of a one-SD month, which holdings bring it"),
         "budget": ("/api/v2/portfolio/risk/budget", {"base_currency": "THB", "scope": "symbol"},
-                   "RISK → BUDGET · FACTOR: share of the book's risk each holding uses against the budget the user set, "
+                   "Share of the book's risk each holding uses against the budget the user set, "
                    "over / under budget and how much to sell or room to add, the volatility cap"),
         "rebalance": ("/api/v2/portfolio/risk/rebalance", {},
-                      "RISK → REBALANCE: holdings whose gain pushed their weight past target — TRIM (sell now, how much), "
+                      "RISK → take-profit list: holdings whose gain pushed their weight past target — TRIM (sell now, how much), "
                       "HOLD (declined for now, with the user's reason and review date), WAIT, WATCH; the rules in force"),
         "bear-paths": ("/api/v2/portfolio/risk/bear-paths", {"base_currency": "THB"},
-                       "RISK → down-tilted paths: the book held as is through random paths with more losing days than "
+                       "Down-tilted paths (no page shows it): the book held as is through random paths with more losing days than "
                        "winning ones at 3 / 5 / 7 / 21 / 42 trading days — median, worst 5%, chance of ending down, "
                        "drawdown on the way, the neutral run beside it, which holdings cost most. A stress, not a forecast"),
         "subscriptions": ("/api/v2/portfolio/subscriptions", {},
@@ -150,8 +157,16 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                           "renew_on (paid up, waiting for the user to renew), paid so far, cost per month and year in THB. Paid from their own pocket: not in cash, NAV or P&L"),
         "loans": ("/api/v2/portfolio/loans", {},
                   "CASH → loans: money the user borrowed — owed, rate and the rate with fees, next payment, arrears, what "
-                  "was paid split into principal / interest / fees, the payments to come. A debt, not in NAV; never "
-                  "advise borrowing"),
+                  "was paid split into principal / interest / fees, installments (each due day: "
+                  "paid, late, part, missed or next), the payments to come. planned = only an idea, nothing "
+                  "is owed on it. A debt, not in NAV; never advise borrowing"),
+        "reserve": ("/api/v2/portfolio/reserve", {"months": 12},
+                    "CASH → reserve: the jar the loan instalments are paid from — needed (the most the loans can ask for in 12 "
+                    "months above the least the dividends have ever been), set_aside (in it now: in_cash, the rest in "
+                    "holdings), missing, save (each month), covers "
+                    "of payments (how many it is enough for), runs_out, working (the sum), moves (put in, taken out, used for a "
+                    "payment), profits (realized this month and last). A label, NAV does not move. The least on record is not a "
+                    "guarantee; never advise borrowing"),
         "decisions": ("/api/v2/portfolio/risk/decisions", {"limit": 60},
                       "RISK → decision journal: why a stop-loss or a rebalance was held, followed or changed — the "
                       "reason typed, the numbers at that moment, the review date, whether the hold is still live"),
@@ -164,29 +179,45 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                    "what is coming up, nearest first — macro releases (FOMC, CPI, NFP …), earnings and ex-dividend "
                    "dates of every thesis symbol and holding, the dated notes, question dates and tracked numbers "
                    "the theses are waiting on, option expiries; each with its source, whether the date is only "
-                   "estimated, and the theses it belongs to"),
+                   "estimated, the theses it belongs to, and for earnings what the company reported and guided to"),
     },
     "stock": {
         "overview": ("/api/stock/{symbol}", {},
                      "the header: price, change, market cap, 52-week range, P/E — and the daily price series of the chart"),
+        "compare": ("/api/peers/{symbol}", {"companies": "false", "scope": "business"},
+                    "COMPARE: the company against those of the same business (matched by what each says it does; `nearest` "
+                    "= the most alike) — `ratings` in the order of `factors` (overall, valuation, growth, profitability, "
+                    "balance sheet, momentum; 0-100 = percent of the group it is better than, A from 80, B 60, C 40, D 20, "
+                    "F below; a place in this group today, not tested against later returns, never a call to buy or "
+                    "sell), and for ~30 measures its figure, the group's middle and quarter marks, the percent of the "
+                    "others that are lower, its place (1 = highest); `better` says which end is the good one. A group the "
+                    "user changed, and the companies set side by side, are in the screen text only"),
+        "compare-who": ("/api/peers/{symbol}", {"scope": "business"},
+                        "COMPARE → WHO IS COMPARED: the same with every company of the group — what it does (`about`), the "
+                        "words it shares with this one, Yahoo's label, its ratings and figures (`values` in the order of "
+                        "`measures`)"),
+        "compare-industry": ("/api/peers/{symbol}", {"companies": "false", "scope": "industry"},
+                             "COMPARE → the company against its industry by label (Yahoo's; the SET's for a Thai share)"),
+        "compare-sector": ("/api/peers/{symbol}", {"companies": "false", "scope": "sector"},
+                           "COMPARE → the same against its whole sector"),
         "capital-flow": ("/api/webull/flow", {"symbol": "{symbol}"},
                          "STRUCTURE → FLOW: traded value in and out of the ticker per day for the last 5 sessions, split by "
                          "order size (large / medium / small) — Webull's own split, its size lines are not published; "
                          "US stocks and ETFs only"),
         "options": ("/api/options/{symbol}", {"saved": "auto"},
-                    "OPTIONS tab: the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
+                    "options of this ticker (shown on the OPT view, not on this page): the nearest expiry's chain around the money (bid, ask, IV, volume, OI), put/call ratio, ATM IV, expiries"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
                      "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
         "market-state": ("/api/market-state/{symbol}", {},
-                         "MARKET STATE tab: the regime (probability, expected duration), trend / momentum / volatility scores, what it rests on"),
+                         "market state (shown under NEWS → WATCHLIST → REGIME, not on this page): the regime (probability, expected duration), trend / momentum / volatility scores, what it rests on"),
         "rate-stress": ("/api/ir-stress/{symbol}", {},
-                        "RATE STRESS tab: debt ladder and interest cost, equity duration, measured sensitivity to 2Y and 10Y yields"),
+                        "DEBT → RATE STRESS: debt ladder and interest cost, equity duration, measured sensitivity to 2Y and 10Y yields"),
         "debt": ("/api/company/debt/{symbol}", {},
-                 "DEBT tab (US SEC filers): each bond with coupon, maturity, amount and where it was seen (annual "
+                 "DEBT → BONDS (US SEC filers): each bond with coupon, maturity, amount and where it was seen (annual "
                  "report XBRL, a prospectus since, OpenFIGI only — FIGI-only rows have no amount and are not counted), "
                  "the maturity ladder, the counted total against Yahoo's total debt, cash, interest expense"),
         "dcf": ("/api/dcf/{symbol}", {},
-                "DCF tab: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
+                "VALUATION → DCF: intrinsic value per share against price, the EV bridge, the model and its base-case assumptions"),
     },
     "options": {
         "chain": ("/api/options/{symbol}", {"saved": "auto"},
@@ -195,6 +226,10 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
         "term": ("/api/options/{symbol}/surface", {"saved": "auto"},
                  "OPT term structure: per expiry (first 10) the ATM IV, 90% put and 110% call IV, skew (put − call, "
                  "vol points) and the ±1 sigma expected move — Yahoo's IV per contract, not the smile panel's CRR/B-76 IV"),
+        "cone": ("/api/options/{symbol}/surface", {"saved": "auto", "reach": "47"},
+                 "OPT CONE · 45D: the same rows as `term`, read on past the first 10 expiries to the first one 45+ days "
+                 "out. The page's ±1 sigma at exactly 45 days lies between the two expiries around it: variance "
+                 "(the move in percent, squared) linear in days. How wide the options price the move, never a direction"),
         "sd-bands": ("/api/options/{symbol}/sd-bands", {},
                      "implied against realised move: 1-2 SD price bands for the next 30 days and how often past bands held"),
         "gex": ("/api/options/{symbol}/gex", {},
@@ -293,10 +328,11 @@ PAGES: dict[str, dict[str, tuple[str, dict, str]]] = {
                      "Expectations (fed funds path by meeting, PCE, GDP, unemployment, recession odds; %, p25/p75 = "
                      "middle half; published weeks after it was taken), spf = Philadelphia Fed Survey of Professional "
                      "Forecasters (quarterly) — and headlines about the BofA Fund Manager Survey, Bloomberg Markets "
-                     "Pulse, JPMorgan's Treasury client survey (stories that mention it) and Goldman Sachs Insights. "
+                     "Pulse, JPMorgan's Treasury client survey (stories that mention it), Goldman Sachs Insights and BofA's "
+                     "weekly note. bofa_as_printed = the fund managers' cash level (%) and the Bull & Bear Indicator "
+                     "(0 fear – 10 greed) as news stories printed them: name the outlet and the day, and say so when "
+                     "outlets disagree or only one printed it — never call it BofA's own number. "
                      "The headlines are secondary: the reports themselves are not read here. Opinions, not a signal"),
-        "data": ("/api/v2/series", {},
-                 "DATA tab: published series recorded here day by day (e.g. DRAM spot prices): last value, date, source"),
     },
 }
 
@@ -632,7 +668,7 @@ def _calendar(data: Any, points: int) -> Any:
             out["done"] = True
         if e.get("theses"):
             out["theses"] = [t.get("symbol") for t in e["theses"]]
-        return out
+        return {**out, **earnings_briefs.short(e)}
 
     return {
         "as_of": today, "window": [data.get("start"), data.get("end")],
@@ -671,6 +707,18 @@ def _rotation_members(data: Any, points: int) -> Any:
         "members": [{k: r[k] for k in _MEMBER if r.get(k) is not None} for r in rows[:n]],
         "_note": f"largest {min(n, len(rows))} of {len(rows)} members by weight — ask for more points for the rest",
     }
+
+
+def _breadth(data: Any, points: int) -> Any:
+    """Names by state instead of 42 rows, and one day in ten of the year."""
+    b = data.get("breadth") if isinstance(data, dict) else None
+    if not b:
+        return data
+    names = {way: {state: ", ".join(m["name"] for m in b["markets"] if m[way] == state)
+                   for state in ("down", "mixed", "up")} for way in ("local", "usd")}
+    return {**{k: b[k] for k in ("as_of", "total", "missing")}, "local": b["local"], "usd": b["usd"],
+            "markets": names, "falling_by_day": {d["date"]: f"local {d['local']}, usd {d['usd']}"
+                                                 for d in b["history"][::-1][::10]}}
 
 
 def _iv_minimum(data: Any, points: int) -> Any:
@@ -722,6 +770,10 @@ def _research(data: Any, points: int) -> Any:
                 f"{c} {v['new']} ({v['prev']})" for c, v in zip(t["columns"], r["values"])) for r in t["rows"]}
                for t in spf["tables"]},
         }
+    out["bofa_as_printed"] = {r["id"]: {
+        **{k: r[k] for k in ("state", "value", "prev", "values", "day", "age_days", "old")},
+        "outlets": ", ".join(f"{p['outlet']} {p['value']} <{p['url']}>" for p in r["reports"]) or None,
+    } for r in data["figures"]["rows"]}
     for n in data["news"]:
         out[n["id"]] = {"source": n["label"], "note": n["note"], "error": n["error"],
                         "total": len(n["items"]),
@@ -732,6 +784,7 @@ def _research(data: Any, points: int) -> Any:
 
 _SHAPES: dict[tuple[str, str], Shape] = {
     ("news", "research"): _research,
+    ("tail", "breadth"): _breadth,
     ("options", "iv-min"): _iv_minimum,
     ("market", "rotation_us"): _rotation,
     ("market", "rotation_th"): _rotation,
@@ -742,6 +795,7 @@ _SHAPES: dict[tuple[str, str], Shape] = {
     ("stock", "options"): _options,
     ("options", "chain"): _options,
     ("options", "term"): _surface,
+    ("options", "cone"): _surface,
     ("options", "gex"): _gex,
     ("options", "gex-flow"): _gex,
     ("options", "dte"): _dte,

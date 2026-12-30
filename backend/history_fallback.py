@@ -18,7 +18,9 @@ the exchange's official close (SET 2026-12-09: 1456.11 by the hour vs 1455.44
 official), and Yahoo keeps hourly bars for ~730 days only. The response says
 it was rebuilt (`resampled_from`) so the chart can say so.
 
-Pure functions — the fetch is the caller's (`routers/stock.py`).
+Pure functions — the fetch is the caller's (`routers/stock.py`; the benchmark
+line of PORT → ANALYTICS → INDEX goes through the same repair,
+`portfolio_v2._benchmark_closes`).
 """
 from __future__ import annotations
 
@@ -40,6 +42,10 @@ _PERIOD_DAYS = {
 MIN_SHARE = 0.25
 #: Ranges holding fewer days than this are never judged (a ytd on 2 January).
 MIN_EXPECTED = 3
+
+#: How far a benchmark's first / last close may sit from the span it is compared
+#: over. Holidays make a gap (Songkran, New Year); a dead series makes a bigger one.
+EDGE_DAYS = 10
 
 #: Yahoo serves hourly bars for the last 730 days only.
 _HOURLY_PERIODS = {"5d", "1mo", "3mo", "6mo", "ytd", "1y"}
@@ -67,6 +73,22 @@ def is_short(n_bars: int, yf_period: str, yf_interval: str, today: Optional[date
     if expected is None or expected < MIN_EXPECTED:
         return False
     return n_bars < expected * MIN_SHARE
+
+
+def covers(closes: pd.Series, start: str, end: str) -> bool:
+    """True when `closes` (by date) can be compared with a curve from `start` to `end`.
+
+    2026-12-27: the one bar Yahoo sends for ^SET.BK was carried forward over the
+    weekend, counted as several days, and the index read +0.0 % for the year with
+    the whole portfolio return as "excess". So: at least two real closes, reaching
+    both ends of the span, and not far fewer than the days it holds.
+    """
+    first, last = pd.Timestamp(start), pd.Timestamp(end)
+    edge = pd.Timedelta(days=EDGE_DAYS)
+    used = closes[(closes.index >= first - edge) & (closes.index <= last)]
+    if len(used) < 2 or used.index[0] > first + edge or used.index[-1] < last - edge:
+        return False
+    return len(used) >= pd.bdate_range(first, last).size * MIN_SHARE
 
 
 def hourly_period(yf_period: str) -> str:

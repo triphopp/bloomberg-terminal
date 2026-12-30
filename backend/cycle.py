@@ -572,7 +572,7 @@ def build(series: dict[str, pd.Series], sp500: pd.Series | None = None,
     }
     return {"headline": headline, "groups": groups, "implications": implications(by_id, headline),
             "missing": missing, "composite": None,
-            "note": "ตัวชี้วัดทางการ อ่านตามนิยามของผู้เผยแพร่ ไม่มีคะแนนรวม ไม่มี phase ที่ตั้งเอง"}
+            "note": "Official indicators, read by their publishers' definitions. No combined score and no phase of our own."}
 
 
 # ── What the reading means for the book ───────────────────────────────────────
@@ -585,17 +585,17 @@ def _record_line(ind: dict) -> str:
     t, m = ind.get("track") or {}, ind.get("market")
     parts = []
     if t:
-        parts.append(f"ตั้งแต่ {t['from'][:4]}: recession {t['recessions']} รอบ จับได้ {t['caught']} พลาด {t['missed']}"
-                     f" · สัญญาณผิด {t['false']}" + (f" ({', '.join(t['false_dates'])})" if t["false_dates"] else ""))
+        parts.append(f"Since {t['from'][:4]}: {t['recessions']} recessions, caught {t['caught']}, missed {t['missed']}"
+                     f" · false alarms {t['false']}" + (f" ({', '.join(t['false_dates'])})" if t["false_dates"] else ""))
         if t.get("median_lead") is not None:
             lead = t["median_lead"]
-            parts.append(f"median {'ก่อน' if lead > 0 else 'หลัง'} recession เริ่ม {abs(lead):.0f} เดือน")
+            parts.append(f"median {abs(lead):.0f} months {'before' if lead > 0 else 'after'} the recession began")
     if ind.get("published_after_months"):
-        parts.append(f"ตัวเลขออกช้า {ind['published_after_months']} เดือน")
+        parts.append(f"published {ind['published_after_months']} months late")
     if m:
-        parts.append(f"S&P 500 อีก {m['horizon']} เดือนหลังรู้สัญญาณ: median {_pct(m['median_return'])} "
-                     f"(ทุกเดือน {_pct(m['all_months_median_return'])}), จุดต่ำสุดระหว่างทาง median {_pct(m['median_low'])}"
-                     f" แย่สุด {_pct(m['worst_low'])}, n={m['n']}")
+        parts.append(f"S&P 500 over the {m['horizon']} months after the signal was known: median {_pct(m['median_return'])} "
+                     f"(all months {_pct(m['all_months_median_return'])}), lowest point on the way median {_pct(m['median_low'])}"
+                     f", worst {_pct(m['worst_low'])}, n={m['n']}")
     return " · ".join(parts)
 
 
@@ -609,57 +609,60 @@ def implications(by_id: dict[str, dict], headline: dict) -> list[dict]:
     on = [by_id[r] for r in RECESSION_RULES if by_id.get(r, {}).get("on")]
     known = headline["recession_rules_known"]
     if known and not on:
-        add("know", f"กฎ recession แบบ real-time ติด 0/{known} — ตามนิยามของแต่ละกฎ ยังไม่มีสัญญาณว่า recession เริ่มแล้ว "
-                    "(กฎเหล่านี้บอกว่า 'เริ่มแล้ว' ไม่ได้บอกว่า 'กำลังจะมา')", "definition")
+        add("know", f"0/{known} real-time recession rules are on: by each rule's definition nothing says a recession has "
+                    "started (they say 'it has started', never 'it is coming')", "definition")
     for ind in on:
-        add("know", f"{ind['label']} ติดตั้งแต่ {ind['since']} — ตามนิยามคือ recession เริ่มแล้ว. {_record_line(ind)}",
-            "track record")
+        add("know", f"{ind['label']} has been on since {ind['since']}: by its definition a recession has started. "
+                    f"{_record_line(ind)}", "track record")
     if len(on) >= 2:
-        add("do", f"กฎ recession ติด {len(on)}/{known} พร้อมกัน: ทบทวน kill line ของ thesis ที่รายได้ขึ้นกับวัฏจักร "
-                  "(PORT → TOOLS → TRACK) และดูผลกระทบใน PORT → RISK ก่อนเพิ่มความเสี่ยง", "definition")
+        add("do", f"{len(on)}/{known} recession rules are on together: go over the kill lines of theses whose sales follow "
+                  "the cycle (PORT → TOOLS → TRACK) and look at PORT → RISK before adding risk", "definition")
 
     curve = by_id.get("yield_curve") or {}
     if curve.get("state") is not None:
         prob = curve.get("probability_12m")
         if curve.get("on"):
-            add("know", f"Yield curve กลับหัวตั้งแต่ {curve['since']} (ค่าเฉลี่ยรายเดือน) · ความน่าจะเป็น recession ใน 12 "
-                        f"เดือน {prob:.0f}%. {_record_line(curve)}", "track record")
+            add("know", f"Yield curve inverted since {curve['since']} (monthly average) · chance of a recession within 12 "
+                        f"months {prob:.0f}%. {_record_line(curve)}", "track record")
             market = curve.get("market")
             if market and market["median_return"] > 0:
-                add("dont", f"อย่าใช้การกลับหัวของ curve เป็นจังหวะขายทันที — เป็นสัญญาณล่วงหน้า 12 เดือน และ S&P 500 ใน 12 "
-                            f"เดือนหลังกลับหัวเป็นบวก {market['up_share'] * 100:.0f}% ของครั้ง (n={market['n']})",
+                add("dont", f"Do not sell on the inversion itself: it warns up to 12 months ahead, and the S&P 500 rose over the "
+                            f"12 months after one {market['up_share'] * 100:.0f}% of the time (n={market['n']})",
                     "track record")
         else:
-            add("know", f"Yield curve ไม่กลับหัว (ตั้งแต่ {curve['since']}) · ความน่าจะเป็น recession ใน 12 เดือนจาก probit "
+            add("know", f"Yield curve not inverted (since {curve['since']}) · chance of a recession within 12 months, probit, "
                         f"{prob:.0f}%. {_record_line(curve)}", "track record")
 
     pce, taylor, rate = by_id.get("pce") or {}, by_id.get("taylor") or {}, by_id.get("policy_rate") or {}
     if pce.get("value") is not None:
-        text = f"เงินเฟ้อ PCE {pce['value']:.2f}% เทียบเป้า FOMC 2% ({pce['value'] - INFLATION_GOAL:+.2f}pp)"
+        text = f"PCE inflation {pce['value']:.2f}% against the FOMC goal of 2% ({pce['value'] - INFLATION_GOAL:+.2f}pp)"
         if rate.get("value") is not None:
-            text += f" · อัตรานโยบาย{'สูงกว่า' if rate['value'] > 0 else 'ไม่สูงกว่า'}ค่าระยะยาวของ FOMC {abs(rate['value']):.2f}pp"
+            text += (f" · policy rate {abs(rate['value']):.2f}pp {'above' if rate['value'] > 0 else 'below'}"
+                     " the FOMC's longer-run level")
         if taylor.get("value") is not None:
-            text += f" · {'สูงกว่า' if taylor['value'] > 0 else 'ต่ำกว่า'}กฎ Taylor (1993) {abs(taylor['value']):.2f}pp"
+            text += f" · {abs(taylor['value']):.2f}pp {'above' if taylor['value'] > 0 else 'below'} the Taylor (1993) rule"
         add("know", text, "definition")
 
     flag = by_id.get("cfnai_inflation") or {}
     if flag.get("on"):
-        add("know", f"CFNAI-MA3 {flag['value']:+.2f} เกินเส้น +0.70 ขณะ expansion เกิน 2 ปี — Chicago Fed ระบุว่าสัมพันธ์กับโอกาส"
-                    "ที่เงินเฟ้อจะเร่งขึ้นต่อเนื่อง", "definition")
+        add("know", f"CFNAI-MA3 {flag['value']:+.2f} is above +0.70 more than 2 years into an expansion: the Chicago Fed "
+                    "ties this to a higher chance of a sustained rise in inflation", "definition")
 
     gap = headline.get("output_gap")
     if gap is not None:
-        add("know", f"GDP จริง{'สูงกว่า' if gap > 0 else 'ต่ำกว่า'}ศักยภาพของ CBO {abs(gap):.2f}% — "
-                    f"{'ไม่มี slack เหลือ' if gap > 0 else 'ยังมี slack'}ตามนิยามของ output gap", "definition")
+        add("know", f"Real GDP is {abs(gap):.2f}% {'above' if gap > 0 else 'below'} the CBO's potential: "
+                    f"{'no slack left' if gap > 0 else 'slack remains'}, by the definition of the output gap", "definition")
 
     trend = by_id.get("trend_10m") or {}
     if trend.get("state") is not None:
-        add("know", f"Trend 10 เดือนของ SPY: {trend['state']} — ผลทดสอบ 1994–2026 = WEAK: max drawdown −26% เทียบ −55% "
-                    "ของการถือยาว แลก CAGR −1.2pp; Sharpe แยกจากโชคไม่ได้ จึงไม่ใช่กฎที่พิสูจน์แล้ว", "backtest")
+        add("know", f"SPY 10-month trend: {trend['state']}. Tested 1994–2026 = WEAK: max drawdown −26% against −55% for "
+                    "holding, at a cost of 1.2pp a year; the Sharpe gain cannot be told from luck, so it is not a proven rule",
+            "backtest")
 
-    add("dont", "อย่าเลือก sector ตาม phase ของ cycle — ทดสอบบน SPDR sector 2000–2026 แล้ว: IC −0.010 (DEAD); "
-                "momentum 12-1 IC 0.005 (แยกจากศูนย์ไม่ได้). ไม่มีหลักฐานรองรับการเอียงน้ำหนัก sector", "backtest")
-    add("dont", "อย่ารอ NBER — ประกาศจุดเริ่ม recession ช้า 4–21 เดือน แถว NBER บนจอนี้เป็นค่าย้อนหลัง", "definition")
-    add("dont", "อย่ารวมแถวเหล่านี้เป็นคะแนนเดียว — แต่ละตัววัดคนละอย่าง ออกคนละเวลา และ 3 ใน 4 กฎ recession ใช้ข้อมูล"
-                "ชุดใกล้กัน (การจ้างงาน การผลิต รายได้) จึงมักติดพร้อมกัน", "definition")
+    add("dont", "Do not pick sectors by cycle phase: tested on the SPDR sectors 2000–2026, IC −0.010 (DEAD); 12-1 momentum "
+                "IC 0.005 (cannot be told from zero). Nothing supports tilting sector weights this way", "backtest")
+    add("dont", "Do not wait for the NBER: it dates the start of a recession 4–21 months late, so its row here looks back",
+        "definition")
+    add("dont", "Do not add these rows into one score: each measures something else and comes out at another time, and 3 of "
+                "the 4 recession rules use close data (jobs, output, income), so they tend to come on together", "definition")
     return out

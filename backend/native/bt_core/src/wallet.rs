@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::currency::{normalize_currency, Ccy, FxTable, When};
+use crate::currency::{normalize_currency, Ccy, FxTable};
 use crate::dates::first10;
 use crate::dividend::Dividend;
 use crate::lot::Lot;
@@ -98,24 +98,32 @@ pub fn value_wallets(
 
 pub fn cash_days(inp: &CashDaysInput, fx: &FxTable) -> Vec<CashDay> {
     let thb = Ccy::THB;
-    let lots: Vec<(&Lot, f64, f64, f64)> = inp
+    let lots: Vec<(&Lot, (f64, f64), f64, f64)> = inp
         .lots
         .iter()
         .map(|t| {
             (
                 t,
                 if t.is_option_symbol() {
-                    0.0
+                    (0.0, 0.0)
                 } else {
-                    fx.trade_value_in_report(t, t.cost_native(), thb, When::Entry)
+                    fx.dated_cost_thb(t)
                 },
                 fx.entry_fee_in_report(t, thb),
-                if t.is_closed_flag() { fx.realized_pnl_in_report(t, thb) } else { 0.0 },
+                if t.is_closed_flag() {
+                    fx.realized_pnl_in_report(t, thb)
+                } else {
+                    0.0
+                },
             )
         })
         .collect();
     // Dated THB amounts, in input order.
-    let dividends: Vec<(&Dividend, f64)> = inp.dividends.iter().map(|d| (d, d.value_in(thb, fx))).collect();
+    let dividends: Vec<(&Dividend, f64)> = inp
+        .dividends
+        .iter()
+        .map(|d| (d, d.value_in(thb, fx)))
+        .collect();
     let adjustments: Vec<(&str, f64)> = inp
         .adjustments
         .iter()
@@ -151,9 +159,7 @@ pub fn cash_days(inp: &CashDaysInput, fx: &FxTable) -> Vec<CashDay> {
                 }
                 if reached(t.entry_day()) {
                     trades -= fee;
-                    if !gone {
-                        trades -= cost;
-                    }
+                    trades -= if gone { cost.1 } else { cost.0 };
                 }
             }
             let mut adjusted = 0.0;
@@ -162,27 +168,41 @@ pub fn cash_days(inp: &CashDaysInput, fx: &FxTable) -> Vec<CashDay> {
                     adjusted += amount;
                 }
             }
-            let wallet = inp.openings.iter().rev().find(|o| reached(first10(&o.day))).map(|o| {
-                let start = first10(&o.day);
-                let mut held = o.balances.clone();
-                for e in &inp.events {
-                    let booked = first10(&e.day);
-                    if booked > d {
-                        continue;
+            let wallet = inp
+                .openings
+                .iter()
+                .rev()
+                .find(|o| reached(first10(&o.day)))
+                .map(|o| {
+                    let start = first10(&o.day);
+                    let mut held = o.balances.clone();
+                    for e in &inp.events {
+                        let booked = first10(&e.day);
+                        if booked > d {
+                            continue;
+                        }
+                        // The broker's balance holds what is booked up to `start`.
+                        let mut moved = if booked > start { e.amount } else { 0.0 };
+                        if matches!((e.typed.as_deref(), captured), (Some(t), Some(c)) if t > c) {
+                            moved -= e.amount;
+                        }
+                        match held.iter_mut().find(|b| b.currency == e.currency) {
+                            Some(b) => b.amount += moved,
+                            None => held.push(WalletBalance {
+                                currency: e.currency.clone(),
+                                amount: moved,
+                            }),
+                        }
                     }
-                    // The broker's balance holds what is booked up to `start`.
-                    let mut moved = if booked > start { e.amount } else { 0.0 };
-                    if matches!((e.typed.as_deref(), captured), (Some(t), Some(c)) if t > c) {
-                        moved -= e.amount;
-                    }
-                    match held.iter_mut().find(|b| b.currency == e.currency) {
-                        Some(b) => b.amount += moved,
-                        None => held.push(WalletBalance { currency: e.currency.clone(), amount: moved }),
-                    }
-                }
-                value_wallets(&held, thb, Some(d), None, fx)
-            });
-            CashDay { day: d.to_string(), flows, trades, adjusted, wallet }
+                    value_wallets(&held, thb, Some(d), None, fx)
+                });
+            CashDay {
+                day: d.to_string(),
+                flows,
+                trades,
+                adjusted,
+                wallet,
+            }
         })
         .collect()
 }

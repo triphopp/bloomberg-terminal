@@ -30,11 +30,12 @@ ative\ceres_stream	argetelease\ceres-stream.exe --port 9319`, 2026-12-08)
   place, so the running server keeps writing to the live file.
 - Polls `http://127.0.0.1:9317/health` once a second; on the first `200` it
   shows a tray balloon and opens `http://ceres.localhost:9318`.
-- **Says when the quote feed or the cloud sync has a problem** (2026-12-19; they
+- **Says when the quote feed, the cloud sync, Google Calendar or the app itself (a new
+  error in `logs/errors.jsonl`, since 2026-12-28) has a problem** (2026-12-19; they
   were lights in the app header): reads `/api/health/status` every 30 s — a
   warning balloon when a problem starts or more sync conflicts appear, one when
   all is well again, the line in the tip and the menu meanwhile. The backend
-  looks every 60 s and counts a problem after two looks. It also writes each
+  looks every 60 s and counts a problem after two looks (an error at once). It also writes each
   start and end to its own log (`STATUS PROBLEM` / `STATUS OK`), so without a
   launcher the log is where to read it.
 - If a port is **already being served**, it attaches to that server instead of

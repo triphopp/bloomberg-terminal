@@ -29,11 +29,14 @@ no scheduler and a machine that is switched off simply has no row for that day
 """
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import datetime, timezone
 from typing import Optional
 
 from db import get_db
+
+logger = logging.getLogger("etf_aum")
 
 #: The SPDR sector complex. Same 11 funds the rotation table uses; kept here as
 #: symbols only, because this module knows nothing about what a sector means.
@@ -95,7 +98,8 @@ def capture(symbols: tuple[str, ...] = SECTOR_ETFS) -> dict:
                      float(close) if close else None, shares),
                 )
             written += 1
-        except Exception:  # one bad ticker must not cost the other ten
+        except Exception as exc:  # one bad ticker must not cost the other ten
+            logger.warning("AUM not captured %s: %s", sym, exc)
             failed.append(sym)
     return {"as_of": day, "written": written, "failed": failed}
 
@@ -113,7 +117,8 @@ def capture_async(symbols: tuple[str, ...] = SECTOR_ETFS) -> bool:
         try:
             if have_today(symbols):
                 return False
-        except Exception:
+        except Exception as exc:
+            logger.warning("cannot tell what is captured today: %s", exc)
             return False
         _capture_running = True
 

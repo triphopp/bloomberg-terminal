@@ -15,6 +15,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import logging
 import datetime
 import json
 import re
@@ -29,6 +30,8 @@ from routers.polymarket import _extract_probability
 from sources import market_data, registry
 from market_snapshots import get_quote
 from market_requests import market_requests, collect, parse_symbols
+
+logger = logging.getLogger("polymarket_stock")
 
 router = APIRouter()
 
@@ -145,7 +148,8 @@ def _spot(symbol: str) -> float | None:
         if registry.active == "yfinance":
             return get_quote(symbol)["regularMarketPrice"]
         return getattr(market_data.get_fast_info(symbol), "last_price", None)
-    except Exception:
+    except Exception as exc:
+        logger.warning("spot %s: %s", symbol, exc)
         return None
 
 

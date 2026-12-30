@@ -2,6 +2,7 @@
 Obsidian clippings + Ollama AI endpoints — extracted from main.py.
 """
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from pydantic import BaseModel, field_validator
 
 from cache import TTLCache
 from config import CLIPPINGS_DIR, OLLAMA_URL, OBSIDIAN_WIKI_DIR, THESES_DIR, SOURCES_DIR
+
+logger = logging.getLogger("clippings")
 
 router = APIRouter()
 
@@ -147,7 +150,7 @@ def list_clippings(q: str = Query(default=""), dir: str = Query(default="")):
                     "char_count": len(body),
                 })
             except Exception as exc:
-                print(f"[clippings] {path.name}: {exc}")
+                logger.warning(f"{path.name}: {exc}")
         _clippings_cache.set(cache_key, items)
 
     if q:

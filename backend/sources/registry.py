@@ -13,12 +13,15 @@ Design goals:
 Only the live-quote path lives here.  Heavy methods (options, financials)
 stay on the primary source via FailoverSource — see failover_source.py.
 """
+import logging
 import threading
 import time
 from typing import Optional
 
 from .models import BatchPriceResult, BatchQuoteResult, OHLCVFrame, QuoteSnapshot
 from .quote_provider import QuoteProvider
+
+logger = logging.getLogger("registry")
 
 _HEALTH_TTL = 30.0  # seconds — cache liveness probe results
 
@@ -67,7 +70,8 @@ class ProviderRegistry:
         ok = False
         try:
             ok = p.healthy()
-        except Exception:
+        except Exception as exc:
+            logger.warning("health check %s: %s", p.name, exc)
             ok = False
         self._health[p.name] = (ok, now)
         return ok
@@ -120,7 +124,8 @@ class ProviderRegistry:
                 break
             try:
                 res = p.get_quotes(pending)
-            except Exception:
+            except Exception as exc:
+                logger.warning("quotes from %s: %s", p.name, exc)
                 continue
             filled = False
             for sym, q in res.quotes.items():
@@ -138,7 +143,8 @@ class ProviderRegistry:
         for p in self._candidates():
             try:
                 q = p.get_quote(symbol)
-            except Exception:
+            except Exception as exc:
+                logger.warning("quote %s from %s: %s", symbol, p.name, exc)
                 continue
             if q and q.last_price is not None:
                 self._last_served = p.name
@@ -152,7 +158,8 @@ class ProviderRegistry:
         for p in self._candidates():
             try:
                 frame = p.get_history(symbol, period=period, interval=interval)
-            except Exception:
+            except Exception as exc:
+                logger.warning("history %s from %s: %s", symbol, p.name, exc)
                 continue
             if frame is not None and not frame.df.empty:
                 self._last_served = p.name
@@ -173,7 +180,8 @@ class ProviderRegistry:
                 break
             try:
                 res = p.download(pending, period=period, interval=interval)
-            except Exception:
+            except Exception as exc:
+                logger.warning("download from %s: %s", p.name, exc)
                 continue
             filled = False
             for sym, val in res.prices.items():

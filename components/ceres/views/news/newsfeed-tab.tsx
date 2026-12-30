@@ -1,13 +1,14 @@
 "use client";
 
-import { useAtomValue } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import { ExternalLink, Plus, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { stockSearchSymbolAtom } from "../../atoms";
+import { macroTopicsAtom } from "../../atoms/macro-topics";
 import { DEFAULT_TOPICS, TOPICS_KEY, TOPICS_MIGRATED_KEY, sourceColor } from "./constants";
-import { coveredByWatchlist, dropLegacyMarketTopic, timeAgo } from "./helpers";
+import { coveredByWatchlist, savedTopics, timeAgo } from "./helpers";
 import { type MacroStory, macroStories } from "./macro-stories";
-import { groupInTheme, themeMatchers, themeShares } from "./macro-themes";
+import { NOT_MACRO, OTHER, storyTheme, themeShares } from "./macro-themes";
 import { ThemePanel, ThemeStrip } from "./macro-themes-strip";
 import type { Article, ThemeColors } from "./types";
 import { useMacroThemeCounts, useMacroThemes, useNewsFeed } from "./useNewsQueries";
@@ -149,19 +150,16 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
   const [topics, setTopics] = useState<string[]>(() => {
     if (typeof window === "undefined") return DEFAULT_TOPICS;
     try {
-      const saved = localStorage.getItem(TOPICS_KEY);
-      if (saved) {
-        let parsed: string[] = JSON.parse(saved);
-        if (!localStorage.getItem(TOPICS_MIGRATED_KEY)) parsed = dropLegacyMarketTopic(parsed);
-        if (parsed.length > 0) return parsed;
-      } else if (stockSymbol) {
-        return [...DEFAULT_TOPICS, stockSymbol];
-      }
+      const raw = localStorage.getItem(TOPICS_KEY);
+      const saved = savedTopics(raw, localStorage.getItem(TOPICS_MIGRATED_KEY) !== null);
+      if (saved) return saved;
+      if (!raw && stockSymbol) return [...DEFAULT_TOPICS, stockSymbol];
     } catch {
       /* ignore */
     }
     return DEFAULT_TOPICS;
   });
+  const publishTopics = useSetAtom(macroTopicsAtom);
   const [newTopic, setNewTopic] = useState("");
   const [filterText, setFilterText] = useState("");
   const topicInputRef = useRef<HTMLInputElement>(null);
@@ -170,7 +168,7 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
     return localStorage.getItem(GROUP_KEY) === "time" ? "time" : "story";
   });
   const [openStories, setOpenStories] = useState<Set<string>>(() => new Set());
-  // null = every story · "" = stories no theme finds · a name = that theme only
+  // null = every story · OTHER · NOT_MACRO · a name = that theme only
   const [theme, setTheme] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const themesQ = useMacroThemes();
@@ -179,7 +177,8 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
   useEffect(() => {
     localStorage.setItem(TOPICS_KEY, JSON.stringify(topics));
     localStorage.setItem(TOPICS_MIGRATED_KEY, "1");
-  }, [topics]);
+    publishTopics(topics); // the tape counts its themes over the same feed
+  }, [topics, publishTopics]);
 
   useEffect(() => {
     localStorage.setItem(GROUP_KEY, group);
@@ -216,11 +215,8 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
     setNewTopic("");
   };
 
-  const removeTopic = (t: string) => {
-    const updated = topics.filter((x) => x !== t);
-    if (!updated.length) return; // keep at least one
-    setTopics(updated);
-  };
+  // Down to none is fine: the RSS front pages load whatever the topics are.
+  const removeTopic = (t: string) => setTopics(topics.filter((x) => x !== t));
 
   const filtered = useMemo(() => {
     const q = filterText.toLowerCase();
@@ -238,29 +234,29 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
   // Themes over what is on screen: story cards in STORY, single headlines in TIME.
   const themesOn = themesQ.data?.on ?? false;
   const active = themesOn ? themesQ.data?.themes : undefined;
-  const matchers = useMemo(() => themeMatchers(active ?? []), [active]);
+  const names = useMemo(() => new Set((active ?? []).map((t) => t.name)), [active]);
   const groups = useMemo(
     () =>
       group === "story"
-        ? allStories.map((st) => st.items.map((a) => a.title))
-        : filtered.map((a) => [a.title]),
-    [group, allStories, filtered]
+        ? allStories.map((st) =>
+            storyTheme(
+              st.items.map((a) => a.theme),
+              names
+            )
+          )
+        : filtered.map((a) => storyTheme([a.theme], names)),
+    [group, allStories, filtered, names]
   );
-  const { shares, unthemed } = useMemo(
+  const { shares, other, notMacro, macro } = useMemo(
     () => themeShares(groups, active ?? [], countsQ.data),
     [groups, active, countsQ.data]
   );
   // A theme picked before OFF, or one the new week no longer has, filters nothing.
-  const pick = themesOn && (theme === "" || (theme !== null && matchers.has(theme))) ? theme : null;
-  const inTheme = (titles: string[]) => {
-    if (pick === null) return true;
-    if (pick === "") return ![...matchers.values()].some((rx) => groupInTheme(titles, rx));
-    return groupInTheme(titles, matchers.get(pick) ?? null);
-  };
-  const stories =
-    pick === null ? allStories : allStories.filter((st) => inTheme(st.items.map((a) => a.title)));
+  const pickable = theme !== null && (theme === OTHER || theme === NOT_MACRO || names.has(theme));
+  const pick = themesOn && pickable ? theme : null;
+  const stories = pick === null ? allStories : allStories.filter((_, i) => groups[i] === pick);
   const shown =
-    pick === null || group === "story" ? filtered : filtered.filter((a) => inTheme([a.title]));
+    pick === null || group === "story" ? filtered : filtered.filter((_, i) => groups[i] === pick);
 
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
@@ -281,7 +277,6 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
               onClick={() => removeTopic(t)}
               className="hover:opacity-60"
               aria-label={`Remove ${t}`}
-              disabled={topics.length === 1}
             >
               <X className="h-2.5 w-2.5" />
             </button>
@@ -378,8 +373,9 @@ export function NewsFeedTab({ colors }: { colors: ThemeColors }) {
       {themesQ.data && (
         <ThemeStrip
           shares={shares}
-          unthemed={unthemed}
-          total={groups.length}
+          other={other}
+          notMacro={notMacro}
+          macro={macro}
           selected={pick}
           onSelect={setTheme}
           status={themesQ.data}

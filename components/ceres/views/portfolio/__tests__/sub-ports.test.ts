@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { splitNote, subPortOf, subPortSections, subPortsIn } from "../sub-ports.ts";
+import {
+  splitNote,
+  subBalances,
+  subCashRows,
+  subPortOf,
+  subPortSections,
+  subPortsIn,
+} from "../sub-ports.ts";
 
 test("leading tag only — same rule as backend/sub_port.py", () => {
   assert.equal(subPortOf("Finansia (1000002) | TAKEOVER 2026-02-08"), "1000002");
@@ -52,4 +59,25 @@ test("an account with two sub-ports is cut into sections in row order", () => {
 test("a single tag is a label — no sections", () => {
   const rows = [{ note: "Dime (TH DIME)" }, { note: "" }];
   assert.deepEqual(subPortSections(rows), [{ sub: "", rows }]);
+});
+
+test("sub-account balances add up only when every one is typed", () => {
+  const subs = ["1000001", "1000002"];
+  assert.equal(subBalances(subs, { "1000001": "0.10" }), null);
+  assert.equal(subBalances(subs, { "1000001": "0.10", "1000002": "" }), null);
+  assert.deepEqual(subBalances(subs, { "1000001": "0.10", "1000002": "0.2" }), {
+    balances: { "1000001": 0.1, "1000002": 0.2 },
+    total: 0.3,
+  });
+  assert.equal(subBalances(subs, { "1000001": "0", "1000002": "-5.5" })?.total, -5.5);
+});
+
+test("cash by sub-account names what is not assigned, but not a rounding", () => {
+  const balances = { "1000002": 5, "1000001": 0 };
+  const rows = [
+    ["1000001", 0],
+    ["1000002", 5],
+  ];
+  assert.deepEqual(subCashRows({ balances, unassigned: 0.01 }), rows);
+  assert.deepEqual(subCashRows({ balances, unassigned: -70 }), [...rows, ["Not assigned", -70]]);
 });

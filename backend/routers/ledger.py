@@ -19,6 +19,7 @@ from book_guard import book_guard
 import broker_opening
 import ledger
 from db import get_db
+from sub_port import account_tags
 
 router = APIRouter(prefix="/api/v2/ledger", dependencies=[Depends(book_guard)])
 
@@ -245,7 +246,8 @@ def list_accounts(account_id: Optional[str] = None):
         for a in conn.execute("SELECT id, name, currency, ledger_mode, ledger_cutover, ledger_cutover_at FROM portfolio_accounts "
                               f"WHERE {acc_sql} ORDER BY name", acc_args):
             item = {**dict(a), "wallets": ledger.wallets(conn, a["id"]),
-                    "balances": ledger.balances(conn, a["id"]), "rules": ledger.wallet_rules(conn, a["id"])}
+                    "balances": ledger.balances(conn, a["id"]), "rules": ledger.wallet_rules(conn, a["id"]),
+                    "sub_ports": account_tags(conn, a["id"])}
             if a["ledger_mode"] != "LEGACY":
                 p = ledger.pilot(conn, a["id"])
                 item["matched"] = p["matched"]

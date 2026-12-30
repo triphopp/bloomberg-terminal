@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +30,8 @@ import requests
 
 from config import FRED_CSV_URL, FRED_API_KEY
 from analytics.bc_calibration import load_bc_thresholds
+
+logger = logging.getLogger("sector_bc")
 
 _FRED_API_BASE  = "https://api.stlouisfed.org/fred/series/observations"
 
@@ -119,8 +122,8 @@ def _disk_set(series_id: str, data: list[dict]) -> None:
         (_DISK_CACHE_DIR / f"{series_id}.json").write_text(
             json.dumps({"ts": time.time(), "data": data})
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not written %s: %s", series_id, exc)
 
 
 def _fetch_fred(series_id: str, days_back: int = 400) -> list[dict]:
@@ -160,7 +163,7 @@ def _fetch_fred(series_id: str, days_back: int = 400) -> list[dict]:
                     _disk_set(series_id, rows)
                     return rows  # already desc from API
         except Exception as e:
-            print(f"[sector_bc] FRED JSON {series_id}: {e}")
+            logger.warning(f"FRED JSON {series_id}: {e}")
 
     # ── 3. CSV endpoint (fred.stlouisfed.org) ─────────────────────────────────
     end   = datetime.utcnow()
@@ -189,7 +192,7 @@ def _fetch_fred(series_id: str, days_back: int = 400) -> list[dict]:
             _disk_set(series_id, rows)
         return rows
     except Exception as e:
-        print(f"[sector_bc] FRED CSV {series_id}: {e}")
+        logger.warning(f"FRED CSV {series_id}: {e}")
         return []
 
 
@@ -210,7 +213,8 @@ def _compute_hyg_lqd_z() -> float:
         spread = hyg_r[-n:] - lqd_r[-n:]
         # Invert: when HYG underperforms LQD (negative spread) → risk-off → z negative
         return float(_to_rolling_z(list(-spread), window=min(len(spread), 126)) or 0.0)
-    except Exception:
+    except Exception as exc:
+        logger.warning("HYG/LQD z, 0 used: %s", exc)
         return 0.0
 
 
@@ -227,7 +231,8 @@ def _check_above_ma200(sector: str) -> bool:
             return True
         ma200 = close.rolling(200).mean()
         return bool(close.iloc[-1] > ma200.iloc[-1])
-    except Exception:
+    except Exception as exc:
+        logger.warning("200-day average %s, 'above' used: %s", sector, exc)
         return True  # neutral fallback
 
 
@@ -392,7 +397,8 @@ def compute_bc() -> dict:
             with ThreadPoolExecutor(max_workers=6) as pool:
                 above = list(pool.map(_check_above_ma200, SECTOR_ETFS))
             breadth = sum(above) / len(SECTOR_ETFS)
-        except Exception:
+        except Exception as exc:
+            logger.warning("breadth, 0.5 used: %s", exc)
             breadth = 0.5  # neutral fallback
 
         # Get VIX for phase determination
@@ -401,8 +407,8 @@ def compute_bc() -> dict:
             from sources import market_data
             info = market_data.get_info("^VIX")
             vix = info.regular_market_price
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("VIX unknown: %s", exc)
 
         # ── Phase label — derived from cycle_score + probabilities ──────────
         # Bug fix: เดิมใช้ raw yc_level + VIX thresholds → ตก else (MID_EXPANSION) เสมอ
@@ -450,7 +456,7 @@ def compute_bc() -> dict:
         }
 
     except Exception as e:
-        print(f"[sector_bc] compute_bc error: {e}")
+        logger.warning(f"compute_bc error: {e}")
         result["error"] = str(e)
         for s in SECTOR_ETFS:
             if s not in result["sectors"]:

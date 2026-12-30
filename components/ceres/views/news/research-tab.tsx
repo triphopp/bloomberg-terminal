@@ -5,7 +5,17 @@ import { ExternalLink, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { errorText } from "../../lib/api";
 import { timeAgo } from "./helpers";
-import { byGroup, fmtChange, fmtSurvey, surveyDay } from "./research";
+import {
+  CASH_BANDS,
+  byGroup,
+  cashBand,
+  cashMove,
+  fmtChange,
+  fmtSurvey,
+  pressStatus,
+  pressWord,
+  surveyDay,
+} from "./research";
 import { useResearch } from "./useNewsQueries";
 
 type Schemas = components["schemas"];
@@ -250,8 +260,133 @@ function NewsSection({ source, pending }: { source: Schemas["ResearchNews"]; pen
   );
 }
 
+const PRESS: Record<Schemas["PressFigure"]["id"], { name: string; gloss: string; unit: string }> = {
+  cash: {
+    name: "Fund manager cash",
+    gloss: "share of their money fund managers keep in cash",
+    unit: "%",
+  },
+  bull_bear: { name: "Bull & Bear", gloss: "0 = fear, 10 = greed", unit: "" },
+};
+
+/** How to read the cash level: the move since last time, then BofA's three bands with ours lit. */
+function CashScale({ value, prev }: { value: number; prev: number | null }) {
+  const now = cashBand(value);
+  const move = cashMove(value, prev);
+  return (
+    <div className="col-span-3 mt-1.5 leading-snug text-bb-text-sec">
+      {move && <div className="mb-1">{move}</div>}
+      {CASH_BANDS.map((b, i) => (
+        <div
+          key={b.word}
+          aria-current={i === now ? "true" : undefined}
+          className={`grid grid-cols-[72px_48px_minmax(0,1fr)] gap-x-2 border-l-2 py-0.5 pl-2 ${
+            i === now ? "border-bb-accent text-bb-text" : "border-transparent"
+          }`}
+        >
+          <span className="tabular-nums">{b.range}</span>
+          <span className={i === now ? "font-bold" : ""}>{b.word}</span>
+          <span>{b.means}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PressRow({ row }: { row: Schemas["PressFigure"] }) {
+  const { name, gloss, unit } = PRESS[row.id];
+  const firm = row.value !== null && !row.old;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_56px_minmax(0,1.1fr)] items-baseline gap-x-3 py-2 text-[10px]">
+      <div>
+        <div className="font-bold">{name}</div>
+        <div className="leading-snug text-bb-text-sec">{gloss}</div>
+      </div>
+      <div
+        className={`text-right text-[17px] font-bold leading-none tabular-nums ${firm ? "" : "text-bb-text-sec"}`}
+      >
+        {row.value === null ? "—" : `${fmtSurvey(row.value)}${unit}`}
+      </div>
+      <div className="min-w-0">
+        {row.value !== null && (
+          <div>
+            <b>{pressWord(row.id, row.value)}</b>
+            {row.prev !== null && ` · was ${fmtSurvey(row.prev)}${unit}`}
+          </div>
+        )}
+        <div className={row.old || row.value === null ? "text-bb-accent" : "text-bb-text-sec"}>
+          {pressStatus(row)}
+        </div>
+        {row.reports.length > 0 && (
+          <div className="flex flex-wrap gap-x-2 text-bb-text-sec">
+            {row.reports.map((r) => (
+              <a
+                key={r.url}
+                href={r.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`${r.title} · ${surveyDay(r.day)}`}
+                className="hover:underline"
+              >
+                {r.outlet}
+                {row.value === null && ` ${fmtSurvey(r.value)}${unit}`}
+                <ExternalLink className="ml-0.5 inline h-2 w-2 opacity-60" />
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+      {row.id === "cash" && row.value !== null && <CashScale value={row.value} prev={row.prev} />}
+    </div>
+  );
+}
+
+/** Two BofA figures as news stories printed them, never as BofA's own. */
+function PressSection({ part, pending }: { part: Schemas["PressFigures"]; pending: boolean }) {
+  const [note, setNote] = useState(false);
+  return (
+    <section className="mb-5">
+      <Head
+        title="BOFA INVESTOR MOOD"
+        meta={
+          <>
+            figures as reported by the press{" "}
+            <button
+              type="button"
+              aria-expanded={note}
+              onClick={() => setNote((v) => !v)}
+              title="Where these come from"
+              className={note ? "text-bb-accent" : ""}
+            >
+              ⓘ
+            </button>
+            <Stale error={part.error} pulled={part.pulled} />
+          </>
+        }
+      />
+      {part.pulled === null ? (
+        <Missing pending={pending} error={part.error} />
+      ) : (
+        part.rows.map((r) => <PressRow key={r.id} row={r} />)
+      )}
+      {note && (
+        <p className="pt-1 text-[10px] leading-relaxed text-bb-text-sec">
+          BofA sells both to its clients, so each figure is read out of news stories and can be
+          wrong or late. Only stories from the days a figure comes out are counted. Bull & Bear is
+          shown when two outlets print the same number; in many weeks they do not. The 4% and 5%
+          cash lines are BofA's own Cash Rule, which it reads backwards: 4% or less it calls a sell
+          signal, 5% or more a buy signal. BofA has moved them (in 2017 they were 3.5% and 4.5%),
+          and cash can stay low for months. Bull & Bear: BofA reads over 8 as too much greed and
+          under 2 as too much fear; between them it says nothing. Context, not a signal.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** RESEARCH — what forecasters and fund managers say. Two Fed surveys with their
- *  figures, and the press about four that are sold to clients (headline + link). */
+ *  figures, and the press about five that are sold to clients (headline + link), and two
+ *  BofA figures as that press printed them. */
 export function ResearchTab() {
   const { data, error, isFetching, refresh } = useResearch();
   if (!data) {
@@ -283,6 +418,7 @@ export function ResearchTab() {
           <SpfSection part={data.spf} pending={data.pending.includes("spf")} />
         </div>
         <div className="min-w-0">
+          <PressSection part={data.figures} pending={data.pending.includes("figures")} />
           {data.news.map((n) => (
             <NewsSection key={n.id} source={n} pending={data.pending.includes(n.id)} />
           ))}

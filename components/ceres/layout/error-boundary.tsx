@@ -12,12 +12,18 @@
  *
  * `resetKey`: when it changes (another view, another symbol) the boundary clears
  * itself, so a crash on one page does not follow the user to the next.
+ * `autoReload` (the view's boundary only): a view whose file went with a new build
+ * loads that build by itself, once (lib/stale-build.ts). The other parts keep the
+ * RELOAD button: when one of them fails the view beside it may hold a half-typed form.
+ *
  * Colours are fixed on purpose: the fallback must not depend on the theme code
  * that may be what crashed.
  */
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { describeCrash } from "../lib/crash";
+import { reportError } from "../lib/report-error";
+import { type ReloadHost, reloadForNewBuild } from "../lib/stale-build";
 
 type Variant = "view" | "strip" | "corner";
 
@@ -26,6 +32,7 @@ interface Props {
   name: string;
   variant?: Variant;
   resetKey?: unknown;
+  autoReload?: ReloadHost;
   children: ReactNode;
 }
 
@@ -33,6 +40,8 @@ interface State {
   error: unknown;
   /** Bumped by RETRY so the children mount fresh. */
   attempt: number;
+  /** The automatic reload was not possible: show the box. */
+  gaveUp: boolean;
 }
 
 // Fixed on purpose (see the header): this box must draw when the themed tree has crashed.
@@ -46,18 +55,42 @@ const BTN = "#FF9800"; // hex-ok: crash fallback, independent of the theme
 const BTN_EDGE = "1px solid #FF980088"; // hex-ok: crash fallback, independent of the theme
 
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null, attempt: 0 };
+  state: State = { error: null, attempt: 0, gaveUp: false };
+  private waiting: AbortController | null = null;
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
-    return { error: error ?? new Error("unknown error") };
+    return { error: error ?? new Error("unknown error"), gaveUp: false };
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error(`[ceres] ${this.props.name} crashed`, error, info.componentStack);
+    const { name, autoReload } = this.props;
+    const report = () => {
+      console.error(`[ceres] ${name} crashed`, error, info.componentStack);
+      reportError("crash", error, name, info.componentStack);
+    };
+    if (!autoReload || !describeCrash(error).staleBuild) {
+      report();
+      return;
+    }
+    // An old page meeting a new build is no fault of the view: filed only when a reload
+    // does not settle it.
+    this.waiting?.abort();
+    const waiting = new AbortController();
+    this.waiting = waiting;
+    void reloadForNewBuild(error, autoReload, waiting.signal).then((result) => {
+      if (result !== "gave-up" || waiting.signal.aborted) return;
+      report();
+      this.setState({ gaveUp: true });
+    });
+  }
+
+  componentWillUnmount() {
+    this.waiting?.abort();
   }
 
   componentDidUpdate(prev: Props) {
     if (this.state.error && !Object.is(prev.resetKey, this.props.resetKey)) {
+      this.waiting?.abort();
       this.setState({ error: null });
     }
   }
@@ -65,11 +98,23 @@ export class ErrorBoundary extends Component<Props, State> {
   private retry = () => this.setState((s) => ({ error: null, attempt: s.attempt + 1 }));
 
   render() {
-    const { error, attempt } = this.state;
+    const { error, attempt, gaveUp } = this.state;
     if (!error) return <Frag key={attempt}>{this.props.children}</Frag>;
 
-    const { name, variant = "view" } = this.props;
+    const { name, variant = "view", autoReload } = this.props;
     const crash = describeCrash(error);
+    if (crash.staleBuild && autoReload && !gaveUp) {
+      return (
+        <output className="flex h-full w-full items-center justify-center gap-2 p-6 font-mono">
+          <span className="text-xs text-neutral-300">
+            Loading the current version of ceres, then back to {name}…
+          </span>
+          <button type="button" onClick={() => window.location.reload()} style={btn}>
+            RELOAD
+          </button>
+        </output>
+      );
+    }
     const buttons = (
       <span className="inline-flex shrink-0 gap-1">
         {!crash.staleBuild && (

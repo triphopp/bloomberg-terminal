@@ -38,6 +38,10 @@ test("a FRED release that has printed shows its headline figure in the cell", ()
     ],
   });
   assert.equal(cellLabel(gdp), "GDP 4.30%");
+  // Not out yet: what it is expected to print, and never beside a printed figure.
+  const forecast = [{ text: "0.78%" }] as CalEvent["forecast"];
+  assert.equal(cellLabel({ ...gdp, actual: null, forecast }), "GDP คาด 0.78%");
+  assert.equal(cellLabel({ ...gdp, forecast }), "GDP 4.30%");
 });
 
 test("a Fed Board appearance shows who, not the kind code", () => {
@@ -46,6 +50,12 @@ test("a Fed Board appearance shows who, not the kind code", () => {
   assert.equal(cellLabel(macro({ kind: "TESTIMONY", tag: "Bowman" })), "ให้การ Bowman");
   assert.equal(cellLabel(macro({ kind: "FEDSPEAK", tag: null })), "Fed พูด");
   assert.equal(cellLabel(macro({ kind: "BEIGE" })), "Beige Book");
+});
+
+test("a charge shows what is paid for, not that it is a cost", () => {
+  const charge = { category: "PORT" as const, kind: "RENEWAL", title: "ตัดเงินค่าสมาชิก News Plus" };
+  assert.equal(cellLabel(macro({ ...charge, tag: "News Plus" })), "News Plus");
+  assert.equal(cellLabel(macro({ ...charge, tag: null })), charge.title);
 });
 
 test("a release not printed yet, or not from FRED, shows its kind alone", () => {

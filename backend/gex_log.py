@@ -42,6 +42,7 @@ from pathlib import Path
 import chain_store
 import us_session
 from us_trading_days import is_us_trading_day
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,8 @@ def _drive_files(symbol: str) -> dict[str, list[Path]]:
 def _read(path: Path) -> list[dict]:
     try:
         rows = json.loads(path.read_text(encoding="utf-8")).get("gex")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError) as exc:
+        warn_unless_absent(logger, exc, "GEX file unreadable %s", path.name)
         return []
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
@@ -196,7 +198,7 @@ def _send(symbol: str, day: str, doc: dict) -> None:
     try:
         _write(folder / f"{day}.{_device()}.json", doc)
     except OSError as exc:
-        logger.info("gex log: %s %s not sent to the Drive (%s)", symbol, day, type(exc).__name__)
+        logger.warning("gex log: %s %s not sent to the Drive (%s)", symbol, day, type(exc).__name__)
     with _lock:
         _listed.pop(str(folder), None)
 
@@ -215,7 +217,8 @@ def send_backlog() -> int:
             try:
                 if there.exists() and there.stat().st_size == paths[0].stat().st_size:
                     continue
-            except OSError:
+            except OSError as exc:
+                logger.warning("gex log: %s %s not compared with the Drive: %s", folder.name, day, exc)
                 continue
             if rows := _read(paths[0]):
                 _send(folder.name, day, {"symbol": folder.name, "sessionDate": day, "gex": rows})
@@ -244,7 +247,7 @@ def _measure(symbol: str, day: str, now: datetime, saved: str | None = None) -> 
             flow = {"net": fo.get("net"), "signedShare": fo["flow"].get("signedShare"),
                     "consecutivePairs": fo["flow"].get("consecutivePairs")}
     except Exception as exc:  # noqa: BLE001 — the convention reading stands without it
-        logger.info("gex log flow %s: %s", symbol, exc)
+        logger.warning("gex log flow %s: %s", symbol, exc)
     # And split by expiry group (0–1 DTE, 30–45 DTE), so the hedge test can sort by either.
     buckets = None
     try:
@@ -254,7 +257,7 @@ def _measure(symbol: str, day: str, now: datetime, saved: str | None = None) -> 
         if dte.get("available") and dte.get("capturedAt") == out.get("capturedAt"):
             buckets = dte_buckets.bucket_nets(dte)
     except Exception as exc:  # noqa: BLE001 — the ≤60-day reading stands without it
-        logger.info("gex log buckets %s: %s", symbol, exc)
+        logger.warning("gex log buckets %s: %s", symbol, exc)
     reading = {
         "buckets": buckets, "flow": flow,
         "capturedAt": out.get("capturedAt"), "readAt": now.isoformat(timespec="seconds"),
@@ -303,6 +306,6 @@ def backfill(symbol: str, known: set[str], now: datetime | None = None) -> list[
                 done.append(day)
                 continue
         except Exception as exc:  # noqa: BLE001 — one day must not stop the rest
-            logger.info("gex log: %s %s from the kept chain failed (%s)", symbol, day, exc)
+            logger.warning("gex log: %s %s from the kept chain failed (%s)", symbol, day, exc)
         _no_backfill.add((symbol, day, str(doc.get("at"))))
     return done

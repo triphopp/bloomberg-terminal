@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { errorText, readJson } from "../../../../lib/api";
 import { dayText } from "../../cash-days";
 import { newRequestId, sendWrite } from "../../cash-write";
 import { BLANK_DIV } from "../../constants";
@@ -94,6 +95,7 @@ export function DividendForm({
   // The same for the dates and the amount per share: a saved row keeps its own.
   const [typed, setTyped] = useState<Typed>({ ex_date: !!entry, pay_date: !!entry, per: !!entry });
   const [looking, setLooking] = useState(false);
+  const [unchecked, setUnchecked] = useState<string | null>(null);
   // `force`: refused by the unit check, which the user may overrule.
   const [error, setError] = useState<{ text: string; force: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -121,15 +123,18 @@ export function DividendForm({
           body: JSON.stringify({ ...f, currency: currencyTouched ? f.currency : null }),
           signal: ac.signal,
         });
-        if (!r.ok) return;
-        const d: DivCheck = await r.json();
+        const d = await readJson<DivCheck>(r);
+        setUnchecked(null);
         setCheck(d);
         const offered = fillFromMarket(f, typed, d);
         if (offered) setF((cur) => ({ ...cur, ...offered }));
         if (!currencyTouched && d.entered_currency && d.entered_currency !== f.currency)
           setF((cur) => ({ ...cur, currency: d.entered_currency }));
-      } catch {
-        /* aborted or offline — no check shown */
+      } catch (e) {
+        if (!ac.signal.aborted) {
+          setCheck(null); // the last one was about other figures
+          setUnchecked(errorText(e));
+        }
       } finally {
         if (!ac.signal.aborted) setLooking(false);
       }
@@ -295,6 +300,11 @@ export function DividendForm({
           {number("reinvested_amount", "div-reinvest-amt", "Amount spent")}
           {number("reinvest_price", "div-reinvest-price", "Price per share")}
           {number("reinvest_units", "div-reinvest-units", "Shares")}
+        </div>
+      )}
+      {f.asset && unchecked && !looking && (
+        <div role="alert" className="mt-2 text-[11px] text-bb-warn">
+          Not checked against the market or the units held — {unchecked}
         </div>
       )}
       {f.asset && (looking || market) && (

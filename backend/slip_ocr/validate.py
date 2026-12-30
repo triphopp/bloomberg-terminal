@@ -15,11 +15,14 @@ back onto the slip: exact price, fee total, NY trade date, UTC timestamp.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 import re
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger("validate")
 
 CENT = Decimal("0.01")
 _NY = ZoneInfo("America/New_York")
@@ -135,8 +138,8 @@ def validate(slip: dict, fee_schedule: FeeSchedule | None = None) -> list[dict]:
             elif gaps:
                 _check(checks, "schedule", "warn",
                        f"Fees differ from the {label} (est. {est['total']:.2f}) — slip value kept")
-        except Exception:  # schedule is advisory; never block a slip on it
-            pass
+        except Exception as exc:  # schedule is advisory; never block a slip on it
+            logger.warning("fee schedule not checked: %s", exc)
 
     # 4/5. dates
     executed = f["executed_at"]["value"]

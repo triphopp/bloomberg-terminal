@@ -5,8 +5,8 @@ import { startTransition, useCallback } from "react";
 
 import { cashRequestAtom, currentViewAtom, portfolioTabRequestAtom } from "../atoms";
 
-/** Jump to PORT → CASH, at one loan — the link behind a LOAN alert and a loan's
- *  day on the calendar. A transition, like useOpenRisk. */
+/** Jump to PORT → CASH, at one loan (empty = the reserve) — the link behind a LOAN or
+ *  RESERVE alert and a loan's day on the calendar. A transition, like useOpenRisk. */
 export function useOpenCash() {
   const setView = useSetAtom(currentViewAtom);
   const requestTab = useSetAtom(portfolioTabRequestAtom);

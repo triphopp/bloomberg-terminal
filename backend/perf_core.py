@@ -25,6 +25,7 @@ from typing import Any, Optional
 import nav_core
 from portfolio_currency import (
     convert_amount,
+    lot_cost,
     realized_economic_pnl_in_report,
     realized_pnl_in_report,
     report_currency,
@@ -185,10 +186,7 @@ def _analytics_twin(closed_rows: list[dict], open_rows: list[dict], base_currenc
     open_symbols: list[dict] = []
     for row in open_rows:
         sector = str(row.get("sector") or "Other")
-        cost_native = _to_float_or_zero(row.get("amount")) or (
-            _to_float_or_zero(row.get("price_entry")) * _to_float_or_zero(row.get("volume"))
-        )
-        cost_base = trade_value_in_report(row, cost_native, base_currency, when="entry")
+        cost_base = trade_value_in_report(row, lot_cost(row), base_currency, when="entry")
         open_sector_totals[sector] += cost_base
         open_symbols.append({
             "sector": sector,
@@ -247,14 +245,12 @@ def _analytics_twin(closed_rows: list[dict], open_rows: list[dict], base_currenc
     def _return_pct(row: dict) -> Optional[float]:
         """Per-trade return on cost, in the trade's own currency.
 
-        Native on purpose: pnl_amount and amount share one currency, so the
+        Native on purpose: pnl_amount and the cost share one currency, so the
         ratio carries no FX leg. Converting both to base would only cancel the
         same rate back out — except when entry and exit rates differ, where it
         would silently blend currency drift into a position-sizing metric.
         """
-        cost = _to_float_or_zero(row.get("amount")) or (
-            _to_float_or_zero(row.get("price_entry")) * _to_float_or_zero(row.get("volume"))
-        )
+        cost = lot_cost(row)
         if not cost:
             return None
         return _to_float_or_zero(row.get("pnl_amount")) / abs(cost) * 100

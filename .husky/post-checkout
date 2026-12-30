@@ -3,3 +3,5 @@
 # switch can change what the repo expects of the gitignored env files.
 [ "$3" = "1" ] || exit 0
 node scripts/env-doctor.mjs
+# Report only: another branch's kernels are not built just for looking at it.
+sh scripts/native-build.sh --check || true

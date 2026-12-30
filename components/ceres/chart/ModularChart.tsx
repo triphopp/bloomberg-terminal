@@ -134,6 +134,8 @@ export interface ChartPriceLine {
   title: string;
   /** Default dotted. */
   lineStyle?: LineStyle;
+  /** false = the price scale is not stretched to reach it: seen when the view gets there. */
+  keepInView?: boolean;
 }
 
 const NO_PRICE_LINES: ChartPriceLine[] = [];
@@ -370,7 +372,7 @@ export function ModularChart({
     if (!info?.priceRange) return info;
     const prices = [
       referencePriceLineRef.current?.price,
-      ...priceLinesRef.current.map((l) => l.price),
+      ...priceLinesRef.current.filter((l) => l.keepInView !== false).map((l) => l.price),
     ].filter((p): p is number => p != null && Number.isFinite(p) && p > 0);
     if (prices.length === 0) return info;
     return {

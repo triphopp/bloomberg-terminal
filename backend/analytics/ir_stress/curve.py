@@ -15,10 +15,13 @@ reads it as a replay.
 """
 from __future__ import annotations
 
+import logging
 import requests
 
 from cache import TTLCache
 from config import FRED_API_KEY
+
+logger = logging.getLogger("curve")
 
 _cache = TTLCache(ttl=3600, maxsize=16)
 _UA = "Mozilla/5.0 (compatible; ceres/1.0)"
@@ -71,7 +74,7 @@ def _latest(series_id: str) -> float | None:
                 _cache.set(f"fred:{series_id}", val)
                 return val
     except Exception as exc:  # noqa: BLE001 - a missing tenor must not kill the run
-        print(f"[ir_stress.curve] {series_id}: {exc}")
+        logger.warning(f"ir_stress.curve: {series_id}: {exc}")
     return None
 
 

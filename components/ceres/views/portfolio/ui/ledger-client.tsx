@@ -74,6 +74,7 @@ export function useInvalidateLedger() {
   const qc = useQueryClient();
   return () => {
     for (const k of LEDGER_QUERY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+    void qc.invalidateQueries({ queryKey: ["portfolio", "reserve"] });
   };
 }
 
@@ -85,6 +86,7 @@ export function useCashChanged() {
     for (const k of LEDGER_QUERY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
     void qc.invalidateQueries({ queryKey: ["portfolio", "open-positions"] });
     void qc.invalidateQueries({ queryKey: ["portfolio", "dividend-totals"] });
+    void qc.invalidateQueries({ queryKey: ["portfolio", "reserve"] });
     return qc.invalidateQueries({ queryKey: ["portfolio", "summary"] });
   }, [qc]);
 }

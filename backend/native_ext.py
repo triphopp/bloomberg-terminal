@@ -6,9 +6,13 @@ own KERNEL_VERSION. A caller asks for one:
     from native_ext import load
     _native, NATIVE_STATUS = load("iv", 2)   # (submodule or None, "rust" | why not)
 
-and keeps a numpy twin for when it gets None. A build is refused, and numpy
-runs, when it is:
-  * not installed                  -> build it (scripts/setup.sh step 4)
+A kernel written since 2026-12-24 has no Python twin: its caller asks with
+`require("name", 1)`, which raises NativeUnavailable (main.py answers 503 with
+the build command). The older ones still run their numpy twin when they get
+None, until it is removed (memory/plans/rust-migration.md). A build is refused
+when it is:
+  * not installed                  -> build it (scripts/setup.sh step 4; a
+                                      pull and dev_server.py do it themselves)
   * of another KERNEL_VERSION      -> the call changed; rebuild
   * older than its sources         -> KERNEL_SOURCE_HASHES[kernel] (build.rs:
                                       src/<kernel>.rs, + the bt_core sources
@@ -84,7 +88,7 @@ def _core_uses(kernel: str, file_name: str) -> bool:
     """Which bt_core sources a kernel is built from — build.rs `core_uses`."""
     if kernel in ("acct", "book"):
         return True
-    return kernel == "iv" and file_name == "option_model.rs"
+    return kernel in ("iv", "riskline", "paths") and file_name == "option_model.rs"
 
 
 def kernel_hash(kernel: str, src_dir: Optional[Path] = None, core_dir: Optional[Path] = None) -> Optional[str]:
@@ -163,14 +167,40 @@ _loaded_lock = threading.Lock()
 
 
 def load_logged(kernel: str, version: int) -> tuple[Optional[ModuleType], str]:
-    """load(), warning in the log when a build exists but is refused, and
-    recorded for report()."""
+    """load(), warning in the log when there is no usable build, and recorded
+    for report()."""
     module, status = load(kernel, version)
-    if module is None and not status.startswith("not installed"):
+    if module is None:
         log.warning("bt_native %s; using numpy.", status)
     with _loaded_lock:
         _loaded[kernel] = {"version": version, "status": status}
     return module, status
+
+
+class NativeUnavailable(RuntimeError):
+    """A kernel with no Python twin was asked for and this machine has no
+    current build of it. main.py turns it into a 503 that says what to run."""
+
+    def __init__(self, kernel: str, status: str) -> None:
+        self.kernel, self.status = kernel, status
+        super().__init__(f"Rust kernel '{kernel}' is not available: {status}. "
+                         f"Run {REBUILD_HINT}, then restart the backend.")
+
+
+_required: dict[tuple[str, int], ModuleType] = {}
+
+
+def require(kernel: str, version: int) -> ModuleType:
+    """The kernel, or NativeUnavailable: for callers that have no Python twin.
+    Call it where the kernel is used, not at import: a missing build then costs
+    that one answer and not the backend's start."""
+    module = _required.get((kernel, version))
+    if module is None:
+        module, status = load_logged(kernel, version)
+        if module is None:
+            raise NativeUnavailable(kernel, status)
+        _required[(kernel, version)] = module
+    return module
 
 
 def report() -> dict:
@@ -180,7 +210,7 @@ def report() -> dict:
     cannot be swapped): "rust" or "numpy". `rebuild_needed` is checked now —
     the sources changed after the build in use, so the numbers come from the
     previous code until a rebuild + restart. `degraded` lists kernels that
-    are on numpy although a build is installed, or whose build is stale."""
+    are on numpy — no build at all included — or whose build is stale."""
     try:
         crate = _import_crate()
     except ImportError:
@@ -197,6 +227,6 @@ def report() -> dict:
                         "status": info["status"], "rebuild_needed": stale})
     installed = crate is not None
     degraded = [k["kernel"] for k in kernels
-                if (installed and k["engine"] == "numpy") or k["rebuild_needed"]]
+                if k["engine"] == "numpy" or k["rebuild_needed"]]
     return {"installed": installed, "rebuild_hint": REBUILD_HINT, "kernels": kernels,
             "degraded": degraded}

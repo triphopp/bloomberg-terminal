@@ -6,17 +6,16 @@
  * Three blocks, all sourced from EDGAR: the guidance table filed as EX-99.1 to the
  * earnings 8-K, the CEO's quoted commentary from the same release, and the
  * forward-looking sentences in the latest 10-Q/10-K MD&A. `variant="compact"`
- * trims it to the guidance chips + one quote for the NEWS column.
+ * trims it to the guidance chips + one quote for the NEWS column. The figures as filed
+ * (XBRL) are on the stock page, FINANCIALS → AS FILED (stock/financials/as-reported.tsx).
  */
 
 import { ExternalLink, Quote as QuoteIcon, RefreshCw } from "lucide-react";
 import {
   type CompanyOutlook,
-  type XbrlPoint,
   isUsListing,
   shortMetric,
   useCompanyOutlook,
-  useCompanyXbrl,
 } from "../hooks/useCompanyOutlook";
 import type { ceresColors } from "../lib/theme-config";
 
@@ -41,14 +40,6 @@ function fmtDate(iso: string): string {
   } catch {
     return iso;
   }
-}
-
-function fmtBig(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (abs >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return n.toFixed(2);
 }
 
 function GuidanceChips({
@@ -84,81 +75,6 @@ function GuidanceChips({
   );
 }
 
-function XbrlTable({
-  series,
-  colors,
-}: {
-  series: Record<string, XbrlPoint[]>;
-  colors: ThemeColors;
-}) {
-  const revenue = series.revenue ?? [];
-  if (revenue.length === 0) return null;
-  const periods = revenue.slice(0, 8);
-
-  const rows: { key: string; label: string; pct?: boolean }[] = [
-    { key: "revenue", label: "REVENUE" },
-    { key: "gross_margin", label: "GROSS MGN %", pct: true },
-    { key: "operating_income", label: "OP INCOME" },
-    { key: "operating_margin", label: "OP MGN %", pct: true },
-    { key: "net_income", label: "NET INCOME" },
-    { key: "rnd", label: "R&D" },
-    { key: "operating_cash_flow", label: "OP CASH FLOW" },
-    { key: "capex", label: "CAPEX" },
-  ];
-
-  const valueAt = (key: string, end: string): number | null =>
-    series[key]?.find((p) => p.end === end)?.val ?? null;
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="text-[10px] font-mono w-full" style={{ borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ background: "#0a0a0a", borderBottom: `1px solid ${colors.border}` }}>
-            <th className="px-1 py-0.5 text-left" style={{ color: colors.textSecondary }}>
-              AS REPORTED
-            </th>
-            {periods.map((p) => (
-              <th
-                key={p.end}
-                className="px-1 py-0.5 text-right whitespace-nowrap"
-                style={{ color: colors.accent }}
-                title={`${p.form ?? ""} ${p.fy ?? ""} ${p.fp ?? ""}`.trim()}
-              >
-                {p.end.slice(2)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const cells = periods.map((p) => valueAt(row.key, p.end));
-            if (cells.every((c) => c == null)) return null;
-            return (
-              <tr key={row.key} style={{ borderBottom: "1px solid #1a1a1a" }}>
-                <td
-                  className="px-1 py-0.5 whitespace-nowrap"
-                  style={{ color: colors.textSecondary }}
-                >
-                  {row.label}
-                </td>
-                {cells.map((value, i) => (
-                  <td
-                    key={periods[i].end}
-                    className="px-1 py-0.5 text-right"
-                    style={{ color: value == null ? "#333" : colors.text }}
-                  >
-                    {value == null ? "—" : row.pct ? `${value.toFixed(1)}%` : fmtBig(value)}
-                  </td>
-                ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 interface Props {
   symbol: string;
   colors: ThemeColors;
@@ -168,7 +84,6 @@ interface Props {
 export function CompanyOutlookPanel({ symbol, colors, variant = "full" }: Props) {
   const compact = variant === "compact";
   const { data, isLoading, isError } = useCompanyOutlook(symbol);
-  const { data: xbrl } = useCompanyXbrl(symbol, "quarterly", !compact);
 
   if (!isUsListing(symbol)) {
     return compact ? null : (
@@ -309,21 +224,6 @@ export function CompanyOutlookPanel({ symbol, colors, variant = "full" }: Props)
               </li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {/* ── As-reported financials ── */}
-      {!compact && xbrl?.series && Object.keys(xbrl.series).length > 0 && (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <span className="text-[9px] font-bold tracking-widest" style={{ color: colors.accent }}>
-              AS-REPORTED (XBRL)
-            </span>
-            <span className="text-[8px]" style={{ color: colors.textSecondary }}>
-              quarterly · straight from the filings, not normalised
-            </span>
-          </div>
-          <XbrlTable series={xbrl.series} colors={colors} />
         </div>
       )}
     </div>

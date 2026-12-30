@@ -22,16 +22,22 @@ Endpoints:
     GET /api/company/filings/{symbol}
     GET /api/company/outlook/{symbol}
     GET /api/company/xbrl/{symbol}
+    GET /api/company/eps/{symbol}      GAAP beside non-GAAP by quarter, any market (`eps_series.py`)
 """
 from __future__ import annotations
 
 import html
+import logging
 import re
+from datetime import date, timedelta
 
 import requests
 from fastapi import APIRouter, HTTPException, Query
 
+from api_schemas import EpsSeriesOut
 from cache import TTLCache
+
+logger = logging.getLogger("company_filings")
 
 router = APIRouter()
 
@@ -74,7 +80,7 @@ def _cik_map() -> dict[str, str]:
         res.raise_for_status()
         data = res.json()
     except Exception as exc:
-        print(f"[company] cik map: {exc}")
+        logger.warning(f"company: cik map: {exc}")
         return {}
     mapping = {
         str(row["ticker"]).upper(): str(row["cik_str"]).zfill(10)
@@ -103,7 +109,7 @@ def _recent_filings(cik: str, limit: int = 40) -> list[dict]:
             res.raise_for_status()
             recent = res.json()["filings"]["recent"]
         except Exception as exc:
-            print(f"[company] submissions {cik}: {exc}")
+            logger.warning(f"company: submissions {cik}: {exc}")
             return []
 
         no_zero = cik.lstrip("0")
@@ -131,14 +137,23 @@ def _recent_filings(cik: str, limit: int = 40) -> list[dict]:
     return cached[:limit]
 
 
+def _decode(res) -> str:
+    """EDGAR sends UTF-8 pages without saying so; `res.text` then guesses cp1252 and every quote
+    mark and bullet arrives as three odd characters."""
+    try:
+        return res.content.decode("utf-8")
+    except UnicodeDecodeError:
+        return res.text
+
+
 def _fetch_doc(url: str) -> str:
     try:
         res = _SESSION.get(url, timeout=_TIMEOUT)
         if not res.ok:
             return ""
-        return _to_text(res.text)
+        return _to_text(_decode(res))
     except Exception as exc:
-        print(f"[company] doc {url}: {exc}")
+        logger.warning(f"company: doc {url}: {exc}")
         return ""
 
 
@@ -159,7 +174,7 @@ def _release_candidates(cik: str, folder: str, cover_doc: str = "") -> list[str]
             return []
         items = res.json().get("directory", {}).get("item", [])
     except Exception as exc:
-        print(f"[company] index {folder}: {exc}")
+        logger.warning(f"company: index {folder}: {exc}")
         return []
 
     names = [
@@ -283,6 +298,15 @@ _FORWARD_CUE = re.compile(
 )
 
 
+# Sentences that carry a cue and still say nothing about the business: the report telling the
+# reader how to read it, litigation and tax boilerplate.
+_NOT_AN_OUTLOOK = re.compile(
+    r"report on form 10|similar statements|as of the filing date|legal actions|legal proceedings|"
+    r"uncertain tax position|more likely than not|fines and penalties|previous presentation",
+    re.I,
+)
+
+
 def _forward_statements(text: str, limit: int = 8) -> list[str]:
     """Forward-looking sentences from MD&A — the CEO's plan in the company's own words.
 
@@ -303,6 +327,8 @@ def _forward_statements(text: str, limit: int = 8) -> list[str]:
             continue
         if "actual results" in low and "differ materially" in low:
             continue
+        if _NOT_AN_OUTLOOK.search(sentence):
+            continue
         # "guidance" in an MD&A usually means an accounting pronouncement, not an
         # outlook — those sentences say nothing about how the business will trade.
         if re.search(r"\b(asu|fasb|accounting standard|new guidance|this guidance|"
@@ -320,12 +346,14 @@ def _forward_statements(text: str, limit: int = 8) -> list[str]:
 
 # ── XBRL ──────────────────────────────────────────────────────────────────────
 
-# First tag that a filer actually uses wins — issuers differ on revenue tagging.
+# Issuers differ on tagging and change tags over the years: the first tag that is still in use
+# wins, not the first with any rows (NVDA left RevenueFromContract… in 2022, JPM in 2014).
 _CONCEPTS: dict[str, list[str]] = {
     "revenue": [
         "RevenueFromContractWithCustomerExcludingAssessedTax",
         "Revenues",
         "SalesRevenueNet",
+        "RevenuesNetOfInterestExpense",  # banks (JPM)
         "RevenueFromContractWithCustomerIncludingAssessedTax",
     ],
     "gross_profit": ["GrossProfit"],
@@ -334,8 +362,14 @@ _CONCEPTS: dict[str, list[str]] = {
     "eps_diluted": ["EarningsPerShareDiluted"],
     "rnd": ["ResearchAndDevelopmentExpense"],
     "operating_cash_flow": ["NetCashProvidedByUsedInOperatingActivities"],
-    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment"],
+    "capex": [
+        "PaymentsToAcquirePropertyPlantAndEquipment",
+        "PaymentsToAcquireProductiveAssets",  # NVDA, AMZN
+    ],
 }
+
+# A tag whose newest period is older than this has been left for another one.
+_TAG_CURRENT_DAYS = {"quarterly": 200, "annual": 460}
 
 
 def _concept_series(cik: str, tag: str) -> list[dict]:
@@ -348,7 +382,8 @@ def _concept_series(cik: str, tag: str) -> list[dict]:
         if not res.ok:
             return []
         units = res.json().get("units", {})
-    except Exception:
+    except Exception as exc:
+        logger.warning("SEC concept %s: %s", tag, exc)
         return []
 
     values = units.get("USD") or units.get("USD/shares") or []
@@ -368,18 +403,71 @@ def _concept_series(cik: str, tag: str) -> list[dict]:
     return rows
 
 
+def _months_between(start: str, end: str) -> int | None:
+    try:
+        return round((date.fromisoformat(end) - date.fromisoformat(start)).days / 30.4)
+    except (TypeError, ValueError):
+        return None
+
+
 def _period_months(row: dict) -> int | None:
     """Length of the reporting window, so a quarter isn't confused with a YTD figure."""
-    if not row.get("start"):
-        return None
-    try:
-        import datetime as _dt
+    return _months_between(row["start"], row["end"]) if row.get("start") else None
 
-        start = _dt.date.fromisoformat(row["start"])
-        end = _dt.date.fromisoformat(row["end"])
-        return round((end - start).days / 30.4)
-    except Exception:
-        return None
+
+def _by_period_end(rows: list[dict], period: str, per_share: bool = False) -> dict[str, dict]:
+    """One row per period end, of the asked length; the latest filing restates earlier ones.
+
+    A 10-Q files cash flows year-to-date only and a 10-K has no fourth quarter, so a missing
+    quarter is that filing's year-to-date less the one filed a quarter earlier for the same
+    fiscal year (``derived``). Never for a per-share figure: quarters of EPS do not add up.
+    """
+    lo, hi = (2, 4) if period == "quarterly" else (11, 13)
+    spans: dict[tuple[str, str], dict] = {}
+    for row in sorted(rows, key=lambda r: r.get("filed", "")):
+        if row.get("start"):
+            spans[(row["start"], row["end"])] = row
+
+    out: dict[str, dict] = {}
+    for row in spans.values():
+        months = _period_months(row)
+        if months is not None and lo <= months <= hi:
+            held = out.get(row["end"])
+            if held is None or row.get("filed", "") >= held.get("filed", ""):
+                out[row["end"]] = row
+    if period != "quarterly" or per_share:
+        return out
+
+    for (start, end), row in spans.items():
+        if end in out:
+            continue
+        earlier = [e for s, e in spans if s == start and e < end and _months_between(e, end) in (2, 3, 4)]
+        if not earlier:
+            continue
+        prev = max(earlier)
+        out[end] = {
+            **row,
+            "start": (date.fromisoformat(prev) + timedelta(days=1)).isoformat(),
+            "val": row["val"] - spans[(start, prev)]["val"],
+            "derived": True,
+        }
+    return out
+
+
+def _current_series(cik: str, metric: str, period: str) -> tuple[str, dict[str, dict]] | None:
+    """The metric under the tag the issuer still files: the first one that is current, else the
+    one with the newest period."""
+    best: tuple[str, dict[str, dict]] | None = None
+    cutoff = (date.today() - timedelta(days=_TAG_CURRENT_DAYS[period])).isoformat()
+    for tag in _CONCEPTS[metric]:
+        by_end = _by_period_end(_concept_series(cik, tag), period, per_share=metric == "eps_diluted")
+        if not by_end:
+            continue
+        if best is None or max(by_end) > max(best[1]):
+            best = (tag, by_end)
+        if max(by_end) >= cutoff:
+            break
+    return best
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -510,34 +598,15 @@ def company_xbrl(
     if cached is not None:
         return cached
 
-    want_months = (2, 4) if period == "quarterly" else (11, 13)
     series: dict[str, list[dict]] = {}
     tags_used: dict[str, str] = {}
-
-    for metric, tags in _CONCEPTS.items():
-        for tag in tags:
-            rows = _concept_series(cik, tag)
-            if not rows:
-                continue
-            if metric == "eps_diluted":
-                # Per-share values carry no start date on some filers; keep them all.
-                kept = rows
-            else:
-                kept = [
-                    r
-                    for r in rows
-                    if (months := _period_months(r)) is not None
-                    and want_months[0] <= months <= want_months[1]
-                ]
-            if not kept:
-                continue
-            # One row per period end — the latest filing restates the earliest ones.
-            by_end: dict[str, dict] = {}
-            for row in sorted(kept, key=lambda r: (r["end"], r.get("filed", ""))):
-                by_end[row["end"]] = row
-            series[metric] = sorted(by_end.values(), key=lambda r: r["end"], reverse=True)[:limit]
-            tags_used[metric] = tag
-            break
+    for metric in _CONCEPTS:
+        found = _current_series(cik, metric, period)
+        if found is None:
+            continue
+        tag, by_end = found
+        series[metric] = sorted(by_end.values(), key=lambda r: r["end"], reverse=True)[:limit]
+        tags_used[metric] = tag
 
     # Margins are derived, not filed — compute them where both legs line up.
     revenue_by_end = {r["end"]: r["val"] for r in series.get("revenue", [])}
@@ -568,3 +637,13 @@ def company_xbrl(
     }
     _xbrl_cache.set(cache_key, data)
     return data
+
+
+@router.get("/api/company/eps/{symbol}", responses={200: {"model": EpsSeriesOut}})
+def company_eps(symbol: str, last: int = Query(default=200, ge=1, le=200)):
+    """EPS by quarter in today's shares: as filed (GAAP) and as analysts count it (non-GAAP when the
+    company publishes one). Not US → the second alone. `last` = that many quarters, the newest."""
+    import eps_series  # it reads EDGAR through this module
+
+    found = eps_series.for_symbol(symbol)
+    return {**found, "quarters": found["quarters"][-last:]}

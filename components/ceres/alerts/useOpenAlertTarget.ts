@@ -3,7 +3,7 @@
 import { useSetAtom } from "jotai";
 import { startTransition, useCallback } from "react";
 
-import { type RiskSubTabRequest, currentViewAtom, structureModeRequestAtom } from "../atoms";
+import { currentViewAtom, structureModeRequestAtom } from "../atoms";
 import type { AlertEvent } from "../hooks/useAlertRules";
 import {
   type CalendarTarget,
@@ -11,7 +11,7 @@ import {
   calendarTargetOf,
   isCalendarEvent,
 } from "./calendar-alert";
-import { riskLinkLabel, riskTargetOf } from "./guard-alert";
+import { isGuardEvent } from "./guard-alert";
 import { isLoanEvent, loanIdOf } from "./loan-alert";
 import { useOpenCash } from "./useOpenCash";
 import { useOpenRisk } from "./useOpenRisk";
@@ -20,9 +20,10 @@ import { isWebullEvent } from "./webull-alert";
 
 /** The page an alert is acted on: PORT → RISK for TRADE GUARD / MARGIN, the
  *  thesis (or the calendar day) for a CALENDAR reminder, MKT → STRUCTURE →
- *  DEPTH for a WEBULL notice (where a token is requested), PORT → CASH for a loan. */
+ *  DEPTH for a WEBULL notice (where a token is requested), PORT → CASH for a loan or the
+ *  reserve (`loanId` empty). */
 export type AlertTarget =
-  | { kind: "risk"; sub: RiskSubTabRequest }
+  | { kind: "risk" }
   | { kind: "tools"; req: CalendarTarget }
   | { kind: "depth" }
   | { kind: "loan"; loanId: string };
@@ -31,8 +32,7 @@ export type AlertTarget =
 export function alertTargetOf(
   e: Pick<AlertEvent, "ruleId" | "snapshot" | "barTime">
 ): AlertTarget | null {
-  const risk = riskTargetOf(e);
-  if (risk) return { kind: "risk", sub: risk };
+  if (isGuardEvent(e)) return { kind: "risk" };
   if (isCalendarEvent(e)) return { kind: "tools", req: calendarTargetOf(e) };
   if (isWebullEvent(e)) return { kind: "depth" };
   if (isLoanEvent(e)) return { kind: "loan", loanId: loanIdOf(e) };
@@ -41,8 +41,8 @@ export function alertTargetOf(
 
 export function alertLinkLabel(t: AlertTarget): string {
   if (t.kind === "depth") return "OPEN DEPTH";
-  if (t.kind === "loan") return "OPEN LOAN";
-  return t.kind === "risk" ? riskLinkLabel(t.sub) : calendarLinkLabel(t.req);
+  if (t.kind === "loan") return t.loanId ? "OPEN LOAN" : "OPEN RESERVE";
+  return t.kind === "risk" ? "OPEN RISK" : calendarLinkLabel(t.req);
 }
 
 /** MKT with the STRUCTURE panel on DEPTH. A transition, like useOpenRisk. */
@@ -67,7 +67,7 @@ export function useOpenAlertTarget() {
     (t: AlertTarget) => {
       if (t.kind === "depth") openDepth();
       else if (t.kind === "loan") openCash(t.loanId);
-      else if (t.kind === "risk") openRisk(t.sub);
+      else if (t.kind === "risk") openRisk();
       else openCalendarTarget(t.req);
     },
     [openRisk, openCalendarTarget, openDepth, openCash]

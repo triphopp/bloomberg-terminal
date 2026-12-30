@@ -1,7 +1,7 @@
 "use client";
 import { ExternalLink, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { apiSend, errorText } from "../../../../../lib/api";
+import { apiGet, apiSend, errorText } from "../../../../../lib/api";
 import type { Colors } from "../../../helpers";
 import { ReadDot, useReads } from "../useReads";
 
@@ -62,14 +62,15 @@ export function GraphsPanel({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await fetch(`${API}?thesis_id=${encodeURIComponent(thesisId)}&limit=100`);
-      const d = await r.json();
+      const d = await apiGet<{ graphs?: AnalysisGraph[] }>(
+        `${API}?thesis_id=${encodeURIComponent(thesisId)}&limit=100`
+      );
       const list: AnalysisGraph[] = Array.isArray(d.graphs) ? d.graphs : [];
       setRows(list);
       onCountChange?.(list.length);
       setBanner(null);
-    } catch {
-      setBanner("โหลดรายการไม่สำเร็จ — backend ตอบไหม?");
+    } catch (e) {
+      setBanner(`โหลดรายการไม่สำเร็จ — ${errorText(e)}`);
     } finally {
       setLoading(false);
     }
@@ -90,7 +91,7 @@ export function GraphsPanel({
     await load();
   };
 
-  if (!loading && rows.length === 0) {
+  if (!loading && rows.length === 0 && !banner) {
     return (
       <div
         className="flex-1 overflow-y-auto p-4 text-[9px]"

@@ -36,6 +36,57 @@ def sub_port_of(note: Optional[str]) -> str:
     return m.group(1) if m else ""
 
 
+def is_own_tag(conn, account_id: str, tag: str) -> bool:
+    """`tag` is "<this account's name or id> (<number>)", as the forms write it."""
+    row = conn.execute("SELECT name FROM portfolio_accounts WHERE id = ?", (account_id,)).fetchone()
+    return (sub_port_segment(tag) == tag != "" and row is not None
+            and tag.rsplit(" (", 1)[0].casefold() in (account_id.casefold(), str(row[0]).casefold()))
+
+
+def account_tags(conn, account_id: str) -> list[str]:
+    """The sub-port tags of one account, sorted: ["Finansia (1000001)", …] — those its
+    trades carry, and those of its deposits (a sub-account that holds only cash). A
+    cash note is free text more often, so there the name must be the account's."""
+    def tags(table: str) -> set[str]:
+        return {tag for r in conn.execute(
+            f"SELECT DISTINCT note FROM {table} WHERE account_id = ? AND note LIKE '%(%)%'", (account_id,))
+            if (tag := sub_port_segment(r[0]))}
+    return sorted(tags("trades") | {t for t in tags("cash_ledger") if is_own_tag(conn, account_id, t)})
+
+
+def account_sub_ports(conn, account_id: str) -> list[str]:
+    """Their ids, sorted."""
+    return sorted({sub_port_of(tag) for tag in account_tags(conn, account_id)})
+
+
+# A cash EDIT of an account with sub-accounts says what each of them held and how
+# far that is from its own entries, in THB (sub_cash.py):
+# "[1000001=0.00~12.50; 1000002=6165.22~-300.00] free text" at the head of the
+# row's note. In the note, not a column: a peer on older code drops a column.
+_NUM = r"-?\d+\.\d\d"
+_ONE = rf"[^\[\]]+={_NUM}~{_NUM}"
+_CASH_RE = re.compile(rf"\[({_ONE}(?:; {_ONE})*)\]\s*")
+
+
+def cash_note(balances: dict[str, float], offsets: dict[str, float], note: str = "") -> str:
+    """The note with the balance and offset of each sub-port in front of it."""
+    head = "; ".join(f"{sub}={amount:.2f}~{offsets[sub]:.2f}" for sub, amount in sorted(balances.items()))
+    return f"[{head}] {note}".strip()
+
+
+def split_cash_note(note: Optional[str]) -> tuple[Optional[dict[str, tuple[float, float]]], str]:
+    """({sub-port: (balance, offset)}, the free text) — None when the note has no split."""
+    m = _CASH_RE.match(note or "")
+    if not m:
+        return None, note or ""
+    out = {}
+    for part in m.group(1).split("; "):
+        sub, figures = part.rsplit("=", 1)
+        balance, offset = figures.split("~")
+        out[sub] = (float(balance), float(offset))
+    return out, (note or "")[m.end():]
+
+
 def split_accounts(conn) -> set[str]:
     """Accounts whose trades carry two or more sub-ports — only those pool
     average cost per sub-port. One tag on an account ("Dime (TH DIME)" on a

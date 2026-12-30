@@ -24,6 +24,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 
+import { apiGet } from "../../../lib/api";
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtQty } from "../helpers";
 import { endRiskDecision, postRiskDecision } from "./DecisionJournalPanel";
@@ -104,11 +105,9 @@ export interface RebalData {
 export function useRebalance(accountId: string) {
   return useQuery<RebalData>({
     queryKey: ["rebalance", accountId],
-    queryFn: async () => {
+    queryFn: ({ signal }) => {
       const qs = accountId !== "all" ? `?account_id=${accountId}` : "";
-      const r = await fetch(`/api/v2/portfolio/risk/rebalance${qs}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json();
+      return apiGet<RebalData>(`/api/v2/portfolio/risk/rebalance${qs}`, signal);
     },
     staleTime: 5 * 60_000,
   });

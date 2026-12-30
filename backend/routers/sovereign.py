@@ -1,6 +1,7 @@
 """
 Sovereign Country Data router — World Bank Development Indicators.
 """
+import logging
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,8 @@ import requests
 from fastapi import APIRouter, HTTPException, Query
 
 from config import MEM_CACHE_TTL
+
+logger = logging.getLogger("sovereign")
 
 router = APIRouter()
 
@@ -105,8 +108,8 @@ def _load_sovereign_cache() -> dict:
     try:
         if _SOVEREIGN_CACHE_FILE.exists():
             return json.loads(_SOVEREIGN_CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache unreadable: %s", exc)
     return {}
 
 
@@ -115,8 +118,8 @@ def _save_sovereign_cache(cache: dict) -> None:
         _SOVEREIGN_CACHE_FILE.write_text(
             json.dumps(cache, separators=(",", ":")), encoding="utf-8"
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not written: %s", exc)
 
 
 # ── Data fetching ─────────────────────────────────────────────────────────────
@@ -145,8 +148,8 @@ def _fetch_wb_indicator(country_code: str, indicator_id: str) -> dict | None:
         if latest is None:
             return None
         return {"value": latest["value"], "year": latest["year"], "series": series}
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("World Bank %s %s: %s", country_code, indicator_id, exc)
     return None
 
 
@@ -206,7 +209,8 @@ def _fetch_country_data(country_code: str) -> dict | None:
             score += d;  score_detail["reserves_mo"] = {"delta": d, "value": rv["value"]}
 
         score = max(0, min(100, score))
-    except Exception:
+    except Exception as exc:
+        logger.warning("country score, 50 used: %s", exc)
         score = 50
 
     return {
@@ -325,8 +329,8 @@ def clear_sovereign_cache():
             if isinstance(entry, dict):
                 entry["ts"] = 0
         _save_sovereign_cache(cache)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not cleared: %s", exc)
     return {"cleared": True}
 
 

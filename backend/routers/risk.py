@@ -8,17 +8,19 @@ All covariance uses Ledoit-Wolf shrinkage (O(n^2*T)) — no matrix inversion nee
 import json
 import logging
 import math
+import sqlite3
 import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 import yfinance as yf
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 import account_scope
 import api_schemas
@@ -29,11 +31,14 @@ from pydantic import BaseModel, Field
 from cache import TTLCache
 from db import get_db
 from portfolio_currency import (
+    USD_EQUIVALENTS,
     convert_amount,
     normalize_currency,
     report_currency,
     trade_currency,
+    live_usd_thb,
 )
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/portfolio/risk")
@@ -78,7 +83,8 @@ def _get_market_regime() -> dict:
         avg_wedge = float(np.mean(off_wedge))
         label = "CONVERGENT" if avg_corr >= 0.65 else ("NEUTRAL" if avg_corr >= 0.45 else "DIVERGENT")
         result = {"label": label, "avg_corr": round(avg_corr, 4), "avg_wedge": round(avg_wedge, 4)}
-    except Exception:
+    except Exception as exc:
+        logger.warning("market regime UNKNOWN: %s", exc)
         result = {"label": "UNKNOWN", "avg_corr": 0.0, "avg_wedge": 0.5}
     with _regime_cache_lock:
         _regime_cache = result
@@ -174,7 +180,8 @@ def _fetch_close_frame(symbols: list[str], days: int = 252) -> "pd.DataFrame":
         if close.shape[1] > 0:
             _returns_cache.set(cache_key, close)
         return close
-    except Exception:
+    except Exception as exc:
+        logger.warning("price history: %s", exc)
         return pd.DataFrame()
 
 
@@ -198,34 +205,76 @@ def _fetch_returns(symbols: list[str], days: int = 252) -> dict[str, np.ndarray]
     return out
 
 
-def _usd_leg(ccy: str, days: int) -> Optional["pd.Series"]:
-    """Close series of `ccy` per 1 USD (1.0 for USD itself)."""
-    ccy = (ccy or "USD").upper()
-    if ccy == "USD":
-        return None                     # caller treats None as the constant 1.0
-    frame = _fetch_close_frame([f"{ccy}=X"], days)
-    if frame.empty or f"{ccy}=X" not in frame.columns:
+class FxHistoryMissing(LookupError):
+    """No dated rate between two currencies that differ. Never `None`: that is the
+    answer for one currency, and read as such it left the figures unconverted
+    without a word (audit 2026-12-28)."""
+
+
+#: Fewer daily closes than this is a failed pull, not a rate history.
+_MIN_FX_BARS = 20
+#: Kept rates that end earlier than this say nothing about the days since.
+_KEPT_FX_MAX_AGE_DAYS = 10
+
+
+def _kept_usd_leg(ccy: str, days: int) -> Optional["pd.Series"]:
+    """`ccy` per 1 USD from `fx_rates` (what the NAV history is built on), over the
+    window `_fetch_close_frame` would have asked for. None when it is not kept."""
+    since = (datetime.utcnow() - timedelta(days=int(days * 1.5) + 14)).strftime("%Y-%m-%d")
+    try:
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT date, rate FROM fx_rates WHERE base = 'USD' AND quote = ? AND date >= ? ORDER BY date",
+                (ccy, since),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        logger.warning("kept USD/%s rates could not be read: %s", ccy, exc)
         return None
-    return frame[f"{ccy}=X"].dropna()
+    if len(rows) < _MIN_FX_BARS:
+        return None
+    out = pd.Series([float(r[1]) for r in rows], index=pd.to_datetime([r[0] for r in rows]))
+    if (datetime.utcnow() - out.index[-1]).days > _KEPT_FX_MAX_AGE_DAYS:
+        return None
+    return out
+
+
+def _usd_leg(ccy: str, days: int) -> "pd.Series":
+    """Close series of `ccy` per 1 USD: Yahoo's, else the rates kept in the database.
+    Raises FxHistoryMissing when neither has it."""
+    sym = f"{ccy}=X"
+    frame = _fetch_close_frame([sym], days)
+    if not frame.empty and sym in frame.columns:
+        leg = frame[sym].dropna()
+        if len(leg) >= _MIN_FX_BARS:
+            return leg
+    kept = _kept_usd_leg(ccy, days)
+    if kept is None:
+        logger.warning("no USD/%s history from Yahoo and none kept: figures that need it are left out", ccy)
+        raise FxHistoryMissing(f"no USD/{ccy} history")
+    logger.warning("USD/%s history did not come from Yahoo: the kept rates are used (to %s)",
+                   ccy, kept.index[-1].date())
+    return kept
 
 
 def _fx_close(from_ccy: str, to_ccy: str, days: int) -> Optional["pd.Series"]:
     """`to_ccy` units per one `from_ccy` unit, as a dated series.
 
     Cross rates go through USD (rate = usd_to(to) / usd_to(from)), which is how
-    both legs are quoted by the provider.
+    both legs are quoted by the provider. `None` = one currency, nothing to
+    convert, and only that; a rate that cannot be had raises FxHistoryMissing.
     """
-    from_ccy, to_ccy = (from_ccy or "USD").upper(), (to_ccy or "USD").upper()
+    from_ccy, to_ccy = (
+        "USD" if c in USD_EQUIVALENTS else c
+        for c in ((from_ccy or "USD").upper(), (to_ccy or "USD").upper())
+    )
     if from_ccy == to_ccy:
         return None
-    to_leg, from_leg = _usd_leg(to_ccy, days), _usd_leg(from_ccy, days)
-    if to_leg is None and from_leg is None:
-        return None
-    if from_leg is None:                # from == USD
-        return to_leg
-    if to_leg is None:                  # to == USD
-        return 1.0 / from_leg
-    joined = pd.concat([to_leg.rename("t"), from_leg.rename("f")], axis=1).dropna()
+    if from_ccy == "USD":
+        return _usd_leg(to_ccy, days)
+    if to_ccy == "USD":
+        return 1.0 / _usd_leg(from_ccy, days)
+    joined = pd.concat([_usd_leg(to_ccy, days).rename("t"), _usd_leg(from_ccy, days).rename("f")],
+                       axis=1).dropna()
     return joined["t"] / joined["f"]
 
 
@@ -250,6 +299,10 @@ def _aligned_returns(
     market instead of shifting its whole history by one row. The calendar is
     the union of the non-24/7 symbols' own trading days — crypto's weekend bars
     would otherwise invent ~100 zero-return days a year for every equity.
+
+    A holding whose exchange-rate history cannot be had empties the frame, with
+    the reason in `excluded`: left in unconverted it is another number, and
+    dropping every dollar holding would hand its weight to the baht ones.
 
     `common_only=False` keeps the days before a symbol was listed as NaN
     instead of cutting every symbol down to the youngest one's history (the
@@ -290,12 +343,19 @@ def _aligned_returns(
     if base_currency and ccy_map:
         base = report_currency(base_currency)
         fx_cache: dict[str, Optional[pd.Series]] = {}
+        no_rate: list[dict] = []
         for sym in keep:
             ccy = normalize_currency(ccy_map.get(sym) or base)
             if ccy == base:
                 continue
             if ccy not in fx_cache:
-                fx_cache[ccy] = _fx_close(ccy, base, days)
+                try:
+                    fx_cache[ccy] = _fx_close(ccy, base, days)
+                except FxHistoryMissing:
+                    no_rate = [{"symbol": s, "reason": f"no {ccy}/{base} rate",
+                                "bars": int(close[s].dropna().shape[0])}
+                               for s in keep if normalize_currency(ccy_map.get(s) or base) == ccy]
+                    break
             fx = fx_cache[ccy]
             if fx is None:
                 continue
@@ -304,6 +364,8 @@ def _aligned_returns(
             # the weights already do) leaves the FX out of risk entirely.
             fx_ret = np.log(fx.reindex(calendar).ffill()).diff()
             rets[sym] = rets[sym] + fx_ret
+        if no_rate:
+            return pd.DataFrame(), excluded + no_rate
 
     rets = rets.dropna() if common_only else rets.dropna(how="all")
     if len(rets) > days:
@@ -339,14 +401,6 @@ def _ledoit_wolf_shrinkage(returns: np.ndarray) -> np.ndarray:
     delta = max(0.0, min(1.0, b2 / d2)) if d2 > 0 else 1.0
 
     return (1 - delta) * S + delta * F
-
-
-def _get_thb_per_usd() -> float:
-    try:
-        from routers.portfolio_v2 import _get_thb_per_usd as get_rate
-        return get_rate()
-    except Exception:
-        return 33.5
 
 
 # ── Ensemble Risk Helpers ────────────────────────────────────────────────────
@@ -604,7 +658,8 @@ def _compute_portfolio_risk(
     )
     valid_syms = list(returns_df.columns) if not returns_df.empty else []
     if len(valid_syms) < 1:
-        return _empty_metrics()
+        return {**_empty_metrics(), "excluded_symbols": [
+            {**e, "symbol": sym_to_yf.get(e["symbol"], e["symbol"])} for e in excluded]}
 
     R = returns_df.values
     w = np.array([weights[symbols.index(s)] for s in valid_syms])
@@ -1255,8 +1310,9 @@ def _save_risk_snapshot(metrics: dict, account_id: str, regime: dict | None = No
                 regime_label,
                 round(avg_wedge, 4),
             ))
-    except Exception:
-        pass  # never block the metrics response
+    except Exception as exc:
+        # never block the metrics response
+        logger.warning("risk snapshot not saved: %s", exc)
 
 
 # ── EWS Backfill (historical rolling computation) ────────────────────────────
@@ -1300,7 +1356,8 @@ def _build_sector_regime_history() -> dict:
             except Exception:
                 continue
         return result
-    except Exception:
+    except Exception as exc:
+        logger.warning("sector regime history: %s", exc)
         return {}
 
 
@@ -1437,8 +1494,8 @@ def _backfill_ews_history(port_returns: np.ndarray, account_id: str, confidence:
                         THEN excluded.ews
                         ELSE risk_snapshots.ews END
             """, rows)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("EWS history not filled: %s", exc)
 
 
 # ── API Endpoints ────────────────────────────────────────────────────────────
@@ -1478,19 +1535,20 @@ def _open_positions_priced(account_id: Optional[str]) -> list[dict]:
                 # _batch_fetch_prices returns {"price": ..., "prev_close": ...}
                 snap = prices.get(pos_yf[i])
                 pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("positions left without a live price: %s", exc)
     return positions
 
 
 def _option_lots(account_id: Optional[str], base: str) -> list[dict]:
-    """The open option lots as PORT values them; [] (logged) when they cannot be had."""
+    """The open option lots as PORT values them. 503 when they cannot be read: a risk
+    figure without them looks like any other, and the day's snapshot would keep it."""
     try:
         from portfolio_options import open_option_positions
         return open_option_positions(account_id, base)
-    except Exception:
+    except Exception as exc:
         logger.warning("risk: option lots unavailable for %s", account_id or "all", exc_info=True)
-        return []
+        raise HTTPException(503, "Option lots could not be read, so the risk of this book is not known") from exc
 
 
 def _risk_extras(account_id: Optional[str], base: str,
@@ -1513,7 +1571,8 @@ def get_risk_metrics(
     try:
         from routers.portfolio_v2 import get_summary
         summ = get_summary(base_currency=base_currency, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("book summary missing from the risk metrics: %s", exc)
         summ = None
     cash, opt = _risk_extras(account_id, base_currency, summ)
     metrics = _compute_portfolio_risk(positions, lookback, confidence, base_currency,
@@ -1537,7 +1596,10 @@ def get_risk_metrics(
                 metrics.get("portfolio_value", 0), base_currency, "THB"
             ),
         }
-    _save_risk_snapshot(snapshot_metrics, account_id or "all", regime=regime)
+    # One row a day, first one kept: an empty result (no prices, no exchange rate)
+    # would file a day of zeros and lock the real reading out.
+    if metrics.get("return_days"):
+        _save_risk_snapshot(snapshot_metrics, account_id or "all", regime=regime)
 
     # One-time backfill of historical EWS from existing return series (background thread)
     if port_returns_arr is not None and len(port_returns_arr) > 42:
@@ -1660,8 +1722,12 @@ def get_position_sigma(
         out["excluded"] = excluded
         _sigma_miss.set(key, out)
         return out
-    based, _ = _aligned_returns(symbols, SIGMA_LOOKBACK, ccy_map=ccy, base_currency=base,
-                                common_only=False, close=close)
+    based, no_rate = _aligned_returns(symbols, SIGMA_LOOKBACK, ccy_map=ccy, base_currency=base,
+                                      common_only=False, close=close)
+    if based.empty:                     # prices without the rate: no VaR in this currency
+        out["excluded"] = no_rate
+        _sigma_miss.set(key, out)
+        return out
     cols = list(px.columns)
     res = port_sigma.compute(lots, cols, px.values, based[cols].values, prices, confidence)
     out.update(res)
@@ -1867,7 +1933,10 @@ def _index_return(symbol: str, since: Optional[str], base_currency: str) -> Opti
     base = report_currency(base_currency)
     ccy = _benchmark_currency(symbol)
     if ccy != base:
-        fx = _fx_close(ccy, base, 900)
+        try:
+            fx = _fx_close(ccy, base, 900)
+        except FxHistoryMissing:
+            return None                 # a dollar return is not a baht one
         if fx is not None:
             px = (px * fx.reindex(px.index).ffill().bfill()).dropna()
     try:
@@ -1932,7 +2001,8 @@ def get_capm(
     from routers.portfolio_v2 import get_portfolio_returns
     try:
         returns = get_portfolio_returns(account_id, base_currency)
-    except Exception:
+    except Exception as exc:
+        logger.warning("portfolio returns missing from CAPM: %s", exc)
         returns = {}
 
     # Enrich with live prices (same shape handling as /metrics)
@@ -1949,8 +2019,8 @@ def get_capm(
             if i in pos_yf:
                 snap = prices.get(pos_yf[i])
                 pos["current_price"] = snap.get("price") if isinstance(snap, dict) else snap
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("CAPM positions left without a live price: %s", exc)
 
     base = report_currency(base_currency)
     bench_ccy = _benchmark_currency(benchmark)
@@ -1970,7 +2040,7 @@ def get_capm(
     # that holding instead of shifting its entire history by a row.
     bench_close = _fetch_close_frame([benchmark], lookback)
     bench_local = bench_dated = None
-    bench_last_date = None
+    bench_last_date = bench_note = None
     if not bench_close.empty and benchmark in bench_close.columns:
         series = bench_close[benchmark].dropna()
         if len(series) >= 20:
@@ -1979,11 +2049,12 @@ def get_capm(
             if bench_ccy == base:
                 bench_dated = bench_local
             else:
-                fx = _fx_close(bench_ccy, base, lookback)
-                if fx is None:
-                    bench_dated = bench_local
+                try:
+                    fx = _fx_close(bench_ccy, base, lookback)
+                except FxHistoryMissing:
+                    bench_note = f"no {bench_ccy}/{base} rate history"
                 else:
-                    fx_ret = np.log(fx.reindex(bench_local.index).ffill()).diff()
+                    fx_ret = 0.0 if fx is None else np.log(fx.reindex(bench_local.index).ffill()).diff()
                     bench_dated = (bench_local + fx_ret).dropna()
 
     calendar = bench_local.index if bench_local is not None else None
@@ -2076,6 +2147,7 @@ def get_capm(
         "rf_as_of": rf_info["as_of"],
         "rf_currency": rf_info["currency"],
         "benchmark_available": bench_dated is not None,
+        "benchmark_note": bench_note,
         "portfolio": _capm_for(positions, (returns or {}).get("total")),
     }
 
@@ -2223,7 +2295,8 @@ def get_risk_parity_allocation(
         from routers.portfolio_v2 import _batch_fetch_prices
         price_map = _batch_fetch_prices(
             sorted({y for y in (_position_yf_symbol(p) for p in positions) if y}))
-    except Exception:
+    except Exception as exc:
+        logger.warning("risk parity without live prices: %s", exc)
         price_map = {}
 
     for pos in positions:
@@ -2390,7 +2463,8 @@ def get_risk_balance(
     ok = set(returns_df.columns) if not returns_df.empty else set()
     units = [u for u in value if u[1] in ok]
     if len(units) < 2:
-        return empty
+        why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
+        return {**empty, "note": ", ".join(why)} if why else empty
     # Two units of one symbol share its return series: perfectly correlated, as they are.
     cov = _ledoit_wolf_shrinkage(returns_df[[u[1] for u in units]].values)
     v0 = np.array([value[u] for u in units])
@@ -2524,7 +2598,7 @@ def stress_test(
     if not positions:
         return {"scenarios": []}
 
-    thb_per_usd = _get_thb_per_usd()
+    thb_per_usd = live_usd_thb()
 
     # Common THB denominator is mandatory for mixed-market portfolios.
     total_value = sum(
@@ -2651,7 +2725,8 @@ def _summary_value(account_id: Optional[str], base: str, field: str,
         try:
             from routers.portfolio_v2 import get_summary
             summ = get_summary(base_currency=base, account_id=account_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("book summary missing: %s", exc)
             return None
     if not account_scope.account_of(account_id):
         v = summ.get(f"total_{field}")
@@ -2733,7 +2808,14 @@ def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
         logger.warning("guard: summary failed for %s", account_id or "all", exc_info=True)
         summ = {}                                   # cash unknown → NAV unknown, sizes on stocks
     # The NAV PORT and RISK show, every lot in it — not only the ones the rules judge.
-    cash, option_lots = _risk_extras(account_id, base, summ)
+    # The stops of the stocks are judged even when the options cannot be read; the NAV is
+    # then unknown, as it is without the cash.
+    cash = _guard_cash(account_id, base, summ)
+    try:
+        option_lots, options_read = _option_lots(account_id, base), True
+    except HTTPException as exc:
+        option_lots, options_read = [], False
+        skipped = [*skipped, {"symbol": "OPTIONS", "reason": str(exc.detail)}]
     totals = _book_of(_open_positions_priced(account_id), option_lots, cash, base)[1]
     out = trade_guard.evaluate(
         positions, atr,
@@ -2742,7 +2824,9 @@ def _guard_snapshot(account_id: Optional[str], base_currency: str) -> dict:
         streak=trade_guard.loss_streak(closed),
         cash_value=cash,
         option_value=totals["options"],
-        nav_value=totals["nav"] if totals["cash_known"] else None,
+        nav_value=totals["nav"] if totals["cash_known"] and options_read else None,
+        options=trade_guard.option_rows(option_lots, totals["exposure"], totals["risk_nav"],
+                                        datetime.now(ZoneInfo("America/New_York")).date()),
         # Holdings but no drawdown = unknown, which sizes as half (fail closed).
         nav_drawdown_unknown=nav_dd is None and bool(positions),
     )
@@ -2787,6 +2871,7 @@ def create_guard_override(body: GuardOverrideIn):
     """Record "hold anyway" for one holding period. The flag stays on the row;
     the action drops to INFO and stops colouring the light — until the review
     date or until price breaks the floor, then it is loud again."""
+    import risk_journal
     import trade_guard
 
     codes = sorted({c.upper() for c in body.codes if c})
@@ -2796,14 +2881,23 @@ def create_guard_override(body: GuardOverrideIn):
         # The UI already insists; the API must too (MCP, scripts).
         return {"ok": False, "error": "reason required"}
     days = body.review_days if body.review_days is not None else trade_guard.HOLD_REVIEW_DAYS
-    if not 1 <= days <= 365:
-        return {"ok": False, "error": "review_days must be 1–365"}
+    try:
+        review_on = risk_journal.review_date(days)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
     if body.floor_price is not None and body.floor_price <= 0:
         return {"ok": False, "error": "floor_price must be > 0"}
-    review_on = (date.today() + timedelta(days=days)).isoformat()
     oid = str(uuid.uuid4())
     with get_db() as conn:
-        # One live decision per holding: a new HOLD replaces the previous one.
+        # One live decision per holding: a new HOLD (or an edited one) replaces the
+        # previous one, in the journal as well, or it lists two live HOLDs of one lot.
+        conn.execute(
+            "UPDATE risk_decisions SET cleared_at = ? WHERE source = 'guard' AND cleared_at IS NULL "
+            "AND ref_id IN (SELECT id FROM guard_overrides WHERE account_id = ? AND yf_symbol = ? "
+            "AND first_entry = ? AND cleared_at IS NULL)",
+            (datetime.now().isoformat(timespec="seconds"),
+             body.account_id, body.yf_symbol.upper(), body.first_entry[:10]),
+        )
         conn.execute(
             "UPDATE guard_overrides SET cleared_at = datetime('now') "
             "WHERE account_id = ? AND yf_symbol = ? AND first_entry = ? AND cleared_at IS NULL",
@@ -2817,7 +2911,6 @@ def create_guard_override(body: GuardOverrideIn):
         )
         # The same decision in the journal that also holds rebalance and
         # stop-level decisions, so "why did I not sell" is one list.
-        import risk_journal
         risk_journal.record(
             conn, kind="STOP", decision="HOLD", reason=body.reason, account_id=body.account_id,
             symbol=body.symbol or body.yf_symbol, yf_symbol=body.yf_symbol,
@@ -3211,7 +3304,7 @@ def _what_if_suggestions(rows: list[dict]) -> list[dict]:
             cap_value = trade_guard.MAX_WEIGHT * total
             target = vol * min(1.0, cap_value / float(r["market_value"]))
             out.append({"key": key, "code": "OVERWEIGHT", "target_volume": round(target, 7),
-                        "text": f"ลดเหลือ {trade_guard.MAX_WEIGHT * 100:.0f}% ของพอร์ต "
+                        "text": f"ลดเหลือ {trade_guard.MAX_WEIGHT * 100:g}% ของพอร์ต "
                                 f"(ตอนนี้ {r['weight_pct']:.1f}%)",
                         "overridden": bool(r.get("override"))})
     return out
@@ -3272,9 +3365,76 @@ def _mc_book_stamp(account_id: Optional[str]) -> str:
             rows += [tuple(r) for r in conn.execute(
                 "SELECT account_id, occ_symbol, ROUND(SUM(quantity), 7) FROM v_option_open_lots "
                 f"WHERE 1 = 1{where} GROUP BY account_id, occ_symbol ORDER BY 1, 2", params)]
-        except Exception:
-            pass                                   # no option tables: stocks alone decide
+        except Exception as exc:
+            # no option tables: stocks alone decide
+            warn_unless_absent(logger, exc, "option lots missing from the Monte Carlo stamp")
     return hashlib.md5(repr(rows).encode()).hexdigest()[:12]
+
+
+def _daily_moves(px: "pd.Series", calendar: "pd.DatetimeIndex") -> np.ndarray:
+    """Simple return of a price series on each day of `calendar`, in its own unit:
+    0 on a day it did not trade, NaN before it was listed."""
+    p = px.dropna().sort_index()
+    p = p.reindex(p.index.union(calendar)).ffill()
+    return (p / p.shift(1) - 1).where(p.shift(1).notna()).reindex(calendar).to_numpy(dtype=float)
+
+
+def _mc_options(lots: list[dict], keep: list[str], close: "pd.DataFrame", calendar: "pd.DatetimeIndex",
+                factor_Z: np.ndarray, base: str, scale: float) -> tuple[Optional[dict], dict[str, float]]:
+    """The open option lots as port_mc prices them along a path, and what stays
+    outside: {symbol: delta notional} of the lots that cannot be priced (no IV, no
+    spot, past expiry), which go on moving like shares.
+
+    Each underlying gets a column in its own currency and each currency one, on the
+    holdings' days."""
+    import option_contract
+    import port_mc
+    import risk_free
+
+    cols: dict[str, int] = {}
+    moves, factors, out = [], [], []
+    linear: dict[str, float] = {}
+    today = date.today()
+
+    def column(key: str, series: "pd.Series", factor: np.ndarray) -> int:
+        if key not in cols:
+            cols[key] = len(moves)
+            moves.append(_daily_moves(series, calendar))
+            factors.append(factor)
+        return cols[key]
+
+    for o in lots:
+        sym = str(o.get("underlying") or "").strip().upper()
+        if sym not in keep:
+            continue
+        ccy = normalize_currency(o.get("currency") or base)
+        try:
+            fx = _fx_close(ccy, base, MC_WINDOW_DAYS) if ccy != base else None
+        except FxHistoryMissing:
+            fx = None                   # not `ok` below: the lot goes by its delta
+        try:
+            expiry = date.fromisoformat(str(o.get("expiry") or "")[:10])
+        except ValueError:
+            expiry = None
+        ok = (expiry is not None and expiry >= today and not o.get("expired") and (ccy == base or fx is not None)
+              and all((o.get(k) or 0) > 0 for k in ("spot", "strike", "implied_volatility", "mark")))
+        if not ok:
+            linear[sym] = linear.get(sym, 0.0) + float(o.get("delta_notional_base") or 0.0)
+            continue
+        j = keep.index(sym)
+        spot_col = column(sym, close[sym], factor_Z[:, j])
+        fx_col = column(f"{ccy}/{base}", fx, np.full(len(calendar), np.nan)) if fx is not None else -1
+        size = float(o["quantity"]) * float(o.get("multiplier") or 100.0)
+        out.append(port_mc.OptionLot(
+            owner=j, spot_col=spot_col, fx_col=fx_col, units=size * convert_amount(1.0, ccy, base) * scale,
+            spot=float(o["spot"]), strike=float(o["strike"]), iv=float(o["implied_volatility"]),
+            mark=float(o["mark"]), is_call=str(o.get("option_type")).lower() == "call",
+            american=option_contract.exercise_style(sym) == option_contract.AMERICAN, expiry=expiry))
+    if not out:
+        return None, linear
+    Z, s2, lr = port_mc.garch_filter(np.column_stack(moves))
+    Z, _ = port_mc.backfill(Z, np.column_stack(factors))
+    return {"lots": out, "Z": Z, "s2": s2, "lr": lr, "rate": risk_free.continuous(), "today": today}, linear
 
 
 def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dict:
@@ -3295,7 +3455,8 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
     try:
         from routers.portfolio_v2 import get_summary
         summ = get_summary(base_currency=base, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("book summary missing from Monte Carlo: %s", exc)
         summ = None
     cash, opt = _risk_extras(account_id, base, summ)
 
@@ -3341,7 +3502,8 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
         e["weight_pct"] = round(100 * value[e["symbol"]] / nav, 2)
         e["symbol"] = label.get(e["symbol"], e["symbol"])
     if not keep:
-        return {"symbols": [], "note": "no price history", "excluded": excluded}
+        why = sorted({e["reason"] for e in excluded if e["reason"].endswith(" rate")})
+        return {"symbols": [], "note": ", ".join(why) or "no price history", "excluded": excluded}
 
     cols = keep + [f for f in extra if f in rets.columns]
     col_of = {c: i for i, c in enumerate(cols)}
@@ -3363,8 +3525,19 @@ def _mc_inputs(account_id: Optional[str], base: str, fresh: bool = False) -> dic
         for acct, vals in by_account.items()
     } if len(by_account) > 1 else {}
 
+    # The options priced along the paths leave the linear book; `exposure` keeps
+    # them as delta, for the weights shown and for ขาลง (bear_paths).
+    options, linear = _mc_options(opt, keep, close, rets.index, factor_Z, base, scale)
+    delta_of = {e["key"]: e["options"] for e in held}
+    repriced = np.array([(delta_of[s] - linear.get(s, 0.0)) if options else 0.0 for s in keep])
+    if options and "options Δ" in groups:
+        left = groups.pop("options Δ") - repriced * scale
+        if np.abs(left).max() > 0.005:
+            groups["options Δ"] = left
+
     out = {
         "symbols": keep, "labels": [label[s] for s in keep],
+        "linear_exposure": (exposure - repriced) * scale, "options": options,
         "factors": [_SIM_FACTOR_LABEL.get(factor_of[s], factor_of[s]) for s in keep],
         "exposure": exposure * scale, "nav": float(nav), "cash": float(cash or 0.0),
         "option_delta_value": float(option_value),
@@ -3412,12 +3585,16 @@ def get_monte_carlo(
         return hit
 
     t0 = time.perf_counter()
+    book = inp["options"]
+    options = book and port_mc.OptionBook(
+        lots=book["lots"], Z=book["Z"], s2_start=book["s2"] if vol == "current" else book["lr"],
+        lr_var=book["lr"], rate=book["rate"], today=book["today"])
     out = port_mc.simulate(
-        inp["exposure"], inp["nav"], inp["Z"],
+        inp["linear_exposure"], inp["nav"], inp["Z"],
         inp["s2"] if vol == "current" else inp["lr"], inp["lr"],
         horizon=horizon, n_paths=n_paths,
         drift_daily=math.log1p(drift_annual_pct / 100) / 252,
-        groups=inp["groups"],
+        groups=inp["groups"], options=options,
     )
     elapsed = (time.perf_counter() - t0) * 1000
 
@@ -3438,6 +3615,8 @@ def get_monte_carlo(
         "account_id": scope or "all", "base_currency": base,
         "nav": round(nav, 2), "cash": round(inp["cash"], 2),
         "option_delta_value": round(inp["option_delta_value"], 2),
+        "option_lots": len(book["lots"]) if book else 0,
+        "option_value": round(sum(o.units * o.mark for o in book["lots"]), 2) if book else 0.0,
         "window_days": inp["window_days"], "window_from": inp["window_from"], "as_of": inp["as_of"],
         "excluded": inp["excluded"], "elapsed_ms": round(elapsed, 1),
     })
@@ -3748,7 +3927,8 @@ def _risk_book(account_id: Optional[str], base_currency: str) -> dict:
     try:
         from routers.portfolio_v2 import get_summary
         summ = get_summary(base_currency=base, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("book summary missing from the risk book: %s", exc)
         summ = None
     cash, opt = _risk_extras(account_id, base, summ)
     lot_values, totals, held = _book_of(positions, opt, cash, base)
@@ -3864,7 +4044,8 @@ def _budget_theses(book: dict) -> dict[str, tuple[str, str, Optional[int]]]:
                 "SELECT id, symbol, title, conviction, status FROM theses "
                 "WHERE deleted_at IS NULL ORDER BY COALESCE(updated_at, created_at) DESC").fetchall()]
             links = conn.execute("SELECT thesis_id, trade_id FROM thesis_links").fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "theses for the risk budget")
         theses, links = [], []
     by_id = {t["id"]: t for t in theses}
     by_symbol: dict[str, dict] = {}
@@ -4136,16 +4317,16 @@ def get_risk_line(
     import nav_pipeline
     import risk_line
 
-    # The deltas POSITIONS shows (its own chain cache), in the key too: when
+    # The deltas and IVs POSITIONS shows (its own chain cache), in the key too: when
     # they move the answer is computed again, so the two pages agree.
-    live = risk_line.live_deltas(account_id)
-    marks = ",".join(f"{k}:{v:.4f}" for k, v in sorted(live.items()))
+    deltas, ivs = risk_line.live_readings(account_id)
+    marks = ",".join(f"{k}:{v:.4f}" for m in (deltas, ivs) for k, v in sorted(m.items()))
     with get_db() as conn:
         key = f"{account_scope.label(account_id)}|{days}|{nav_pipeline.inputs_fingerprint(conn)}|{marks}"
         if not fresh:
             hit = _risk_line_cache.get(key)
             if hit is not None:
                 return hit
-        out = risk_line.build(conn, account_id, days, live_delta=live)
+        out = risk_line.build(conn, account_id, days, live_delta=deltas, live_iv=ivs)
     _risk_line_cache.set(key, out)
     return out

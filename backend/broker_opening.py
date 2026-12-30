@@ -32,6 +32,7 @@ reads and writes; the arithmetic is bt_core::wallet (`book_core.cash_days`).
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -40,6 +41,9 @@ from typing import Iterable, Optional
 import account_scope
 import ledger
 from ledger import D, LedgerError, OPENING_CATEGORY, Z, money, txt
+from absent import warn_unless_absent
+
+logger = logging.getLogger("broker_opening")
 
 CURRENCIES = ("THB", "USD", "USDT")
 #: Entries that only the journal has and that are money put in or taken out,
@@ -65,7 +69,8 @@ def openings(conn, account_ids: Iterable[str]) -> dict[str, list[dict]]:
             f"SELECT * FROM ledger_events e WHERE category = ? AND type <> 'REVERSAL' "
             f"AND account_id IN ({','.join('?' * len(ids))}) AND {_LIVE} ORDER BY trade_date, wallet, created_at, id",
             [OPENING_CATEGORY, *ids]).fetchall()
-    except sqlite3.OperationalError:      # a DB without the journal
+    except sqlite3.OperationalError as exc:  # a DB without the journal
+        warn_unless_absent(logger, exc, "broker openings, none assumed")
         return {}
     out: dict[str, list[dict]] = {}
     for r in rows:

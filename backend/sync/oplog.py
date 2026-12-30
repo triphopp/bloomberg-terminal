@@ -43,6 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import APPEND_ONLY_TABLES, MONEY_TABLES, SYNC_TABLES, TABLE_PK, TOMB_SEP, sync_dir
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -79,17 +80,30 @@ def device_id(db_path: Path | str | None = None) -> str:
         v = f.read_text(encoding="utf-8").strip()
         if v:
             return v
-    except OSError:
+    except FileNotFoundError:
         pass
+    # Any other failure goes up. A new id written over one that could not be read for a
+    # moment would make this machine a stranger to its peers for good.
     host = "".join(ch if ch.isalnum() else "-" for ch in socket.gethostname().lower()).strip("-") or "host"
     v = f"{host}-{uuid.uuid4().hex[:8]}"
     f.write_text(v, encoding="utf-8")
+    logger.info("sync: this machine is %s from now on (%s)", v, f.name)
     return v
 
 
 # ── schema ───────────────────────────────────────────────────────────────────
 def key_expr(prefix: str, pk: list[str]) -> str:
     return " || char(31) || ".join(f"CAST({prefix}.{c} AS TEXT)" for c in pk)
+
+
+def note(table: str, key: str) -> str:
+    """The capture triggers' statement: this row changed. A key already noted is skipped
+    by asking first, not with OR IGNORE: inside an UPSERT's DO UPDATE the outer
+    statement's conflict rule replaces the trigger's own, and one update notes its key
+    twice (the updated_at trigger updates the row again) — so every second save of a row
+    failed (UNIQUE sync_pending, until 2026-12-27)."""
+    return (f"INSERT INTO sync_pending (table_name, row_key) SELECT '{table}', {key} WHERE NOT EXISTS "
+            f"(SELECT 1 FROM sync_pending WHERE table_name = '{table}' AND row_key = {key});")
 
 
 def install(conn: sqlite3.Connection) -> None:
@@ -164,22 +178,22 @@ def install(conn: sqlite3.Connection) -> None:
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_ins AFTER INSERT ON {table} FOR EACH ROW
                 WHEN {guard} BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
+                    {note(table, new_k)}
                 END;""")
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_upd AFTER UPDATE ON {table} FOR EACH ROW
                 WHEN {guard} BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {new_k});
+                    {note(table, new_k)}
                 END;""")
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_updk AFTER UPDATE ON {table} FOR EACH ROW
                 WHEN {guard} AND ({old_k}) IS NOT ({new_k}) BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
+                    {note(table, old_k)}
                 END;""")
             conn.execute(f"""
                 CREATE TRIGGER trg_{table}_oplog_del AFTER DELETE ON {table} FOR EACH ROW
                 WHEN {guard} BEGIN
-                    INSERT OR IGNORE INTO sync_pending (table_name, row_key) VALUES ('{table}', {old_k});
+                    {note(table, old_k)}
                 END;""")
 
 
@@ -699,7 +713,8 @@ def status(conn, device: str, root: Path | None) -> dict:
                 continue
             try:
                 st = json.loads(f.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                warn_unless_absent(logger, exc, "status %s", f.name)
                 continue
             same_ops = st.get("vector") == me["vector"]
             peers.append({

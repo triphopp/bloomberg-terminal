@@ -236,15 +236,24 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
     let base = report_currency(Some(inp.base_currency.as_str()));
     let live = Some(fx.live_usd_thb);
     let in_thb = base == Ccy::THB;
-    let index: HashMap<&str, usize> =
-        inp.accounts.iter().enumerate().map(|(i, a)| (a.id.as_str(), i)).collect();
+    let index: HashMap<&str, usize> = inp
+        .accounts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.id.as_str(), i))
+        .collect();
     let mut sums = vec![Sums::default(); inp.accounts.len()];
     let year = inp.year_start.as_str();
 
     for row in &inp.closed {
-        let Some(&i) = index.get(row.account_id.as_str()) else { continue };
+        let Some(&i) = index.get(row.account_id.as_str()) else {
+            continue;
+        };
         let own = report_currency(Some(text(row.acc_currency.as_deref()).unwrap_or("USD")));
-        let (a, b) = (fx.realized_pnl_in_report(row, own), fx.realized_pnl_in_report(row, base));
+        let (a, b) = (
+            fx.realized_pnl_in_report(row, own),
+            fx.realized_pnl_in_report(row, base),
+        );
         let (ea, eb) = (
             fx.realized_economic_pnl_in_report(row, own),
             fx.realized_economic_pnl_in_report(row, base),
@@ -265,12 +274,17 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
         }
     }
     for row in inp.closed.iter().chain(&inp.open) {
-        let Some(&i) = index.get(row.account_id.as_str()) else { continue };
+        let Some(&i) = index.get(row.account_id.as_str()) else {
+            continue;
+        };
         if row.fee_entry.unwrap_or(0.0) == 0.0 {
             continue;
         }
         let own = report_currency(Some(text(row.acc_currency.as_deref()).unwrap_or("USD")));
-        let (a, b) = (fx.entry_fee_in_report(row, own), fx.entry_fee_in_report(row, base));
+        let (a, b) = (
+            fx.entry_fee_in_report(row, own),
+            fx.entry_fee_in_report(row, base),
+        );
         let s = &mut sums[i];
         s.fees += b;
         s.pnl_a -= a;
@@ -288,15 +302,23 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
         }
     }
     for row in &inp.open {
-        let Some(&i) = index.get(row.account_id.as_str()) else { continue };
+        let Some(&i) = index.get(row.account_id.as_str()) else {
+            continue;
+        };
         sums[i].open_cost += fx.trade_value_in_report(row, row.cost_native(), base, When::Entry);
         if !in_thb {
-            sums[i].cash_thb -= fx.trade_value_in_report(row, row.cost_native(), Ccy::THB, When::Entry);
+            sums[i].cash_thb -=
+                fx.trade_value_in_report(row, row.cost_native(), Ccy::THB, When::Entry);
         }
     }
     for d in &inp.dividends {
-        let Some(&i) = index.get(d.account_id.as_str()) else { continue };
-        let own = d.value_in(normalize_currency(d.acc_currency.as_deref()).unwrap_or(Ccy::THB), fx);
+        let Some(&i) = index.get(d.account_id.as_str()) else {
+            continue;
+        };
+        let own = d.value_in(
+            normalize_currency(d.acc_currency.as_deref()).unwrap_or(Ccy::THB),
+            fx,
+        );
         let value = d.value_in(base, fx);
         let s = &mut sums[i];
         if d.received_by(&inp.today) {
@@ -311,12 +333,20 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
         }
     }
     for a in &inp.adjustments {
-        let Some(&i) = index.get(a.account_id.as_str()) else { continue };
+        let Some(&i) = index.get(a.account_id.as_str()) else {
+            continue;
+        };
         let ccy = normalize_currency(a.currency.as_deref()).unwrap_or(Ccy::THB);
         // In THB at the rate of its own day: what the dollar did since is `cash_fx`, and
         // today's rate here would count that move twice.
         let day = a.date.as_deref().map(first10).filter(|d| !d.is_empty());
-        let thb = fx.convert_amount(a.amount, ccy, Ccy::THB, day, if day.is_some() { None } else { live });
+        let thb = fx.convert_amount(
+            a.amount,
+            ccy,
+            Ccy::THB,
+            day,
+            if day.is_some() { None } else { live },
+        );
         if in_thb {
             sums[i].adj += thb;
         } else {
@@ -329,7 +359,9 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
         }
     }
     for o in &inp.options_open {
-        let Some(&i) = index.get(o.account_id.as_str()) else { continue };
+        let Some(&i) = index.get(o.account_id.as_str()) else {
+            continue;
+        };
         let s = &mut sums[i];
         s.opt_mv += o.market_value_base;
         s.opt_cost += o.cost_basis_base;
@@ -338,16 +370,27 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
         s.opt_count += 1;
         if !in_thb {
             let ccy = normalize_currency(o.currency.as_deref()).unwrap_or(Ccy::USD);
-            let day = o.entry_date.as_deref().map(first10).filter(|d| !d.is_empty());
+            let day = o
+                .entry_date
+                .as_deref()
+                .map(first10)
+                .filter(|d| !d.is_empty());
             s.cash_thb -= fx.convert_amount(o.cost_native, ccy, Ccy::THB, day, None);
         }
     }
     for o in &inp.options_closed {
-        let Some(&i) = index.get(o.account_id.as_str()) else { continue };
+        let Some(&i) = index.get(o.account_id.as_str()) else {
+            continue;
+        };
         let Some(pnl) = o.realized_pnl else { continue };
         let ccy = normalize_currency(Some(o.currency.as_str())).unwrap_or(Ccy::USD);
         let own = report_currency(inp.accounts[i].currency.as_deref());
-        let day = |v: &Option<String>| v.as_deref().map(first10).filter(|d| !d.is_empty()).map(str::to_string);
+        let day = |v: &Option<String>| {
+            v.as_deref()
+                .map(first10)
+                .filter(|d| !d.is_empty())
+                .map(str::to_string)
+        };
         let date = day(&o.exit_date).or_else(|| day(&o.expiry));
         let b = fx.convert_amount(pnl, ccy, base, date.as_deref(), None);
         let a = fx.convert_amount(pnl, ccy, own, date.as_deref(), None);
@@ -473,7 +516,10 @@ pub fn summarize(inp: &SummaryInput, fx: &FxTable) -> SummaryOut {
     // Until every account has been reconciled once, the cash is a guess.
     t.cash_is_estimate = sums.is_empty() || sums.iter().any(|s| s.adj_last.is_none());
     t.global_win_rate = win_rate(all_wins, all_closed);
-    SummaryOut { accounts, totals: t }
+    SummaryOut {
+        accounts,
+        totals: t,
+    }
 }
 
 fn win_rate(wins: i64, closed: i64) -> f64 {

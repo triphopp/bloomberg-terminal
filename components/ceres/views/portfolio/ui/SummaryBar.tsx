@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { type Colors, fmtAmt, pnlColor } from "../helpers";
 import { CashReconcileModal } from "../modals/CashReconcileModal";
+import { rateNote } from "../rate-note";
 import type { Summary } from "../types";
 import { useLedgerAccounts } from "./ledger-client";
 
@@ -151,6 +152,14 @@ export function SummaryBar({
  * summary bar to sit by REFRESH). The lit symbol is the display currency, the dim
  * one is where a click — or Y — takes you.
  */
+/** One line over the page when its dollar amounts rest on a rate that is not today's:
+ *  Yahoo did not answer (backend/portfolio_currency.py). Nothing while the rate is live. */
+export function RateNote({ summary }: { summary: Summary | null }) {
+  const text = rateNote(summary);
+  if (!text) return null;
+  return <div className="shrink-0 px-3 py-1 text-[10px] font-mono text-bb-warn">{text}</div>;
+}
+
 export function CurrencyToggle({
   currency,
   thbPerUsd,

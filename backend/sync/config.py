@@ -5,6 +5,7 @@ Intentionally imports nothing from `db` so it can be imported by `db.py` itself
 (the schema migration needs SYNC_TABLES).
 """
 import glob
+import logging
 import os
 import re
 import socket
@@ -44,6 +45,8 @@ SYNC_TABLES: list[tuple[str, list[str]]] = [
     # event, so a merge is a union.
     ("loans",                   ["id"]),
     ("loan_events",             ["id"]),
+    # Money kept back for the loans: append-only (below), undone by another row.
+    ("reserve_moves",           ["id"]),
     ("broker_statements",        ["id"]),  # cited, versioned broker evidence
     ("broker_executions",         ["id"]),  # cited broker fills; no implied cash/wallet
     # Ledger v2 (plans/port-ledger-v2.md). Journal + period closes are
@@ -174,7 +177,8 @@ SYNC_TABLES: list[tuple[str, list[str]]] = [
     # Read marks (routers/reads.py): one head row per thing the user has looked
     # at; marking again moves seen_at, so LWW keeps the later look.
     ("read_marks",               ["target_type", "target_id"]),   # composite PK
-    # Indicator series (backend/series_sources). `series_meta` is a head row
+    # Indicator series: nothing records them since 2026-12-27 (the DATA tab is gone);
+    # the rows stay, TRACK still shows them. `series_meta` is a head row
     # like `theses` — a label or sort order is edited in place, so field-level
     # LWW. `series_points` is one published number on one day, keyed naturally,
     # which makes a merge a union: two devices recording the same day agree, and
@@ -231,7 +235,7 @@ TABLE_PK: dict[str, list[str]] = {t: pk for t, pk in SYNC_TABLES}
 # trigger (it is an UPDATE, which the append-only trigger aborts), no
 # tombstones, and a peer row that differs from ours under the same key is a
 # conflict to review, never an overwrite.
-APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_close"})
+APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_close", "reserve_moves"})
 
 # Tables holding real money. A delete only beats a concurrent edit here when it
 # is STRICTLY newer — on a same-timestamp tie the row survives and is reported as
@@ -239,7 +243,7 @@ APPEND_ONLY_TABLES: frozenset[str] = frozenset({"ledger_events", "ledger_period_
 # deleted trade is silent and gone. Everything else keeps delete-wins-on-tie.
 MONEY_TABLES: frozenset[str] = frozenset({
     "transactions", "trades", "cash_ledger", "cash_adjustments", "broker_statements",
-    "broker_executions", "dividends", "subscriptions", "loans", "loan_events",
+    "broker_executions", "dividends", "subscriptions", "loans", "loan_events", "reserve_moves",
     "option_trades", "option_trade_matches", "trade_fee_items",
     "portfolio_accounts", "position_cost_overrides",
     "ledger_events", "ledger_period_close", "ledger_wallets",
@@ -316,6 +320,9 @@ def _gdrive_roots() -> list[Path]:
     return out
 
 
+_refused: set[str] = set()      # folders already named in the log: this runs on every ask
+
+
 def _autodetect_dir() -> Path | None:
     """Find (or create) '<Google Drive>/My Drive/<FOLDER_NAME>'. Returns None if
     no Google Drive root is present on this machine."""
@@ -325,8 +332,12 @@ def _autodetect_dir() -> Path | None:
         target = root / FOLDER_NAME
         try:
             target.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except OSError as exc:
+            if str(target) not in _refused:
+                _refused.add(str(target))
+                logging.getLogger(__name__).warning("sync: %s cannot be used: %s", target, exc)
             continue
+        _refused.discard(str(target))
         return target
     return None
 

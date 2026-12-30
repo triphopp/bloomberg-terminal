@@ -131,12 +131,20 @@ pub fn subscriptions(inp: &SubscriptionsInput, fx: &FxTable) -> SubscriptionsOut
 
     for s in &inp.items {
         let ccy = normalize_currency(Some(s.currency.as_str())).unwrap_or(Ccy::THB);
-        let to_thb = |price: f64, day: &str| fx.convert_amount(price, ccy, Ccy::THB, Some(day), None);
+        let to_thb =
+            |price: f64, day: &str| fx.convert_amount(price, ccy, Ccy::THB, Some(day), None);
         let start = first10(&s.start);
         let once = s.cycle_months == 0;
         let cycle = s.cycle_months.max(1);
-        let term = s.months.filter(|_| !once).and_then(|m| add_months(start, m));
-        let cancelled = s.cancelled_on.as_deref().map(first10).filter(|d| !once && !d.is_empty());
+        let term = s
+            .months
+            .filter(|_| !once)
+            .and_then(|m| add_months(start, m));
+        let cancelled = s
+            .cancelled_on
+            .as_deref()
+            .map(first10)
+            .filter(|d| !once && !d.is_empty());
 
         let (mut charges, mut paid, mut this_year) = (0, 0_i64, 0_i64);
         let mut next: Option<String> = None;
@@ -144,7 +152,9 @@ pub fn subscriptions(inp: &SubscriptionsInput, fx: &FxTable) -> SubscriptionsOut
         let mut renew_on: Option<String> = None;
         let mut can_resume = false;
         for k in 0..if once { 1 } else { MAX_CHARGES } {
-            let Some(day) = add_months(start, k * cycle) else { break };
+            let Some(day) = add_months(start, k * cycle) else {
+                break;
+            };
             if let Some(end) = term.as_deref().filter(|end| day.as_str() >= *end) {
                 usable_until = Some(end.to_string());
                 can_resume = cancelled.is_some();
@@ -158,7 +168,11 @@ pub fn subscriptions(inp: &SubscriptionsInput, fx: &FxTable) -> SubscriptionsOut
             }
             if let Some((lo, hi)) = &inp.window {
                 if day.as_str() >= first10(lo) && day.as_str() <= first10(hi) {
-                    window.push(Charge { id: s.id.clone(), price: price_on(&s.prices, &day), date: day.clone() });
+                    window.push(Charge {
+                        id: s.id.clone(),
+                        price: price_on(&s.prices, &day),
+                        date: day.clone(),
+                    });
                 }
             }
             if day.as_str() <= today {
@@ -174,7 +188,11 @@ pub fn subscriptions(inp: &SubscriptionsInput, fx: &FxTable) -> SubscriptionsOut
                 next = Some(day.clone());
             }
             // Past today only the window still has something to read.
-            if !inp.window.as_ref().is_some_and(|(_, hi)| day.as_str() < first10(hi)) {
+            if !inp
+                .window
+                .as_ref()
+                .is_some_and(|(_, hi)| day.as_str() < first10(hi))
+            {
                 break;
             }
         }
@@ -195,7 +213,11 @@ pub fn subscriptions(inp: &SubscriptionsInput, fx: &FxTable) -> SubscriptionsOut
             "active"
         };
         let price = price_on(&s.prices, today);
-        let per_month = if status == "active" { to_thb(price, today) / cycle as f64 } else { 0.0 };
+        let per_month = if status == "active" {
+            to_thb(price, today) / cycle as f64
+        } else {
+            0.0
+        };
         if status == "active" {
             active += 1;
         }
@@ -212,7 +234,10 @@ pub fn subscriptions(inp: &SubscriptionsInput, fx: &FxTable) -> SubscriptionsOut
             paid_this_year_thb: baht(this_year),
             per_month_thb: baht(satang(per_month)),
             next_price: ahead.map(|d| price_on(&s.prices, d)),
-            days_left: ahead.and_then(parse_iso).zip(parse_iso(today)).map(|(a, b)| a - b),
+            days_left: ahead
+                .and_then(parse_iso)
+                .zip(parse_iso(today))
+                .map(|(a, b)| a - b),
             next_date: next,
             renew_on,
             usable_until,
@@ -245,13 +270,20 @@ mod tests {
             start: start.into(),
             months: None,
             cancelled_on: None,
-            prices: vec![Price { from: start.into(), price }],
+            prices: vec![Price {
+                from: start.into(),
+                price,
+            }],
         }
     }
 
     fn one(s: Subscription, today: &str) -> SubscriptionCost {
         let fx = FxTable::new(Vec::new(), 32.5);
-        let inp = SubscriptionsInput { today: today.into(), items: vec![s], window: None };
+        let inp = SubscriptionsInput {
+            today: today.into(),
+            items: vec![s],
+            window: None,
+        };
         subscriptions(&inp, &fx).items.remove(0)
     }
 
@@ -266,9 +298,15 @@ mod tests {
         let mut s = item("2026-01-10", 1, 100.0);
         s.months = Some(3);
         let r = one(s.clone(), "2026-03-20");
-        assert_eq!((r.status, r.charges, r.next_date.as_deref()), ("active", 3, None));
+        assert_eq!(
+            (r.status, r.charges, r.next_date.as_deref()),
+            ("active", 3, None)
+        );
         assert_eq!(r.usable_until.as_deref(), Some("2026-04-10"));
-        assert_eq!((r.renew_on.as_deref(), r.next_price, r.days_left), (Some("2026-04-10"), Some(100.0), Some(21)));
+        assert_eq!(
+            (r.renew_on.as_deref(), r.next_price, r.days_left),
+            (Some("2026-04-10"), Some(100.0), Some(21))
+        );
         assert_eq!(one(s, "2026-04-10").status, "ended");
     }
 
@@ -288,16 +326,25 @@ mod tests {
     #[test]
     fn paid_once_is_one_charge_and_no_monthly_cost() {
         let r = one(item("2026-01-10", 0, 900.0), "2026-06-01");
-        assert_eq!((r.status, r.charges, r.paid_thb, r.per_month_thb), ("paid", 1, 900.0, 0.0));
+        assert_eq!(
+            (r.status, r.charges, r.paid_thb, r.per_month_thb),
+            ("paid", 1, 900.0, 0.0)
+        );
         assert_eq!((r.next_date, r.usable_until), (None, None));
         let r = one(item("2026-01-10", 0, 900.0), "2026-01-01");
-        assert_eq!((r.status, r.charges, r.next_date.as_deref()), ("upcoming", 0, Some("2026-01-10")));
+        assert_eq!(
+            (r.status, r.charges, r.next_date.as_deref()),
+            ("upcoming", 0, Some("2026-01-10"))
+        );
     }
 
     #[test]
     fn a_price_rise_leaves_what_was_paid() {
         let mut s = item("2026-01-10", 1, 100.0);
-        s.prices.push(Price { from: "2026-03-10".into(), price: 150.0 });
+        s.prices.push(Price {
+            from: "2026-03-10".into(),
+            price: 150.0,
+        });
         assert_eq!(one(s, "2026-03-10").paid_thb, 350.0);
     }
 }

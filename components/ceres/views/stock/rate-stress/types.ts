@@ -19,6 +19,8 @@ export interface Exposure {
     capital_leases: number | null;
     cash: number | null;
     net_debt: number | null;
+    /** Quarter end the balance sheet is from. */
+    as_of?: string | null;
     source: string;
   };
   income: {
@@ -26,8 +28,13 @@ export interface Exposure {
     ebit: number | null;
     icr: number | null;
     tax_rate: number | null;
+    as_of?: string | null;
+    /** TTM = Yahoo's trailing year, 4Q = the last four quarters added, FY = fiscal year. */
+    basis?: "TTM" | "4Q" | "FY";
     source: string;
   };
+  /** xbrl = the maturity buckets the issuer filed; bonds = its bonds listed on DEBT, by due date. */
+  ladder_source?: "xbrl" | "bonds" | null;
   ladder: Record<string, Sourced | null>;
   ladder_total: number | null;
   /** Share of total debt the filed maturity buckets account for — data quality,

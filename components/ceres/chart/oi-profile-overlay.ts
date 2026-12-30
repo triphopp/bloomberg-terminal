@@ -15,8 +15,12 @@
  *     on SPY is hundreds of strikes) — nothing is dropped, rows never overlap.
  *   - The three largest call and put rows in view carry their count; MAX (most
  *     contracts), C (most calls) and P (most puts) are tagged with their strike
- *     left of the strip, and their lines run faintly across the price pane and
- *     through the VP strip, so the volume traded at an OI pile reads on one line.
+ *     left of the strip, and their lines run across the price pane and through the
+ *     VP strip, so the volume traded at an OI pile reads on one line.
+ *   - A line is SOLID where the open interest is high: the MAX strike, and a C / P
+ *     strike holding at least HIGH_OI_SHARE of its contracts (2026-12-27). Dashed and
+ *     fainter = the most calls / puts, but a small pile beside MAX. Judged over the
+ *     whole window, not the rows in view, so panning never changes a line.
  *   - With VP on, the OI strip sits left of the VP strip on one shared backdrop
  *     (it is pushed before the composite VP, so VP's bars paint over it). The
  *     backdrop is half-clear: the last candles under it stay visible.
@@ -263,18 +267,36 @@ export interface OiLevelTag {
   /** "MAX", "C", "P", or joined ("MAX·C") when they share a strike. */
   label: string;
   kind: "max" | "call" | "put";
+  /** Open interest is high here (`isHighOi`): the line is drawn solid. */
+  high: boolean;
+}
+
+/** Share of the MAX strike's contracts (calls + puts) from which a strike counts as high. */
+export const HIGH_OI_SHARE = 2 / 3;
+
+/** Whether `strike` holds at least HIGH_OI_SHARE of the contracts of the MAX strike. */
+export function isHighOi(
+  profile: Pick<OiProfile, "strikes" | "maxOiStrike">,
+  strike: number
+): boolean {
+  const total = (k: number | null) => {
+    const row = profile.strikes.find((s) => s.strike === k);
+    return row ? row.callOi + row.putOi : 0;
+  };
+  const max = total(profile.maxOiStrike);
+  return max > 0 && total(strike) >= max * HIGH_OI_SHARE;
 }
 
 /** MAX / C / P, one tag per strike: a strike that is two of them carries both names. */
 export function oiLevelTags(
-  profile: Pick<OiProfile, "maxOiStrike" | "callMaxStrike" | "putMaxStrike">
+  profile: Pick<OiProfile, "strikes" | "maxOiStrike" | "callMaxStrike" | "putMaxStrike">
 ): OiLevelTag[] {
   const out: OiLevelTag[] = [];
   const add = (k: number | null, name: string, kind: OiLevelTag["kind"]) => {
     if (k == null) return;
     const same = out.find((t) => t.strike === k);
     if (same) same.label = `${same.label}·${name}`;
-    else out.push({ strike: k, label: name, kind });
+    else out.push({ strike: k, label: name, kind, high: isHighOi(profile, k) });
   };
   add(profile.maxOiStrike, "MAX", "max");
   add(profile.callMaxStrike, "C", "call");
@@ -341,19 +363,20 @@ interface DrawArgs {
   options: OiOverlayOptions;
 }
 
-/** A faint MAX / C / P line across the pane, left of `left` and right of `right`. */
+/** A MAX / C / P line across the pane, left of `left` and right of `right`; solid = high OI. */
 function paneLine(
   ctx: CanvasRenderingContext2D,
   y: number,
   left: number,
   right: number,
   width: number,
-  color: string
+  color: string,
+  high: boolean
 ) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
-  ctx.globalAlpha = 0.35;
-  ctx.setLineDash([4, 4]);
+  ctx.globalAlpha = high ? 0.7 : 0.35;
+  ctx.setLineDash(high ? [] : [4, 4]);
   ctx.beginPath();
   ctx.moveTo(0, y);
   ctx.lineTo(left - 2, y);
@@ -460,8 +483,8 @@ function drawWide({ ctx, series, data, isDark, rect, profile, status, options }:
     for (const b of topBins(bins, "put")) label(b, "put");
   }
 
-  // MAX / C / P: faint line across the pane (and through VP), a solid one across
-  // the strip, and a tag with the strike just left of the strip.
+  // MAX / C / P: a line across the pane (and through VP) and across the strip, solid
+  // where the open interest is high and dashed where it is not, and a tag with the strike just left of the strip.
   const colorOf = (kind: OiLevelTag["kind"]) =>
     kind === "max" ? pal.max : kind === "call" ? pal.callText : pal.putText;
   const placed: number[] = [];
@@ -469,10 +492,10 @@ function drawWide({ ctx, series, data, isDark, rect, profile, status, options }:
     const y = series.priceToCoordinate(t.strike);
     if (y == null || !Number.isFinite(y) || y < HEADER || y > rect.height) continue;
     const color = colorOf(t.kind);
-    if (options.lines) paneLine(ctx, y, left, right, rect.width, color);
+    if (options.lines) paneLine(ctx, y, left, right, rect.width, color, t.high);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
-    ctx.setLineDash([3, 2]);
+    ctx.setLineDash(t.high ? [] : [3, 2]);
     ctx.beginPath();
     ctx.moveTo(left, y);
     ctx.lineTo(right, y);
@@ -544,7 +567,7 @@ function drawWide({ ctx, series, data, isDark, rect, profile, status, options }:
 
 /**
  * SLIM: the first strip (2026-12-11) with today's data — one stacked bar per row,
- * puts nearest the price scale, calls left of them; MAX dashed line + its count,
+ * puts nearest the price scale, calls left of them; MAX line + its count,
  * C / P ticks; no backdrop, 7 px type. The part past `nearDte` pale, as in WIDE.
  */
 function drawSlim({ ctx, series, data, isDark, rect, profile, status, options }: DrawArgs) {
@@ -626,15 +649,13 @@ function drawSlim({ ctx, series, data, isDark, rect, profile, status, options }:
   };
   const maxY = markY(profile.maxOiStrike);
   if (maxY != null && profile.maxOiStrike != null) {
-    if (options.lines) paneLine(ctx, maxY, left, right, rect.width, maxColor);
+    if (options.lines) paneLine(ctx, maxY, left, right, rect.width, maxColor, true);
     ctx.strokeStyle = maxColor;
     ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(left, maxY);
     ctx.lineTo(right, maxY);
     ctx.stroke();
-    ctx.setLineDash([]);
     ctx.font = "bold 7px monospace";
     ctx.fillStyle = maxColor;
     ctx.fillText(`MAX ${fmtPriceStd(profile.maxOiStrike)}`, left + 1, maxY - 2);
@@ -647,9 +668,9 @@ function drawSlim({ ctx, series, data, isDark, rect, profile, status, options }:
   // C / P — the most calls / puts: a tick and a letter at the strip's left edge.
   const tick = (k: number | null, letter: string, color: string) => {
     const y = markY(k);
-    if (y == null) return;
+    if (y == null || k == null) return;
     if (options.lines && k !== profile.maxOiStrike) {
-      paneLine(ctx, y, left, right, rect.width, color);
+      paneLine(ctx, y, left, right, rect.width, color, isHighOi(profile, k));
     }
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;

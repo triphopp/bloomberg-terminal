@@ -7,6 +7,7 @@ DELETE /api/alerts/regime/clear — clear expired events
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,8 @@ from fastapi import APIRouter, Query
 
 from cache import TTLCache
 from db import get_db
+
+logger = logging.getLogger("alerts")
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
@@ -36,7 +39,7 @@ def _get_current_regime_label() -> Optional[str]:
         result = get_calibrated(period="3m")   # explicit — Query default won't resolve
         return result.get("corr", {}).get("label")
     except Exception as e:
-        print(f"[alerts] regime fetch error: {e}")
+        logger.warning(f"regime fetch error: {e}")
         return None
 
 
@@ -120,7 +123,7 @@ def _get_active_regime_alerts() -> list[dict]:
             })
         return alerts
     except Exception as e:
-        print(f"[alerts] regime DB error: {e}")
+        logger.warning(f"regime DB error: {e}")
         return []
 
 

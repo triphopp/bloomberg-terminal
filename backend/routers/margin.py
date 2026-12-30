@@ -107,10 +107,7 @@ def put_settings(body: MarginSettingsIn):
         acc = _account_exists(conn, body.scope, body.account_id)
         if not acc:
             raise HTTPException(404, "Account not found")
-        # UPDATE-then-INSERT, not an UPSERT: an UPSERT's conflict policy
-        # overrides the `INSERT OR IGNORE INTO sync_pending` inside the op-log
-        # capture triggers (sync/oplog.py), so the second save of a row still
-        # pending flush failed with UNIQUE(sync_pending) — reports/sqlite-upsert-oplog-risk-report.md.
+        # UPDATE-then-INSERT: until 2026-12-27 an UPSERT failed here (sync/oplog.py `note`).
         vals = (int(body.enabled), body.maint_long, body.maint_short, body.initial,
                 json.dumps(overrides), json.dumps(merged))
         cur = conn.execute(

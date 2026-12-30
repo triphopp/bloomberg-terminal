@@ -386,7 +386,8 @@ def test_a_422_symbol_is_not_retried_again_today(env, monkeypatch):
 
     monkeypatch.setattr("routers.options.record_snapshot_now", fake)
 
-    env["iv"].run_once()
+    first = env["iv"].run_once()
+    assert (first["failed"], first["noQuote"]) == (0, 1)     # a dead chain is not a failed request
     env["iv"].run_once()
     env["iv"].run_once()
     assert calls == ["THINLY"]

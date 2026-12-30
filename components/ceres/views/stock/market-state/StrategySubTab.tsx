@@ -125,9 +125,7 @@ export function StrategySubTab({
           style={{ color: colors.textDimmed }}
         >
           Measured on this symbol's own bars in this state — not a rule table, and not a backtest:
-          no costs, no sizing, no entry rule. The STRATEGY FIT tab answers the same question
-          unconditionally, over the whole sample; this one conditions on the state the symbol is in
-          right now.
+          no costs, no sizing, no entry rule. It conditions on the state the symbol is in right now.
         </div>
       </div>
 

@@ -38,6 +38,14 @@ export const askArchiveNoteAtom = atom<string | null>(null);
 export const askDraftTextAtom = atom("");
 /** A question is being answered (the header icon shows it too). */
 export const askBusyAtom = atom(false);
+/** Something here would not survive a reload: an answer on its way, a question not sent, a temporary chat. */
+export const askUnsavedAtom = atom(
+  (get) =>
+    get(askBusyAtom) ||
+    get(askDraftTextAtom).trim() !== "" ||
+    get(askDraftImagesAtom).length > 0 ||
+    (get(askTemporaryAtom) && get(askMessageCountAtom) > 0)
+);
 
 /** Provider + model picked in MODEL ▸ (localStorage). The API key is never here. */
 export const askChoiceAtom = atomWithStorage<AskChoice>(
@@ -92,3 +100,10 @@ export const toggleAskAtom = atom(null, (get, set) => {
 
 /** What the page on screen says about itself — set with useAskContext(). */
 export const askPageContextAtom = atom<AskPageContext | null>(null);
+
+/** ASK → MODEL, from anywhere (SETTINGS). HISTORY shares its place, so it shuts. */
+export const openAskSettingsAtom = atom(null, (_get, set) => {
+  set(askHistoryOpenAtom, false);
+  set(askSettingsOpenAtom, true);
+  set(askOpenAtom, true);
+});

@@ -17,6 +17,7 @@ backend restart during an outage still has something to serve.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from pathlib import Path
@@ -25,6 +26,8 @@ from typing import Any, Callable
 import pandas as pd
 
 import upstream_health
+
+logger = logging.getLogger("last_good")
 
 #: Older than this, a last-good dataset is not served — NO DATA is more honest.
 MAX_AGE_S = 36 * 3600
@@ -62,7 +65,7 @@ def remember(key: str, value: Any) -> Any:
             DIR.mkdir(exist_ok=True)
             value.to_pickle(DIR / f"{key}.pkl")
         except Exception as exc:
-            print(f"[last_good] could not persist {key}: {type(exc).__name__}")
+            logger.warning(f"could not persist {key}: {type(exc).__name__}")
     return value
 
 
@@ -79,7 +82,7 @@ def recall(key: str, label: str | None = None, source: str | None = None) -> tup
                 with _lock:
                     _store.setdefault(key, hit)
         except Exception as exc:
-            print(f"[last_good] could not read {f.name}: {type(exc).__name__}")
+            logger.warning(f"could not read {f.name}: {type(exc).__name__}")
     if hit is None:
         return None, None
     age = time.time() - hit[0]

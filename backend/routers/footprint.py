@@ -12,6 +12,7 @@ Two sources, two costs:
 Only available for cryptocurrency pairs that exist on Binance.
 """
 import concurrent.futures
+import logging
 import math
 import statistics
 import threading
@@ -24,6 +25,8 @@ from fastapi import APIRouter, HTTPException, Query
 from api_schemas import FootprintOut
 from cache import TTLCache
 from config import BINANCE_API_KEY
+
+logger = logging.getLogger("footprint")
 
 router = APIRouter()
 
@@ -359,8 +362,8 @@ def crypto_footprint(
     except HTTPException:
         raise
     except requests.exceptions.RequestException as exc:
-        print(f"[footprint] Binance API error for {bn_symbol}: {exc}")
+        logger.warning(f"Binance API error for {bn_symbol}: {exc}")
         raise HTTPException(502, f"Binance API error: {exc}")
     except Exception as exc:
-        print(f"[footprint] {bn_symbol}: {exc}")
+        logger.warning(f"{bn_symbol}: {exc}")
         raise HTTPException(500, str(exc))

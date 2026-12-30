@@ -9,6 +9,7 @@ GET /api/fear-greed/history  — historical series (15-min cache)
 """
 from __future__ import annotations
 
+import logging
 import math
 from datetime import datetime, timezone
 from typing import Optional
@@ -18,6 +19,8 @@ from fastapi import APIRouter, Query
 
 import rolling_stats
 from cache import TTLCache
+
+logger = logging.getLogger("fear_greed")
 
 router = APIRouter(prefix="/api/fear-greed", tags=["fear-greed"])
 
@@ -82,7 +85,7 @@ def _fetch_cnn() -> dict | None:
         if r.ok:
             return r.json()
     except Exception as e:
-        print(f"[fear-greed] CNN fetch error: {e}")
+        logger.warning(f"CNN fetch error: {e}")
     return None
 
 
@@ -177,7 +180,7 @@ def _synthetic_current() -> dict:
         )
         v = float(composite.rolling(3, min_periods=1).mean().dropna().iloc[-1])
     except Exception as e:
-        print(f"[fear-greed] synthetic error: {e}")
+        logger.warning(f"synthetic error: {e}")
         v = 50.0
 
     return {
@@ -235,7 +238,7 @@ def _synthetic_history(period: str = "1y") -> list[dict]:
             result.append({"time": date.strftime("%Y-%m-%d"), "value": val, "zone": _zone_from_value(val)})
         return result
     except Exception as e:
-        print(f"[fear-greed] synthetic history error: {e}")
+        logger.warning(f"synthetic history error: {e}")
         return []
 
 

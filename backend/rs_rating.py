@@ -92,6 +92,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +293,8 @@ def parse_members(content: bytes) -> dict:
 def load_members() -> Optional[dict]:
     try:
         return json.loads((root() / "members.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "members file unreadable")
         return None
 
 
@@ -410,7 +412,8 @@ def fetch_metadata(pause: float = SCREEN_PAUSE_S) -> dict[str, dict]:
 def load_meta() -> Optional[dict]:
     try:
         return json.loads((root() / "meta.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "meta file unreadable")
         return None
 
 
@@ -760,7 +763,8 @@ def load_session(session: Optional[str] = None, market: str = "US") -> Optional[
             return hit[1]
     try:
         doc = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
-    except (OSError, ValueError, EOFError):
+    except (OSError, ValueError, EOFError) as exc:
+        warn_unless_absent(logger, exc, "session unreadable %s", path.name)
         return None
     doc["_by_symbol"] = {r["symbol"]: r for r in doc.get("rows", [])}
     doc["_by_industry"] = {t["industry"]: t for t in doc.get("industries", [])}
@@ -794,7 +798,8 @@ def prune(keep: int = KEEP_FILES, market: str = "US") -> int:
 def read_claim(session: str, market: str = "US") -> Optional[dict]:
     try:
         return json.loads((root(market) / f"{session}.claim").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "rs-rating: claim of %s not read", session)
         return None
 
 

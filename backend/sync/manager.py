@@ -23,6 +23,7 @@ from .merge import merge_snapshots
 from .restore import restore
 from .snapshot import compute_hash, export_snapshot, read_snapshot, write_json
 from .files import live_slugs, pull_files, push_files
+from absent import warn_unless_absent
 
 logger = logging.getLogger("sync")
 
@@ -58,7 +59,8 @@ def _load_state() -> dict:
         try:
             with open(path, encoding="utf-8") as f:
                 return json.load(f)   # legacy read-through: keeps last_push_hash
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            warn_unless_absent(logger, exc, "state unreadable %s", path)
             continue
     return {}
 
@@ -81,7 +83,8 @@ def _load_base() -> dict | None:
     try:
         with open(_sidecar("base"), encoding="utf-8") as f:
             return json.load(f)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        warn_unless_absent(logger, exc, "merge base unreadable, last write wins")
         return None  # first run → merge degrades to plain LWW
 
 
@@ -214,7 +217,8 @@ def push() -> dict:
             try:
                 with open(d["manifest"], encoding="utf-8") as f:
                     manifest = json.load(f)
-            except (OSError, json.JSONDecodeError):
+            except (OSError, json.JSONDecodeError) as exc:
+                warn_unless_absent(logger, exc, "manifest unreadable, the other machines' entries are written over")
                 manifest = {}
         manifest.setdefault("schema_ver", cfg.SCHEMA_VER)
         manifest.setdefault("devices", {})
@@ -277,7 +281,7 @@ def _debounced_push() -> None:
     try:
         push()  # no-op when the content hash is unchanged
     except Exception as e:
-        logger.debug("debounced push skipped: %s", e)
+        logger.warning("sync: push after a write failed: %s", e)
 
 
 def sync_startup() -> dict:
@@ -335,7 +339,8 @@ def _peer_fingerprint() -> str | None:
     try:
         with open(d["manifest"], encoding="utf-8") as f:
             manifest = json.load(f)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        warn_unless_absent(logger, exc, "manifest unreadable")
         return None
     me = cfg.device_id()
     peers = {k: v.get("hash") for k, v in (manifest.get("devices") or {}).items() if k != me}
@@ -359,14 +364,14 @@ def _bg_loop() -> None:
                     push()
                     next_push = time.monotonic() + cfg.PUSH_INTERVAL
         except Exception as e:
-            logger.debug("background pull skipped: %s", e)
+            logger.warning("sync: background pull failed: %s", e)
 
         if time.monotonic() >= next_push:
             next_push = time.monotonic() + cfg.PUSH_INTERVAL
             try:
                 push()  # no-op when the local hash is unchanged
             except Exception as e:
-                logger.debug("background push skipped: %s", e)
+                logger.warning("sync: background push failed: %s", e)
 
 
 def start_background_push() -> None:

@@ -11,6 +11,7 @@ References:
   Brightman & Li (2016) — Sense and Nonsense of Country Rotation
   Koijen, Moskowitz, Pedersen & Vrugt (2018) — Carry
 """
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from statistics import mean, stdev
@@ -20,6 +21,8 @@ import numpy as np
 import requests
 
 from sources import market_data
+
+logger = logging.getLogger("country_rotation")
 
 # ── Universe ───────────────────────────────────────────────────────────────────
 
@@ -177,7 +180,8 @@ def _fetch_wb_indicator(country_code: str, indicator_id: str) -> dict | None:
         if latest is None:
             return None
         return {"value": latest["value"], "year": latest["year"], "series": series}
-    except Exception:
+    except Exception as exc:
+        logger.warning("World Bank %s %s: %s", country_code, indicator_id, exc)
         return None
 
 
@@ -289,8 +293,8 @@ def compute_carry() -> dict[str, dict]:
                         if val > 0.5:
                             val = val / 100.0
                         return ticker, val
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("dividend yield %s: %s", ticker, exc)
         return ticker, None
 
     with ThreadPoolExecutor(max_workers=len(COUNTRY_UNIVERSE)) as pool:

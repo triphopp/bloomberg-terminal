@@ -23,6 +23,9 @@ import { type AlertEvent, ruleDisplayName } from "../hooks/useAlertRules";
 import { apiGet } from "../lib/api";
 import { fmtPriceStd } from "../lib/number-format";
 import { tickerSteps } from "../lib/render-mode";
+import { type ThemeShare, themeLead, themeText } from "../views/news/macro-themes";
+import { spreadAmong, tapeSeconds } from "../views/news/theme-tape";
+import { useThemeTape } from "../views/news/useThemeTape";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -192,6 +195,29 @@ function ItemSegment({ item }: { item: TickerItem }) {
         {fmtValue(item.value, item.type)}
       </span>
       {text && <span style={{ color: changeColor, fontSize: 8.5 }}>{text}</span>}
+    </span>
+  );
+}
+
+/**
+ * A theme of the week's news and its share of the MACRO stories. Tagged NEWS and in
+ * white and grey, never the quotes' yellow, green and red: "Gold & silver rally 1%"
+ * is how much is written about it, not a price move.
+ */
+function ThemeSegment({ theme }: { theme: ThemeShare }) {
+  const arrow = theme.trend === "up" ? " ▲" : theme.trend === "down" ? " ▼" : "";
+  return (
+    <span
+      className="inline-flex items-baseline gap-1 text-[8.5px] text-[var(--bb-text-sec)]"
+      title={`${theme.name}\n${themeText(theme)}\n${Math.round(theme.share * 100)}% of the macro stories in NEWS → MACRO (${theme.stories}). Share of coverage, not a price move.${
+        arrow ? `\nToday vs the days before: ${theme.trend}` : ""
+      }`}
+    >
+      <span>NEWS</span>
+      <span className="text-[10px] text-[var(--bb-text)]">{themeLead(theme)}</span>
+      <span>
+        {Math.round(theme.share * 100)}%{arrow}
+      </span>
     </span>
   );
 }
@@ -412,6 +438,19 @@ function AlertList({
   );
 }
 
+/** An empty strip means no alerts; this means nobody knows. */
+function AlertsUnread({ error }: { error: Error }) {
+  return (
+    <span
+      role="alert"
+      className="shrink-0 px-2 text-[9px] font-bold text-bb-warn"
+      title={`Alerts could not be read — ${error.message}. None pops up until they can; asked again every minute.`}
+    >
+      ALERTS NOT READ
+    </span>
+  );
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function AlertTicker() {
@@ -445,9 +484,10 @@ export function AlertTicker() {
 
   // Also the app's single mount point for toast/sound delivery — the ticker
   // is always mounted, so the hook doesn't need a component of its own.
-  const { tickerEvents } = useAlertNotifications();
+  const { tickerEvents, error: alertsError } = useAlertNotifications();
   const ruleGroups = useMemo(() => groupRuleEvents(tickerEvents), [tickerEvents]);
   const openTarget = useOpenAlertTarget();
+  const themes = useThemeTape(enabled);
   // The list of every alert, opened from "+N" — anchored where that was clicked.
   const [listAt, setListAt] = useState<{ left: number; bottom: number } | null>(null);
 
@@ -462,13 +502,21 @@ export function AlertTicker() {
 
   // Alerts stay stationary; only quotes scroll. A critical alert must never
   // require waiting for the crawl to cycle back into view.
+  const tape = spreadAmong<TickerItem, ThemeShare>(items, themes);
   const makeContent = () => {
     const parts: React.ReactNode[] = [];
 
-    for (let i = 0; i < items.length; i++) {
-      parts.push(<ItemSegment key={`m${i}`} item={items[i]} />);
-      if (i < items.length - 1) parts.push(<span key={`ms${i}`}>{SEP}</span>);
-    }
+    tape.forEach((it, i) => {
+      const key = "stories" in it ? `n${it.name}` : `m${it.label}`;
+      parts.push(
+        "stories" in it ? (
+          <ThemeSegment key={key} theme={it} />
+        ) : (
+          <ItemSegment key={key} item={it} />
+        )
+      );
+      if (i < tape.length - 1) parts.push(<span key={`${key}|sep`}>{SEP}</span>);
+    });
 
     return parts;
   };
@@ -492,12 +540,13 @@ export function AlertTicker() {
         style={{ backgroundColor: "#000" }}
       >
         <span style={{ color, fontSize: 8.5 }}>{msg}</span>
+        {alertsError && <AlertsUnread error={alertsError} />}
       </div>
     );
   }
 
-  // Duration: ~4s per market item, min 30s. Alerts never enter this crawl.
-  const durationSec = Math.max(30, items.length * 4);
+  // ~4s per quote, longer for a sentence, min 30s. Alerts never enter this crawl.
+  const durationSec = tapeSeconds(tape.length - themes.length, themes.map(themeLead));
   const firstRule = ruleGroups[0];
   const firstAlert = alerts[0];
   // The chip names one alert, and is the way to the page that handles it: PORT
@@ -532,6 +581,7 @@ export function AlertTicker() {
       >
         {hasCritical ? "ALERT" : isStale ? "STALE" : "LIVE"}
       </span>
+      {alertsError && <AlertsUnread error={alertsError} />}
 
       {alertCount > 0 &&
         (() => {

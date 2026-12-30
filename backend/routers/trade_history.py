@@ -41,7 +41,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 import account_scope
 from db import get_db
-from portfolio_currency import convert_amount, realized_pnl_in_report, report_currency
+from portfolio_currency import convert_amount, lot_cost, realized_pnl_in_report, report_currency
 from sub_port import sub_port_of
 
 router = APIRouter(prefix="/api/v2/trade-history")
@@ -76,7 +76,7 @@ FIELDS: dict[str, str] = {
     "price_entry": "AVERAGE COST per unit of the whole position (AVCO) — rewritten whenever another lot of the symbol is sold. NOT necessarily what this lot was bought at: that is lot_price.",
     "lot_price": "Price actually paid per unit for this lot. null = not recorded (older rows) — do not substitute price_entry without saying so.",
     "price_exit": "Sale price per unit. null = not sold.",
-    "cost": "DERIVED: `amount` when recorded, else price_entry × volume (`cost_source` says which).",
+    "cost": "DERIVED: price_entry × volume, the average cost of the units in the row; `amount` only when no price was recorded (`cost_source` says which).",
     "pnl_amount": "Realized profit / loss of the lot in `currency`, measured against price_entry, sale fee already deducted, buy fee NOT deducted. null = open lot — no result yet, which is not zero.",
     "pnl_percent": "As stored at the sale: price_exit against price_entry in %, before fees.",
     "fee_entry": "Buy-side broker fee. null = not recorded, which is not the same as 0.",
@@ -166,13 +166,11 @@ def _matches_label(value: Any, wanted: str) -> bool:
 
 
 def _cost(row: dict) -> tuple[Optional[float], Optional[str]]:
-    amount = _num(row.get("amount"))
-    if amount:
-        return abs(amount), "amount"
-    price, volume = _num(row.get("price_entry")), _num(row.get("volume"))
-    if price and volume:
-        return price * volume, "price_entry × volume"
-    return None, None
+    cost = lot_cost(row)
+    if not cost:
+        return None, None
+    priced = _num(row.get("price_entry")) and _num(row.get("volume"))
+    return abs(cost), "price_entry × volume" if priced else "amount"
 
 
 def _holding_days(row: dict, today: date) -> Optional[int]:

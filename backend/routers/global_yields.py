@@ -11,11 +11,14 @@ TTL: 4 hours (bond data is daily; 4-hour refresh is sufficient)
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
+import logging
 import requests
 from fastapi import APIRouter
 
 from cache import TTLCache
 from config import FRED_API_KEY, FRED_JSON_URL
+
+logger = logging.getLogger("global_yields")
 
 router = APIRouter()
 _cache = TTLCache(ttl=4 * 3600, maxsize=20)
@@ -135,7 +138,7 @@ def _build_data() -> dict:
                 rows = fut.result()
                 raw.setdefault(code, {})[tenor] = rows
             except Exception as exc:
-                print(f"[global_yields] {code}/{tenor}: {exc}")
+                logger.warning(f"{code}/{tenor}: {exc}")
 
     # Parallel series fetch (comparison chart — more history)
     series_raw: dict[str, list[dict]] = {}
@@ -149,7 +152,7 @@ def _build_data() -> dict:
             try:
                 series_raw[code] = fut.result()
             except Exception as exc:
-                print(f"[global_yields/series] {code}: {exc}")
+                logger.warning(f"global_yields/series: {code}: {exc}")
 
     # ── Build table rows ──────────────────────────────────────────────────────
     country_map = {c["code"]: c["name"] for c in _COUNTRIES}

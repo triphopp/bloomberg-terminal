@@ -4,8 +4,8 @@
  * OPT — options analysis for one underlying (Shift+O, nav key 8, `options(SYM)`).
  *
  * The STRUCTURE → IV panel on MKT is a 350px glance; this is the room for it:
- *   top    IV SMILE (the same model and panel, full size) │ TERM · MOVE / GEX / 0DTE · 30–45D /
- *          TAPE · HEDGE CHECK
+ *   top    IV SMILE (the same model and panel, full size) │ TERM · MOVE / CONE · 45D / GEX /
+ *          0DTE · 30–45D / TAPE · HEDGE CHECK
  *   bottom the options workbench (CHAIN · STRATEGIES · BUILDER · GREEKS · VOL SURFACE)
  * One expiry drives all three: picking it in any of them moves the others.
  *
@@ -23,15 +23,23 @@
  * live is mixed in: no live SPOT, no re-read, days counted from that day.
  */
 
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useOpenPortOptions } from "../../alerts/useOpenPortOptions";
 import { useAskContext } from "../../ask";
-import { isDarkModeAtom, optionsSymbolAtom } from "../../atoms";
+import {
+  currentViewAtom,
+  isDarkModeAtom,
+  marketSearchSymbolAtom,
+  optionsSymbolAtom,
+} from "../../atoms";
+import { useOpenOptionLots } from "../../chart/OptionLevels";
 import { useIvSmile } from "../../hooks/useIvSmile";
 import { useSavedSessions, useStockQuote } from "../../hooks/useStockData";
 import { optionsUnderlying } from "../../lib/index-proxy";
 import { fmtPriceStd } from "../../lib/number-format";
+import { openLotsOn } from "../../lib/option-levels";
 import {
   OPT_REFRESH_MS,
   fmtDataAge,
@@ -42,6 +50,7 @@ import { SAVED_AUTO, isPickedDay, savedChoices } from "../../lib/saved-chain";
 import { ceresColors } from "../../lib/theme-config";
 import { IvSmilePanel } from "../iv-smile-panel";
 import { type ChainFocus, OptionsTab } from "../options-tab";
+import { ConePanel, useConeRows } from "./cone-panel";
 import { DtePanel } from "./dte-panel";
 import { GexPanel } from "./gex-panel";
 import { PanelTabs } from "./opt-controls";
@@ -49,12 +58,14 @@ import { SavedChainTag } from "./saved-chain-tag";
 import { SPLIT_V, SplitDivider, useSplitShare } from "./split-divider";
 import { TapePanel } from "./tape-panel";
 import { TermPanel, useTermStructure } from "./term-panel";
+import { UnderlyingBox } from "./underlying-box";
 
 const ACCENT = "#FF9800";
-type RightPane = "term" | "gex" | "dte" | "tape";
-const RIGHT_PANES: readonly RightPane[] = ["term", "gex", "dte", "tape"];
+type RightPane = "term" | "cone" | "gex" | "dte" | "tape";
+const RIGHT_PANES: readonly RightPane[] = ["term", "cone", "gex", "dte", "tape"];
 const RIGHT_TABS: readonly (readonly [RightPane, string])[] = [
   ["term", "TERM · MOVE"],
+  ["cone", "CONE · 45D"],
   ["gex", "GEX · DEALER Γ"],
   ["dte", "0DTE · 30–45D"],
   ["tape", "TAPE · HEDGE CHECK"],
@@ -76,8 +87,6 @@ export function OptionsView() {
   const isDarkMode = useAtomValue(isDarkModeAtom);
   const colors = isDarkMode ? ceresColors.dark : ceresColors.light;
   const [picked, setSymbol] = useAtom(optionsSymbolAtom);
-  const [draft, setDraft] = useState(picked);
-  useEffect(() => setDraft(picked), [picked]);
   // An index or future with no chain of its own (^GSPC, ES=F …) is read through
   // the fund that tracks it (SPY) — lib/index-proxy.ts. The field keeps what was
   // typed; everything below runs on `symbol`.
@@ -133,12 +142,21 @@ export function OptionsView() {
     liveInterval(live, OPT_REFRESH_MS.surface),
     saved
   );
+  // CONE open: the expiries past the first ten that it needs join the page's rows, so the header
+  // and the smile's σ lines read the same ±1σ for them as the cone does.
+  const cone = useConeRows(
+    symbol || null,
+    term,
+    right === "cone",
+    liveInterval(live, OPT_REFRESH_MS.surface),
+    saved
+  );
   const updatedAt = Math.max(term.updatedAt, ...smile.slices.map((s) => s.dataVersion ?? 0));
   const age = fmtDataAge(updatedAt, now);
   const expiry = smile.expiry;
-  const row = term.rows.find((r) => r.expiry === expiry);
+  const row = cone.rows.find((r) => r.expiry === expiry);
   // One ±1σ for the page: the header's, the term table's and the lines on the smile.
-  const movePctOf = (value: string) => term.rows.find((r) => r.expiry === value)?.movePct ?? null;
+  const movePctOf = (value: string) => cone.rows.find((r) => r.expiry === value)?.movePct ?? null;
   // SPOT = the live price (the stock page's quote: stream + poll). The smile, term and
   // ±1σ were computed from the chain, read at its own underlying price minutes ago
   // (backend cache + 5-min poll) — shown beside SPOT when the two differ.
@@ -172,11 +190,17 @@ export function OptionsView() {
       : null
   );
 
-  const submit = () => {
-    const next = draft.trim().toUpperCase();
-    if (next && next !== picked) setSymbol(next);
-  };
   const sec = { color: colors.textSecondary };
+
+  // The header leads out: SPOT → its chart on MKT, OPT → the options held on it in PORT.
+  const setView = useSetAtom(currentViewAtom);
+  const setChartSymbol = useSetAtom(marketSearchSymbolAtom);
+  const openChart = (sym: string) => {
+    setChartSymbol(sym);
+    setView("market");
+  };
+  const openPortOptions = useOpenPortOptions();
+  const held = openLotsOn(useOpenOptionLots().data ?? [], symbol).length;
 
   return (
     <div className="h-full flex flex-col overflow-hidden font-mono" style={{ background: "#000" }}>
@@ -186,25 +210,20 @@ export function OptionsView() {
         style={{ borderColor: colors.border }}
       >
         <span className="font-bold tracking-wider" style={{ color: ACCENT }}>
-          OPT
+          {held > 0 ? (
+            <button
+              type="button"
+              onClick={openPortOptions}
+              className="hover:underline"
+              title={`You hold ${held} open option lot${held > 1 ? "s" : ""} on ${symbol} — open PORT → OPTIONS`}
+            >
+              OPT ›
+            </button>
+          ) : (
+            "OPT"
+          )}
         </span>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-          className="flex items-center gap-1"
-        >
-          <input
-            aria-label="Underlying symbol"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value.toUpperCase())}
-            onBlur={submit}
-            spellCheck={false}
-            className="w-24 bg-transparent outline-none font-bold text-[12px] border-b"
-            style={{ color: colors.text, borderColor: colors.border }}
-          />
-        </form>
+        <UnderlyingBox picked={picked} onPick={setSymbol} />
         {proxyOf && (
           <span
             className="whitespace-nowrap -ml-2"
@@ -214,11 +233,34 @@ export function OptionsView() {
             → <span style={{ color: colors.text, fontWeight: 700 }}>{symbol}</span> PROXY
           </span>
         )}
-        <Stat
-          colors={colors}
-          label="SPOT"
-          value={spot != null && spot > 0 ? fmtPriceStd(spot) : "—"}
-        />
+        {/* SPOT is the fund's price when a fund stands in, so it opens the fund; what was
+            typed (gold, an index) has a link of its own. */}
+        {proxyOf && (
+          <button
+            type="button"
+            onClick={() => openChart(proxyOf)}
+            className="whitespace-nowrap text-bb-text-sec hover:text-bb-text hover:underline"
+            title={`Open the chart of ${proxyOf} itself on MKT`}
+          >
+            CHART {proxyOf} ›
+          </button>
+        )}
+        {symbol ? (
+          <button
+            type="button"
+            onClick={() => openChart(symbol)}
+            className="hover:underline"
+            title={`Open the chart of ${symbol} on MKT${proxyOf ? ` — this price is ${symbol}'s, not ${proxyOf}'s` : ""}`}
+          >
+            <Stat
+              colors={colors}
+              label="SPOT"
+              value={`${spot != null && spot > 0 ? fmtPriceStd(spot) : "—"} ›`}
+            />
+          </button>
+        ) : (
+          <Stat colors={colors} label="SPOT" value="—" />
+        )}
         {chainLag != null && (
           <span
             className="whitespace-nowrap -ml-3"
@@ -362,6 +404,17 @@ export function OptionsView() {
                     saved={saved}
                     colors={colors}
                     onOpenTape={() => setRight("tape")}
+                  />
+                ) : right === "cone" ? (
+                  <ConePanel
+                    symbol={symbol}
+                    term={term}
+                    cone={cone}
+                    spot={spot}
+                    colors={colors}
+                    selectedExpiry={expiry}
+                    onSelectExpiry={smile.selectExpiry}
+                    onShowAll={() => smile.setQuotedOnly(false)}
                   />
                 ) : right === "tape" ? (
                   <TapePanel symbol={symbol} colors={colors} />

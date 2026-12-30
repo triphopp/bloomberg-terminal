@@ -85,7 +85,7 @@ def test_earnings_blackout_blocks_and_unknown_dates_warn():
     assert row["ready_on"] == "2026-10-10"
     out = _plan([_row()], first_entry={"AAA": "2026-01-01"}, earnings={"AAA": []})
     assert out["rows"][0]["status"] == "TRIM"
-    assert any("ไม่ทราบวันประกาศงบ" in t for t in out["rows"][0]["reasons"])
+    assert any("earnings date unknown" in t for t in out["rows"][0]["reasons"])
 
 
 def test_set_board_lot_rounds_down_and_small_when_under_one_lot():

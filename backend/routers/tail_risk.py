@@ -28,6 +28,7 @@ are labelled UNVALIDATED rather than shown with blank statistics.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import warnings
@@ -44,6 +45,8 @@ import tail_events
 import tail_snapshots
 from cache import TTLCache
 from vol_indices import VolFrame, load_vol_indices
+
+logger = logging.getLogger("tail_risk")
 
 router = APIRouter(prefix="/api/tail-risk", tags=["tail-risk"])
 
@@ -285,7 +288,7 @@ def _yf_download(tickers, **kw):
         raw = yf.download(tickers, **kw)
         if raw is None or raw.empty:
             _yf_backoff_until = time.time() + _YF_BACKOFF_S
-            print(f"[tail_risk] Yahoo returned nothing — pausing downloads {_YF_BACKOFF_S}s")
+            logger.warning(f"Yahoo returned nothing — pausing downloads {_YF_BACKOFF_S}s")
         return raw
 
 
@@ -321,7 +324,7 @@ def _call_internal(name: str) -> tuple[dict, bool]:
             return get_ticker(account_id="all"), True
         raise ValueError(f"unknown internal source {name!r}")
     except Exception as exc:
-        print(f"[tail_risk] internal call failed {name}: {exc}")
+        logger.warning(f"internal call failed {name}: {exc}")
         return {}, False
 
 
@@ -380,7 +383,7 @@ def _fetch_dcc_prices() -> pd.DataFrame | None:
             ret = np.log(close / close.shift(1)).dropna().tail(400)
             return ret if len(ret) >= 50 else None
         except Exception as exc:
-            print(f"[tail_risk] DCC fetch error: {exc}")
+            logger.warning(f"DCC fetch error: {exc}")
             return None
 
     fresh = _dcc_cache.get_or_set("prices", compute)
@@ -390,11 +393,12 @@ def _fetch_dcc_prices() -> pd.DataFrame | None:
 
 
 def _compute_dcc_v1_signal(ret: pd.DataFrame, lambda_: float = 0.94) -> str:
-    """EWMA-DCC symmetric signal (v1, production model)."""
+    """EWMA-DCC symmetric signal (v1, production model). UNKNOWN = not computed:
+    never NORMAL for a level nobody measured."""
     R = ret.values
     T, n = R.shape
     if T < 30 or n < 2:
-        return "NORMAL"
+        return "UNKNOWN"
 
     H = np.zeros((T, n))
     H[0] = np.maximum(np.var(R[: min(20, T)], axis=0), 1e-12)
@@ -431,18 +435,19 @@ def _compute_dcc_v1_signal(ret: pd.DataFrame, lambda_: float = 0.94) -> str:
 
 
 def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
-    """HMM 2-regime signal (v3). Returns NORMAL when hmmlearn is absent."""
+    """HMM 2-regime signal (v3). UNKNOWN when it could not be computed (no hmmlearn,
+    too short a history, a fit that failed)."""
     try:
         from hmmlearn.hmm import GaussianHMM  # noqa: F401 — the twin; missing → fail early
 
         warnings.filterwarnings("ignore")
     except ImportError:
-        return "NORMAL"
+        return "UNKNOWN"
 
     R = ret.values
     T, n = R.shape
     if T < corr_window + 30 or n < 2:
-        return "NORMAL"
+        return "UNKNOWN"
 
     corr_series: list[float] = []
     for t in range(corr_window, T + 1):
@@ -452,7 +457,7 @@ def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
         corr_series.append(float(np.mean(off)) if off else 0.0)
 
     if len(corr_series) < 40:
-        return "NORMAL"
+        return "UNKNOWN"
 
     arr = np.array(corr_series)
     is_len = max(30, int(len(arr) * 0.70))
@@ -474,8 +479,9 @@ def _compute_dcc_v3_signal(ret: pd.DataFrame, corr_window: int = 21) -> str:
         probs = model.predict_proba(pred_obs)
         crisis_frac = float(np.mean(states == crisis_state))
         crisis_prob = float(probs[-1, crisis_state])
-    except Exception:
-        return "NORMAL"
+    except Exception as exc:
+        logger.warning("DCC v3 failed, UNKNOWN reported: %s", exc)
+        return "UNKNOWN"
 
     if crisis_prob > 0.80 and crisis_frac > 0.50:
         return "EXTREME"
@@ -523,7 +529,7 @@ def _fetch_market() -> pd.DataFrame | None:
             ).dropna(subset=["spy"])
             return out
         except Exception as exc:
-            print(f"[tail_risk] market fetch error: {exc}")
+            logger.warning(f"market fetch error: {exc}")
             return None
 
     fresh = _yf_cache.get_or_set("spy_agg", compute)
@@ -796,7 +802,7 @@ def _download_panel(period: str) -> pd.DataFrame | None:
         out = out.dropna(axis=1, how="all")
         return out if "SPY" in out.columns else None
     except Exception as exc:
-        print(f"[tail_risk] cross-asset fetch error ({period}): {exc}")
+        logger.warning(f"cross-asset fetch error ({period}): {exc}")
         return None
 
 
@@ -811,7 +817,7 @@ def _fetch_cross_asset() -> tuple[pd.DataFrame | None, float | None]:
     if hist is None:
         prev, age = _recall("xa_panel")
         if prev is not None:
-            print(f"[tail_risk] cross-asset history failed — using last good ({age / 3600:.1f}h old)")
+            logger.warning(f"cross-asset history failed — using last good ({age / 3600:.1f}h old)")
         return prev, age
     tail = _xa_cache.get_or_set("tail", lambda: _download_panel("5d"), ttl=_XA_TAIL_TTL)
     panel = hist if tail is None else tail.combine_first(hist).sort_index()
@@ -836,7 +842,7 @@ def _fetch_fred_history() -> dict[str, pd.Series]:
                     )
             except Exception as exc:
                 # Type only: the exception text embeds the request URL, API key included.
-                print(f"[tail_risk] FRED {sid} failed: {type(exc).__name__}")
+                logger.warning(f"FRED {sid} failed: {type(exc).__name__}")
         # None, not {}: an empty dict is a cache HIT, and a one-minute DNS blip
         # would then blank credit and real yields for the full hour.
         return pd.DataFrame(out) if out else None
@@ -913,7 +919,7 @@ def _catalyst_dates() -> list[tuple[str, str]]:
 
         cal = calendar_payload(datetime.now(timezone.utc).date())
     except Exception as exc:
-        print(f"[tail_risk] calendar for events failed: {exc}")
+        logger.warning(f"calendar for events failed: {exc}")
         return []
     evs = (cal.get("past") or []) + (cal.get("upcoming") or [])
     return [(e["date"], e["kind"]) for e in evs if e.get("impact") == "high" and e.get("date")]
@@ -929,7 +935,7 @@ def _market_events(vf: VolFrame, crisis: dict, ctx: dict) -> dict:
         out["ok"] = out.get("asof") is not None
         return out
     except Exception as exc:
-        print(f"[tail_risk] event classifier failed: {exc}")
+        logger.warning(f"event classifier failed: {exc}")
         return {"ok": False, "asof": None, "events": [], "log": [], "inputs": [],
                 "inputs_missing": [], "error": str(exc)}
 
@@ -964,6 +970,18 @@ def _state(active: bool | None, *, value=None, detail=None, reason=None) -> dict
         "detail": detail,
         "reason": reason,
     }
+
+
+def _dcc_states(v1: str, v3: str) -> dict[str, dict]:
+    """Each level on its own: v3 (the HMM fit) can fail while v1 answers."""
+    out = {}
+    for sig, level in (("dcc_v1", v1), ("dcc_hmm", v3)):
+        if level in _DCC_RANK:
+            out[sig] = _state(_DCC_RANK[level] >= 2, value=level, detail=level)
+        else:
+            out[sig] = _state(None, reason="DCC asset download failed" if v1 == "UNKNOWN"
+                              else "correlation model did not run")
+    return out
 
 
 def _vol_table(vf: VolFrame) -> list[dict]:
@@ -1122,12 +1140,7 @@ def _compute() -> dict:
     # ── Correlation (DCC) ─────────────────────────────────────────────────────
     dcc_v1, dcc_v3 = _dcc_levels()
     dcc_ok = dcc_v1 != "UNKNOWN"
-    if dcc_ok:
-        states["dcc_v1"] = _state(_DCC_RANK.get(dcc_v1, 0) >= 2, value=dcc_v1, detail=dcc_v1)
-        states["dcc_hmm"] = _state(_DCC_RANK.get(dcc_v3, 0) >= 2, value=dcc_v3, detail=dcc_v3)
-    else:
-        states["dcc_v1"] = _state(None, reason="DCC asset download failed")
-        states["dcc_hmm"] = _state(None, reason="DCC asset download failed")
+    states.update(_dcc_states(dcc_v1, dcc_v3))
 
     # ── Positioning (CFTC COT, SQLite — no outbound call here) ───────────────
     states["cot_crowding"] = _cot_state()
@@ -1227,7 +1240,7 @@ def _compute() -> dict:
     hy_thr = ((crisis.get("signals") or {}).get("hy_spread") or {}).get("threshold") if crisis_ok else None
     market_events = _market_events(vf, crisis if crisis_ok else {}, {
         "dcc_v1": dcc_v1 if dcc_ok else None,
-        "dcc_v3": dcc_v3 if dcc_ok else None,
+        "dcc_v3": dcc_v3 if dcc_v3 in _DCC_RANK else None,
         "rsi": rsi_now,
         "fear_greed": float(fg_value) if fg_value is not None else None,
         "vxn_vix_spread_z": vxn_spread_z,
@@ -1481,7 +1494,7 @@ def get_signals():  # sync: blocking requests/yfinance — FastAPI runs it in a 
         try:
             result = _compute()
         except Exception as exc:  # never hand the UI a bare {}
-            print(f"[tail_risk] compute failed: {exc}")
+            logger.warning(f"compute failed: {exc}")
             return {
                 "ok": False,
                 "error": "signal computation failed",
@@ -1500,7 +1513,7 @@ def get_signals():  # sync: blocking requests/yfinance — FastAPI runs it in a 
         try:
             tail_snapshots.record(result)
         except Exception as exc:
-            print(f"[tail_risk] snapshot not recorded: {exc}")
+            logger.warning(f"snapshot not recorded: {exc}")
         return result
 
     # Stale-while-revalidate: the compute takes 6 s warm and minutes while Yahoo
@@ -1702,7 +1715,7 @@ def _macro_read(indicators: dict | None, parts: dict | None, oil: dict | None = 
     try:
         vf = load_vol_indices(("VIX", "MOVE"))
     except Exception as exc:
-        print(f"[tail_risk] MOVE load failed: {exc}")
+        logger.warning(f"MOVE load failed: {exc}")
         vf = VolFrame()
     from oil_inventory import read_energy
 
@@ -1733,7 +1746,7 @@ def _macro_context() -> dict:
     try:
         out["calendar"] = calendar_payload(today)
     except Exception as exc:
-        print(f"[tail_risk] calendar failed: {exc}")
+        logger.warning(f"calendar failed: {exc}")
         out["calendar"] = None
 
     try:
@@ -1741,16 +1754,17 @@ def _macro_context() -> dict:
 
         out["oil"] = oil_payload()
     except Exception as exc:
-        print(f"[tail_risk] oil balance failed: {type(exc).__name__}")
+        logger.warning(f"oil balance failed: {type(exc).__name__}")
         out["oil"] = None
 
     try:
         macro = get_macro()
         ind = macro.get("indicators") or {}
+        forecasts = _forecasts(today)
         out["indicators"] = {
             k: ({"value": i.get("value"), "prev": i.get("prev"), "date": i.get("date"),
                  "released": i.get("released"), "new": bool(i.get("new")),
-                 "pending": bool(i.get("pending"))} if i else None)
+                 "pending": bool(i.get("pending")), "forecast": forecasts.get(k)} if i else None)
             for k, i in ind.items()
         }
         yc = macro.get("yield_curve") or {}
@@ -1769,13 +1783,27 @@ def _macro_context() -> dict:
         out["macro_read"] = _macro_read(ind, out["ism_proxy_components"], out["oil"])
         out["macro_ok"] = True
     except Exception as exc:
-        print(f"[tail_risk] macro context failed: {exc}")
+        logger.warning(f"macro context failed: {exc}")
         # The macro side is what failed; MOVE comes from the vol feed and can
         # still be read, so the rates-vol axis survives a FRED outage.
         out.update(indicators=None, yield_curve=None, fed=None, regime=None,
                    ism_proxy_components=None, macro_ok=False)
         out["macro_read"] = _macro_read(None, None, out["oil"])
     return out
+
+
+def _forecasts(today) -> dict[str, dict]:
+    """{indicator: {"next", "last"}} — the estimates CAL shows (fred_release_dates),
+    under the names the prints table uses. Answered from what is held."""
+    import fred_release_dates
+    from routers.macro import _INDICATOR_CFG
+
+    try:
+        board = fred_release_dates.forecast_board(today)
+    except Exception as exc:
+        logger.warning(f"macro forecasts failed: {exc}")
+        return {}
+    return {k: board[c["fred_id"]] for k, c in _INDICATOR_CFG.items() if c["fred_id"] in board}
 
 
 @router.get("/macro-context")

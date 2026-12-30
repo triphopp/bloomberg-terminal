@@ -7,6 +7,14 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountHeldOut */
+        AccountHeldOut: {
+            /** Account Id */
+            account_id: string;
+            options: components["schemas"]["HeldOut"];
+            stocks: components["schemas"]["HeldOut"];
+            total: components["schemas"]["HeldOut"];
+        };
         /**
          * AccountStatOut
          * @description One account. `*_base` is in the report currency, `*_native` in the account's own.
@@ -90,6 +98,8 @@ export interface components {
             pnl_economic_native: number;
             /** Pnl Native */
             pnl_native: number;
+            /** @description null until the balance of each sub-account was stated once */
+            sub_cash: components["schemas"]["SubCash"] | null;
             /** Total Dividends */
             total_dividends: number;
             /**
@@ -121,6 +131,45 @@ export interface components {
             ytd_realized_base: number;
             /** Ytd Realized Native */
             ytd_realized_native: number;
+        };
+        /**
+         * AppError
+         * @description One problem of ours in logs/errors.jsonl, however often it happened.
+         */
+        AppError: {
+            /** Count */
+            count: number;
+            /**
+             * First
+             * @description first time in the window, this machine's clock
+             */
+            first: string;
+            /**
+             * Group
+             * @description logger, our deepest frame and the exception, or the page's panel
+             */
+            group: string;
+            /** Id */
+            id: string;
+            /** Last */
+            last: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "CRITICAL" | "ERROR" | "WARNING";
+            /** Message */
+            message: string;
+        };
+        /**
+         * AppErrorsOut
+         * @description GET /api/health/errors — newest problem first.
+         */
+        AppErrorsOut: {
+            /** Errors */
+            errors: components["schemas"]["AppError"][];
+            /** Hours */
+            hours: number;
         };
         /** BookExposureOut */
         BookExposureOut: {
@@ -180,6 +229,11 @@ export interface components {
         };
         /** BookTotalsOut */
         BookTotalsOut: {
+            /**
+             * Accounts
+             * @description the same per account that holds something
+             */
+            accounts: components["schemas"]["AccountHeldOut"][];
             /** Base Currency */
             base_currency: string;
             /** Cash */
@@ -190,6 +244,8 @@ export interface components {
             exposure: components["schemas"]["BookExposureOut"][];
             /** Gross */
             gross: number;
+            /** @description cost, value and P&L of what is held */
+            held: components["schemas"]["HeldBookOut"];
             /** @description multiples of NAV; null until the cash is known */
             leverage: components["schemas"]["BookLeverageOut"] | null;
             /**
@@ -222,6 +278,130 @@ export interface components {
              * @description stock lots carried at entry for want of a quote
              */
             unpriced: number;
+        };
+        /** BreadthCount */
+        BreadthCount: {
+            /**
+             * Down
+             * @description below both the 50-day and the 200-day average
+             */
+            down: number;
+            /**
+             * Mixed
+             * @description between the two
+             */
+            mixed: number;
+            /**
+             * Up
+             * @description above both
+             */
+            up: number;
+        };
+        /** BreadthDay */
+        BreadthDay: {
+            /** Date */
+            date: string;
+            /**
+             * Local
+             * @description markets falling, each in its own currency
+             */
+            local: number;
+            /**
+             * Usd
+             * @description markets falling, counted in US dollars
+             */
+            usd: number;
+        };
+        /** BreadthMarket */
+        BreadthMarket: {
+            /**
+             * Local
+             * @enum {string}
+             */
+            local: "down" | "mixed" | "up";
+            /** Name */
+            name: string;
+            /**
+             * Symbol
+             * @description the US-listed country fund that stands for the market
+             */
+            symbol: string;
+            /**
+             * Usd
+             * @enum {string}
+             */
+            usd: "down" | "mixed" | "up";
+        };
+        /** BriefGuidance */
+        BriefGuidance: {
+            /**
+             * Also
+             * @description the same guidance on the other basis, when it differs
+             */
+            also: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "" | "GAAP" | "non-GAAP";
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Now
+             * @description the same figure of the quarter just reported; empty = none
+             */
+            now: string;
+            /** Period */
+            period: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "quarter" | "year" | "later";
+            /** Source */
+            source: string[];
+            /** Value */
+            value: string;
+        };
+        /**
+         * BriefLine
+         * @description One sentence of an earnings brief and the lines of the release it rests on.
+         */
+        BriefLine: {
+            /** Source */
+            source: string[];
+            /** Th */
+            th: string;
+        };
+        /** BriefResult */
+        BriefResult: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "" | "GAAP" | "non-GAAP";
+            /**
+             * Guided
+             * @description what the release a quarter earlier guided to for this quarter; empty = nothing to compare
+             */
+            guided: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Prev
+             * @description the quarter before; empty = not in the release
+             */
+            prev: string;
+            /** Source */
+            source: string[];
+            /** Value */
+            value: string;
+            /** Year Ago */
+            year_ago: string;
         };
         /** BrokerBalance */
         BrokerBalance: {
@@ -372,6 +552,89 @@ export interface components {
             state: "soon" | "due";
         };
         /**
+         * CalMetric
+         * @description A tracked number that waits on a date of the question calendar.
+         */
+        CalMetric: {
+            /** Expected */
+            expected: string;
+            /** Id */
+            id: string;
+            /** Kill */
+            kill: boolean;
+            /** Period */
+            period: string;
+            /** Ref */
+            ref: string | null;
+            /** Role */
+            role: string;
+            /** Thesis Id */
+            thesis_id: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Value
+             * @description null = not recorded yet
+             */
+            value: string | null;
+            /**
+             * Verdict
+             * @description IN_LINE · ABOVE · BELOW · OFF
+             */
+            verdict: string | null;
+        };
+        /**
+         * CalNote
+         * @description A date's own note: why it is there, and what to read on the day.
+         */
+        CalNote: {
+            /** Lead */
+            lead: string;
+            /** Reads */
+            reads: string[];
+        };
+        /**
+         * CashAdjustmentOut
+         * @description One row of /cash/adjustments: what an EDIT of the cash balance stored.
+         */
+        CashAdjustmentOut: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * Amount
+             * @description the broker's balance minus the cash on screen, in `currency`
+             */
+            amount: number;
+            /** Category */
+            category: string;
+            /** Created At */
+            created_at: string | null;
+            /** Currency */
+            currency: string;
+            /** Date */
+            date: string;
+            /** Derived Before */
+            derived_before: number | null;
+            /** Id */
+            id: string;
+            /** Note */
+            note: string;
+            /**
+             * Sub Balances
+             * @description {sub-port id: what it held}, in `currency`; null when the edit was one total
+             */
+            sub_balances: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Target Balance
+             * @description what the broker showed
+             */
+            target_balance: number | null;
+            /** Updated At */
+            updated_at: string | null;
+        };
+        /**
          * ChainOrigin
          * @description The part every options answer shares: from which moment its quotes are.
          */
@@ -396,6 +659,34 @@ export interface components {
              * @description under half of them: the minutes after the open, or a shut market
              */
             thin: boolean;
+        };
+        /**
+         * CompanyGuided
+         * @description Before the day: what the company itself guided to for the quarter it will report.
+         */
+        CompanyGuided: {
+            /** Filed */
+            filed: string;
+            /** Period */
+            period: string;
+            /** Rows */
+            rows: components["schemas"]["BriefGuidance"][];
+            /** Url */
+            url: string;
+        };
+        /**
+         * CompareOut
+         * @description GET /api/peers?symbols= — named companies, any market.
+         */
+        CompareOut: {
+            /** Companies */
+            companies: components["schemas"]["PeerCompany"][];
+            /** Measures */
+            measures: components["schemas"]["PeerMeasure"][];
+            /** Missing */
+            missing: string[];
+            /** Read At */
+            read_at: string;
         };
         /** DarkDay */
         DarkDay: {
@@ -610,6 +901,165 @@ export interface components {
             total: components["schemas"]["DividendAmounts"];
             /** Years */
             years: components["schemas"]["DividendPeriod"][];
+        };
+        /**
+         * EarningsBrief
+         * @description What a company said when it reported, in Thai (backend/earnings_briefs.py).
+         */
+        EarningsBrief: {
+            /** Filed */
+            filed: string;
+            /** Guidance */
+            guidance: components["schemas"]["BriefGuidance"][];
+            /** Model */
+            model: string;
+            /** Next Period */
+            next_period: string;
+            /** Outlook */
+            outlook: components["schemas"]["BriefLine"][];
+            /** Overview */
+            overview: components["schemas"]["BriefLine"][];
+            /** Period */
+            period: string;
+            /** Results */
+            results: components["schemas"]["BriefResult"][];
+            /** Symbol */
+            symbol: string;
+            /** Url */
+            url: string;
+            /** Watch */
+            watch: components["schemas"]["BriefLine"][];
+        };
+        /** EpsQuarter */
+        EpsQuarter: {
+            /**
+             * End
+             * @description null = reported, but no filing on record belongs to it
+             */
+            end: string | null;
+            /** Expected */
+            expected: number | null;
+            /** Filed */
+            filed: string | null;
+            /**
+             * Gaap
+             * @description diluted, as last filed
+             */
+            gaap: number | null;
+            /**
+             * Gaap First
+             * @description as first filed: what was known on `filed`
+             */
+            gaap_first: number | null;
+            /**
+             * Reported
+             * @description day of the report
+             */
+            reported: string | null;
+            /**
+             * Same
+             * @description `street` is the GAAP figure; null = one of them is missing
+             */
+            same: boolean | null;
+            /** Start */
+            start: string | null;
+            /**
+             * Street
+             * @description the figure estimates are measured against; what it is = `basis`
+             */
+            street: number | null;
+            /**
+             * Worked
+             * @description not filed as a quarter: the year less nine months, mostly within 3 cents, further off when the share count moved a lot
+             */
+            worked: boolean;
+            /**
+             * Year Gaap
+             * @description twelve months to this quarter: the sum of four quarters
+             */
+            year_gaap: number | null;
+            /** Year Street */
+            year_street: number | null;
+        };
+        /**
+         * EpsSeriesOut
+         * @description GET /api/company/eps/{symbol} — EPS by quarter, in today's shares, oldest first.
+         */
+        EpsSeriesOut: {
+            /**
+             * Agreed
+             * @description … in which they are the same
+             */
+            agreed: number;
+            /**
+             * Basis
+             * @description what `street` is, read from the last 8 quarters
+             * @enum {string}
+             */
+            basis: "GAAP" | "non-GAAP" | "unknown";
+            /**
+             * Compared
+             * @description quarters of those that have both figures
+             */
+            compared: number;
+            /**
+             * Gaap
+             * @description where GAAP comes from; none = no EPS on file at the SEC
+             * @enum {string}
+             */
+            gaap: "SEC" | "none" | "failed";
+            /** Note */
+            note: string | null;
+            /** Quarters */
+            quarters: components["schemas"]["EpsQuarter"][];
+            /** Splits */
+            splits: components["schemas"]["EpsSplit"][];
+            /** Symbol */
+            symbol: string;
+            year_gaap: components["schemas"]["EpsTwelveMonths"] | null;
+            year_street: components["schemas"]["EpsTwelveMonths"] | null;
+            /** Years */
+            years: components["schemas"]["EpsYear"][];
+        };
+        /** EpsSplit */
+        EpsSplit: {
+            /**
+             * Counted
+             * @description false = a spin-off Yahoo lists as a split: the share count did not move
+             */
+            counted: boolean;
+            /** Date */
+            date: string;
+            /** Ratio */
+            ratio: number;
+        };
+        /** EpsTwelveMonths */
+        EpsTwelveMonths: {
+            /**
+             * To
+             * @description GAAP: end of the last quarter in it; street: day of the last report in it
+             */
+            to: string;
+            /** Value */
+            value: number;
+        };
+        /** EpsYear */
+        EpsYear: {
+            /** End */
+            end: string;
+            /** Filed */
+            filed: string;
+            /** Gaap */
+            gaap: number | null;
+            /** Gaap First */
+            gaap_first: number | null;
+            /** Start */
+            start: string;
+            /**
+             * Street
+             * @description sum of its four quarters
+             */
+            street: number | null;
         };
         /** FootprintCandle */
         FootprintCandle: {
@@ -1103,6 +1553,62 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** HeldBookOut */
+        HeldBookOut: {
+            options: components["schemas"]["HeldOut"];
+            stocks: components["schemas"]["HeldOut"];
+            total: components["schemas"]["HeldOut"];
+        };
+        /** HeldOut */
+        HeldOut: {
+            /**
+             * Cost
+             * @description what was paid, at the rate of each entry day
+             */
+            cost: number;
+            /**
+             * Day Lots
+             * @description fewer than lots = day_pnl leaves some out; an option lot never has one
+             */
+            day_lots: number;
+            /**
+             * Day Pnl
+             * @description today's move of the day_lots lots that have one; null = not known
+             */
+            day_pnl: number | null;
+            /**
+             * Day Prior
+             * @description what those lots were worth at the previous close
+             */
+            day_prior: number;
+            /**
+             * Fx Pnl
+             * @description the currency's move on the entry value
+             */
+            fx_pnl: number;
+            /** Lots */
+            lots: number;
+            /**
+             * Pnl
+             * @description value - cost = price_pnl + fx_pnl
+             */
+            pnl: number;
+            /**
+             * Pnl Pct
+             * @description percent of the cost; null when nothing was paid
+             */
+            pnl_pct: number | null;
+            /**
+             * Price Pnl
+             * @description the price move, at today's rate
+             */
+            price_pnl: number;
+            /**
+             * Value
+             * @description as it counts in NAV
+             */
+            value: number;
+        };
         /** LoanCase */
         LoanCase: {
             /**
@@ -1111,6 +1617,11 @@ export interface components {
              * @enum {string}
              */
             case: "NOW" | "ONCE" | "ONCE_SMALLER" | "EACH" | "CLOSE" | "RATE";
+            /**
+             * Change
+             * @description RATE: points on every rate from tomorrow on, never below 0 %; else 0
+             */
+            change: number;
             /**
              * Interest
              * @description still to come
@@ -1180,6 +1691,11 @@ export interface components {
             /** Installment */
             installment: number | null;
             /**
+             * Installments
+             * @description every due day so far and the one coming, oldest first; the later ones are in `schedule`
+             */
+            installments: components["schemas"]["LoanInstallment"][];
+            /**
              * Interest Cost
              * @description all interest so far, paid or not
              */
@@ -1233,6 +1749,11 @@ export interface components {
             /** Paid This Month */
             paid_this_month: number;
             /**
+             * Parts
+             * @description PERIODS, oldest first; empty for every other method
+             */
+            parts: components["schemas"]["LoanPart"][];
+            /**
              * Payoff Date
              * @description FLEXIBLE: an estimate from `pace`
              */
@@ -1256,9 +1777,10 @@ export interface components {
             share: number;
             /**
              * Status
+             * @description planned = not borrowed: nothing is owed, only the plan is worked out
              * @enum {string}
              */
-            status: "upcoming" | "open" | "overdue" | "closed";
+            status: "planned" | "upcoming" | "open" | "overdue" | "closed";
             /**
              * To Pay
              * @description all the payments still to come until payoff_date
@@ -1300,6 +1822,11 @@ export interface components {
             fee: number;
             /** Fees */
             fees: number | null;
+            /**
+             * From Reserve
+             * @description PAYMENT: how much of it came out of the reserve
+             */
+            from_reserve: number;
             /** Id */
             id: string;
             /** Interest */
@@ -1319,10 +1846,68 @@ export interface components {
             /** Principal */
             principal: number | null;
             /**
+             * Replaces
+             * @description the undone entry this one corrects
+             */
+            replaces: string | null;
+            /**
              * Reversed
              * @description undone: counted nowhere, the split is null
              */
             reversed: boolean;
+            /**
+             * Saved On
+             * @description the day it was typed
+             */
+            saved_on: string;
+            /**
+             * Statement Interest
+             * @description CHECK: the interest on it, null = not shown
+             */
+            statement_interest: number | null;
+        };
+        /** LoanExtra */
+        LoanExtra: {
+            /** Amount */
+            amount: number;
+            /**
+             * Month
+             * @description months after the money came
+             */
+            month: number;
+        };
+        /**
+         * LoanInstallment
+         * @description One due day. Money goes to the oldest one still short, then to the one coming.
+         */
+        LoanInstallment: {
+            /**
+             * Amount
+             * @description of this day alone: what was late before it stays with its own day
+             */
+            amount: number;
+            /** Date */
+            date: string;
+            /**
+             * Days Late
+             * @description after its day: until it was paid, else until today
+             */
+            days_late: number;
+            /** Left */
+            left: number;
+            /** Paid */
+            paid: number;
+            /**
+             * Paid On
+             * @description the day it was paid in full
+             */
+            paid_on: string | null;
+            /**
+             * Status
+             * @description late = in full, after its day; next = its day is not over
+             * @enum {string}
+             */
+            status: "paid" | "late" | "part" | "missed" | "next";
         };
         /**
          * LoanInvested
@@ -1356,6 +1941,16 @@ export interface components {
              * @description left of the credit limit
              */
             available: number | null;
+            /**
+             * Check Due
+             * @description 6 months without the lender's balance
+             */
+            check_due: boolean;
+            /**
+             * Checked On
+             * @description the last day the lender's balance was entered
+             */
+            checked_on: string | null;
             /** Compound Unpaid */
             compound_unpaid: boolean;
             /**
@@ -1386,6 +1981,11 @@ export interface components {
              * @description oldest first
              */
             entries: components["schemas"]["LoanEntry"][];
+            /**
+             * Extras
+             * @description PERIODS: payments on top meant to be made
+             */
+            extras: components["schemas"]["LoanExtra"][];
             /** Fee Cost */
             fee_cost: number;
             /** Fees Due */
@@ -1398,6 +1998,11 @@ export interface components {
             id: string;
             /** Installment */
             installment: number | null;
+            /**
+             * Installments
+             * @description every due day so far and the one coming, oldest first; the later ones are in `schedule`
+             */
+            installments: components["schemas"]["LoanInstallment"][];
             /**
              * Interest Cost
              * @description all interest so far, paid or not
@@ -1421,7 +2026,7 @@ export interface components {
              * Method
              * @enum {string}
              */
-            method: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "BULLET" | "FLEXIBLE";
+            method: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "BULLET" | "FLEXIBLE" | "PERIODS";
             /** Min Payment */
             min_payment: number | null;
             /** Name */
@@ -1465,10 +2070,27 @@ export interface components {
             /** Paid This Month */
             paid_this_month: number;
             /**
+             * Parts
+             * @description PERIODS, oldest first; empty for every other method
+             */
+            parts: components["schemas"]["LoanPart"][];
+            /**
              * Payoff Date
              * @description FLEXIBLE: an estimate from `pace`
              */
             payoff_date: string | null;
+            /**
+             * Pays From
+             * @description the account the last payment came out of; null = the user's own pocket
+             */
+            pays_from: string | null;
+            /**
+             * Periods
+             * @description PERIODS, as agreed
+             */
+            periods: components["schemas"]["LoanPeriod"][];
+            /** Planned */
+            planned: boolean;
             /** Principal */
             principal: number;
             /**
@@ -1498,9 +2120,10 @@ export interface components {
             share: number;
             /**
              * Status
+             * @description planned = not borrowed: nothing is owed, only the plan is worked out
              * @enum {string}
              */
-            status: "upcoming" | "open" | "overdue" | "closed";
+            status: "planned" | "upcoming" | "open" | "overdue" | "closed";
             /** Term Months */
             term_months: number | null;
             /**
@@ -1514,10 +2137,42 @@ export interface components {
              */
             whole_cost: number | null;
         };
+        /**
+         * LoanPart
+         * @description One period of a PERIODS loan, as it went or is planned to go.
+         */
+        LoanPart: {
+            /**
+             * Balance
+             * @description principal owed when it is over; null = paid off before
+             */
+            balance: number | null;
+            /** From */
+            from: string;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "NOTHING" | "FIXED";
+            /**
+             * Payment
+             * @description the first one asked for in it; null = paid off before
+             */
+            payment: number | null;
+            /** Rate */
+            rate: number;
+            /**
+             * To
+             * @description its last payment day; the next period starts then
+             */
+            to: string;
+        };
         /** LoanPaymentPreview */
         LoanPaymentPreview: {
             /** Arrears */
             arrears: number;
+            /** Arrears Before */
+            arrears_before: number;
             /** Fees */
             fees: number;
             /** Interest */
@@ -1535,12 +2190,34 @@ export interface components {
              * @description after it
              */
             owed: number;
+            /** Owed Before */
+            owed_before: number;
             /** Payoff Before */
             payoff_before: string | null;
             /** Payoff Date */
             payoff_date: string | null;
             /** Principal */
             principal: number;
+        };
+        /** LoanPeriod */
+        LoanPeriod: {
+            /**
+             * Amount
+             * @description FIXED: paid each time; interest above it joins the debt
+             */
+            amount: number | null;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "ANNUITY" | "EQUAL_PRINCIPAL" | "INTEREST_ONLY" | "NOTHING" | "FIXED";
+            /** Months */
+            months: number;
+            /**
+             * Rate
+             * @description percent a year
+             */
+            rate: number;
         };
         /** LoanPlanned */
         LoanPlanned: {
@@ -1604,7 +2281,140 @@ export interface components {
              * @description late first, then the soonest payment, closed last
              */
             items: components["schemas"]["LoanOut"][];
+            /**
+             * Reserve
+             * @description in the reserve, for the next payment; null = not known without the Rust build
+             */
+            reserve: number | null;
             totals: components["schemas"]["LoanTotalsOut"];
+        };
+        /**
+         * NavIndexOut
+         * @description GET /api/v2/portfolio/nav-index — the book against an index, flows removed.
+         */
+        NavIndexOut: {
+            /** Base Currency */
+            base_currency: string;
+            /**
+             * Basis
+             * @description the layer the curve is drawn from
+             * @enum {string}
+             */
+            basis: "observed" | "restated";
+            /** Bench Pct */
+            bench_pct: number | null;
+            /**
+             * Benchmark
+             * @description empty = no index line asked for
+             */
+            benchmark: string;
+            /**
+             * Benchmark Available
+             * @description false = no closes that cover the span: no line, no return, no excess
+             */
+            benchmark_available: boolean;
+            /** Benchmark Currency */
+            benchmark_currency: string | null;
+            /**
+             * Benchmark Resampled From
+             * @description the index's daily closes were rebuilt from these bars (Yahoo sent too few)
+             */
+            benchmark_resampled_from: "1h" | null;
+            /** End */
+            end: string | null;
+            /** Estimated Until */
+            estimated_until: string | null;
+            /** Excess Pct */
+            excess_pct: number | null;
+            /**
+             * Gap Days
+             * @description restated: days further than 0.5% from what was observed
+             */
+            gap_days: number;
+            /** N Days */
+            n_days: number;
+            /** Net Adjustment Flow */
+            net_adjustment_flow: number;
+            /** Net Capital Flow */
+            net_capital_flow: number;
+            /** Net Flow */
+            net_flow: number;
+            /**
+             * Note
+             * @description why there is no curve, or no index line
+             * @default null
+             */
+            note: string | null;
+            /**
+             * Observed Days
+             * @description restated: days that also have an observation
+             */
+            observed_days: number;
+            /** Points */
+            points: components["schemas"]["NavIndexPoint"][];
+            /** Port Twr Pct */
+            port_twr_pct: number | null;
+            /** Start */
+            start: string | null;
+            /** Suspect Days */
+            suspect_days: number;
+        };
+        /**
+         * NavIndexPoint
+         * @description One day of the time-weighted equity curve.
+         */
+        NavIndexPoint: {
+            /**
+             * Adjustment Flow
+             * @description cash reconciliation offsets — not money moved
+             */
+            adjustment_flow: number;
+            /**
+             * Bench Index
+             * @description 100 on the first day, in base_currency
+             */
+            bench_index: number | null;
+            /**
+             * Capital Flow
+             * @description deposits / withdrawals
+             */
+            capital_flow: number;
+            /** Date */
+            date: string;
+            /**
+             * Estimated
+             * @description rebuilt later from closing prices, not captured that day
+             */
+            estimated: boolean;
+            /**
+             * Flow
+             * @description capital_flow + adjustment_flow
+             */
+            flow: number;
+            /** Nav */
+            nav: number;
+            /**
+             * Observed
+             * @description restated basis: the day was also observed
+             */
+            observed: boolean;
+            /**
+             * Port Index
+             * @description 100 on the first day
+             */
+            port_index: number;
+            /**
+             * Restate Gap Pct
+             * @description restated against observed, %
+             */
+            restate_gap_pct: number | null;
+            /** Return Pct */
+            return_pct: number;
+            /**
+             * Suspect
+             * @description |return| > 50% in a day: usually a flow nobody recorded
+             */
+            suspect: boolean;
         };
         /** NetDeltaOut */
         NetDeltaOut: {
@@ -1783,6 +2593,211 @@ export interface components {
             /** Prints */
             prints: number;
         };
+        /** PeerCompany */
+        PeerCompany: {
+            /**
+             * About
+             * @description how its own description begins; null = not read yet
+             */
+            about: string | null;
+            /**
+             * Alike
+             * @description 0-100, how much its description shares with the company's; business scope only
+             */
+            alike: number | null;
+            /**
+             * Books
+             * @description currency of its statements: that of `revenue`
+             */
+            books: string | null;
+            /** Currency */
+            currency: string | null;
+            /**
+             * Industry
+             * @description Yahoo's label
+             */
+            industry: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Ratings
+             * @description in the order of `factors`, 0-100; empty for a company of no group
+             */
+            ratings: (number | null)[];
+            /**
+             * Shared
+             * @description the words they share, the most telling first
+             */
+            shared: string[];
+            /** Symbol */
+            symbol: string;
+            /**
+             * Values
+             * @description in the order of `measures`; null = none, or one without meaning
+             */
+            values: (number | null)[];
+        };
+        /**
+         * PeerFactor
+         * @description What is rated (`peers.FACTORS`), overall first.
+         */
+        PeerFactor: {
+            /**
+             * Group
+             * @description the `group` of the measures it is made of; null = overall
+             */
+            group: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Says */
+            says: string;
+        };
+        /** PeerGroup */
+        PeerGroup: {
+            /** As Of */
+            as_of: string | null;
+            /**
+             * By
+             * @description whose classification; words = by what each company says it does
+             * @enum {string}
+             */
+            by: "SET" | "Yahoo" | "words";
+            /** Companies */
+            companies: number;
+            /**
+             * Counted
+             * @description lines the source lists, before share classes are merged
+             */
+            counted: number;
+            /**
+             * Floor
+             * @description the least market value of a company in it
+             */
+            floor: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Resting
+             * @description Yahoo refused more of them for now
+             */
+            resting: boolean;
+            /** Stale */
+            stale: boolean;
+            /**
+             * Unread
+             * @description descriptions still to be read: the group can change until 0
+             */
+            unread: number;
+            /** Where */
+            where: string;
+        };
+        /**
+         * PeerMeasure
+         * @description What is compared (`peers.MEASURES`): the page writes labels, groups and directions from it.
+         */
+        PeerMeasure: {
+            /**
+             * Better
+             * @description which end is the good one; null = neither
+             */
+            better: ("high" | "low") | null;
+            /** Group */
+            group: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Says */
+            says: string;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "times" | "percent" | "years" | "money" | "number";
+        };
+        /** PeerScopes */
+        PeerScopes: {
+            /** Business */
+            business: string;
+            /** Industry */
+            industry: string;
+            /**
+             * Sector
+             * @description null when it holds the same companies
+             */
+            sector: string | null;
+        };
+        /** PeerStanding */
+        PeerStanding: {
+            /**
+             * Below
+             * @description percent of the other companies that are lower
+             */
+            below: number | null;
+            /**
+             * High
+             * @description a quarter of them are above this
+             */
+            high: number | null;
+            /** Key */
+            key: string;
+            /**
+             * Low
+             * @description a quarter of them are below this
+             */
+            low: number | null;
+            /** Middle */
+            middle: number | null;
+            /**
+             * N
+             * @description companies that have the figure
+             */
+            n: number;
+            /**
+             * Place
+             * @description 1 = the highest
+             */
+            place: number | null;
+            /** Value */
+            value: number | null;
+        };
+        /**
+         * PeersOut
+         * @description GET /api/peers/{symbol} — a company against those of its business, industry or sector.
+         */
+        PeersOut: {
+            /** Companies */
+            companies: components["schemas"]["PeerCompany"][];
+            /** Factors */
+            factors: components["schemas"]["PeerFactor"][];
+            group: components["schemas"]["PeerGroup"];
+            /** Measures */
+            measures: components["schemas"]["PeerMeasure"][];
+            /**
+             * Nearest
+             * @description the closest in market value; in the business scope the likest
+             */
+            nearest: string[];
+            /**
+             * Ratings
+             * @description 0-100: its place in the group per factor; null = too few figures
+             */
+            ratings: (number | null)[];
+            /** Read At */
+            read_at: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "business" | "industry" | "sector";
+            scopes: components["schemas"]["PeerScopes"];
+            /** Standing */
+            standing: components["schemas"]["PeerStanding"][];
+            /** Symbol */
+            symbol: string;
+        };
         /**
          * PortfolioAccount
          * @description A row of portfolio_accounts.
@@ -1864,6 +2879,17 @@ export interface components {
             global_win_rate: number;
             /** Thb Per Usd */
             thb_per_usd: number;
+            /**
+             * Thb Per Usd As Of
+             * @description the day of a `last` rate, else null
+             */
+            thb_per_usd_as_of: string | null;
+            /**
+             * Thb Per Usd Status
+             * @description last = no live rate, the last one known; assumed = none was ever read on this machine
+             * @enum {string}
+             */
+            thb_per_usd_status: "live" | "last" | "assumed";
             /** Total Cash Adjustment Base */
             total_cash_adjustment_base: number;
             /** Total Cash Base */
@@ -1892,6 +2918,105 @@ export interface components {
             total_ytd_realized_base: number;
             /** Ytd Year */
             ytd_year: number;
+        };
+        /**
+         * PremarketOut
+         * @description /premarket. Two maps: a Thai holding and a US underlying can share a ticker.
+         */
+        PremarketOut: {
+            /**
+             * Quotes
+             * @description open stock positions, by bare symbol
+             */
+            quotes: {
+                [key: string]: components["schemas"]["SessionQuoteOut"];
+            };
+            /**
+             * Underlyings
+             * @description stocks behind the open options, by ticker
+             */
+            underlyings: {
+                [key: string]: components["schemas"]["SessionQuoteOut"];
+            };
+        };
+        /**
+         * PressFigure
+         * @description A BofA figure as news stories printed it; never BofA's own number.
+         */
+        PressFigure: {
+            /** Age Days */
+            age_days: number | null;
+            /**
+             * Day
+             * @description the day it was first printed
+             */
+            day: string | null;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "cash" | "bull_bear";
+            /**
+             * Old
+             * @description older than its next issue should be
+             */
+            old: boolean;
+            /**
+             * Period
+             * @description cash: the survey's month; bull_bear: the Friday of the weekly note
+             */
+            period: string | null;
+            /**
+             * Prev
+             * @description the figure before it, as the same stories print it
+             */
+            prev: number | null;
+            /** Reports */
+            reports: components["schemas"]["PressReport"][];
+            /**
+             * State
+             * @description confirmed = two or more outlets print it; single = one story; disagree = no figure is ahead
+             * @enum {string}
+             */
+            state: "confirmed" | "single" | "disagree" | "none";
+            /**
+             * Value
+             * @description cash: %, bull_bear: 0–10; null = nothing to stand on, `values` says what was printed
+             */
+            value: number | null;
+            /**
+             * Values
+             * @description every figure printed for this issue
+             */
+            values: number[];
+        };
+        /** PressFigures */
+        PressFigures: {
+            /** Error */
+            error: string | null;
+            /** Pulled */
+            pulled: string | null;
+            /** Rows */
+            rows: components["schemas"]["PressFigure"][];
+        };
+        /** PressReport */
+        PressReport: {
+            /**
+             * Day
+             * @description the day the story was written
+             */
+            day: string;
+            /** Outlet */
+            outlet: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /**
+             * Value
+             * @description the figure this story printed
+             */
+            value: number;
         };
         /**
          * ProviderStatus
@@ -1923,6 +3048,89 @@ export interface components {
             active: string;
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
+        };
+        /** ProxyLevel */
+        ProxyLevel: {
+            /** Calloi */
+            callOi: number;
+            /** Callwall */
+            callWall: boolean;
+            /**
+             * Price
+             * @description on the future
+             */
+            price: number;
+            /**
+             * Proxyprice
+             * @description on the fund: the strike, or the zero-gamma price
+             */
+            proxyPrice: number;
+            /** Putoi */
+            putOi: number;
+            /** Putwall */
+            putWall: boolean;
+            /**
+             * Rank
+             * @description 1 = most open interest in the band; null = not ranked
+             */
+            rank: number | null;
+            /** Zerogamma */
+            zeroGamma: boolean;
+        };
+        /**
+         * ProxyLevelsOut
+         * @description GET /api/options/{symbol}/proxy-levels (GC=F ← GLD), ascending by price.
+         */
+        ProxyLevelsOut: {
+            /** Available */
+            available: boolean;
+            /** Bandpct */
+            bandPct: number;
+            /**
+             * Capturedat
+             * @description UTC, YYYY-MM-DD HH:MM:SS
+             */
+            capturedAt: string | null;
+            /** Levels */
+            levels: components["schemas"]["ProxyLevel"][];
+            /** Live */
+            live: boolean;
+            /** Maxdte */
+            maxDte: number;
+            /** Notes */
+            notes: string[];
+            /**
+             * Oiasof
+             * @description US session the open interest is of
+             */
+            oiAsOf: string | null;
+            /** Proxy */
+            proxy: string;
+            ratio: components["schemas"]["ProxyRatio"] | null;
+            /** Reason */
+            reason: string | null;
+            /** Symbol */
+            symbol: string;
+        };
+        /** ProxyRatio */
+        ProxyRatio: {
+            /**
+             * Asof
+             * @description UTC start of the latest bar both traded
+             */
+            asOf: string;
+            /** Bars */
+            bars: number;
+            /**
+             * Ratio
+             * @description future ÷ fund, median of the last bars both traded
+             */
+            ratio: number;
+            /**
+             * Spread
+             * @description (highest − lowest) ÷ median of those bars
+             */
+            spread: number;
         };
         /**
          * RateRow
@@ -2028,7 +3236,7 @@ export interface components {
             error: string | null;
             /**
              * Id
-             * @description bofa · pulse · jpm · gs
+             * @description bofa · bull_bear · pulse · jpm · gs
              */
             id: string;
             /** Items */
@@ -2042,9 +3250,11 @@ export interface components {
         };
         /**
          * ResearchOut
-         * @description GET /api/news/research — two Fed surveys with numbers, four sources as headlines.
+         * @description GET /api/news/research — two Fed surveys with numbers, five sources as headlines,
+         *     and two BofA figures as the press printed them.
          */
         ResearchOut: {
+            figures: components["schemas"]["PressFigures"];
             /** News */
             news: components["schemas"]["ResearchNews"][];
             /**
@@ -2054,6 +3264,240 @@ export interface components {
             pending: string[];
             sme: components["schemas"]["SmePart"];
             spf: components["schemas"]["SpfPart"];
+        };
+        /** ReserveHolding */
+        ReserveHolding: {
+            /**
+             * Amount
+             * @description in the jar as this share, never more than it is worth now
+             */
+            amount: number;
+            /**
+             * Less
+             * @description put in as this share and not worth that any more (sold, or its price fell): asked of the cash
+             */
+            less: number;
+            /** Name */
+            name: string;
+            /**
+             * Room
+             * @description worth now and not in the jar; null = no price
+             */
+            room: number | null;
+            /**
+             * Symbol
+             * @description Yahoo symbol
+             */
+            symbol: string;
+            /**
+             * Units
+             * @description units that make up `amount`, over every account of the book
+             */
+            units: number;
+            /**
+             * Units Left
+             * @description units held that are not in the jar
+             */
+            units_left: number;
+        };
+        /** ReserveLoan */
+        ReserveLoan: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @description no_plan = no agreed payments; only counted ones are
+             * @enum {string}
+             */
+            state: "counted" | "planned" | "no_plan";
+        };
+        /** ReserveMove */
+        ReserveMove: {
+            /** Amount */
+            amount: number;
+            /**
+             * Balance
+             * @description in the jar once it was made; null = undone
+             */
+            balance: number | null;
+            /** Date */
+            date: string;
+            /**
+             * Held In
+             * @description Yahoo symbol of the share it was put in as or taken out of; empty = cash
+             */
+            held_in: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description USED = went into a loan payment, undone with it
+             * @enum {string}
+             */
+            kind: "SET_ASIDE" | "USED" | "RELEASED";
+            /** Note */
+            note: string;
+            /** Reversed */
+            reversed: boolean;
+        };
+        /**
+         * ReserveOut
+         * @description GET /reserve. Baht.
+         */
+        ReserveOut: {
+            /** As Of */
+            as_of: string;
+            /** Cash */
+            cash: number;
+            /**
+             * Covers
+             * @description how many of `payments` come before that one
+             */
+            covers: number;
+            /** Due */
+            due: number;
+            /**
+             * Free
+             * @description cash less in_cash; negative = some of it is spent
+             */
+            free: number;
+            /**
+             * Holdings
+             * @description every share held, the most worth first; the rest of set_aside is in these
+             */
+            holdings: components["schemas"]["ReserveHolding"][];
+            /**
+             * In Cash
+             * @description the part of set_aside that has to be there in cash
+             */
+            in_cash: number;
+            /**
+             * Income Since
+             * @description first month on record of the dividends, YYYY-MM; null = not measured
+             */
+            income_since: string | null;
+            /** Loans */
+            loans: components["schemas"]["ReserveLoan"][];
+            /**
+             * Missing
+             * @description needed and not in the jar yet
+             */
+            missing: number;
+            /**
+             * Months Ahead
+             * @description null = until the loans are paid
+             */
+            months_ahead: number | null;
+            /**
+             * Moves
+             * @description oldest first
+             */
+            moves: components["schemas"]["ReserveMove"][];
+            /** Needed */
+            needed: number;
+            /** Payments */
+            payments: number;
+            /**
+             * Profits
+             * @description this month so far, then the last one
+             */
+            profits: components["schemas"]["ReserveProfit"][];
+            /**
+             * Reading
+             * @description symbols whose dividends are on their way
+             */
+            reading: string[];
+            /**
+             * Runs Out
+             * @description the first payment that could not be made if nothing more is put in
+             */
+            runs_out: string | null;
+            /**
+             * Save
+             * @description each month from now on, whole baht
+             */
+            save: number;
+            /**
+             * Set Aside
+             * @description in the jar now
+             */
+            set_aside: number;
+            /**
+             * Unread
+             * @description symbols whose dividends could not be read: not counted
+             */
+            unread: string[];
+            /** @description null = nothing to pay */
+            working: components["schemas"]["ReserveWorking"] | null;
+            /**
+             * Young
+             * @description shares under a year on record: not counted
+             */
+            young: string[];
+        };
+        /** ReservePaid */
+        ReservePaid: {
+            /** Amount */
+            amount: number;
+            /**
+             * Each
+             * @description null = they are not all the same
+             */
+            each: number | null;
+            /** Id */
+            id: string;
+            /** Payments */
+            payments: number;
+        };
+        /** ReserveProfit */
+        ReserveProfit: {
+            /** Closed */
+            closed: number;
+            /**
+             * Month
+             * @description YYYY-MM
+             */
+            month: string;
+            /**
+             * Realized
+             * @description made by what was sold in it, options with it; negative = a loss
+             */
+            realized: number;
+        };
+        /**
+         * ReserveWorking
+         * @description The day that asks for the most, line by line.
+         */
+        ReserveWorking: {
+            /** Date */
+            date: string;
+            /** Due */
+            due: number;
+            /** Gap */
+            gap: number;
+            /**
+             * Income
+             * @description the least the shares held have ever paid in a stretch that long, after tax
+             */
+            income: number;
+            /** Loans */
+            loans: components["schemas"]["ReservePaid"][];
+            /**
+             * Month
+             * @description monthly savings made by then
+             */
+            month: number;
+            /** Save */
+            save: number;
+            /** Set Aside */
+            set_aside: number;
+            /**
+             * Short
+             * @description due less income; negative = income covers it
+             */
+            short: number;
         };
         /** RiskLineBehaviour */
         RiskLineBehaviour: {
@@ -2079,6 +3523,31 @@ export interface components {
              * @enum {string}
              */
             state: "NORMAL" | "AFTER_GAIN" | "DRAWDOWN";
+        };
+        /**
+         * RiskLineLot
+         * @description One option lot at the close of `latest.date`. Fractions of NAV unless named _thb.
+         */
+        RiskLineLot: {
+            /**
+             * Cvar
+             * @description 1-day CVaR 95% of the lot by itself; never added across lots
+             */
+            cvar: number | null;
+            /** Cvar Thb */
+            cvar_thb: number | null;
+            /**
+             * Id
+             * @description the trade that opened the lot, as in /open-positions options[].id
+             */
+            id: string;
+            /**
+             * Part
+             * @description mean loss of the lot on the book's worst days: the parts add up to latest.cvar with the shares' own; below 0 = it pays on those days
+             */
+            part: number | null;
+            /** Part Thb */
+            part_thb: number | null;
         };
         /**
          * RiskLineOut
@@ -2110,6 +3579,12 @@ export interface components {
              * @default 0
              */
             live_deltas: number;
+            /**
+             * Lots
+             * @description the option lots held at the close of latest.date
+             * @default []
+             */
+            lots: components["schemas"]["RiskLineLot"][];
             /**
              * Note
              * @default null
@@ -2177,10 +3652,25 @@ export interface components {
              */
             bench_sigma: number | null;
             /**
+             * Beta
+             * @description beta-adjusted exposure, × NAV: the book's move when SPY moves 1%; 60 days of returns on SPY's same day + day before
+             */
+            beta: number | null;
+            /**
+             * Beta Se
+             * @description standard error of beta
+             */
+            beta_se: number | null;
+            /**
              * Cvar
-             * @description 1-day CVaR 95% from the last 250 days, fraction of NAV
+             * @description 1-day CVaR 95% from the last 250 days, fraction of NAV; every option priced again in every scenario
              */
             cvar: number | null;
+            /**
+             * Cvar Iv
+             * @description which case gave cvar: the options' IV held, or moved with the VIX; null with no options
+             */
+            cvar_iv: ("HELD" | "MOVED") | null;
             /**
              * Cvar Of Gain
              * @description cvar_thb ÷ gain_thb when the gain is positive
@@ -2216,7 +3706,10 @@ export interface components {
             iv_assumed: boolean;
             /** Nav */
             nav: number;
-            /** Net */
+            /**
+             * Net
+             * @description Σ exposure ÷ NAV, signed: below 0 the book is short
+             */
             net: number | null;
             /**
              * Options Share
@@ -2942,6 +4435,146 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /**
+         * SessionQuoteOut
+         * @description Extended-hours quote of one symbol. A side whose print is not of the
+         *     exchange's today is null; its date stays.
+         */
+        SessionQuoteOut: {
+            /** Market State */
+            market_state: string | null;
+            /** Ovn Change */
+            ovn_change: number | null;
+            /** Ovn Change Pct */
+            ovn_change_pct: number | null;
+            /**
+             * Ovn Price
+             * @description 20:00-04:00 ET, only when a source has a print
+             */
+            ovn_price: number | null;
+            /** Post Change */
+            post_change: number | null;
+            /** Post Change Pct */
+            post_change_pct: number | null;
+            /** Post Date */
+            post_date: string | null;
+            /** Post Price */
+            post_price: number | null;
+            /** Pre Change */
+            pre_change: number | null;
+            /**
+             * Pre Change Pct
+             * @description % from the last close
+             */
+            pre_change_pct: number | null;
+            /** Pre Date */
+            pre_date: string | null;
+            /** Pre Price */
+            pre_price: number | null;
+            /** Regular Price */
+            regular_price: number | null;
+        };
+        /** SettingGroup */
+        SettingGroup: {
+            /** Id */
+            id: string;
+            /** Settings */
+            settings: components["schemas"]["SettingRow"][];
+            /** Title */
+            title: string;
+        };
+        /**
+         * SettingKey
+         * @description An API key: whether there is one, never what it is.
+         */
+        SettingKey: {
+            /** Hint */
+            hint: string;
+            /** Is Set */
+            is_set: boolean;
+            /** Label */
+            label: string;
+            /** Locked */
+            locked: boolean;
+            /** Name */
+            name: string;
+            /** Pending */
+            pending: boolean;
+            /** Url */
+            url: string;
+        };
+        /** SettingOption */
+        SettingOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * SettingRow
+         * @description One line of backend/.env the SETTINGS window may change (backend/app_settings.py).
+         */
+        SettingRow: {
+            /** Decimals */
+            decimals: number;
+            /** Default */
+            default: string;
+            /**
+             * Head
+             * @description the heading it stands under; empty = none
+             */
+            head: string;
+            /** High */
+            high: number;
+            /** Hint */
+            hint: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "toggle" | "choice" | "number" | "symbols" | "date";
+            /** Label */
+            label: string;
+            /**
+             * Locked
+             * @description set in the machine's environment, which outranks the file
+             */
+            locked: boolean;
+            /** Low */
+            low: number;
+            /** Name */
+            name: string;
+            /** Options */
+            options: components["schemas"]["SettingOption"][];
+            /**
+             * Pending
+             * @description saved, and read at the backend's next start
+             */
+            pending: boolean;
+            /** Unit */
+            unit: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * SettingsOut
+         * @description GET and POST /api/settings.
+         */
+        SettingsOut: {
+            /** Groups */
+            groups: components["schemas"]["SettingGroup"][];
+            /** Keys */
+            keys: components["schemas"]["SettingKey"][];
+            /** Pending */
+            pending: number;
+            /**
+             * Restart
+             * @description null = only its terminal can restart it
+             */
+            restart: ("reload" | "launcher") | null;
+            /** Started At */
+            started_at: string;
+        };
         /** SmeGroup */
         SmeGroup: {
             /** Rows */
@@ -3065,6 +4698,29 @@ export interface components {
             rows: components["schemas"]["SpfRow"][];
             /** Title */
             title: string;
+        };
+        /**
+         * SubCash
+         * @description An account's cash by sub-account, carried on from the day it was stated (sub_cash.py).
+         */
+        SubCash: {
+            /**
+             * Balances
+             * @description {sub-port id: its cash now}
+             */
+            balances: {
+                [key: string]: number;
+            };
+            /**
+             * Day
+             * @description the day of the EDIT that stated it
+             */
+            day: string;
+            /**
+             * Unassigned
+             * @description cash of the account no sub-account can be named for
+             */
+            unassigned: number;
         };
         /** SubscriptionCostOut */
         SubscriptionCostOut: {
@@ -3247,6 +4903,47 @@ export interface components {
              */
             items: components["schemas"]["SubscriptionOut"][];
             totals: components["schemas"]["SubscriptionTotalsOut"];
+        };
+        /** WorldBreadth */
+        WorldBreadth: {
+            /**
+             * As Of
+             * @description the closed US session the counts are of
+             */
+            as_of: string;
+            /**
+             * History
+             * @description the last 252 sessions, oldest first
+             */
+            history: components["schemas"]["BreadthDay"][];
+            local: components["schemas"]["BreadthCount"];
+            /** Markets */
+            markets: components["schemas"]["BreadthMarket"][];
+            /**
+             * Missing
+             * @description markets without enough prices
+             */
+            missing: string[];
+            /** Total */
+            total: number;
+            usd: components["schemas"]["BreadthCount"];
+        };
+        /**
+         * WorldBreadthOut
+         * @description GET /api/world-breadth — our own count, context only: not in the TAIL risk level.
+         */
+        WorldBreadthOut: {
+            /** @description null until the first pull is in */
+            breadth: components["schemas"]["WorldBreadth"] | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Pending
+             * @description prices are being read now — ask again shortly
+             */
+            pending: boolean;
+            /** Pulled */
+            pulled: string | null;
         };
     };
     responses: never;

@@ -32,6 +32,7 @@ RETRY_S, then RETRY_SLOW_S after three failures. Nothing here is a table.
 from __future__ import annotations
 
 import html as _html
+import logging
 import re
 import threading
 import time
@@ -43,6 +44,8 @@ import requests
 
 import event_calendar as ec
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("fomc_decisions")
 
 STATEMENT_URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{d}a.htm"
 SEP_URL = "https://www.federalreserve.gov/monetarypolicy/fomcprojtabl{d}.htm"
@@ -275,7 +278,7 @@ def _pull(day: str) -> None:
         prev = _store.get(day) or {}
         got = _fetch(day, _SEP.get(day, False), prev)
         if got["error"]:
-            print(f"[fomc_decisions] {day}: {got['error']}")
+            logger.warning(f"{day}: {got['error']}")
         # `ts` is what the store ages entries by (KEEP_S).
         _store.put(day, {"statement": got["statement"], "dots": got["dots"], "ts": now, "tried": now,
                          "fails": (prev.get("fails", 0) + 1) if got["error"] else 0,

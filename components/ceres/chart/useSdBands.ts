@@ -74,6 +74,7 @@ export function useSdBands({
   // Module-level rather than per-hook: several charts can be mounted on the same
   // symbol at once (the MKT panel plus any number of floating chart windows),
   // and a per-instance guard let each of them fire its own POST for it.
+  // error-ok: asked by the chart, not by a click; the note read again below says why
   const record = useMutation({
     mutationFn: (sym: string) =>
       fetch(`/api/options/iv-snapshot?symbol=${encodeURIComponent(sym)}&targetDte=${horizonDays}`, {

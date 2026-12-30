@@ -19,6 +19,10 @@ const entry = (over: Partial<LoanEntry>): LoanEntry => ({
   fees: 0,
   balance: 0,
   adjusted: 0,
+  statement_interest: null,
+  replaces: null,
+  saved_on: "2026-01-10",
+  from_reserve: 0,
   ...over,
 });
 const planned = (date: string, balance: number) => ({
@@ -64,10 +68,23 @@ test("the debt steps down on each payment and an undone entry is not drawn", () 
   assert.deepEqual(
     p.bars.map((b) => [b.x, Math.round(b.principal), Math.round(b.interest)]),
     [
-      [50, 83, 17],
-      [100, 83, 17],
+      [48.4, 83, 17],
+      [98.4, 83, 17],
     ]
   );
+});
+
+test("no payment is drawn over another, and the last one ends with the picture", () => {
+  for (const n of [1, 12, 60, 360]) {
+    const schedule = Array.from({ length: n }, (_, i) =>
+      planned(new Date(Date.UTC(2026, 1 + i, 10)).toISOString().slice(0, 10), n - 1 - i)
+    );
+    const p = loanPicture(loanRows({ entries: loan.entries, schedule }), "2026-01-10");
+    assert.ok(p);
+    for (let i = 1; i < n; i++)
+      assert.ok(p.bars[i].x >= p.bars[i - 1].x + p.barWidth, `${n}: ${i}`);
+    assert.ok(Math.abs((p.bars.at(-1)?.x ?? 0) + p.barWidth - 100) < 1e-9);
+  }
 });
 
 test("one day is not a picture; an unpaid debt runs on to today", () => {

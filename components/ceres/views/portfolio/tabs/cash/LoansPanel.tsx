@@ -4,9 +4,13 @@ import { useAtom } from "jotai";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cashRequestAtom } from "../../../../atoms";
 import { errorText } from "../../../../lib/api";
+import { dayText } from "../../cash-days";
 import { sendWrite } from "../../cash-write";
 import type { Colors } from "../../helpers";
-import { type Loan, type LoanRow, loanRows, nearRows } from "../../loan-view";
+import { addMonths, dayOf, payDayText } from "../../loan-days";
+import { instalments, oldestShort } from "../../loan-instalments";
+import { lumpAtEnd } from "../../loan-periods";
+import { type Loan, type LoanEntry, type LoanRow, loanRows, nearRows } from "../../loan-view";
 import { ConfirmDeleteModal } from "../../modals/ConfirmDeleteModal";
 import { portfolioQueries } from "../../queries";
 import { Card } from "../../ui/Section";
@@ -15,6 +19,8 @@ import { LoanChart } from "./LoanChart";
 import { LoanCompare } from "./LoanCompare";
 import { type LoanAction, LoanEntryForm } from "./LoanEntryForm";
 import { EVERY, LOANS_API, LoanForm, METHOD } from "./LoanForm";
+import { LoanInstalments } from "./LoanInstalments";
+import { LoanParts } from "./LoanPeriods";
 import { LoanWhatIf } from "./LoanWhatIf";
 import { SOON, inDays } from "./SubscriptionForm";
 import { type AccountOption, Choice, Figure, Heading, money } from "./form";
@@ -28,20 +34,70 @@ const WORD = {
 
 const percent = (n: number) => `${n.toFixed(2)}%`;
 
+/** The day of the month the instalments fall on; null when there are none. */
+function payDayOf(l: Loan): number | null {
+  if (l.method === "BULLET" || (l.method === "FLEXIBLE" && l.min_payment == null)) return null;
+  if (l.first_payment) return dayOf(l.first_payment);
+  const draw = l.entries.find((e) => e.kind === "DRAW" && !e.reversed);
+  return draw ? dayOf(addMonths(draw.date, l.frequency_months)) : null;
+}
+
 function termsOf(l: Loan): string {
-  const agreed = l.rates.at(-1)?.rate ?? 0;
+  const agreed = l.method === "PERIODS" ? l.rate : (l.rates.at(-1)?.rate ?? 0);
   const parts = [
     METHOD[l.method],
-    `${percent(agreed)} a year${l.rate_basis === "FLAT" ? " flat" : ""}`,
+    l.method === "PERIODS"
+      ? `${percent(agreed)} a year ${l.planned ? "to begin with" : "now"}`
+      : `${percent(agreed)} a year${l.rate_basis === "FLAT" ? " flat" : ""}`,
   ];
   if (l.effective_rate != null && l.effective_rate.toFixed(2) !== agreed.toFixed(2))
     parts.push(`really ${percent(l.effective_rate)}`);
-  if (l.method !== "BULLET" && (l.method !== "FLEXIBLE" || l.min_payment != null))
-    parts.push(`every ${EVERY[l.frequency_months]}`);
+  const day = payDayOf(l);
+  if (day)
+    parts.push(
+      `on the ${payDayText(day)} of ${l.frequency_months === 1 ? "every month" : `the month, every ${EVERY[l.frequency_months]}`}`
+    );
   if (l.min_payment != null) parts.push(`at least ${money(l.min_payment)}`);
   if (l.available != null) parts.push(`${money(l.available)} of the limit left`);
   if (l.lender) parts.unshift(l.lender);
   return parts.join(" · ");
+}
+
+/** A loan that is only planned: what it would ask for. Nothing is owed. */
+function PlanFigures({ l }: { l: Loan }) {
+  const draw = l.entries.find((e) => e.kind === "DRAW" && !e.reversed);
+  const lump = lumpAtEnd(l);
+  return (
+    <div className="grid grid-cols-2 gap-x-8 gap-y-3 lg:grid-cols-4">
+      <Figure
+        label="To be borrowed"
+        value={money(draw?.amount ?? 0)}
+        sub={
+          draw && (
+            <>
+              <Day value={draw.date} />
+              {draw.fee > 0 && ` · ${money(draw.fee)} kept back`}
+            </>
+          )
+        }
+      />
+      <Figure
+        label="First payment"
+        value={l.next_amount != null ? money(l.next_amount) : "—"}
+        sub={l.next_date && <Day value={l.next_date} />}
+      />
+      <Figure
+        label="It would cost"
+        value={l.whole_cost != null ? money(l.whole_cost) : "—"}
+        sub="Interest and fees, all of it"
+      />
+      <Figure
+        label="Paid off by"
+        value={l.payoff_date ? <Day value={l.payoff_date} /> : "Not agreed"}
+        sub={lump != null && `${money(lump)} of it in one go on that day`}
+      />
+    </div>
+  );
 }
 
 function Figures({ l }: { l: Loan }) {
@@ -112,10 +168,15 @@ function Figures({ l }: { l: Loan }) {
   );
 }
 
-function detailOf(r: LoanRow, nameOf: (id: string) => string): string {
+function detailOf(r: LoanRow, loan: Loan, nameOf: (id: string) => string): string {
   const e = r.entry;
   if (!e) return "";
   const parts = [e.note];
+  const wrong = e.replaces && loan.entries.find((x) => x.id === e.replaces);
+  if (wrong)
+    parts.push(
+      `Corrected ${dayText(e.saved_on)}, was ${money(wrong.amount)} on ${dayText(wrong.date)}`
+    );
   if (e.kind === "DRAW" && e.fee > 0) parts.push(`${money(e.fee)} kept back`);
   if (e.book_amount > 0 && e.account_id)
     parts.push(
@@ -123,6 +184,7 @@ function detailOf(r: LoanRow, nameOf: (id: string) => string): string {
         ? `${money(e.book_amount)} into ${nameOf(e.account_id)}`
         : `from ${nameOf(e.account_id)}`
     );
+  if (e.from_reserve > 0) parts.push(`${money(e.from_reserve)} from the reserve`);
   if (e.kind === "CHECK" && e.adjusted) parts.push(`${money(e.adjusted)} against our own figure`);
   return parts.filter(Boolean).join(" · ");
 }
@@ -132,15 +194,18 @@ function Rows({
   rows,
   nameOf,
   onUndo,
+  onEdit,
 }: {
   loan: Loan;
   rows: readonly LoanRow[];
   nameOf: (id: string) => string;
   onUndo: (id: string) => void;
+  onEdit: (entry: LoanEntry) => void;
 }) {
   const [all, setAll] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   const near = nearRows(rows);
+  const lump = lumpAtEnd(loan) != null ? rows.at(-1) : null;
   const shown = all ? rows : near;
   const cell = "whitespace-nowrap py-1.5 pr-3 text-right font-mono";
   const amount = (n: number) => (n ? money(n) : "—");
@@ -162,7 +227,7 @@ function Rows({
           {shown.map((r) => {
             const e = r.entry;
             const split = !e || e.kind === "PAYMENT";
-            const detail = detailOf(r, nameOf);
+            const detail = detailOf(r, loan, nameOf);
             return (
               <tr
                 key={r.key}
@@ -174,7 +239,16 @@ function Rows({
                   <Day value={r.date} />
                 </td>
                 <td className="py-1.5 pr-3">
-                  {e ? WORD[e.kind] : loan.method === "FLEXIBLE" ? "At this pace" : "To pay"}
+                  {e
+                    ? loan.planned
+                      ? "To be received"
+                      : WORD[e.kind]
+                    : loan.method === "FLEXIBLE"
+                      ? "At this pace"
+                      : "To pay"}
+                  {r === lump && (
+                    <div className="text-[10px] text-bb-warn">All that is left, in one go</div>
+                  )}
                   {detail && <div className="text-[10px] text-bb-text-sec">{detail}</div>}
                 </td>
                 <td className={cell}>{money(r.amount)}</td>
@@ -184,6 +258,7 @@ function Rows({
                 <td className="whitespace-nowrap py-1.5 text-right text-bb-text-sec">
                   {e &&
                     !e.reversed &&
+                    !loan.planned &&
                     (asking === e.id ? (
                       <>
                         <button
@@ -201,9 +276,14 @@ function Rows({
                         </button>
                       </>
                     ) : (
-                      <button type="button" onClick={() => setAsking(e.id)}>
-                        Undo
-                      </button>
+                      <>
+                        <button type="button" onClick={() => onEdit(e)}>
+                          Edit
+                        </button>
+                        <button type="button" className="ml-3" onClick={() => setAsking(e.id)}>
+                          Undo
+                        </button>
+                      </>
                     ))}
                 </td>
               </tr>
@@ -225,7 +305,10 @@ function Rows({
   );
 }
 
-type Open = { n: number } & ({ kind: "loan"; item?: Loan } | { kind: "entry"; action: LoanAction });
+type Open = { n: number } & (
+  | { kind: "loan"; item?: Loan }
+  | { kind: "entry"; action: LoanAction; entry?: LoanEntry }
+);
 
 /** Money borrowed: a debt of the user's own. NAV does not include it; what went into
  *  the portfolio is an ordinary deposit in the list below. */
@@ -248,18 +331,27 @@ export function LoansPanel({
   const [comparing, setComparing] = useState(false);
   const [deleting, setDeleting] = useState<Loan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const items = q.data?.items ?? [];
   const today = q.data?.as_of ?? "";
+  const reserve = q.data?.reserve ?? 0;
+  // What it is kept in: a payment may need a share sold first.
+  const jar = useQuery({ ...portfolioQueries.reserve(12), enabled: reserve > 0 }).data;
   const loan = items.find((l) => l.id === picked) ?? items[0];
-  const rows = useMemo(() => (loan ? loanRows(loan) : []), [loan]);
+  const rows = useMemo(() => {
+    if (!loan) return [];
+    const all = loanRows(loan);
+    // A plan that was changed has no history worth reading.
+    return loan.planned ? all.filter((r) => !r.entry?.reversed) : all;
+  }, [loan]);
   const nameOf = (id: string) => accounts.find((a) => a.id === id)?.name ?? id;
 
   // An alert or a day on the calendar leads here: that loan, in sight.
   const [request, setRequest] = useAtom(cashRequestAtom);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!request || q.isPending) return;
+    if (!request?.loanId || q.isPending) return;
     setPicked(request.loanId);
     setRequest(null);
     box.current?.scrollIntoView({ block: "start" });
@@ -267,21 +359,31 @@ export function LoansPanel({
 
   const written = () => {
     void qc.invalidateQueries({ queryKey: portfolioQueries.loans().queryKey });
+    void qc.invalidateQueries({ queryKey: ["portfolio", "reserve"] });
     onCash();
   };
   const openLoan = (item?: Loan) =>
     setForm((cur) => ({ n: (cur?.n ?? 0) + 1, kind: "loan", item }));
-  const openEntry = (action: LoanAction) =>
-    setForm((cur) => ({ n: (cur?.n ?? 0) + 1, kind: "entry", action }));
+  const openEntry = (action: LoanAction, entry?: LoanEntry) => {
+    setSavedId(null);
+    setForm((cur) => ({ n: (cur?.n ?? 0) + 1, kind: "entry", action, entry }));
+  };
+  const saved = (id: string | null) => {
+    setSavedId(id);
+    written();
+  };
   const undo = async (id: string) => {
     if (!loan) return;
     setError(null);
+    setSavedId(null);
     const r = await sendWrite(`${LOANS_API}/${loan.id}/events/${id}/reverse`, "POST");
     written();
     if (r.status !== "done") setError(r.message);
   };
 
-  const received = !!loan && loan.entries.some((e) => e.kind === "DRAW" && !e.reversed);
+  const planned = !!loan?.planned;
+  const received = !!loan && !planned && loan.entries.some((e) => e.kind === "DRAW" && !e.reversed);
+  const short = loan && received ? oldestShort(instalments(loan)) : null;
   const act = "text-[11px] text-bb-text-sec";
   return (
     <div ref={box}>
@@ -297,7 +399,9 @@ export function LoansPanel({
           <div className="flex flex-wrap items-center gap-x-7 gap-y-1">
             {loan && items.length > 1 && (
               <Choice
-                options={items.map((l) => [l.name, l.id] as const)}
+                options={items.map(
+                  (l) => [l.planned ? `${l.name} (planned)` : l.name, l.id] as const
+                )}
                 value={loan.id}
                 onChange={(id) => {
                   setPicked(id);
@@ -339,7 +443,10 @@ export function LoansPanel({
         )}
         {comparing && (
           <div className="pb-3">
-            <LoanCompare onClose={() => setComparing(false)} />
+            <LoanCompare
+              planned={items.filter((l) => l.planned)}
+              onClose={() => setComparing(false)}
+            />
           </div>
         )}
         {(error || q.error) && (
@@ -358,7 +465,18 @@ export function LoansPanel({
           <div className="flex flex-col gap-4 pt-1">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <span className="text-[11px] text-bb-text-sec">
-                <span className="font-bold text-bb-text">{loan.name}</span> · {termsOf(loan)}
+                <span className="font-bold text-bb-text">{loan.name}</span>
+                {planned && <span className="font-bold text-bb-warn"> · Planned</span>} ·{" "}
+                {termsOf(loan)}
+                {payDayOf(loan) != null && loan.status !== "closed" && (
+                  <button
+                    type="button"
+                    className="ml-2 text-bb-accent"
+                    onClick={() => openLoan(loan)}
+                  >
+                    Change the day
+                  </button>
+                )}
               </span>
               <span className="ml-auto flex flex-wrap gap-x-5 gap-y-2">
                 {received && (
@@ -370,7 +488,16 @@ export function LoansPanel({
                     Record payment
                   </button>
                 )}
-                {(!received || loan.method === "FLEXIBLE") && (
+                {planned && (
+                  <button
+                    type="button"
+                    className="text-[11px] font-bold text-bb-accent"
+                    onClick={() => openEntry("borrowed")}
+                  >
+                    Borrowed
+                  </button>
+                )}
+                {!planned && (!received || loan.method === "FLEXIBLE") && (
                   <button
                     type="button"
                     className="text-[11px] font-bold text-bb-accent"
@@ -407,7 +534,7 @@ export function LoansPanel({
                 </button>
               </span>
             </div>
-            {loan.arrears > 0 && (
+            {loan.arrears > 0 && !short && (
               <div role="alert" className="text-[11px] font-bold text-bb-down-soft">
                 {money(loan.arrears)} overdue
                 {loan.overdue_since && (
@@ -419,7 +546,7 @@ export function LoansPanel({
                 <span className="font-normal"> — record it if it has been paid</span>
               </div>
             )}
-            {!received && (
+            {!received && !planned && (
               <p className="text-[11px] text-bb-warn">
                 The money received was undone. Enter it again with "Money received", or delete the
                 loan.
@@ -436,17 +563,50 @@ export function LoansPanel({
                 key={form.n}
                 loan={loan}
                 action={form.action}
+                entry={form.entry}
+                reserve={reserve}
+                jar={jar}
                 accounts={accounts}
-                onWritten={written}
+                onWritten={saved}
                 onClose={() => setForm(null)}
               />
             )}
+            {received && (
+              <LoanInstalments
+                key={`instalments-${loan.id}`}
+                loan={loan}
+                today={today}
+                reserve={reserve}
+                jar={jar}
+                nameOf={nameOf}
+                savedId={savedId}
+                onPaid={saved}
+                onOther={() => openEntry("payment")}
+                onUndo={undo}
+                onCheck={() => openEntry("check")}
+              />
+            )}
+            {planned && (
+              <p className="text-[11px] text-bb-text-sec">
+                Not borrowed: nothing is owed, no reminder is sent and no total holds it. Press
+                Borrowed when the money has come.
+              </p>
+            )}
+            {planned && <PlanFigures l={loan} />}
             {received && <Figures l={loan} />}
+            {loan.parts.length > 0 && <LoanParts loan={loan} />}
             {trying && received && loan.owed > 0 && loan.status !== "upcoming" && (
               <LoanWhatIf key={`what-if-${loan.id}`} loan={loan} />
             )}
-            {received && <LoanChart rows={rows} today={today} />}
-            <Rows key={loan.id} loan={loan} rows={rows} nameOf={nameOf} onUndo={undo} />
+            {(received || planned) && <LoanChart rows={rows} today={today} />}
+            <Rows
+              key={loan.id}
+              loan={loan}
+              rows={rows}
+              nameOf={nameOf}
+              onUndo={undo}
+              onEdit={(e) => openEntry("payment", e)}
+            />
           </div>
         )}
         {deleting && (

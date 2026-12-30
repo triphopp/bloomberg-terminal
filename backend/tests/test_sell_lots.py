@@ -96,11 +96,11 @@ def test_a_failure_on_a_later_lot_leaves_nothing_sold(book, monkeypatch):
     before = _rows(db)
     real, calls = mod._sell_lot, []
 
-    def second_fails(conn, body):
+    def second_fails(conn, body, *rest):
         calls.append(body.trade_id)
         if len(calls) == 2:
             raise HTTPException(status_code=409, detail="refused")
-        return real(conn, body)
+        return real(conn, body, *rest)
 
     monkeypatch.setattr(mod, "_sell_lot", second_fails)
     with pytest.raises(HTTPException):

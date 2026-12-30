@@ -8,6 +8,14 @@ import type { Colors } from "../helpers";
 import { portfolioQueries } from "../queries";
 import type { Account } from "../types";
 
+/** The sub-account tags of one account as the book has them, sorted. */
+export function useSubPorts(accountId: string): string[] {
+  const { data } = useQuery(portfolioQueries.accounts());
+  return Array.isArray(data)
+    ? ((data as Account[]).find((a) => a.id === accountId)?.sub_ports ?? [])
+    : [];
+}
+
 // Dropdown of known sub-ports for a given account: those its trades already
 // carry (from the backend) and those added here, persisted in localStorage.
 // "+ Add new sub-port…" lets the user register a brand-new account number
@@ -36,10 +44,7 @@ export function SubPortSelect({
   }, [adding]);
 
   const accName = ACCOUNT_NAMES[accountId] ?? accountId;
-  const { data: accounts } = useQuery(portfolioQueries.accounts());
-  const inBook = Array.isArray(accounts)
-    ? ((accounts as Account[]).find((a) => a.id === accountId)?.sub_ports ?? [])
-    : [];
+  const inBook = useSubPorts(accountId);
   // The current value too, or a tag the list does not know would show as "none".
   const subs = [
     ...new Set([...inBook, ...(allSubs[accountId] ?? []), ...(value ? [value] : [])]),

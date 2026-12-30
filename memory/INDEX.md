@@ -56,8 +56,14 @@ memory/
 
 | Plan | สถานะ |
 |------|--------|
+| [Silent errors audit](reports/silent-errors-2026-12-28-risk-report.md) | 📋 report 2026-12-28 — failures nobody is told about: research pages stuck in sync, FX rate missing → figures left unconverted, PORT lists that read a refused request as empty, alerts, `errors.jsonl` unread; 5 high, 12 medium; all but one fixed the same night in two rounds. Open: the stuck research pages (H1, needs alvis) |
+| [Technical debt audit](reports/technical-debt-2026-12-28-risk-report.md) | 📋 report 2026-12-28 — dependencies, saved work and backups, tests, speed, unused code; nothing changed yet (local file) |
+| [EQUITY ANALYSIS, six tabs](plans/equity-analysis-redesign.md) | 🔄 started 2026-12-29 — the stock page: wrong figures fixed, 17 tabs → 6, grid / strategy / quant removed |
+| [EQUITY ANALYSIS → COMPARE](plans/equity-compare.md) | 🔄 started 2026-12-29 — a company beside its industry / sector and beside companies the user picks |
+| [Loan instalments](plans/loan-instalments.md) | 🔧 built 2026-12-28, not committed — PORT → CASH → Loans: each instalment paid, late, short or missed; one-press Paid; old entries corrected; odd figures asked about; due-day reminder; loan days to Google Calendar by a switch of their own |
+| [Cash reserve](plans/cash-reserve.md) | 🔧 built 2026-12-28, not committed — PORT → CASH → Reserve, under Loans: a jar for the instalments (put part of a profit in, kept in cash or a share held, pay from it), drawn as one, what the loans need above the least dividends, how many payments it covers; loans built from periods; cut down the same day to that alone |
 | [Broker opening](plans/broker-opening.md) | 🔄 built 2026-12-23 — cash set from the broker's balances (PORT → CASH → BROKER BALANCE); left: the first real opening, by the user, on every machine running this code |
-| [Rust migration](plans/rust-migration.md) | 📋 planned 2026-12-24 — what still computes in Python, who reads it, what is computed twice, 12 steps of one PR each, what does not move |
+| [Rust migration](plans/rust-migration.md) | 📋 planned 2026-12-24 — what still computes in Python, who reads it, what is computed twice, 12 steps of one PR each, what does not move; T1–T5 = removing the Python twins (user, 2026-12-24) |
 | [ANALYTICS NAV vs book](reports/analytics-nav-unrealized-definition-risk-report.md) | 📋 report 2026-12-24 — ANALYTICS adds entry-rate cost to live-rate P&L, so its NAV is not `book.nav`; fixed by step 1 of the Rust migration |
 | [PORT book engine](plans/port-book-engine.md) | 🔄 started 2026-12-23 — one Rust engine for the open book (`bt_core::book` → `backend/book_core.py`), every PORT page reads it; left: one interest rate, exercise style stored on the contract, past days, greeks at the fill |
 | [Risk line + RISK redesign](plans/risk-line.md) | 🔄 started 2026-12-21 — risk line of every past day (ex-ante σ, CVaR, exposure incl. option delta, risk added by trades) + house-money / break-even table done; RISK page re-laid (5 pages, first page 15 blocks → 6) the same day; next: RISK_CREEP guard rule |
@@ -117,7 +123,7 @@ memory/
 | [CIRST](plans/corporate-ir-stress-testing.md) · [CIRST harness](plans/cirst-validation-harness.md) · [RATE STRESS tab](plans/cirst-stock-rate-tab.md) | 📋 planned / partial |
 | [Port Redesign](plans/port-redesign.md) · [System Audit 2026-07](plans/system-audit-2026-07/README.md) · [Refactor backlog](plans/refactor-backlog.md) | 🔄 open items |
 | [ceres CLI + MCP](plans/bloomberg-cli-mcp.md) | 🔄 MCP server done, CLI not built |
-| [Stock analysis nested tab shortcuts](plans/stock-analysis-tab-shortcuts.md) · [Data Source Contract](plans/data-source-contract.md) · [Scaling](plans/scaling/README.md) · [Infra](plans/infra/production-infrastructure.md) | 📋 planned |
+| ~~[Stock analysis nested tab shortcuts](plans/stock-analysis-tab-shortcuts.md)~~ (superseded 2026-12-29 by EQUITY ANALYSIS, six tabs) · [Data Source Contract](plans/data-source-contract.md) · [Scaling](plans/scaling/README.md) · [Infra](plans/infra/production-infrastructure.md) | 📋 planned |
 | [Data Lab](plans/data-lab/README.md) (13 files, 2026-05-24) · [Yield Curve Interpretation](plans/yield-curve-interpretation-workflow.md) (2026-05-20 — written for `macro-view.tsx` / `credit-view.tsx`, both deleted since; the curve now lives in BOND + TAIL) | 📋 planned, never started — indexed 2026-10-09 |
 
 Full list with one-line status: `project_summary.md` → "What Could Be Built Next".
@@ -275,7 +281,7 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **Chart Data Range** — MAX period + default 3m + cache TTL 12h + range badge + loading skeleton (ทำเสร็จแล้ว) | `plans/completed/chart-data-range.md` |
 | **Alt+N Tab Shortcuts + Per-View Header Removal** — `useTabShortcuts` hook, ← ESC clickable, centerSlot subtitle (ทำเสร็จแล้ว) | `plans/completed/tab-shortcuts-header-slim.md` |
 | **MACRO SIGNALS Tab Consolidation** — 9→6 tabs, split-panel (Risk+Allocation cards + Sector/Rotation toggle + CB/IPO drawers) (ทำเสร็จแล้ว) | `plans/completed/macro-tab-consolidation.md` |
-| **Stock Analysis Nested Tab Shortcuts** (Alt+N outer, Alt+Shift+N inner) | ❌ not started — `plans/stock-analysis-tab-shortcuts.md` |
+| **Stock Analysis Nested Tab Shortcuts** (Alt+N outer, Alt+Shift+N inner) | ❌ superseded 2026-12-29: the page has six tabs with Alt+1–6 (`plans/equity-analysis-redesign.md`) |
 | **VP Indicator Upgrade** (session timezone fix B1 🔴, visible-range VP, delta profile, naked POC, HVN/LVN, config UI) | 🔄 code-complete, browser verify pending — `plans/vp-indicator-upgrade.md`; audit: `reports/vp-indicator-risk-report.md` |
 | **P/E History Pane + EPS Surprise Labels** (`/api/stock/pe-history`, PEPane recharts sub-pane + valuation bands, earnings beat/miss color) | 🔄 code-complete, backend HTTP verified, frontend visual pending — `plans/pe-earnings-visualization.md` |
 | **US/JP bond curves** (`/api/rates/curve`, UST 11 tenor FRED + JGB 15 tenor MOF, ทำไม yfinance ใช้ไม่ได้) | `reference/api-endpoints.md` → Rates; shape ใน `reference/data-shapes.md` |
@@ -298,6 +304,8 @@ Full list with one-line status: `project_summary.md` → "What Could Be Built Ne
 | **Frontend performance — bundle & rendering audit** | `reports/frontend-performance-report.md` |
 | **Algorithmic fixes (5 changes, zero data impact)** (ทำเสร็จแล้ว) | `plans/completed/algorithmic-fixes.md` |
 | **ระบบเงินกู้** (PORT → CASH: ผ่อนเป็นงวด / ชำระตามกำลัง, แจ้งเตือน, NET EQUITY) | ✅ done 2026-12-23 — `plans/completed/loans.md` |
+| **MACRO theme briefs** (พาดหัวข้อเท็จจริง ≤ 100 คำต่อธีม ทุกประโยคอ้างข่าว) | ✅ done 2026-12-27 — `plans/completed/theme-briefs.md` |
+| **MACRO theme labels** (AI จัดหัวข้อข่าวทีละข่าว, ชื่อธีมบอกเหตุการณ์, ธีมบนแถบล่าง) | ✅ done 2026-12-27 — `plans/completed/theme-labels.md` |
 | Technical debt ที่ค้างอยู่ | `plans/refactor-backlog.md` |
 | Load optimization steps ที่ค้าง | `plans/infra/load-optimization.md` |
 | View consolidation (ลบ GVOL/EQTY, reassign keys) (ทำเสร็จแล้ว) | `plans/completed/view-consolidation.md` |

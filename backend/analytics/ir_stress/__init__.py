@@ -16,7 +16,10 @@ Plans: memory/plans/corporate-ir-stress-testing.md (model),
 """
 from __future__ import annotations
 
+import logging
 from analytics.ir_stress import curve, ear, empirical, exposure, valuation
+
+logger = logging.getLogger("ir_stress")
 
 DEFAULT_SCENARIOS = [
     "par_+10",
@@ -50,8 +53,8 @@ def run_stress(symbol: str, scenario_ids: list[str] | None = None) -> dict:
         from routers import market as _market
 
         info = _market.market_data.get_ticker(sym).info or {}
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("company info %s: %s", sym, exc)
     sector = info.get("sector")
 
     profile = valuation.valuation_profile(

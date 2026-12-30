@@ -49,6 +49,7 @@ import alpaca_client
 import chain_store
 import config
 import gex_log
+import request_latency
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ def watchlist() -> list[str]:
         with get_db() as conn:
             found |= {str(r[0]).upper() for r in conn.execute("SELECT DISTINCT symbol FROM pinned_assets") if r[0]}
     except Exception as exc:  # noqa: BLE001 — the added names stand without the database
-        logger.info("sip archive: watchlist not read (%s)", type(exc).__name__)
+        logger.warning("sip archive: watchlist not read (%s)", type(exc).__name__)
     return sorted(s for s in found if gex_log.US_SYMBOL.match(s))
 
 
@@ -142,8 +143,11 @@ def held_days(symbol: str) -> set[str]:
         return hit[1]
     try:
         found = {p.name[:10] for p in folder.iterdir() if _FILE.match(p.name)}
-    except OSError:
+    except FileNotFoundError:
         found = set()
+    except OSError as exc:      # the Drive did not answer: the last listing, never "none held"
+        logger.warning("sip archive: %s not listed on the Drive: %s", symbol, exc)
+        return hit[1] if hit else set()
     with _lock:
         _listed[str(folder)] = (time.monotonic(), found)
     return found
@@ -161,7 +165,7 @@ def put(local: Path, symbol: str, day: date | str) -> bool:
         shutil.copyfile(local, tmp)
         os.replace(tmp, there)
     except OSError as exc:
-        logger.info("sip archive: %s %s not sent (%s)", symbol, day, type(exc).__name__)
+        logger.warning("sip archive: %s %s not sent (%s)", symbol, day, type(exc).__name__)
         return False
     with _lock:
         _listed.pop(str(there.parent), None)
@@ -258,7 +262,7 @@ def _holds_lease() -> bool:
     try:
         ours, lease = tape_drive.hold_lease(base, tape_drive.device())
     except OSError as exc:
-        logger.info("sip archive: lease unreadable (%s)", type(exc).__name__)
+        logger.warning("sip archive: lease unreadable (%s)", type(exc).__name__)
         return False
     _state["lease"] = lease
     return ours
@@ -319,7 +323,8 @@ def first_snapshots(now: datetime) -> list[str]:
             done.append(sym)
         except Exception as exc:  # noqa: BLE001 — no listed options, or Yahoo refused: tomorrow again
             _no_options[sym] = today
-            logger.info("oi snapshot %s: %s", sym, exc)
+            level = logging.INFO if option_oi.has_none(exc) else logging.WARNING
+            logger.log(level, "oi snapshot %s: %s", sym, exc)
     return done
 
 
@@ -331,8 +336,18 @@ def record_gex(now: datetime | None = None) -> int:
         try:
             done += gex_log.record(sym, now)
         except Exception as exc:  # noqa: BLE001 — one name must not stop the rest
-            logger.info("gex log %s: %s", sym, exc)
+            logger.warning("gex log %s: %s", sym, exc)
     return done
+
+
+def record_proxy_levels(now: datetime | None = None) -> int:
+    """GLD's levels on GC=F, the first good reading of the session (proxy_levels.py)."""
+    import proxy_levels
+    try:
+        return proxy_levels.record(now)
+    except Exception as exc:  # noqa: BLE001 — must not stop the pass
+        logger.warning("proxy levels: %s", exc)
+        return 0
 
 
 def backfill_gex(now: datetime | None = None) -> int:
@@ -352,6 +367,8 @@ def run_pass() -> None:
         logger.info("oi snapshot: first one of %s", ", ".join(new))
     if n := record_gex(now):
         logger.info("gex log: %d readings filed", n)
+    if n := record_proxy_levels(now):
+        logger.info("proxy levels: %d sessions kept", n)
     if chain_store.is_open(now):
         _set("market_open")
         return
@@ -383,6 +400,7 @@ def _loop() -> None:
     time.sleep(STARTUP_DELAY_S)
     while True:
         try:
+            request_latency.wait_for_quiet()
             run_pass()
         except Exception as exc:  # noqa: BLE001 — keep the loop alive
             logger.warning("sip archive pass failed: %s", exc)

@@ -2,6 +2,7 @@
 SQLite database connection and schema initialization.
 """
 import json
+import logging
 import sqlite3
 import sys
 from contextlib import contextmanager
@@ -12,6 +13,9 @@ from typing import Optional
 import request_latency
 from config import DB_MODE, DB_PATH
 from option_contract import exercise_style
+from absent import warn_unless_absent
+
+logger = logging.getLogger("db")
 
 DB_MODES = ("local",)
 
@@ -240,7 +244,8 @@ def _ledger_mark(conn: sqlite3.Connection) -> Optional[int]:
     """Highest ledger_dirty id before this connection writes (None = no table)."""
     try:
         return conn.execute("SELECT COALESCE(MAX(id), 0) FROM ledger_dirty").fetchone()[0]
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "ledger mark")
         return None
 
 
@@ -324,6 +329,16 @@ def dedupe_pinned_assets(conn: sqlite3.Connection) -> int:
     return len(doomed)
 
 
+def _in_one_go(conn: sqlite3.Connection) -> None:
+    """From here to get_db()'s commit is one transaction, write lock taken first.
+
+    Start-up drops its triggers and makes them again. One statement at a time, a second
+    process starting beside us finds "already exists" and stays down, and a write between
+    the two is neither audited nor carried to the ledger (`sync.oplog.install`, 2026-12-19)."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+
+
 def init_db() -> None:
     _ensure_wal_mode()
     with get_db() as conn:
@@ -370,8 +385,9 @@ def init_db() -> None:
         # Migration: add sort_order to existing DBs that don't have it yet
         try:
             conn.execute("ALTER TABLE pinned_assets ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
-        except Exception:
-            pass  # column already exists
+        except Exception as exc:
+            # column already exists
+            warn_unless_absent(logger, exc, "pinned_assets.sort_order")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS pin_tags (
                 id    TEXT PRIMARY KEY,
@@ -609,12 +625,13 @@ def _migrate_option_positions(conn: sqlite3.Connection) -> None:
 
     conn.execute("DROP TABLE option_positions")
     logger_msg = f"[option-migration] moved {len(rows)} row(s) into the normalized schema"
-    print(logger_msg)
+    logger.info(logger_msg)
 
 
 def init_portfolio_v2() -> None:
     """Create portfolio v2 tables (multi-account, trade log, cash, dividends)."""
     with get_db() as conn:
+        _in_one_go(conn)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS portfolio_accounts (
                 id           TEXT PRIMARY KEY,
@@ -765,6 +782,7 @@ def init_portfolio_v2() -> None:
         # splits, what is due and the status are worked out on read. `rates` = JSON, oldest
         # first: [{"from": day, "rate": percent a year}]. An event is never edited: a
         # REVERSAL row names the one it undoes. `cash_ledger_id` = its deposit / withdrawal.
+        # `periods` / `extras` = JSON, a loan the borrower designed; `planned` = not borrowed.
         conn.execute("""
             CREATE TABLE IF NOT EXISTS loans (
                 id                TEXT PRIMARY KEY,
@@ -806,6 +824,9 @@ def init_portfolio_v2() -> None:
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_loan_events_loan ON loan_events(loan_id)")
+        _ensure_column(conn, "loans", "periods", "periods TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "loans", "extras", "extras TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "loans", "planned", "planned INTEGER NOT NULL DEFAULT 0")
         # Broker evidence is versioned by append, so a correction retains the
         # original statement and points to it via supersedes_id. Currency is
         # the account's native currency; positions are a complete day-end list.
@@ -1252,12 +1273,12 @@ def init_portfolio_v2() -> None:
         # Migrations for columns added after initial schema
         try:
             conn.execute("ALTER TABLE risk_snapshots ADD COLUMN regime_label TEXT DEFAULT 'UNKNOWN'")
-        except Exception:
-            pass
+        except Exception as exc:
+            warn_unless_absent(logger, exc, "risk_snapshots.regime_label")
         try:
             conn.execute("ALTER TABLE risk_snapshots ADD COLUMN avg_wedge REAL DEFAULT 0.5")
-        except Exception:
-            pass
+        except Exception as exc:
+            warn_unless_absent(logger, exc, "risk_snapshots.avg_wedge")
 
         # ── Portfolio NAV snapshots (daily mark-to-market, THB base) ──────
         conn.execute("""
@@ -1428,6 +1449,7 @@ def init_portfolio_v2() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_pco_account ON position_cost_overrides(account_id)")
 
         _init_ledger_events(conn)
+        _init_reserve_moves(conn)
         _init_nav_store(conn)
 
         # No default accounts — users create their own via the portfolio UI
@@ -1655,6 +1677,27 @@ def _append_only(conn: sqlite3.Connection, table: str) -> None:
                 SELECT RAISE(ABORT, '{table} is append-only: post a REVERSAL instead');
             END
         """)
+
+
+def _init_reserve_moves(conn: sqlite3.Connection) -> None:
+    """The jar the loan instalments are paid from (PORT → CASH → Reserve, cash_reserve.py):
+    put in, taken out, used for a payment (`held_in` = the share it is kept in, empty = cash).
+    A label on money that is held anyway, so nothing here is cash.
+    Append-only like the journal: a mistake is undone by a REVERSAL row."""
+    conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS reserve_moves (
+            id           TEXT PRIMARY KEY,
+            date         TEXT NOT NULL,
+            kind         TEXT NOT NULL CHECK(kind IN ('SET_ASIDE','USED','RELEASED','REVERSAL')),
+            amount_thb   REAL NOT NULL,
+            held_in      TEXT NOT NULL DEFAULT '',
+            reverses_id  TEXT,
+            note         TEXT NOT NULL DEFAULT '',
+            created_at   TEXT NOT NULL DEFAULT ({_NOW_MS}),
+            updated_at   TEXT NOT NULL DEFAULT ({_NOW_MS})
+        )
+    """)
+    _append_only(conn, "reserve_moves")
 
 
 def _init_ledger_events(conn: sqlite3.Connection) -> None:
@@ -2131,7 +2174,7 @@ def _init_zettel_fts(conn) -> None:
     except sqlite3.OperationalError as exc:
         # An SQLite built without FTS5: search degrades to LIKE in the router
         # rather than taking the whole app down.
-        print(f"[zettel] FTS5 unavailable, falling back to LIKE search: {exc}")
+        logger.warning(f"zettel: FTS5 unavailable, falling back to LIKE search: {exc}")
         return
 
     conn.execute("""
@@ -2151,6 +2194,7 @@ def _init_zettel_fts(conn) -> None:
     # `updated_at`; an unrestricted trigger here would then fire a second time
     # with old == new and hand FTS a 'delete' for content it no longer holds,
     # and SQLite reports that as "database disk image is malformed".
+    _in_one_go(conn)
     conn.execute("DROP TRIGGER IF EXISTS zettel_fts_au")
     conn.execute("""
         CREATE TRIGGER zettel_fts_au AFTER UPDATE OF title, body, tags ON zettel
@@ -2663,6 +2707,7 @@ def init_audit_layer() -> None:
     reason = "(SELECT reason FROM _audit_context)"
 
     with get_db() as conn:
+        _in_one_go(conn)
         for table in AUDITED_TABLES:
             cols = [
                 str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -2763,9 +2808,9 @@ def init_series_schema() -> None:
     a `dram_prices` table means the next one needs a `freight_rates` table, a
     second endpoint and a second panel.
 
-    So the store is deliberately source-agnostic. A collector
-    (backend/series_sources/*.py) declares its series and hands back
-    observations; the router, the scheduler and the UI never learn what DRAM is.
+    So the store is deliberately source-agnostic. The collector, the router and
+    the NEWS → DATA tab were removed on 2026-12-27; the rows stay (they cannot be
+    fetched again) and TRACK shows them beside a metric bound to one.
 
     Two tables, for the same reason the thesis system has a head row and an
     append-only log:
@@ -3294,13 +3339,14 @@ def init_sync_layer() -> None:
             # 1) updated_at column (skip if table absent or column exists)
             try:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN updated_at TEXT")
-            except Exception:
-                pass
+            except Exception as exc:
+                warn_unless_absent(logger, exc, "%s.updated_at", table)
             try:
                 conn.execute(
                     f"UPDATE {table} SET updated_at = {now_ms} WHERE updated_at IS NULL"
                 )
-            except Exception:
+            except Exception as exc:
+                warn_unless_absent(logger, exc, "%s: updated_at not stamped, no sync triggers", table)
                 continue  # table not present in this DB
 
             # Triggers are recreated, not IF NOT EXISTS'd: an install from

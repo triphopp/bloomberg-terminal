@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Mapping, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Mapping, NamedTuple, Optional
 
+import request_lane
 from cache import TTLCache
 from db import get_db
 from sources import market_data
@@ -87,12 +89,78 @@ def _rate_from_snapshot(snapshot: object) -> Optional[float]:
         return None
 
 
-def live_usd_thb() -> float:
-    """Live THB per USD, with the existing 33.5 fail-soft fallback."""
-    cached = _live_fx_cache.get("USD/THB")
-    if cached is not None:
-        return float(cached)
+class UsdThb(NamedTuple):
+    """THB per USD now, and how far to trust it: "live"; "last" = Yahoo does not answer,
+    the last rate known, of the day `as_of`; "assumed" = none was ever read here."""
 
+    rate: float
+    status: str
+    as_of: Optional[str] = None
+
+
+#: Only for a machine that never read a rate (no Yahoo answer, empty `fx_rates`).
+ASSUMED_USD_THB = 33.5
+#: One failed pull does not make a rate read minutes ago an old one.
+LIVE_GRACE = timedelta(hours=1)
+_last_live: Optional[tuple[datetime, float]] = None
+#: A page waits this long for a first rate, then gets the last one known: Yahoo not
+#: answering held the whole of PORT for 22-44 s (2026-12-28).
+PAGE_WAIT_S = 4.0
+#: What `usd_thb_quote` answered last, for `usd_thb_state`.
+_served: Optional[UsdThb] = None
+
+
+def _last_known_usd_thb() -> UsdThb:
+    """The newer of the last live rate of this process and the last daily close stored."""
+    now = datetime.now(timezone.utc)
+    if _last_live and now - _last_live[0] <= LIVE_GRACE:
+        return UsdThb(_last_live[1], "live")
+    known = [(_last_live[0].date().isoformat(), _last_live[1])] if _last_live else []
+    try:
+        with get_db() as conn:
+            row = _dated_row(conn, "USD", "THB", now.date().isoformat())
+        if row:
+            known.append((str(row["date"])[:10], round(float(row["rate"]), 6)))
+    except Exception:
+        logger.warning("stored USD/THB rate not read", exc_info=True)
+    if known:
+        day, rate = max(known, key=lambda k: k[0])
+        logger.warning("live USD/THB not available, the rate of %s is used", day)
+        return UsdThb(rate, "last", day)
+    logger.warning("no USD/THB rate was ever read, %.2f is assumed", ASSUMED_USD_THB)
+    return UsdThb(ASSUMED_USD_THB, "assumed")
+
+
+def live_usd_thb() -> float:
+    """THB per USD now, or the last rate known. Which of the two is said by /summary
+    (`usd_thb_state`), and PORT shows it."""
+    return usd_thb_quote().rate
+
+
+def usd_thb_state() -> dict:
+    """What a response says beside a rate it has just taken from here. Never asks Yahoo."""
+    return {"thb_per_usd_status": _served.status if _served else "live",
+            "thb_per_usd_as_of": _served.as_of if _served else None}
+
+
+def usd_thb_quote() -> UsdThb:
+    """A rate read within LIVE_GRACE is served to a page while it is read again; anything
+    that writes, and every job, waits for the read."""
+    global _served
+    quote: Optional[UsdThb]
+    if request_lane.reading():
+        quote = _live_fx_cache.get_within("USD/THB", _read_usd_thb, PAGE_WAIT_S,
+                                          max_stale=LIVE_GRACE.total_seconds())
+    else:
+        quote = _live_fx_cache.get_or_set("USD/THB", _read_usd_thb)
+    if quote is None:                 # still being read
+        quote = _last_known_usd_thb()
+    _served = quote
+    return quote
+
+
+def _read_usd_thb() -> UsdThb:
+    global _last_live
     rate: Optional[float] = None
     try:
         rate = _rate_from_snapshot(market_data.get_fast_info("THB=X"))
@@ -106,8 +174,11 @@ def live_usd_thb() -> float:
         except Exception:
             logger.warning("live USD/THB inverse fetch failed", exc_info=True)
 
-    result = round(rate, 6) if rate else 33.5
-    _live_fx_cache.set("USD/THB", result)
+    if rate:
+        result = UsdThb(round(rate, 6), "live")
+        _last_live = (datetime.now(timezone.utc), result.rate)
+    else:
+        result = _last_known_usd_thb()
     return result
 
 
@@ -384,6 +455,42 @@ def entry_fee_in_report(row: Mapping[str, object], report_ccy: object, *, conn=N
     return trade_value_in_report(row, fee, report_ccy, when="entry", conn=conn)
 
 
+def lot_cost(row: Mapping[str, object]) -> float:
+    """What a `trades` row cost in its own currency: average × quantity.
+
+    `price_entry` is the average of the lot's whole pool (avco_replay writes the same
+    one on every lot of it), so the lots add up to what the pool cost. `amount` is what
+    this lot alone was paid: a pool where some rows answered with it and the others with
+    the average counted part of the cost twice. It is used only when no price was written.
+    The one rule for every reader; the Rust side is `bt_core::Lot::cost_native`.
+    """
+    def num(key: str) -> float:
+        try:
+            v = float(row.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return v if v == v else 0.0
+
+    return num("price_entry") * num("volume") or num("amount")
+
+
+def dated_cost_thb(row: Mapping[str, object], *, conn=None) -> tuple[float, float]:
+    """What the lot adds to the open cost of a PAST day, in THB: (while held, from its sale on).
+
+    Today's average on an earlier day would let a later buy change what that day cost. A
+    lot comes in at the price it was bought at (`lot_price`); its sale takes out the
+    average of that day (`price_entry` of a closed row), and the rest stays with the shares
+    still open. Over a pool that is the running average, and today it equals `lot_cost`.
+    THB lots only: a pool bought at several FX rates does not close to the same THB, and
+    history must end at today's figure. Rust: `FxTable::dated_cost_thb`.
+    """
+    average = trade_value_in_report(row, lot_cost(row), "THB", when="entry", conn=conn)
+    paid = float(row.get("lot_price") or 0) * float(row.get("volume") or 0)
+    if paid and trade_currency(row) == "THB":
+        return paid, paid - average
+    return average, 0.0
+
+
 def realized_economic_pnl_in_report(
     row: Mapping[str, object],
     report_ccy: object,
@@ -400,13 +507,7 @@ def realized_economic_pnl_in_report(
     separate from broker-style REALIZED P&L because it includes FX movement on
     the original principal.
     """
-    cost_native = float(row.get("amount") or 0)
-    if not cost_native:
-        try:
-            cost_native = float(row.get("price_entry") or 0) * float(row.get("volume") or 0)
-        except (TypeError, ValueError):
-            cost_native = 0.0
-
+    cost_native = lot_cost(row)
     pnl_native = float(row.get("pnl_amount") or 0)
     exit_value_native = cost_native + pnl_native
     exit_value = trade_value_in_report(

@@ -370,3 +370,75 @@ def test_summary_answer_matches_its_model(pv2):
     body = TestClient(app).get(route.path).json()
     assert api_schemas.PortfolioSummaryOut.model_validate(body).accounts
     assert route.responses[200]["model"] is api_schemas.PortfolioSummaryOut
+
+
+# ── an account with sub-accounts ─────────────────────────────────────────────
+
+@pytest.fixture()
+def split_book(pv2):
+    """`acc` with two sub-accounts: same 70k of derived cash."""
+    mod, db = pv2
+    with db.get_db() as conn:
+        conn.execute("UPDATE trades SET note = 'ACC (1000001)' WHERE id = 't1'")
+        conn.execute(
+            """INSERT INTO trades (id, account_id, symbol, date_entry, date_exit, price_entry, price_exit, volume,
+                                   amount, pnl_amount, currency, win_loss, market, note)
+               VALUES ('t2', 'acc', 'AOT', '2026-01-02', '2026-01-03', 60, 60, 100, 6000, 0, 'THB', 'W', 'TH',
+                       'ACC (1000002) | x')""")
+    return mod, db
+
+
+def _edit(mod, total, subs, **kw):
+    return mod.reconcile_cash(mod.CashReconcileIn(
+        account_id="acc", actual_balance=total, date="2026-02-01", sub_balances=subs, **kw))
+
+
+def test_an_edit_keeps_what_each_sub_account_held(split_book):
+    import api_schemas
+    mod, _ = split_book
+    res = _edit(mod, 65000, {"1000001": 60000, "1000002": 5000}, note="stmt (Feb)", category="FEE")
+    assert res["amount"] == -5000
+    assert _acct(mod.get_summary(base_currency="THB"))["cash_base"] == 65000
+    row, = mod.list_cash_adjustments(account_id="acc")
+    assert row["sub_balances"] == {"1000001": 60000, "1000002": 5000} and row["note"] == "stmt (Feb)"
+    api_schemas.CashAdjustmentOut.model_validate(row)
+
+
+def test_a_split_of_an_unchanged_total_is_kept_and_moves_nothing(split_book):
+    import ledger_backfill
+    mod, db = split_book
+    before = _acct(mod.get_summary(base_currency="THB"))
+    res = _edit(mod, 70000, {"1000001": 70000.5, "1000002": -0.5}, category="DATA_FIX")
+    assert res["id"] and res["amount"] == 0
+    after = _acct(mod.get_summary(base_currency="THB"))
+    assert after["cash_base"] == before["cash_base"] and after["cash_adjustment_base"] == 0
+    assert mod.list_cash_adjustments(account_id="acc")[0]["sub_balances"]["1000002"] == -0.5
+    with db.get_db() as conn:
+        events, _ = ledger_backfill.build_events(conn)
+    assert not [e for e in events if e.type == "ADJUST"]
+
+
+@pytest.mark.parametrize("total, subs", [
+    (70000, {"1000001": 70000}),                               # one left out
+    (70000, {"1000001": 1, "1000002": 2}),                     # does not add up
+    (70000, {"1000001": 70000, "1000002": 0, "9": 0}),         # not one of them
+])
+def test_a_split_that_is_not_whole_is_refused(split_book, total, subs):
+    from fastapi import HTTPException
+    mod, _ = split_book
+    with pytest.raises(HTTPException) as e:
+        _edit(mod, total, subs)
+    assert e.value.status_code == 422 and mod.list_cash_adjustments(account_id="acc") == []
+
+
+def test_an_account_without_sub_accounts_takes_no_split(pv2):
+    from fastapi import HTTPException
+    mod, _ = pv2
+    with pytest.raises(HTTPException):
+        _edit(mod, 70000, {"1000001": 70000})
+
+
+def test_an_ordinary_note_is_not_read_as_a_split():
+    from sub_port import split_cash_note
+    for note in ("", None, "[x] y", "fee [1=2.00~0.00]", "[1000001=5] y", "[1000001=5.00] y"):
+        assert split_cash_note(note) == (None, note or "")

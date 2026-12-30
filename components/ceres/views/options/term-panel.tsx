@@ -50,9 +50,11 @@ export function useTermStructure(
   symbol: string | null,
   quotedOnly: boolean,
   refetchMs: number | false = false,
-  saved?: string
+  saved?: string,
+  /** Read on past the first ten expiries, to the first one this many days out. */
+  reach?: number
 ) {
-  const query = useOptionsSurface(symbol, !!symbol, refetchMs, saved);
+  const query = useOptionsSurface(symbol, !!symbol, refetchMs, saved, reach);
   const data = query.data as SurfacePayload | undefined;
   const rows = useMemo<TermRow[]>(
     () =>

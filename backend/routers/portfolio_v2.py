@@ -2,7 +2,9 @@
 Portfolio v2 — Multi-account, multi-currency trade tracking.
 Supports TH equity, US equity, and crypto accounts.
 """
+import option_contract
 import overnight_quotes
+import portfolio_options
 import io
 import json
 import logging
@@ -14,7 +16,7 @@ import uuid
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Depends
 
@@ -35,8 +37,10 @@ import ledger
 import market_snapshots
 import period_lock
 import perf_core
+import sub_cash
 import trade_dates
-from sub_port import pool_of, sub_port_of, sub_port_segment
+from sub_port import (account_sub_ports, account_tags, cash_note, is_own_tag, pool_of, split_cash_note,
+                      sub_port_of, sub_port_segment)
 from market_session import is_current_session, is_today_at, local_date_of, session_date_for
 from portfolio_options import (
     capture_daily_greeks,
@@ -54,6 +58,8 @@ from portfolio_currency import (
     fx_rate as _fx,
     infer_instrument_currency,
     live_usd_thb,
+    usd_thb_state,
+    lot_cost,
     normalize_currency,
     realized_pnl_in_report,
     entry_fee_in_report,
@@ -172,7 +178,8 @@ def _get_live_price(symbol: str, account_id: str) -> Optional[float]:
         if result:
             _price_cache.set(yf_sym, result)
         return result
-    except Exception:
+    except Exception as exc:
+        logger.warning("live price %s: %s", yf_sym, exc)
         return None
 
 
@@ -231,7 +238,8 @@ def _fetch_one_quote(sym: str) -> dict:
                 "prev_close": _pick_prev_close(info),
                 "timezone": getattr(info, "timezone", None),
                 "exchange": getattr(info, "exchange", None)}
-    except Exception:
+    except Exception as exc:
+        logger.warning("quote %s: %s", sym, exc)
         return {"price": None, "prev_close": None, "timezone": None, "exchange": None}
 
 
@@ -286,8 +294,8 @@ def _fetch_symbols_now(to_fetch: list[str]) -> dict[str, dict]:
             exch = getattr(snap, "exchange", None) if snap else None
             result[sym] = {"price": price, "prev_close": prev, "timezone": tz, "exchange": exch}
             _store_quote(sym, price, prev, tz, exch)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("batch quotes, %d symbols: %s", len(to_fetch), exc)
 
     # Fill missing with individual fallback — parallel, not one-at-a-time.
     # A row needs BOTH price and prev_close: with prev_close missing, day P&L
@@ -299,7 +307,7 @@ def _fetch_symbols_now(to_fetch: list[str]) -> dict[str, dict]:
     ]
     if missing:
         with ThreadPoolExecutor(max_workers=min(8, len(missing))) as ex:
-            for sym, q in zip(missing, ex.map(_fetch_one_quote, missing)):
+            for sym, q in zip(missing, ex.map(call_origin.carry(_fetch_one_quote), missing)):
                 # Merge, never replace: the batch may have supplied one of the
                 # two fields, and a failed fallback returns None for both.
                 prior = result.get(sym) or {}
@@ -334,7 +342,7 @@ def _refresh_in_background(symbols: list[str]) -> None:
             with _stale_lock:
                 _refresh_inflight.difference_update(todo)
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=call_origin.carry(_run, behind=True), daemon=True).start()
 
 
 def _batch_fetch_prices(symbols: list[str]) -> dict[str, dict]:
@@ -614,6 +622,9 @@ class CashTransferIn(BaseModel):
     date: str
     amount: float
     note: str = ""
+    # Sub-port tags ("Finansia (1000002)"): between two of them the account may be the same.
+    from_sub_port: str = ""
+    to_sub_port: str = ""
     request_id: Optional[str] = None   # see _request_id
 
 
@@ -626,6 +637,8 @@ class CashReconcileIn(BaseModel):
     date: Optional[str] = None
     note: str = ""
     category: str = "UNKNOWN"
+    # {sub-port id: its balance}, every sub-port of the account; adds up to `actual_balance`.
+    sub_balances: Optional[dict[str, float]] = None
 
 
 class DividendIn(BaseModel):
@@ -804,7 +817,7 @@ def list_accounts(account_id: Optional[str] = Query(None)):
     with `account_id=fund:<id>`. A fund account is never listed with the
     personal ones (account_scope.py).
 
-    `sub_ports` = the sub-account tags its trades carry ("Finansia (1000002)"),
+    `sub_ports` = the sub-account tags its trades and deposits carry ("Finansia (1000002)"),
     read from the book: real account numbers never go into the code."""
     if not isinstance(account_id, str):
         account_id = None
@@ -814,11 +827,7 @@ def list_accounts(account_id: Optional[str] = Query(None)):
             f"SELECT * FROM portfolio_accounts WHERE is_active = 1 AND {_scope_sql} ORDER BY created_at",
             _scope_params,
         ).fetchall()
-        tags: dict[str, set[str]] = {}
-        for r in conn.execute("SELECT DISTINCT account_id, note FROM trades WHERE note LIKE '%(%)%'"):
-            if tag := sub_port_segment(r["note"]):
-                tags.setdefault(r["account_id"], set()).add(tag)
-    return [{**dict(r), "sub_ports": sorted(tags.get(r["id"], ()))} for r in rows]
+        return [{**dict(r), "sub_ports": account_tags(conn, r["id"])} for r in rows]
 
 
 @router.post("/accounts", status_code=201)
@@ -907,12 +916,8 @@ def list_trades(
         if base_currency:
             base = report_currency(base_currency)
             for trade in trades:
-                amount = abs(_to_float_or_zero(trade.get("amount"))) or (
-                    _to_float_or_zero(trade.get("price_entry"))
-                    * _to_float_or_zero(trade.get("volume"))
-                )
                 trade["amount_base"] = round(
-                    trade_value_in_report(trade, amount, base, when="entry", conn=conn), 2
+                    trade_value_in_report(trade, abs(lot_cost(trade)), base, when="entry", conn=conn), 2
                 )
                 trade["price_entry_base"] = round(
                     trade_value_in_report(
@@ -1006,7 +1011,8 @@ def _fit_trade_sector(label: Optional[str], account_id: str, account_currency: O
                                   sector=info.get("sector"), industry=info.get("industry"),
                                   name=info.get("longName") or info.get("shortName") or "",
                                   category=info.get("category"))
-        except Exception:
+        except Exception as exc:
+            logger.warning("sector not found for a trade in %s: %s", symbol, exc)
             classified = None
     return fit_sector(label, vocab, classified)
 
@@ -1231,6 +1237,17 @@ def patch_trade(trade_id: str, body: TradePatch):
             delta = float(updates["fee_exit"] or 0) - float(old_dict.get("fee_exit") or 0)
             if delta:
                 updates["pnl_amount"] = round(float(old_dict["pnl_amount"]) - delta, 2)
+        # A corrected fee is what the user typed: its lines no longer add up to it.
+        typed = {leg: float(updates[col]) for leg, col in (("entry", "fee_entry"), ("exit", "fee_exit"))
+                 if updates.get(col) is not None
+                 and (old_dict.get(col) is None or abs(float(updates[col]) - float(old_dict[col])) > 1e-9)}
+        if typed:
+            try:
+                lines = json.loads(old_dict.get("fee_detail") or "{}")
+            except (TypeError, ValueError):
+                lines = {}
+            updates["fee_detail"] = json.dumps(
+                {**lines, **{leg: {"total": fee, "source": "manual"} for leg, fee in typed.items()}})
         # Only a date being changed is checked: an old row's date stays editable around.
         _guard_trade_dates({**old_dict, **updates},
                            only={c for c in ("date_entry", "date_exit")
@@ -1595,11 +1612,13 @@ def get_trade_audit_log(trade_id: str, limit: int = Query(50)):
         d = dict(r)
         try:
             d["fields_changed"] = json.loads(d["fields_changed"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: fields_changed unreadable: %s", exc)
             d["fields_changed"] = {}
         try:
             d["snapshot"] = json.loads(d["snapshot"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: snapshot unreadable: %s", exc)
             d["snapshot"] = {}
         entries.append(d)
     return {"audit_log": entries}
@@ -1623,11 +1642,13 @@ def get_recent_audit_log(limit: int = Query(100), account_id: Optional[str] = Qu
         d = dict(r)
         try:
             d["fields_changed"] = json.loads(d["fields_changed"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: fields_changed unreadable: %s", exc)
             d["fields_changed"] = {}
         try:
             d["snapshot"] = json.loads(d["snapshot"] or "{}")
-        except Exception:
+        except Exception as exc:
+            logger.warning("audit row: snapshot unreadable: %s", exc)
             d["snapshot"] = {}
         entries.append(d)
     return {"audit_log": entries}
@@ -1848,8 +1869,27 @@ def sell_position(body: SellIn):
         return _sell_lot(conn, body)
 
 
-def _sell_lot(conn, body: SellIn) -> dict:
-    """One lot's sale inside the caller's transaction (/sell and /sell-lots)."""
+def _keep_exit_fee(conn, trade_id: str, detail: Optional[dict]) -> None:
+    """Write a sale's fee lines and their source beside the buy's in `fee_detail`.
+
+    Nothing is written when no fee is known (no schedule, nothing typed): `fee_exit`
+    then reads 0 and the missing detail is what tells it from a fee of zero.
+    """
+    if not detail:
+        return
+    row = conn.execute("SELECT fee_detail FROM trades WHERE id = ?", (trade_id,)).fetchone()
+    try:
+        kept = json.loads(row["fee_detail"] or "{}") if row else {}
+    except (TypeError, ValueError):
+        kept = {}
+    conn.execute("UPDATE trades SET fee_detail = ? WHERE id = ?",
+                 (json.dumps({**kept, "exit": detail}), trade_id))
+
+
+def _sell_lot(conn, body: SellIn, exit_detail: Optional[dict] = None) -> dict:
+    """One lot's sale inside the caller's transaction (/sell and /sell-lots).
+
+    `exit_detail`: this lot's part of an order's fee, when the caller already has it."""
     # Find the open position
     row = conn.execute(
         "SELECT * FROM trades WHERE id = ? AND win_loss = 'P'",
@@ -1895,9 +1935,10 @@ def _sell_lot(conn, body: SellIn) -> dict:
     remaining   = round(total_volume - sell_vol, 8)
     pos_ccy = _position_currency(pos)
     exit_fx = _capture_thb_rate(pos_ccy, body.sell_date, conn=conn)
-    fee_exit, _ = _fee_for(conn, pos["account_id"], pos_ccy, "SELL",
-                           sell_vol, exit_price, body.commission)
+    fee_exit, own_detail = _fee_for(conn, pos["account_id"], pos_ccy, "SELL",
+                                    sell_vol, exit_price, body.commission)
     fee_exit = fee_exit or 0.0
+    exit_detail = exit_detail or own_detail
 
     if remaining <= 1e-8:
         # ── Full sell: close the position ────────────────────────────────
@@ -1924,6 +1965,7 @@ def _sell_lot(conn, body: SellIn) -> dict:
               fee_exit, f"\n[SOLD {body.sell_date}] @ {exit_price} | P&L: {pnl_net}",
               body.trade_id),
         )
+        _keep_exit_fee(conn, body.trade_id, exit_detail)
         _set_exit_wallet(conn, [body.trade_id], pos, body.wallet, body.settlement_label)
         _write_audit_log(conn, body.trade_id, "SELL_FULL", pos, new_vals,
                          f"full sell {total_volume} @ {exit_price}, avg_cost={round(avg_cost, 4)}")
@@ -1959,36 +2001,40 @@ def _sell_lot(conn, body: SellIn) -> dict:
 
         import uuid as _uuid
         sold_id = str(_uuid.uuid4())
+        # What the lot was paid goes with its shares, so the two rows still add up to it.
+        paid = pos["amount"]
+        kept = paid * remaining / total_volume if paid is not None else None
         conn.execute(
             """INSERT INTO trades (id, account_id, symbol, resolved_symbol, market,
                sector, date_entry, date_exit,
-               price_entry, price_exit, volume, pnl_amount, win_loss, pnl_percent,
+               price_entry, price_exit, volume, amount, pnl_amount, win_loss, pnl_percent,
                currency, exchange_rate, exit_exchange_rate, strategy_name, note, fee_exit,
                acquisition_type, original_price_entry, transfer_price_entry,
                broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
                wallet_entry)
                SELECT ?, account_id, symbol, resolved_symbol, market,
                sector, date_entry, ?,
-               ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?,
                currency, exchange_rate, ?, strategy_name, ?, ?,
                acquisition_type, original_price_entry, transfer_price_entry,
                broker_order_ref, executed_at, entry_source, source_sha256, lot_price,
                wallet_entry
                FROM trades WHERE id = ?""",
             (sold_id, body.sell_date, avg_cost, exit_price, sold_volume,
-              sold_pnl_net, sold_wl, sold_pnl_pct, exit_fx,
+              None if kept is None else paid - kept, sold_pnl_net, sold_wl, sold_pnl_pct, exit_fx,
               # Only the sub-port tag travels: the sold part still belongs
               # to its sub-port; the rest of the note stays the user's.
               sub_port_segment(pos.get("note")), fee_exit,
               body.trade_id),
         )
 
+        _keep_exit_fee(conn, sold_id, exit_detail)
         _set_exit_wallet(conn, [sold_id], pos, body.wallet, body.settlement_label)
         # Reduce the remaining open lot. The partial sell is captured in the
         # audit log (below) — no auto-note appended to keep notes user-owned.
         conn.execute(
-            "UPDATE trades SET volume = ?, price_entry = ? WHERE id = ?",
-            (remaining, avg_cost, body.trade_id),
+            "UPDATE trades SET volume = ?, amount = ?, price_entry = ? WHERE id = ?",
+            (remaining, kept, avg_cost, body.trade_id),
         )
         # Any sibling lot still open carries the same average from here on.
         _rebase_open_lots_to_avco(conn, pos["account_id"], pos["symbol"], avg_cost,
@@ -1996,7 +2042,8 @@ def _sell_lot(conn, body: SellIn) -> dict:
 
         # Log on BOTH the original lot (volume reduced) and the new sold record
         _write_audit_log(conn, body.trade_id, "SELL_PARTIAL", pos,
-                         {"volume": remaining, "price_entry": avg_cost},
+                         {"volume": remaining, "price_entry": avg_cost,
+                          **({} if kept is None else {"amount": kept})},
                          f"partial sell {sold_volume} @ {exit_price}, avg_cost={round(avg_cost,4)}, remaining={remaining}")
         sold_snap = {k: pos.get(k) for k in ["symbol", "price_entry", "date_entry"]}
         _write_audit_log(conn, sold_id, "SELL_PARTIAL_CREATED", sold_snap,
@@ -2047,21 +2094,20 @@ class SellLotsIn(BaseModel):
     fee_exit_breakdown: Optional[dict] = None
 
 
-def _exit_fee_details(fee_total: Optional[float], shares: list[Optional[float]],
-                      commission: Optional[float], items: Optional[dict]) -> list[Optional[dict]]:
-    """fee_detail["exit"] for each lot of a slip-read sale, or None where there is nothing to keep.
+def _exit_fee_details(order: Optional[dict], shares: list[Optional[float]]) -> list[Optional[dict]]:
+    """fee_detail["exit"] for each lot of one sale order, or None where no fee is known.
 
-    One lot: the shape /trades writes ({total, source: "slip", commission, vat, ...}).
-    Several: each lot keeps its own share as `total` and the slip's line items,
-    which are the whole order's, under `order` — they are not split by guess.
+    One lot: the order's own detail, the shape /trades writes ({total, source,
+    commission, vat, ...}; source "auto" | "manual" | "slip"). Several: each lot
+    keeps its own share as `total`, and the order's line items stay whole under
+    `order`, the same on every lot: they are not split by guess, and a reader
+    adding them up takes `total / order.total` of each.
     """
-    order = _with_breakdown({"total": float(commission), "source": "manual"}, items) \
-        if commission is not None and fee_total is not None else None
-    if not order or order.get("source") != "slip":
+    if not order:
         return [None] * len(shares)
     if len(shares) == 1:
         return [order]
-    return [{"total": share, "source": "slip", "order": order} for share in shares]
+    return [{"total": share, "source": order["source"], "order": order} for share in shares]
 
 
 @router.post("/sell-lots", status_code=201)
@@ -2127,35 +2173,25 @@ def sell_lots(body: SellLotsIn):
                    for l, r in zip(body.lots, rows)]
         total = sum(volumes)
         # One order, one fee: shared by volume, the last lot taking the rounding.
-        fee_total, _ = _fee_for(conn, rows[0]["account_id"], _position_currency(rows[0]), "SELL",
-                                total, body.sell_price, body.commission)
+        fee_total, order_fee = _fee_for(conn, rows[0]["account_id"], _position_currency(rows[0]), "SELL",
+                                        total, body.sell_price, body.commission)
         shares: list[Optional[float]] = [None] * len(volumes)
         if fee_total is not None:
             shares = [round(fee_total * v / total, 6) for v in volumes]
             shares[-1] = round(fee_total - sum(shares[:-1]), 6)
+        # A slip's fee lines sit beside the typed fee. The source is what marks a
+        # fee POSTED or ESTIMATED in the ledger (ledger._fee_basis).
+        details = _exit_fee_details(_with_breakdown(order_fee, body.fee_exit_breakdown), shares)
 
         results = [
             _sell_lot(conn, SellIn(
                 trade_id=lot.trade_id, sell_volume=lot.sell_volume, sell_price=body.sell_price,
                 sell_date=body.sell_date, commission=fee, wallet=body.wallet,
                 settlement_label=body.settlement_label,
-            ))
-            for lot, fee in zip(body.lots, shares)
+            ), detail)
+            for lot, fee, detail in zip(body.lots, shares, details)
         ]
         sold_ids = [r.get("sold_trade_id") or r["trade_id"] for r in results]
-        # The slip's fee lines beside the typed fee: what marks it POSTED, not
-        # ESTIMATED, in the ledger (ledger._fee_basis).
-        for tid, detail in zip(sold_ids, _exit_fee_details(fee_total, shares, body.commission,
-                                                          body.fee_exit_breakdown)):
-            if not detail:
-                continue
-            row = conn.execute("SELECT fee_detail FROM trades WHERE id = ?", (tid,)).fetchone()
-            try:
-                kept = json.loads(row["fee_detail"] or "{}") if row else {}
-            except (TypeError, ValueError):
-                kept = {}
-            conn.execute("UPDATE trades SET fee_detail = ? WHERE id = ?",
-                         (json.dumps({**kept, "exit": detail}), tid))
         evidence_id = None
         if sidecar:
             try:
@@ -2211,11 +2247,13 @@ def sell_all_lots(body: SellAllLotsIn):
         exit_price = float(body.sell_price)
         closed_ids = []
         # One order: fees on the whole sale, shared across the lots by volume.
-        fee_total, _ = _fee_for(conn, body.account_id, _position_currency(lots[0]), "SELL",
-                                total_vol, exit_price, body.commission)
+        fee_total, order_fee = _fee_for(conn, body.account_id, _position_currency(lots[0]), "SELL",
+                                        total_vol, exit_price, body.commission)
         fee_total = fee_total or 0.0
+        details = _exit_fee_details(order_fee, [round(fee_total * float(l["volume"]) / total_vol, 6)
+                                                if total_vol else 0.0 for l in lots])
 
-        for pos in lots:
+        for pos, detail in zip(lots, details):
             avg_cost = pool_avg[pos.pop("_pool")]
             vol = float(pos["volume"])
             pnl = round((exit_price - avg_cost) * vol, 2)
@@ -2238,6 +2276,7 @@ def sell_all_lots(body: SellAllLotsIn):
                   lot_fee, f"\n[SOLD {body.sell_date}] @ {exit_price} | P&L: {pnl_net}",
                   pos["id"]),
             )
+            _keep_exit_fee(conn, pos["id"], detail)
             _write_audit_log(conn, pos["id"], "SELL_ALL_LOTS", pos,
                              {"price_entry": avg_cost, "price_exit": exit_price,
                               "date_exit": body.sell_date, "win_loss": wl,
@@ -2369,9 +2408,16 @@ def add_cash(body: CashIn):
             "replayed": not new}
 
 
+def _tagged(sub_port: str, note: str) -> str:
+    return f"{sub_port} | {note}" if sub_port else note
+
+
 @router.post("/cash/transfer", status_code=201)
 def transfer_cash(body: CashTransferIn):
-    if body.from_account_id == body.to_account_id:
+    subs = body.from_sub_port, body.to_sub_port
+    if any(tag and sub_port_segment(tag) != tag for tag in subs):
+        raise HTTPException(status_code=422, detail='a sub-port is written "Name (number)"')
+    if body.from_account_id == body.to_account_id and not (all(subs) and subs[0] != subs[1]):
         raise HTTPException(status_code=400, detail="from/to account must differ")
     if not (math.isfinite(body.amount) and body.amount > 0):
         raise HTTPException(status_code=400, detail="amount must be positive")
@@ -2380,14 +2426,17 @@ def transfer_cash(body: CashTransferIn):
     # Both legs are named from the link, so a second press finds both of them.
     legs = [
         (str(uuid.uuid5(uuid.UUID(link_id), "out")), body.from_account_id, -body.amount,
-         body.note or f"Transfer -> {body.to_account_id}"),
+         _tagged(subs[0], body.note or f"Transfer -> {subs[1] or body.to_account_id}")),
         (str(uuid.uuid5(uuid.UUID(link_id), "in")), body.to_account_id, body.amount,
-         body.note or f"Transfer <- {body.from_account_id}"),
+         _tagged(subs[1], body.note or f"Transfer <- {subs[0] or body.from_account_id}")),
     ]
     new = 0
     with get_db() as conn:
         for _, account_id, _, _ in legs:
             _require_account(conn, account_id)
+        for account_id, tag in zip((body.from_account_id, body.to_account_id), subs):
+            if tag and tag not in account_tags(conn, account_id) and not is_own_tag(conn, account_id, tag):
+                raise HTTPException(status_code=422, detail=f"{tag} is not a sub-account of {account_id}")
         for leg_id, account_id, investment, note in legs:
             wrote = conn.execute(
                 """INSERT INTO cash_ledger (id, account_id, date, income, investment,
@@ -2473,13 +2522,30 @@ def delete_cash(entry_id: str):
 # the DIFFERENCE, not the balance: the derived number keeps moving with later
 # trades and the correction rides along with it.
 
-@router.get("/cash/adjustments")
+@router.get("/cash/adjustments", responses={200: {"model": list[api_schemas.CashAdjustmentOut]}})
 def list_cash_adjustments(account_id: Optional[str] = Query(None)):
+    """Newest first. `sub_balances` = what each sub-port held, when the edit said so."""
     _scope_sql, params = account_scope.where(account_id)
     sql = f"SELECT * FROM cash_adjustments WHERE {_scope_sql}"
     sql += " ORDER BY date DESC, created_at DESC"
     with get_db() as conn:
-        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    for row in rows:
+        split, row["note"] = split_cash_note(row["note"])
+        row["sub_balances"] = {sub: balance for sub, (balance, _) in split.items()} if split else None
+    return rows
+
+
+def _check_sub_balances(conn, body: CashReconcileIn) -> None:
+    """422 unless `sub_balances` names every sub-port once and adds up to the total."""
+    subs, given = account_sub_ports(conn, body.account_id), body.sub_balances
+    if len(subs) < 2 or sorted(given) != subs:
+        raise HTTPException(status_code=422, detail="sub_balances must give a balance for each sub-account: "
+                                                    + (", ".join(subs) or "this account has none"))
+    if not all(math.isfinite(v) for v in given.values()):
+        raise HTTPException(status_code=422, detail="sub_balances must be numbers")
+    if abs(sum(given.values()) - body.actual_balance) >= 0.005:
+        raise HTTPException(status_code=422, detail="sub_balances do not add up to actual_balance")
 
 
 @router.post("/cash/reconcile", status_code=201)
@@ -2494,6 +2560,8 @@ def reconcile_cash(body: CashReconcileIn):
     date = _entry_day((body.date or datetime.now().strftime("%Y-%m-%d"))[:10])
     with get_db() as conn:
         _require_account(conn, body.account_id)
+        if body.sub_balances is not None:
+            _check_sub_balances(conn, body)
     # Current cash INCLUDING earlier adjustments, so a second reconcile stacks
     # on the first instead of double-counting it.
     summary = get_summary(base_currency=ccy, account_id=body.account_id)
@@ -2504,7 +2572,8 @@ def reconcile_cash(body: CashReconcileIn):
         raise HTTPException(status_code=409, detail="Account is inactive")
     current = float(acct.get("cash_base") or 0)
     delta = round(float(body.actual_balance) - current, 2)
-    if delta == 0:
+    # With the split of the sub-accounts there is something to keep even then.
+    if delta == 0 and body.sub_balances is None:
         return {"ok": True, "id": None, "amount": 0.0, "cash_before": current,
                 "cash_after": current, "currency": ccy}
     if ccy != "THB":
@@ -2512,13 +2581,21 @@ def reconcile_cash(body: CashReconcileIn):
         # cash on screen is at the live one: sized so the balance lands as typed.
         delta = round(delta * summary["thb_per_usd"] / convert_amount(1.0, ccy, "THB", date=date), 2)
     entry_id = str(uuid.uuid4())
+    note = body.note or ""
+    if body.sub_balances is not None:
+        live = summary["thb_per_usd"]
+        with get_db() as conn:
+            own = sub_cash.derived(conn, body.account_id, live)
+        note = cash_note(body.sub_balances, {
+            sub: balance * (1 if ccy == "THB" else live) - own[sub] for sub, balance in body.sub_balances.items()
+        }, note)
     with get_db() as conn, audit_reason(conn, body.note or "cash reconcile"):
         conn.execute(
             """INSERT INTO cash_adjustments
                    (id, account_id, date, amount, currency, target_balance, derived_before, category, note)
                VALUES (?,?,?,?,?,?,?,?,?)""",
             (entry_id, body.account_id, date, delta, ccy,
-             float(body.actual_balance), current, category, body.note or ""),
+             float(body.actual_balance), current, category, note),
         )
     return {"ok": True, "id": entry_id, "amount": delta, "cash_before": current,
             "cash_after": float(body.actual_balance), "currency": ccy, "category": category}
@@ -2635,7 +2712,9 @@ def _run_dividend_check(body: DividendIn, currency: str, dividend_id: Optional[s
             )
     except Exception:
         logger.exception("dividend check failed for %s", body.asset)
-        return {"issues": []}
+        return {"issues": [{"level": "warn", "code": "not_checked",
+                            "message": "Not checked: the check itself failed. "
+                                       "Compare the amounts with the broker's statement."}]}
 
 
 def _guard_dividend(body: DividendIn, currency: str, dividend_id: Optional[str] = None) -> dict:
@@ -2863,7 +2942,8 @@ def get_dividend_suggestions(account_id: Optional[str] = Query(None)):
                         "currency": _position_currency(dict(r)),
                         "source": "yfinance",
                     })
-        except Exception:
+        except Exception as exc:
+            logger.warning("dividend suggestion skipped: %s", exc)
             continue
 
     return {"suggestions": suggestions}
@@ -3098,8 +3178,7 @@ def get_allocation_detail(
         if not sym:
             continue
         vol = _to_float_or_zero(pos.get("volume"))
-        entry = _to_float_or_zero(pos.get("price_entry"))
-        cost_native = _to_float_or_zero(pos.get("amount")) or entry * vol
+        cost_native = lot_cost(pos)
         override = overrides.get((pos.get("account_id"), sym))
         if override is not None:
             cost_native = _to_float_or_zero(override) * vol
@@ -3498,7 +3577,8 @@ def _fetch_session_quote(yf_sym: str) -> dict:
     """
     try:
         raw = market_data.get_info(yf_sym).raw or {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("session quote %s, the last good one used: %s", yf_sym, exc)
         return _session_last_good_get(yf_sym) or {}
     return _session_quote_from(yf_sym, raw)
 
@@ -3543,9 +3623,11 @@ def _session_quote_from(yf_sym: str, raw: dict) -> dict:
     return quote
 
 
-@router.get("/premarket")
+@router.get("/premarket", responses={200: {"model": api_schemas.PremarketOut}})
 def get_premarket(account_id: Optional[str] = Query(None)):
-    """Pre-/post-market session quotes for open positions, keyed by bare symbol.
+    """Pre-/post-market session quotes for open positions, keyed by bare symbol,
+    and for the stocks behind the open options (`underlyings`, by ticker) — a map of
+    their own, because a Thai holding can carry the ticker of a US one.
 
     marketState ∈ {PRE, REGULAR, POST, POSTPOST, CLOSED, ...}. Pre-market is a
     US-session concept — SET (.BK) rows return no pre/post fields, which the
@@ -3569,47 +3651,55 @@ def get_premarket(account_id: Optional[str] = Query(None)):
         yf_sym = _trade_yf_symbol(pos)
         if yf_sym:
             sym_map[str(pos["symbol"]).upper()] = yf_sym
+    under = {u: option_contract.yahoo_symbol(u) for u in portfolio_options.open_underlyings(account_id)}
 
+    quotes = _session_quotes(sorted({*sym_map.values(), *under.values()}))
+    return {
+        "quotes": {bare: quotes[y] for bare, y in sym_map.items() if y in quotes},
+        "underlyings": {u: quotes[y] for u, y in under.items() if y in quotes},
+    }
+
+
+def _session_quotes(symbols: list[str]) -> dict[str, dict]:
+    """{yf symbol: session quote}; a symbol nobody answered is left out."""
     result: dict[str, dict] = {}
-    to_fetch: dict[str, str] = {}
-    rows_v7 = market_snapshots.v7_quotes(sym_map.values())
-    for bare, yf_sym in sym_map.items():
+    to_fetch: list[str] = []
+    rows_v7 = market_snapshots.v7_quotes(symbols)
+    for yf_sym in symbols:
         row = rows_v7.get(yf_sym.upper())
         if row is not None and row.get("marketState") is not None:
             # Not put in _premarket_cache: the batch keeps its own 30 s.
-            result[bare] = _session_quote_from(yf_sym, row)
+            result[yf_sym] = _session_quote_from(yf_sym, row)
             continue
         cached = _premarket_cache.get(yf_sym)
         if cached is not None:
-            result[bare] = cached
+            result[yf_sym] = cached
         else:
-            to_fetch[bare] = yf_sym
+            to_fetch.append(yf_sym)
 
     if to_fetch:
         # 4 workers, not 8: `.info` is the rate-limited endpoint, and hammering
         # it is what produced the empty responses that blanked rows.
         with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as ex:
-            fetched = list(ex.map(_fetch_session_quote, to_fetch.values()))
-        for (bare, yf_sym), quote in zip(to_fetch.items(), fetched):
+            fetched = list(ex.map(call_origin.carry(_fetch_session_quote), to_fetch))
+        for yf_sym, quote in zip(to_fetch, fetched):
             # Never cache a failure: a 30s TTL on {} means one transient error
             # blanks that symbol for 30s on every poll, which reads as "the
             # pre-market column randomly drops symbols".
             if quote:
                 _premarket_cache.set(yf_sym, quote)
-                result[bare] = quote
+                result[yf_sym] = quote
 
     # 20:00–04:00 ET: the overnight print when a source has one (overnight_quotes.py) —
     # outside the window or without one the fields are null and the PRE/POST
     # column shows what it always did. Not put in _premarket_cache: it has its own.
-    night = overnight_quotes.quotes(sym_map.values())
-    for bare, yf_sym in sym_map.items():
-        if bare in result:
-            n = night.get(yf_sym) or {}
-            result[bare] = {**result[bare], "ovn_price": n.get("overnightPrice"),
-                            "ovn_change": n.get("overnightChange"),
-                            "ovn_change_pct": n.get("overnightChangePercent")}
-
-    return {"quotes": result}
+    night = overnight_quotes.quotes(symbols)
+    for yf_sym, quote in result.items():
+        n = night.get(yf_sym) or {}
+        result[yf_sym] = {**quote, "ovn_price": n.get("overnightPrice"),
+                          "ovn_change": n.get("overnightChange"),
+                          "ovn_change_pct": n.get("overnightChangePercent")}
+    return result
 
 
 # ── Summary ───────────────────────────────────────────────────────────────────
@@ -3728,14 +3818,18 @@ def get_summary(base_currency: str = Query("THB"), account_id: Optional[str] = Q
         year_start=year_start,
         thb_per_usd=thb_per_usd,
     )
+    with get_db() as conn:
+        split = {a["id"]: sub_cash.live(conn, a["id"], row["cash_base"], base_currency, thb_per_usd)
+                 for a, row in zip(accounts, out["accounts"])}
     return {
-        "accounts": [{"account": acc, **row,
+        "accounts": [{"account": acc, **row, "sub_cash": split[acc["id"]],
                       "cash_opening_day": opened[acc["id"]][-1]["day"] if acc["id"] in opened else None}
                      for acc, row in zip(accounts, out["accounts"])],
         **out["totals"],
         "ytd_year": datetime.now().year,
         "base_currency": base_currency,
         "thb_per_usd": thb_per_usd,
+        **usd_thb_state(),
     }
 
 
@@ -4034,8 +4128,7 @@ def get_portfolio_returns(
         a = _acc(aid, t.get("acc_name") or aid)
         # Instrument's market currency (cross-market safe), not account currency.
         vol = _to_float_or_zero(t.get("volume"))
-        entry = _to_float_or_zero(t.get("price_entry"))
-        cost_native = _to_float_or_zero(t.get("amount")) or (entry * vol)
+        cost_native = lot_cost(t)
         cost = trade_value_in_report(t, cost_native, base_currency, when="entry")
         d_entry = _parse_date(t.get("date_entry"))
         if cost <= 0 or d_entry is None:
@@ -4394,10 +4487,7 @@ def get_portfolio_rotation(
         }
 
         def cost_of(t: dict) -> float:
-            amount = abs(_to_float_or_zero(t.get("amount"))) or (
-                _to_float_or_zero(t.get("price_entry")) * _to_float_or_zero(t.get("volume"))
-            )
-            return trade_value_in_report(t, amount, base, when="entry", conn=conn)
+            return trade_value_in_report(t, abs(lot_cost(t)), base, when="entry", conn=conn)
 
         if group == "theme":
             key_of = lambda t: pr.theme_of(t, placed)  # noqa: E731
@@ -4676,7 +4766,41 @@ def get_nav_history(account_id: Optional[str] = Query(None), days: int = Query(3
 RESTATE_GAP_FLAG_PCT = 0.5
 
 
-@router.get("/nav-index")
+def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any], Optional[str]]:
+    """Daily closes of `symbol` that cover start … end → (Series by date, "1h" when
+    rebuilt from hourly bars else None); (None, None) when there is no such series.
+
+    Yahoo sends one daily bar for ^SET.BK whatever the range, so a series that does
+    not cover the span goes through the repair the stock chart uses
+    (`history_fallback`). What still does not cover it is no benchmark at all: a bar
+    or two carried forward would draw a flat index and call the rest "excess".
+    """
+    import history_fallback
+    import pandas as pd
+    from routers import risk, stock
+
+    span_days = max((datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days + 5, 30)
+    frame = risk._fetch_close_frame([symbol], span_days)
+    if not frame.empty and symbol in frame.columns:
+        closes = frame[symbol].dropna()
+        if history_fallback.covers(closes, start, end):
+            return closes, None
+
+    period = "1y" if (datetime.now() - datetime.strptime(start, "%Y-%m-%d")).days < 350 else "2y"
+    try:
+        daily = stock.get_history(symbol, period, "1d", ttl=300)
+    except Exception as exc:  # the hourly bars may still answer
+        logger.warning("benchmark %s daily bars: %s", symbol, exc)
+        daily = pd.DataFrame(columns=history_fallback.OHLCV)
+    filled, source = stock._fill_short_history(symbol, daily, period, "1d")
+    if source is None:
+        return None, None
+    closes = filled["Close"].dropna()
+    closes.index = pd.DatetimeIndex(closes.index).tz_localize(None).normalize()
+    return (closes, source) if history_fallback.covers(closes, start, end) else (None, None)
+
+
+@router.get("/nav-index", responses={200: {"model": api_schemas.NavIndexOut}})
 def get_nav_index(
     account_id: Optional[str] = Query(None),
     days: int = Query(365),
@@ -4703,7 +4827,8 @@ def get_nav_index(
 
     The benchmark is translated into `base_currency` before it is rebased, so a
     THB book is not compared with a USD index's FX move. Both lines start at 100
-    on the first snapshot that has a NAV.
+    on the first snapshot that has a NAV. `benchmark_resampled_from` = "1h" when
+    the index's daily closes were rebuilt from hourly bars (`_benchmark_closes`).
     """
     base = report_currency(base_currency)
     benchmark = (benchmark or "").strip().upper()
@@ -4717,6 +4842,7 @@ def get_nav_index(
         "benchmark": benchmark,
         "benchmark_currency": None,
         "benchmark_available": False,
+        "benchmark_resampled_from": None,
         "base_currency": base,
         "points": points,
         **idx,
@@ -4732,16 +4858,15 @@ def get_nav_index(
         return out
 
     try:
-        from routers.risk import _benchmark_currency, _fetch_close_frame, _fx_close
+        from routers.risk import FxHistoryMissing, _benchmark_currency, _fx_close
 
         span_days = max(
             (datetime.strptime(points[-1]["date"], "%Y-%m-%d")
              - datetime.strptime(points[0]["date"], "%Y-%m-%d")).days + 5,
             30,
         )
-        frame = _fetch_close_frame([benchmark], span_days)
-        if not frame.empty and benchmark in frame.columns:
-            series = frame[benchmark].dropna()
+        series, resampled_from = _benchmark_closes(benchmark, points[0]["date"], points[-1]["date"])
+        if series is not None:
             bccy = _benchmark_currency(benchmark)
             out["benchmark_currency"] = bccy
             # FX translation, ffill onto the snapshot days and the rebase to 100:
@@ -4752,10 +4877,14 @@ def get_nav_index(
                 p["bench_index"] = v
             if b["available"]:
                 out["benchmark_available"] = True
+                out["benchmark_resampled_from"] = resampled_from
                 out["bench_pct"] = b["bench_pct"]
                 out["excess_pct"] = b["excess_pct"]
+    except FxHistoryMissing as exc:
+        out["note"] = f"No index line: {exc}"
     except Exception:
         logger.exception("nav-index benchmark leg failed")
+        out["note"] = "No index line: it could not be worked out"
 
     return out
 
@@ -4850,7 +4979,7 @@ def analytics_rows(account_id: Optional[str], base_currency: str) -> tuple[list[
                 "symbol": str(o.get("underlying") or "").upper(),
                 "sector": o.get("sector") or "Options",
                 "date_entry": str(o.get("entry_date") or "")[:10],
-                "volume": _to_float_or_zero(o.get("quantity")),
+                "volume": _to_float_or_zero(o.get("quantity")) * option_multiplier(o),
                 "price_entry": _to_float_or_zero(o.get("entry_price")),
                 "amount": _to_float_or_zero(o.get("cost_basis_native")),
             })
@@ -4908,10 +5037,7 @@ def get_allocation_history(
             month = int(date[5:7])
             period_key = f"{date[:4]}-Q{((month - 1) // 3) + 1}"
         sector = str(row.get("sector") or "Other")
-        cost_native = _to_float_or_zero(row.get("amount")) or (
-            _to_float_or_zero(row.get("price_entry")) * _to_float_or_zero(row.get("volume"))
-        )
-        v = trade_value_in_report(row, cost_native, "THB", when="entry")
+        v = trade_value_in_report(row, lot_cost(row), "THB", when="entry")
         if v > 0:
             data[period_key][sector] = round(data[period_key].get(sector, 0) + v, 0)
             sectors.add(sector)

@@ -125,7 +125,7 @@ def probe_session(probe_symbol: str, tz_name: str, exchange: Optional[str] = Non
                 pass
             result["session_date"] = stamped.strftime("%Y-%m-%d")
     except Exception as exc:  # network, rate limit, unknown symbol
-        logger.debug("session probe failed for %s (%s): %s", probe_symbol, cache_key, exc)
+        logger.warning("session probe failed for %s (%s), the calendar decides: %s", probe_symbol, cache_key, exc)
 
     _probe_cache.set(cache_key, result)
     return result

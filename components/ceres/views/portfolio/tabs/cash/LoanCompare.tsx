@@ -121,9 +121,46 @@ function Offer({ name, amount }: { name: string; amount: number | null }) {
   );
 }
 
+/** A planned loan as it is recorded, for its own amount. */
+function Planned({ loan }: { loan: Loan }) {
+  const draw = loan.entries.find((e) => e.kind === "DRAW" && !e.reversed);
+  const first = loan.schedule[0]?.amount;
+  const last = loan.schedule.at(-1)?.amount;
+  return (
+    <tr className="border-t border-bb-border align-middle text-bb-text">
+      <td className="py-1.5 pr-3" colSpan={6}>
+        <span className="font-bold">{loan.name}</span>
+        <span className="text-bb-text-sec">
+          {" "}
+          · planned · {money(draw?.amount ?? 0)} · {METHOD[loan.method]}
+        </span>
+      </td>
+      <td className={CELL}>
+        {first == null ? "—" : money(first)}
+        {last != null && last !== first && (
+          <div className="text-[10px] text-bb-text-sec">the last one {money(last)}</div>
+        )}
+      </td>
+      <td className={`${CELL} font-bold`}>
+        {loan.effective_rate == null ? "—" : `${loan.effective_rate.toFixed(2)}%`}
+      </td>
+      <td className={CELL}>{loan.to_pay == null ? "—" : money(loan.to_pay)}</td>
+      <td className={CELL}>{loan.whole_cost == null ? "—" : money(loan.whole_cost)}</td>
+      <td className={CELL}>{loan.payoff_date ? <Day value={loan.payoff_date} /> : "—"}</td>
+    </tr>
+  );
+}
+
 /** Two or three offers for the same amount, side by side. Nothing is saved, and it
  *  does not say which to take, or whether to borrow at all. */
-export function LoanCompare({ onClose }: { onClose: () => void }) {
+export function LoanCompare({
+  planned,
+  onClose,
+}: {
+  /** Loans recorded as planned: set beside the offers, whatever their periods. */
+  planned: readonly Loan[];
+  onClose: () => void;
+}) {
   const [amount, setAmount] = useState<number | null>(null);
   return (
     <div className="border-l-2 border-bb-border bg-bb-surface px-4 py-3">
@@ -165,6 +202,9 @@ export function LoanCompare({ onClose }: { onClose: () => void }) {
           <tbody>
             {["A", "B", "C"].map((name) => (
               <Offer key={name} name={name} amount={amount} />
+            ))}
+            {planned.map((l) => (
+              <Planned key={l.id} loan={l} />
             ))}
           </tbody>
         </table>

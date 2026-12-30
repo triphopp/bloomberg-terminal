@@ -7,6 +7,7 @@ GET /api/regime/correlation?period=3m&mode=geom
 from __future__ import annotations
 
 import json as _json
+import logging
 import math
 import os
 from typing import Any
@@ -24,6 +25,8 @@ from analytics.regime_calibration import (
     _validate_in_background, _validation_state, _VALIDATION_FILE,
     _MODEL_FILE, _THRESHOLDS_FILE,
 )
+
+logger = logging.getLogger("regime")
 
 router = APIRouter(prefix="/api/regime", tags=["regime"])
 
@@ -103,7 +106,7 @@ def _fetch_returns(period: str) -> pd.DataFrame | None:
         ret = closes.pct_change().dropna()
         return ret if len(ret) >= 10 else None
     except Exception as exc:  # noqa: BLE001 — None = "insufficient data" upstream
-        print(f"[regime] returns {period}: {type(exc).__name__}: {exc}")
+        logger.warning(f"returns {period}: {type(exc).__name__}: {exc}")
         return None
 
 
@@ -140,7 +143,8 @@ def _pca_2d(corr_matrix: np.ndarray) -> tuple[list[list[float]], list[float]]:
 
         positions = [[round(float(x[i]), 4), round(float(y[i]), 4)] for i in range(len(x))]
         return positions, var_exp
-    except Exception:
+    except Exception as exc:
+        logger.warning("PCA: %s", exc)
         return [], [0.0, 0.0]
 
 
@@ -162,7 +166,8 @@ def _regime_gram(returns: pd.DataFrame) -> tuple[float, str, str, int, float]:
             result["k_signal"],
             result["lambda_max"],
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning("regime from correlation, 0 used: %s", exc)
         return 0.0, "CORRELATED", "#FF4444", 0, 2.0
 
 

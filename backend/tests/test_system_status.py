@@ -104,3 +104,67 @@ def test_the_feed_is_probed_rarely_while_healthy(monkeypatch):
 def test_interval(monkeypatch, raw, want):
     monkeypatch.setenv("SYSTEM_STATUS_INTERVAL", raw)
     assert ss.interval_seconds() == want
+
+
+# -- since 2026-12-28: our own errors, Google Calendar, pages held back --------------
+
+ERR = [{"id": "aaaaaaaa", "group": 'web crash PORT: TypeError "x" \u0e01 \\ find'}, {"id": "bbbbbbbb", "group": "crisis"}]
+
+
+def test_our_own_errors_are_a_problem_the_launcher_can_read():
+    got = ss.problems(OK_FEED, OK_SYNC, ERR)
+    assert list(got) == ["errors_aaaaaaaa"]                        # named after the newest
+    text = got["errors_aaaaaaaa"]
+    assert text.startswith("2 app errors in 24 h, newest: web crash PORT: TypeError x find")
+    assert text.isascii() and not set('"\\') & set(text)
+
+
+def test_an_error_counts_at_once_and_another_one_is_another_id(caplog):
+    m = ss.Monitor()
+    caplog.set_level(logging.WARNING, logger="system_status")
+    m.update(ss.problems(OK_FEED, OK_SYNC, ERR[1:]))
+    assert m.snapshot()["ids"] == "errors_bbbbbbbb"
+    m.update(ss.problems(OK_FEED, OK_SYNC, ERR))
+    assert m.snapshot()["ids"] == "errors_aaaaaaaa"                # no scan without one: no "all clear" between
+    m.update({})
+    assert m.snapshot()["ids"] == "" and not caplog.records        # the error log has them already
+
+
+def test_errors_nobody_files_are_said():
+    assert list(ss.problems(OK_FEED, OK_SYNC, None)) == ["errors_off"]
+    m = ss.Monitor()
+    m.update(ss.problems(OK_FEED, OK_SYNC, None))
+    assert m.snapshot()["ids"] == ""                               # a build in progress is not news
+
+
+def test_calendar_and_pages_held_back():
+    held = {**OK_SYNC, "last_result": {"pages": {"skipped": [{"slug": "a"}, {"slug": "b"}]}}}
+    got = ss.problems(OK_FEED, held, [], calendar_off=True)
+    assert list(got) == ["sync_pages", "gcal_off"] and "2 research pages" in got["sync_pages"]
+    assert ss.problems(OK_FEED, {**OK_SYNC, "last_result": None}, []) == {}
+
+
+def test_every_id_fits_the_launcher():
+    bad = {"enabled": True, "reachable": False, "diverged": True, "last_conflicts": 2,
+           "last_result": {"pages": {"skipped": [1]}}}
+    m = ss.Monitor()
+    for errors in ([], [], ERR):
+        m.update(ss.problems(BAD_FEED, bad, errors, True), 2)
+    snap = m.snapshot()
+    assert len(snap["ids"]) < 128                                  # g_statusIds
+    assert snap["message"].startswith("2 app errors")              # what came last is not cut off
+    assert len(json.dumps(snap)) < 4096                            # checkStatus body
+
+
+def test_a_look_that_fails_does_not_blind_the_others(monkeypatch):
+    def boom():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(ss, "monitor", ss.Monitor())
+    monkeypatch.setattr(ss, "_providers", lambda: BAD_FEED)
+    monkeypatch.setattr(ss, "_sync", boom)
+    monkeypatch.setattr(ss, "_errors", lambda: ERR)
+    monkeypatch.setattr(ss, "_calendar_off", lambda: True)
+    for _ in range(ss.CONFIRM):
+        ss.scan()
+    assert ss.monitor.snapshot()["ids"].split(",") == ["errors_aaaaaaaa", "feed_down", "gcal_off"]

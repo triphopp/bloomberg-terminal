@@ -1,4 +1,5 @@
 import { FUND_VIEW_ENABLED } from "../layout/view-navigation";
+import { apiGet } from "../lib/api";
 import type { CommandDef, CommandResult, ResolvedArgs, RowData } from "./types";
 
 // ── Response shapes ───────────────────────────────────────────────────────────
@@ -268,6 +269,15 @@ const SETTINGS: CommandDef[] = [
     },
   },
   {
+    name: "SETTINGS",
+    group: "setting",
+    description: "AI, alerts, background jobs, API keys, MKT panels",
+    handler: (_, ctx) => {
+      ctx.openSettings();
+      return { kind: "action" };
+    },
+  },
+  {
     name: "STATUS",
     group: "setting",
     description: "Quote provider and cloud sync: state, switch, sync now, conflicts",
@@ -288,8 +298,10 @@ const INFO: CommandDef[] = [
     group: "info",
     description: "Show current correlation regime",
     handler: async (_, _ctx, signal) => {
-      const res = await fetch("/api/regime/calibrated?period=3m", { signal });
-      const d = await res.json().catch(() => ({}));
+      const d = await apiGet<{ corr?: { label?: string; score?: number } }>(
+        "/api/regime/calibrated?period=3m",
+        signal
+      );
       const corr = d?.corr ?? {};
       return {
         kind: "display",

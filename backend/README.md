@@ -67,8 +67,6 @@ backend/
 | `ALPHA_VANTAGE_API_KEY` | No | — | Alpha Vantage fallback for macro |
 | `ANTHROPIC_API_KEY` | No | — | Claude API for portfolio research |
 | `BINANCE_API_KEY` | No | — | Binance API key for order footprint (higher rate limits) |
-| `FACEBOOK_ACCESS_TOKEN` | No | — | Facebook Graph API token |
-| `RSSHUB_URL` | No | `https://rsshub.app` | RSSHub instance for FB fallback |
 
 ## API Endpoints Reference
 
@@ -180,9 +178,8 @@ backend/
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/news/facebook?pages=page1,page2&limit=8` | Facebook page posts (RSSHub or Graph API) |
+| GET | `/api/news/feed?topics=economy,Fed&limit=60` | Topic newswire (Yahoo search + RSS) |
 
-**Sources:** Uses Facebook Graph API if `FACEBOOK_ACCESS_TOKEN` is set, otherwise falls back to RSSHub RSS feeds.
 
 ---
 

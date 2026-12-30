@@ -24,6 +24,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import threading
 import time
 from datetime import datetime, timedelta
@@ -35,6 +36,8 @@ import requests
 
 from config import FRED_CSV_URL, FRED_API_KEY
 from sources import market_data
+
+logger = logging.getLogger("sector_factor")
 
 _FRED_API_BASE   = "https://api.stlouisfed.org/fred/series/observations"
 _DISK_CACHE_DIR  = Path(__file__).parent.parent / "cache" / "fred"
@@ -96,8 +99,8 @@ def _disk_set(series_id: str, data: list[dict]) -> None:
         (_DISK_CACHE_DIR / f"{series_id}.json").write_text(
             json.dumps({"ts": time.time(), "data": data})
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not written %s: %s", series_id, exc)
 
 
 def _fetch_fred_values(series_id: str, days: int = 400) -> list[float]:
@@ -136,7 +139,7 @@ def _fetch_fred_values(series_id: str, days: int = 400) -> list[float]:
                         except ValueError:
                             pass
         except Exception as e:
-            print(f"[sector_factor] FRED JSON {series_id}: {e}")
+            logger.warning(f"FRED JSON {series_id}: {e}")
 
     # ── 3. CSV fallback (fred.stlouisfed.org) ─────────────────────────────────
     if not rows:
@@ -161,7 +164,7 @@ def _fetch_fred_values(series_id: str, days: int = 400) -> list[float]:
                         pass
                 rows.sort(key=lambda x: x["date"], reverse=True)
         except Exception as e:
-            print(f"[sector_factor] FRED CSV {series_id}: {e}")
+            logger.warning(f"FRED CSV {series_id}: {e}")
 
     if rows:
         _disk_set(series_id, rows)
@@ -222,7 +225,7 @@ def compute_factor() -> dict:
             else:
                 cs_return = [0.0]
         except Exception as e:
-            print(f"[sector_factor] credit spread: {e}")
+            logger.warning(f"credit spread: {e}")
             cs_return = [0.0]
 
         # DXY + Oil 20d returns
@@ -240,7 +243,7 @@ def compute_factor() -> dict:
             dxy_20d_val = dxy_20d[0] if dxy_20d else 0.0
             oil_20d_val = oil_20d[0] if oil_20d else 0.0
         except Exception as e:
-            print(f"[sector_factor] DXY/Oil: {e}")
+            logger.warning(f"DXY/Oil: {e}")
             dxy_20d_val = 0.0
             oil_20d_val = 0.0
 
@@ -283,7 +286,7 @@ def compute_factor() -> dict:
         }
 
     except Exception as e:
-        print(f"[sector_factor] compute_factor error: {e}")
+        logger.warning(f"compute_factor error: {e}")
         result["error"] = str(e)
         for s in SECTOR_ETFS:
             result["sectors"][s] = {"z_score": 0.0, "raw_factor": 0.0}

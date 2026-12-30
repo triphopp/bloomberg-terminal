@@ -39,7 +39,7 @@ LIVE_USD_THB = 34.25  # pinned fail-soft rate, written into the fixture for Rust
 
 LOT_TEXT = ("currency", "market", "resolved_symbol", "acc_currency",
             "date_entry", "date_exit", "win_loss")
-LOT_NUM = ("volume", "price_entry", "amount", "fee_entry", "pnl_amount",
+LOT_NUM = ("volume", "price_entry", "lot_price", "amount", "fee_entry", "pnl_amount",
            "exchange_rate", "exit_exchange_rate")
 
 
@@ -144,7 +144,15 @@ def _synthetic_lots() -> tuple[dict, list[dict]]:
         # flagged closed but empty exit: not realized, held to the end
         t(12, "syn_th", "AOT", resolved_symbol="AOT.BK", currency="THB", date_entry="2026-01-15",
           date_exit="", win_loss="W", price_entry=60.0, volume=300.0, pnl_amount=999.0),
-        # amount of zero falls through to price × volume
+        # one pool of two lots, one sold: a past day costs what had been paid by then
+        t(14, "syn_th", "BDMS", resolved_symbol="BDMS.BK", currency="THB", date_entry="2026-01-06",
+          date_exit="2026-02-12", win_loss="W", price_entry=23.0, lot_price=22.0, volume=100.0,
+          amount=2200.0, pnl_amount=150.0),
+        t(15, "syn_th", "BDMS", resolved_symbol="BDMS.BK", currency="THB", date_entry="2026-01-22",
+          price_entry=23.0, lot_price=24.0, volume=100.0),
+        # only an amount was written
+        t(16, "syn_th", "GULF", resolved_symbol="GULF.BK", currency="THB", date_entry="2026-01-16",
+          price_entry=None, volume=10.0, amount=480.0),
         t(13, "syn_th", "CPALL", resolved_symbol="CPALL.BK", currency="THB",
           date_entry="2026-02-03", date_exit="2026-03-10", win_loss="W", amount=0.0,
           price_entry=55.0, volume=400.0, pnl_amount=1200.0, fee_entry=0.0),
@@ -184,7 +192,7 @@ def _synthetic_stat_rows(trades: list[dict]) -> tuple[list[dict], list[dict]]:
                        "pnl_amount": pnl, "win_loss": "W" if pnl > 0 else "L"})
     open_.append({"instrument": "option", "account_id": "syn_us", "acc_currency": "USD",
                   "currency": "USD", "symbol": "TSLA", "sector": None, "date_entry": "2026-03-01",
-                  "volume": -2, "price_entry": 4.2, "amount": -840.0})
+                  "volume": -200, "price_entry": 4.2, "amount": -840.0})
     # equal P&L in two sectors: the sort must keep first-seen order
     for k, sec in enumerate(["Tie B", "Tie A"]):
         closed.append({"id": f"tie-{k}", "account_id": "syn_th", "acc_name": "Acc syn_th",
@@ -344,7 +352,7 @@ def main() -> int:
 
         per_lot = []
         for t in trades:
-            native = _f(t.get("amount")) or _f(t.get("price_entry")) * _f(t.get("volume"))
+            native = pc.lot_cost(t)
             e = {"id": str(t["id"]), "currency": pc.trade_currency(t)}
             for rc in ("THB", "USD"):
                 e[f"entry_{rc}"] = pc.trade_value_in_report(t, native, rc, when="entry")

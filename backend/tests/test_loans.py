@@ -43,6 +43,8 @@ def app(tmp_path, monkeypatch):
     import routers.loans as mod
     importlib.reload(mod)
     monkeypatch.setattr(mod, "date", _Today)
+    # Reads the whole book and Yahoo: held by test_cash_reserve.py.
+    monkeypatch.setattr(mod.reserve_alerts, "run_once", lambda: [])
     with db.get_db() as conn:
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency) VALUES ('A1', 'Example', 'THB')")
         conn.execute("INSERT INTO portfolio_accounts (id, name, currency, fund_id) VALUES ('F1', 'Fund', 'THB', 'f')")
@@ -57,7 +59,7 @@ def app(tmp_path, monkeypatch):
 def terms(**over):
     draw = {"date": "2026-01-10", "amount": 500_000, **over.pop("draw", {})}
     return {"name": "Example loan", "method": "ANNUITY", "term_months": 60, "rate": 7, "day_count": "MONTHLY",
-            "draw": draw, **over}
+            "draw": draw, "confirmed": True, **over}
 
 
 def add(app, **over):
@@ -67,7 +69,7 @@ def add(app, **over):
 
 
 def pay(app, loan_id, day, amount, **over):
-    return app.post(f"{URL}/{loan_id}/payment", json={"date": day, "amount": amount, **over})
+    return app.post(f"{URL}/{loan_id}/payment", json={"date": day, "amount": amount, "confirmed": True, **over})
 
 
 def only(app):
@@ -120,6 +122,11 @@ def test_rust_and_the_twin_agree_on_any_loan():
         native = loans.compute([row], today)
         assert native == loans.compute([row], today, force_twin=True), (today, row)
         cost = native["items"][0]
+        # What the instalments are short of is what is late.
+        short = sum(i["left"] for i in cost["installments"] if i["date"] < today.isoformat())
+        if row["method"] != "FLEXIBLE" and cost["schedule"]:
+            assert min(short, cost["owed"]) == pytest.approx(cost["arrears"], abs=0.01), (today, row)
+        assert all((i["left"] == 0) == (i["paid_on"] is not None) for i in cost["installments"])
         # Whatever happened, a plan that ends pays off exactly what is owed plus the interest to come.
         if cost["payoff_date"] and cost["status"] in ("open", "overdue"):
             assert sum(p["amount"] for p in cost["schedule"]) == pytest.approx(cost["owed"] + cost["interest_left"], abs=0.01)
@@ -299,7 +306,7 @@ def test_the_lenders_balance_is_the_one_counted_on(app):
     row = only(app)
     assert (row["principal"], row["interest_due"], row["owed"]) == (480_000, 100, 480_100)
     assert row["entries"][-1]["adjusted"] < 0
-    app.post(f"{URL}/{lid}/check", json={"date": "2026-12-23", "principal": 0, "interest": 0})
+    app.post(f"{URL}/{lid}/check", json={"date": "2026-12-23", "principal": 0, "confirmed": True, "interest": 0})
     assert only(app)["status"] == "closed"
 
 
@@ -355,6 +362,7 @@ def test_what_if_measures_each_case_against_carrying_on_and_writes_nothing(app):
     assert close["saved"] == pytest.approx(now["interest"] - close["penalty"], abs=.01)
     assert close["to_pay"] == close["paid_now"] and close["payments"] == 0
     assert (less["rate"], more["rate"]) == (6, 8) and less["saved"] > 0 > more["saved"]
+    assert [i["change"] for i in items] == [0] * 5 + [-1, 1, 2, 3]
     assert app.get(URL).json() == before
 
 
@@ -372,7 +380,7 @@ def test_what_if_on_a_flexible_loan_says_when_a_monthly_amount_ends_it(app):
 
 def test_what_if_needs_a_debt(app):
     loan_id = add(app)
-    app.post(f"{URL}/{loan_id}/check", json={"date": "2026-12-01", "principal": 0, "interest": 0})
+    app.post(f"{URL}/{loan_id}/check", json={"date": "2026-12-01", "principal": 0, "confirmed": True, "interest": 0})
     assert app.post(f"{URL}/{loan_id}/what-if", json={"once": 100}).status_code == 409
 
 
@@ -395,3 +403,147 @@ def test_a_dearer_rate_on_a_late_loan_does_not_end_it_sooner(app):
     loan_id = add(app, draw={"date": "2026-11-10", "amount": 500_000})      # the one of 12-10 was not paid
     items = app.post(f"{URL}/{loan_id}/what-if", json={}).json()["items"]
     assert [i["months_sooner"] for i in items if i["case"] == "RATE"] == [0, 0, 0, 0]
+
+
+# ── loans in periods ─────────────────────────────────────────────────────────
+
+WAYS = ("ANNUITY", "EQUAL_PRINCIPAL", "INTEREST_ONLY", "NOTHING", "FIXED")
+
+
+def period(months, rate, how, amount=None):
+    return {"months": months, "rate": rate, "how": how, "amount": amount}
+
+
+def designed(*periods, **over):
+    return terms(method="PERIODS", term_months=None, periods=list(periods), **over)
+
+
+def _random_periods(r):
+    today, row = _random_loan(r)
+    every = row["frequency_months"]
+    periods = [period(every * r.randrange(1, 14), r.choice((0, 3.5, 7, 18)), r.choice(WAYS), 2500.0)
+               for _ in range(r.randrange(1, 6))]
+    draws = [e for e in row["events"] if e["kind"] == "DRAW"][:1]
+    return today, {**row, "method": "PERIODS", "periods": periods, "rate_basis": "REDUCING", "due_date": None,
+                   "extras": [{"month": m, "amount": 12_000.0} for m in sorted(r.sample(range(1, 40), r.randrange(0, 4)))],
+                   "events": draws + [e for e in row["events"] if e["kind"] != "DRAW"], "installment": None,
+                   "compound_unpaid": 0, "planned": r.random() < .2,
+                   "rates": [{**row["rates"][0], "rate": periods[0]["rate"]}, *row["rates"][1:]]}
+
+
+def test_rust_and_the_twin_agree_on_loans_in_periods():
+    import loans
+    import nav_core
+    if nav_core._native is None:
+        pytest.skip("bt_native not installed")
+    r = random.Random(23)
+    for _ in range(150):
+        today, row = _random_periods(r)
+        native = loans.compute([row], today)
+        assert native == loans.compute([row], today, force_twin=True), (today, row)
+        cost = native["items"][0]
+        if cost["payoff_date"] and cost["status"] in ("open", "overdue"):
+            assert sum(p["amount"] for p in cost["schedule"]) == pytest.approx(cost["owed"] + cost["interest_left"], abs=.01)
+            assert cost["schedule"][-1]["balance"] == 0
+        if cost["status"] == "planned":
+            assert cost["owed"] == cost["interest_cost"] == native["totals"]["owed"] == native["totals"]["open"] == 0
+        cases = [{"once": 4e4, "smaller": True}, {"each": 700.0}, {"rate_change": 1.0}]
+        assert loans.what_if(row, cases, today) == loans.what_if(row, cases, today, force_twin=True), (today, row)
+
+
+@pytest.mark.parametrize("periods, first, interest", [
+    ([period(60, 0, "NOTHING"), period(60, 10, "ANNUITY")], [0, 10_623.52], 137_411),
+    ([period(24, 5, "INTEREST_ONLY"), period(60, 5, "ANNUITY")], [2083.33, 9435.62], 116_137),
+    ([period(12, 3, "ANNUITY"), period(12, 5, "ANNUITY"), period(36, 7, "ANNUITY")], [8984.35, 9347.61, 9630.25], 66_672),
+])
+def test_known_loans_in_periods(app, periods, first, interest):
+    r = app.post(f"{URL}/preview", json=designed(*periods)).json()
+    api_schemas.LoanCostOut.model_validate(r)
+    assert [p["payment"] for p in r["parts"]] == first
+    assert r["whole_cost"] == pytest.approx(interest, abs=1)
+    assert app.get(URL).json()["items"] == []
+
+
+def test_a_loan_in_periods_is_paid_and_edited_like_any_other(app):
+    lid = app.post(URL, json=designed(period(6, 0, "NOTHING"), period(54, 6, "ANNUITY"),
+                                      extras=[{"month": 24, "amount": 30_000}, {"month": 24, "amount": 5_000}])).json()["id"]
+    row = only(app)
+    assert (row["term_months"], row["extras"], row["rates"][0]["rate"]) == (60, [{"month": 24, "amount": 35_000}], 0)
+    # Six months of nothing, then the payments of 8, 9, 10, 11 and 12-10 were not made.
+    assert (row["status"], row["overdue_since"], row["parts"][0]["payment"]) == ("overdue", "2026-08-10", 0)
+    assert row["arrears"] == pytest.approx(5 * row["parts"][1]["payment"], abs=.01)
+    assert pay(app, lid, "2026-12-20", row["arrears"]).status_code == 201
+    assert only(app)["status"] == "open"
+    # The lender's change holds until the next period; editing the design keeps it.
+    assert app.post(f"{URL}/{lid}/rate", json={"rate": 8, "on": "2026-12-23"}).status_code == 200
+    body = {k: v for k, v in designed(period(6, 1, "NOTHING"), period(24, 6, "ANNUITY"), period(30, 7, "ANNUITY")).items()
+            if k != "draw"}
+    assert app.put(f"{URL}/{lid}", json=body).status_code == 200
+    row = only(app)
+    assert ([x["rate"] for x in row["rates"]], row["rate"], row["parts"][2]["rate"]) == ([1, 8], 8, 7)
+    kinds = [i["case"] for i in app.post(f"{URL}/{lid}/what-if", json={"once": 9000}).json()["items"]]
+    assert kinds[:3] == ["NOW", "ONCE", "ONCE_SMALLER"]
+
+
+@pytest.mark.parametrize("over", [
+    {"periods": []}, {"periods": [period(0, 5, "ANNUITY")]}, {"periods": [period(12, 5, "GIFT")]},
+    {"periods": [period(12, 5, "FIXED")]}, {"periods": [period(12, -1, "ANNUITY")]},
+    {"periods": [period(601, 5, "ANNUITY")]}, {"periods": [period(4, 5, "ANNUITY")], "frequency_months": 3},
+    {"extras": [{"month": 12, "amount": 5}]}, {"extras": [{"month": 3, "amount": 0}]},
+])
+def test_periods_that_cannot_be_are_refused(app, over):
+    assert app.post(URL, json={**designed(period(12, 5, "ANNUITY")), **over}).status_code == 422
+    assert app.get(URL).json()["items"] == []
+
+
+def test_a_planned_loan_is_not_a_debt_until_it_is_borrowed(app):
+    lid = app.post(URL, json=designed(period(60, 5, "ANNUITY"), planned=True, draw={"date": "2026-12-01"})).json()["id"]
+    body = app.get(URL).json()
+    api_schemas.LoansOut.model_validate(body)
+    row = body["items"][0]
+    assert (row["status"], row["planned"], row["owed"], len(row["schedule"])) == ("planned", True, 0, 60)
+    assert body["totals"]["open"] == body["totals"]["principal"] == 0
+    assert pay(app, lid, "2026-12-20", 100).status_code == 409
+    book = {"book_amount": 1000, "account_id": "A1"}
+    assert app.post(URL, json=terms(planned=True, draw=book)).status_code == 422
+    # The bank paid out later, and less.
+    got = {"date": "2026-12-20", "amount": 450_000, "fee": 500, **book, "request_id": str(uuid.uuid4())}
+    assert app.post(f"{URL}/{lid}/borrowed", json={**got, "date": "2026-12-24"}).status_code == 422      # still to come
+    assert app.post(f"{URL}/{lid}/borrowed", json=got).json()["replayed"] is False
+    assert app.post(f"{URL}/{lid}/borrowed", json=got).json()["replayed"] is True
+    assert app.post(f"{URL}/{lid}/borrowed", json={**got, "request_id": None}).status_code == 409
+    row = only(app)
+    assert (row["status"], row["planned"], row["principal"], row["next_date"]) == ("open", False, 450_000, "2027-01-20")
+    assert (row["rates"][0]["from"], len(app.get(CASH).json())) == ("2026-12-20", 1)
+    assert [e["reversed"] for e in row["entries"]] == [True, False]
+
+
+def test_a_planned_loan_is_in_no_reminder_and_on_no_calendar(app, monkeypatch):
+    import calendar_feed
+    import loan_alerts
+    monkeypatch.setattr(calendar_feed, "date", _Today)  # past its day the loan reads as late
+    app.post(URL, json=designed(period(2, 5, "NOTHING"), planned=True, draw={"date": "2026-11-01"}))
+    app.post(URL, json=designed(period(2, 5, "NOTHING"), name="Taken", draw={"date": "2026-10-28"}))
+    with app.db.get_db() as conn:
+        rows = app.loans.rows(conn)
+        days = calendar_feed.loan_events(conn, date(2026, 1, 1), date(2027, 12, 31))
+    said = loan_alerts.wanted(rows, app.loans.compute(rows, TODAY)["items"], TODAY)
+    assert [(s["rule_id"], s["snapshot"]["title"]) for s in said] == [("loan:MATURITY", "Taken · has to be paid back")]
+    assert [(d["date"], "ครบกำหนดคืน" in d["title"]) for d in days] == [("2026-12-28", True)]
+
+
+def test_a_planned_loan_can_be_given_another_amount_and_day(app):
+    lid = add(app, planned=True, draw={"date": "2027-03-01"})
+    new = {"date": "2027-05-01", "amount": 300_000, "fee": 1000}
+    edit = {k: v for k, v in terms(term_months=24).items() if k != "draw"}
+    assert app.put(f"{URL}/{lid}", json={**edit, "draw": new}).status_code == 200
+    loan = only(app)
+    kept = [e for e in loan["entries"] if not e["reversed"]]
+    assert [(e["date"], e["amount"], e["fee"]) for e in kept] == [("2027-05-01", 300_000, 1000)]
+    assert (loan["rates"][0]["from"], len(loan["schedule"]), loan["next_date"]) == ("2027-05-01", 24, "2027-06-01")
+    # Saved again with nothing changed about the money, no entry is written.
+    assert app.put(f"{URL}/{lid}", json={**edit, "draw": new}).status_code == 200
+    assert len(only(app)["entries"]) == len(loan["entries"])
+    assert app.put(f"{URL}/{lid}", json={**edit, "draw": {**new, "account_id": "A1", "book_amount": 10}}).status_code == 422
+    taken = add(app, name="Taken")
+    assert app.put(f"{URL}/{taken}", json={**edit, "draw": new}).status_code == 422

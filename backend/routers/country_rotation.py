@@ -6,6 +6,7 @@ Endpoints:
   GET /api/country-rotation/history  — historical scores from SQLite
   GET /api/country-rotation/universe — static universe definition
 """
+import logging
 import threading
 import time
 from datetime import datetime
@@ -21,6 +22,8 @@ from analytics.country_rotation import (
     compute_rotation_scores,
 )
 from db import get_db
+
+logger = logging.getLogger("country_rotation")
 
 router = APIRouter(prefix="/api/country-rotation", tags=["country-rotation"])
 
@@ -85,8 +88,8 @@ def get_scores():
         # Store in DB
         try:
             _store_scores(rankings)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("scores not stored: %s", exc)
 
         return result
 

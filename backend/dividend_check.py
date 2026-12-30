@@ -17,10 +17,13 @@ simply skipped (`market` = None), never guessed.
 """
 from __future__ import annotations
 
+import logging
 import time
 from typing import Callable, Optional
 
 from portfolio_currency import fx_rate, normalize_currency, trade_currency
+
+logger = logging.getLogger("dividend_check")
 
 # Per-unit within ±35% of the market figure is "the same dividend": brokers
 # report net of withholding (US 15%, TH 10%) and round.
@@ -33,18 +36,35 @@ _WINDOW_DAYS = 20
 
 _cache: dict[str, tuple[float, list]] = {}
 _TTL = 6 * 3600
+_failed: dict[str, tuple[float, str]] = {}
+_RETRY_S = 600
+
+
+class MarketUnread(RuntimeError):
+    """Yahoo's dividends could not be read — not the same as "it paid none"."""
 
 
 def _market_dividends(yf_symbol: str) -> list:
+    """The dividends Yahoo knows, [] = none. Raises MarketUnread, and does not ask again
+    for `_RETRY_S`."""
     hit = _cache.get(yf_symbol)
     if hit and time.time() - hit[0] < _TTL:
         return hit[1]
+    bad = _failed.get(yf_symbol)
+    if bad and time.time() - bad[0] < _RETRY_S:
+        raise MarketUnread(bad[1])
     from sources import market_data
 
     try:
         recs = market_data.get_dividends(yf_symbol) or []
-    except Exception:
-        recs = []
+        if not recs and hit and hit[1]:
+            raise MarketUnread("Yahoo sent none for a symbol that has paid")
+    except Exception as exc:
+        why = str(exc) if isinstance(exc, MarketUnread) else type(exc).__name__
+        logger.warning("Yahoo dividends of %s not read: %s", yf_symbol, exc)
+        _failed[yf_symbol] = (time.time(), why)
+        raise MarketUnread(why) from exc
+    _failed.pop(yf_symbol, None)
     _cache[yf_symbol] = (time.time(), recs)
     return recs
 
@@ -117,7 +137,15 @@ def check(
         from routers.portfolio_v2 import _trade_yf_symbol
 
         yf_sym = _trade_yf_symbol(lots[0])
-        recs = market(yf_sym) if yf_sym else []
+        try:
+            recs = market(yf_sym) if yf_sym else []
+        except MarketUnread:
+            recs = []
+            issues.append({
+                "level": "warn",
+                "code": "market_unread",
+                "message": f"Not compared with the market: Yahoo's dividends of {asset_u} could not be read.",
+            })
         near = sorted(
             (r for r in recs if r.ex_date and _days(r.ex_date, when) <= _WINDOW_DAYS),
             key=lambda r: _days(r.ex_date, when),

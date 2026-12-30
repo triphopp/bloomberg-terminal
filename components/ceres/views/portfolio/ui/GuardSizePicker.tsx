@@ -3,10 +3,11 @@
 /**
  * ENTRY → buy: pick S / M / L instead of working out a volume.
  *
- * S / M / L = 3 / 6 / 10% of NAV (invested + cash of the account), scaled by
- * the TRADE GUARD size multiplier (half after a −5% NAV drawdown or a losing
- * streak, zero after −10%). Each button shows what the trade risks if the
- * auto stop (2×ATR, 5–12%) fills — the user never divides anything.
+ * S / M / L = a share of NAV (invested + cash of the account), scaled by
+ * the TRADE GUARD size multiplier (half after a NAV drawdown or a losing
+ * streak, zero past the no-new-trades line). Each button shows what the trade
+ * risks if the auto stop fills — the user never divides anything. The numbers
+ * are the user's (SETTINGS → risk rules) and come with the answer as `rules`.
  * SET listings floor to the 100-share board lot.
  *
  * RISK row: type one number — "I can lose ฿X". The answer is the volume that
@@ -95,6 +96,7 @@ interface SizeData {
   stop_source: "MANUAL" | "ATR" | "DEFAULT";
   atr_pct: number | null;
   lot: number | null;
+  rules: Record<string, number>;
   risk_plan?: RiskPlan;
 }
 
@@ -201,11 +203,12 @@ export function GuardSizePicker({
     if (autoStop != null && autoStop > 0) onAutoStop?.(autoStop);
   }, [autoStop]);
 
-  // The one answer: the form's stop, else 2×ATR, else the first rung.
+  // The one answer: the form's stop, else the rules' own distance, else the first rung.
+  const ownRung = `${data?.rules?.stop_atr_mult}×ATR`;
   const rows = data?.ok ? (data.risk_plan?.rows ?? []) : [];
   const answer =
     rows.find((r) => r.label === "STOP") ??
-    rows.find((r) => r.label === "2×ATR") ??
+    rows.find((r) => r.label === ownRung) ??
     rows[0] ??
     null;
   const answerVol = answer?.volume ?? null;
@@ -269,10 +272,10 @@ export function GuardSizePicker({
           onClick={() => onStop(data.stop)}
           title={
             data.stop_source === "ATR"
-              ? `2×ATR ${data.atr_pct?.toFixed(2)}% → ${data.stop_distance_pct.toFixed(1)}% away (kept within 5–12%)`
+              ? `${ownRung} ${data.atr_pct?.toFixed(2)}% → ${data.stop_distance_pct.toFixed(1)}% away (kept within ${data.rules.stop_min_pct}–${data.rules.stop_max_pct}%)`
               : data.stop_source === "MANUAL"
                 ? "stop as typed"
-                : "no price history — 8%"
+                : `no price history — ${data.rules.stop_default_pct}%`
           }
           style={{ color: "#f87171" }}
         >
@@ -308,6 +311,7 @@ export function GuardSizePicker({
         notionalText={notionalText}
         setNotionalText={setNotionalText}
         multiplier={data.multiplier}
+        weightCap={data.rules.max_weight_pct}
         colors={colors}
         onPick={(volume, stop) => {
           onVolume(volume);
@@ -329,6 +333,7 @@ function RiskRows({
   notionalText,
   setNotionalText,
   multiplier,
+  weightCap,
   colors,
   onPick,
 }: {
@@ -342,6 +347,8 @@ function RiskRows({
   notionalText: string;
   setNotionalText: (v: string) => void;
   multiplier: number;
+  /** One holding's limit, % of NAV. */
+  weightCap: number;
   colors: Colors;
   onPick: (volume: number, stop: number) => void;
 }) {
@@ -403,13 +410,13 @@ function RiskRows({
       </div>
       {plan && (
         <div style={{ color: colors.textSecondary, fontSize: 8 }}>
-          {answer?.label === "STOP" ? "with the form's STOP LOSS" : "with a 2×ATR stop"}
+          {answer?.label === "STOP" ? "with the form's STOP LOSS" : `with a ${answer?.label} stop`}
           {plan.fees_included
             ? " · buy + sell fees included"
             : " · fees not included (no fee table for this account)"}
           {plan.atr_pct != null && ` · ATR ${plan.atr_pct.toFixed(2)}%/day`}
           {answer?.over_weight_cap && (
-            <span style={{ color: "#FFB300" }}> · over the TRADE GUARD 10% cap</span>
+            <span style={{ color: "#FFB300" }}> · over the TRADE GUARD {weightCap}% cap</span>
           )}
         </div>
       )}
@@ -455,7 +462,10 @@ function RiskRows({
         </div>
       )}
       {showLadder && plan && plan.rows.length > 0 && (
-        <table className="text-[9px] tabular-nums" style={{ borderCollapse: "collapse" }}>
+        <table
+          className="text-[9px] tabular-nums max-md:block max-md:overflow-x-auto max-md:whitespace-nowrap"
+          style={{ borderCollapse: "collapse" }}
+        >
           <thead>
             <tr style={{ color: colors.textSecondary, fontSize: 8 }}>
               <th className="text-left pr-2 font-normal">STOP</th>
@@ -499,7 +509,7 @@ function RiskRows({
                 <td
                   className="text-right pr-2"
                   style={{ color: r.over_weight_cap ? "#FFB300" : undefined }}
-                  title={r.over_weight_cap ? "Over the TRADE GUARD 10% cap" : undefined}
+                  title={r.over_weight_cap ? `Over the TRADE GUARD ${weightCap}% cap` : undefined}
                 >
                   {r.pct_nav == null ? "—" : `${r.pct_nav.toFixed(1)}%`}
                 </td>

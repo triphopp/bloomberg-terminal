@@ -58,6 +58,8 @@ export interface XbrlPoint {
   fy?: number | null;
   fp?: string | null;
   filed?: string;
+  /** Not filed as a quarter: year to date less the year to date before it. */
+  derived?: boolean;
 }
 
 export interface CompanyXbrl {

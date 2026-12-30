@@ -1,12 +1,15 @@
 "use client";
+import { useSetAtom } from "jotai";
 import { whenText } from "../../alerts/calendar-alert";
 import { useOpenCash } from "../../alerts/useOpenCash";
+import { settingsAtom } from "../../atoms/settings";
 import type { Colors } from "../portfolio/helpers";
 import { NOTE_KIND_COLOR, type NoteKind } from "../portfolio/tabs/theses/types";
 import { type AddDraft, AddEventForm } from "./AddEventForm";
+import { BriefView, Guided, Heading, MetricTable, briefStateText } from "./EarningsBrief";
 import { FomcDotPlot } from "./FomcDotPlot";
 import { dayTitle, kindLabel } from "./month";
-import type { CalCategory, CalEvent, CalThesis } from "./types";
+import type { CalCategory, CalEvent, CalForecast, CalThesis } from "./types";
 
 export const CAT_COLOR: Record<CalCategory, string> = {
   MACRO: "#FF8800",
@@ -40,6 +43,79 @@ const VIA: Record<NonNullable<CalThesis["via"]>, string> = {
 export type OpenThesis = (thesisId: string, sub: "thesis" | "notes", noteId?: string) => void;
 export type OpenQuestion = (thesisId: string | null, questionId: string) => void;
 
+/** What the figures were expected to print, and who said so. Before the day it is the
+ *  number itself; after it, how far the print landed from it. */
+function Expected({ e }: { e: CalEvent }) {
+  const rows = e.forecast ?? [];
+  if (rows.length === 0) {
+    const why =
+      e.forecast_note === "revision"
+        ? "ปรับตัวเลขของงวดที่ออกไปแล้ว — ไม่มีค่าคาดการณ์"
+        : e.forecast_note === "not_started"
+          ? "ค่าคาดการณ์ของงวดนี้ยังไม่เริ่ม"
+          : null;
+    return why ? <div className="text-[8px] text-bb-text-sec">{why}</div> : null;
+  }
+  const printed = (e.actual?.length ?? 0) > 0;
+  const from: CalForecast = rows[0];
+  return (
+    <>
+      {rows.map((f) => (
+        <FigureRow
+          key={f.series}
+          label={`${printed ? "คาดไว้" : "คาด"} ${f.label}`}
+          sub={[
+            f.surprise_text ? `ออกจริงต่าง ${f.surprise_text}` : f.period,
+            f.miss_text ? `ปกติพลาด ±${f.miss_text}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          value={f.text}
+          prev={printed ? null : f.prev_text}
+          expected
+        />
+      ))}
+      <div className="text-[8px] text-bb-text-sec">
+        คาดการณ์จากแบบจำลอง {from.source} ณ {from.as_of} (ไม่ใช่ consensus นักวิเคราะห์)
+        <a href={from.source_url} target="_blank" rel="noreferrer" className="ml-1 underline">
+          เปิด
+        </a>
+      </div>
+    </>
+  );
+}
+
+/** One figure: what it is on the left; the number, the one before it under it, on the right. */
+function FigureRow({
+  label,
+  sub,
+  value,
+  prev,
+  expected,
+}: {
+  label: string;
+  sub: string;
+  value: string;
+  prev: string | null;
+  expected?: boolean;
+}) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <span className="flex-1 min-w-0 text-[9px] text-bb-text-sec">
+        {label} <span className="text-[8px] opacity-75">{sub}</span>
+      </span>
+      <span className="shrink-0 max-w-[45%] text-right font-mono">
+        <span
+          className={`block font-bold text-[10px] ${expected ? "text-bb-accent" : "text-bb-text"}`}
+        >
+          {value}
+        </span>
+        {prev && <span className="block text-[8px] text-bb-text-sec">ก่อน {prev}</span>}
+      </span>
+    </div>
+  );
+}
+
 function EventRow({
   e,
   colors,
@@ -55,21 +131,29 @@ function EventRow({
 }) {
   const dim = { color: colors.textSecondary };
   const color = CAT_COLOR[e.category];
+  const onDate = e.ref?.type === "question_date" ? e.ref : null;
+  const waits = onDate?.metrics ?? [];
+  const questions = onDate?.questions ?? [];
+  const note = onDate?.note;
+  // What a question date holds is laid out below, piece by piece; `detail` is the same in one line.
+  const own = onDate != null;
   const noteId = e.ref?.type === "note" ? e.ref.id : undefined;
   const tagColor =
     e.kind === "NOTE" && e.tag ? (NOTE_KIND_COLOR[e.tag as NoteKind] ?? color) : color;
   // A macro or company date becomes a thesis's own by writing a dated note there.
   const canTie = e.ref == null;
   const openCash = useOpenCash();
+  const openSettings = useSetAtom(settingsAtom);
   const loanId = e.ref?.type === "loan" ? e.ref.id : null;
 
   return (
     <div
-      className="px-2 py-1.5 border-b leading-relaxed"
+      className="px-2 py-1 border-b leading-normal"
       style={{
         borderColor: colors.border,
         background: e.due ? "#0a1628" : "transparent",
-        opacity: e.done ? 0.6 : 1,
+        // A summary is there to be read: never dimmed.
+        opacity: e.done && !e.brief ? 0.75 : 1,
       }}
     >
       <div className="flex items-baseline gap-1.5 flex-wrap">
@@ -116,23 +200,15 @@ function EventRow({
         <>
           {e.kind === "FOMC" && <FomcDotPlot actual={e.actual} colors={colors} />}
           {e.actual.map((a) => (
-            <div key={a.series} className="text-[9px] flex items-baseline gap-1.5 flex-wrap">
-              <span style={dim}>{a.label}</span>
-              <span className="font-mono font-bold text-[11px]" style={{ color: colors.text }}>
-                {a.text}
-              </span>
-              <span className="text-[8px]" style={dim}>
-                {a.period}
-                {a.prev_text ? ` · ก่อนหน้า ${a.prev_text}` : ""}
-              </span>
-            </div>
+            <FigureRow
+              key={a.series}
+              label={a.label}
+              sub={a.period}
+              value={a.text}
+              prev={a.prev_text}
+            />
           ))}
-          {/* the series it carries — the figures are already above */}
-          {e.detail.includes("FRED release") && (
-            <div className="text-[8px]" style={dim}>
-              {e.detail.slice(e.detail.indexOf("FRED release"))}
-            </div>
-          )}
+          <Expected e={e} />
         </>
       ) : (
         <>
@@ -143,43 +219,87 @@ function EventRow({
                 : "ยังไม่มีตัวเลขบน FRED — FRED รับตัวเลขหลังหน่วยงานประกาศ (บางชุด เช่น UMich ช้าเป็นเดือน)"}
             </div>
           )}
-          {e.detail && (
+          <Expected e={e} />
+          {e.detail && !own && (
             <div className="text-[9px]" style={{ color: colors.text }}>
-              {e.detail}
+              {/* the expected figures are already above */}
+              {e.forecast?.length
+                ? e.detail.slice(Math.max(0, e.detail.indexOf("FRED release")))
+                : e.detail}
             </div>
           )}
         </>
       )}
 
-      {e.source && (
-        <div className="text-[8px]" style={dim}>
-          ที่มา: {e.source}
-          {e.source_url && (
-            <a href={e.source_url} target="_blank" rel="noreferrer" className="ml-1 underline">
-              เปิด
-            </a>
+      {e.brief_state && (
+        <div className="text-[9px] text-bb-text-sec">
+          {briefStateText(e.brief_state)}
+          {e.brief_state === "off" && (
+            <button
+              type="button"
+              onClick={() => openSettings("ai")}
+              className="ml-1.5 text-bb-accent"
+            >
+              เปิดใน SETTINGS ›
+            </button>
           )}
         </div>
       )}
+      {e.brief && <BriefView brief={e.brief} metrics={waits} />}
+      {!e.brief && waits.length > 0 && <MetricTable rows={waits} />}
+      {e.guided && <Guided guided={e.guided} />}
+      {note?.lead && <p className="mt-1 text-[10px] text-bb-text">{note.lead}</p>}
+      {note && note.reads.length > 0 && (
+        <>
+          <Heading>อ่านอะไรในวันนั้น</Heading>
+          <ul className="list-disc pl-4 text-[10px] text-bb-text">
+            {note.reads.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </>
+      )}
 
-      {e.ref?.type === "question_date" &&
-        e.ref.questions.map((q) => (
-          <button
-            type="button"
-            key={q.id}
-            onClick={() => onOpenQuestion(q.thesis_id, q.id)}
-            className="block text-left w-full text-[9px] hover:opacity-80"
-            title="เปิดคำถามนี้ใน QUESTIONS"
+      {questions.length > 0 && <Heading>คำถามที่รอคำตอบ</Heading>}
+      {questions.map((q) => (
+        <button
+          type="button"
+          key={q.id}
+          onClick={() => onOpenQuestion(q.thesis_id, q.id)}
+          className="block text-left w-full text-[10px] mb-0.5 hover:opacity-80"
+          title="เปิดคำถามนี้ใน QUESTIONS"
+        >
+          <span className="font-mono" style={{ color: "#a78bfa" }}>
+            {q.ref}
+          </span>{" "}
+          <span style={{ color: colors.text }}>{q.title}</span>
+          <span style={dim}> →</span>
+          {q.reads && (
+            <span className="block pl-3" style={dim}>
+              ดู: {q.reads}
+            </span>
+          )}
+        </button>
+      ))}
+
+      <div className="mt-1 flex gap-x-3 flex-wrap items-baseline">
+        {e.source && (
+          <span
+            className="text-[8px] text-bb-text-sec"
+            title={
+              e.actual?.length && e.detail.includes("FRED release")
+                ? e.detail.slice(e.detail.indexOf("FRED release"))
+                : undefined
+            }
           >
-            <span className="font-mono" style={{ color: "#a78bfa" }}>
-              {q.ref}
-            </span>{" "}
-            <span style={{ color: colors.text }}>{q.title}</span>
-            {q.reads && <span style={dim}> — ดู: {q.reads}</span>} <span style={dim}>→</span>
-          </button>
-        ))}
-
-      <div className="flex gap-x-3 gap-y-0.5 flex-wrap items-baseline">
+            ที่มา: {e.source}
+            {e.source_url && (
+              <a href={e.source_url} target="_blank" rel="noreferrer" className="ml-1 underline">
+                เปิด
+              </a>
+            )}
+          </span>
+        )}
         {e.theses.map((t) => (
           <button
             type="button"
@@ -256,11 +376,8 @@ export function DayPanel({
 }) {
   const dim = { color: colors.textSecondary };
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <div
-        className="shrink-0 px-2 py-1.5 border-b flex items-baseline gap-2 flex-wrap"
-        style={{ borderColor: colors.border }}
-      >
+    <div>
+      <div className="sticky top-0 z-10 bg-bb-bg px-2 py-1 border-b border-bb-border flex items-baseline gap-2 flex-wrap">
         <span className="text-[11px] font-bold" style={{ color: colors.text }}>
           {dayTitle(day)}
         </span>
@@ -277,7 +394,7 @@ export function DayPanel({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div>
         {adding && (
           <div className="p-2 border-b" style={{ borderColor: colors.border }}>
             <AddEventForm
@@ -318,7 +435,7 @@ export function DayPanel({
         })}
 
         {events.length === 0 && !adding && (
-          <div className="p-3 text-[9px]" style={dim}>
+          <div className="px-2 py-1.5 text-[9px]" style={dim}>
             ไม่มีเหตุการณ์วันนี้{hiddenCount > 0 ? "ตามตัวกรองที่เลือก" : ""}
           </div>
         )}

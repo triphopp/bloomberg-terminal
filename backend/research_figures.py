@@ -24,6 +24,7 @@ archive exists to retrace what a claim was resting on.
 """
 from __future__ import annotations
 
+import logging
 import base64
 import hashlib
 import json
@@ -39,8 +40,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import ask_sessions
+from absent import warn_unless_absent
 from actor import capture_actor, current_actor
 from sync import config as sync_config
+
+logger = logging.getLogger("research_figures")
 
 router = APIRouter(prefix="/api/v2/figures", dependencies=[Depends(capture_actor)])
 
@@ -141,7 +145,8 @@ def _write_meta(root: Path, meta: dict) -> None:
 def _read_meta(path: Path) -> Optional[dict]:
     try:
         meta = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "figure %s left out, not read", path.stem[:10])
         return None
     return meta if isinstance(meta, dict) and _SHA.match(str(meta.get("sha256", ""))) else None
 
@@ -229,7 +234,8 @@ def for_zettel(zettel_id: str) -> list[dict]:
         if not where["dir"] or not Path(where["dir"]).is_dir():
             return []
         return [_public(m) for m in _all(Path(where["dir"])) if zettel_id in (m.get("zettel_ids") or [])]
-    except Exception:
+    except Exception as exc:
+        logger.warning("figures not listed: %s", exc)
         return []
 
 

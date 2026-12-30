@@ -1,5 +1,5 @@
 """
-NEWS → RESEARCH: what forecasters and fund managers say, from six sources.
+NEWS → RESEARCH: what forecasters and fund managers say, from seven sources.
 
 Two are read at the publisher, with their numbers:
 
@@ -10,16 +10,21 @@ Two are read at the publisher, with their numbers:
         previous value is read from the survey before, matched on `value_tag`.
         Published about three weeks after the survey was taken.
 
-Four belong to a bank or a news company and are sold to clients. What is free is
+Five belong to a bank or a news company and are sold to clients. What is free is
 the press about them, so these are headlines with a link, never the report:
 
   bofa    BofA Global Fund Manager Survey (monthly)
+  bull_bear  BofA's weekly note and its Bull & Bear Indicator
   pulse   Bloomberg Markets Pulse (its headlines said "MLIV Pulse" until mid-2025)
   jpm     JPMorgan Treasury Client Survey — rarely named in a headline; the
           stories here mention it in their text
   gs      Goldman Sachs' own public Insights articles (not client research)
 
 Only headline, outlet, time and link are kept; article text is never stored.
+
+`figures` (2026-12-28) = the two BofA figures as those stories printed them, the cash
+level and the Bull & Bear reading, each with its outlets, its day and whether outlets
+agree: `bofa_press.py`. A press figure is never shown as BofA's own.
 
 A request never waits on an upstream. Each source is pulled on its own daemon
 thread and kept in `backend/cache/news_research.json`; a failed pull keeps the
@@ -28,6 +33,7 @@ last good answer and is not tried again for RETRY_S. Nothing is a table.
 from __future__ import annotations
 
 import io
+import logging
 import re
 import threading
 import time
@@ -38,8 +44,11 @@ from urllib.parse import quote, urljoin
 import requests
 from lxml import html as lxml_html
 
+import bofa_press
 import rss
 from persist_cache import PersistentStore
+
+logger = logging.getLogger("research_feed")
 
 SPF_INDEX = ("https://www.philadelphiafed.org/surveys-and-data/real-time-data-research/"
              "survey-of-professional-forecasters")
@@ -47,6 +56,7 @@ SME_INDEX = "https://www.newyorkfed.org/markets/market-intelligence/survey-of-ma
 
 SURVEY_FRESH_S = 6 * 3600   # quarterly / eight times a year: four looks a day is plenty
 NEWS_FRESH_S = 30 * 60
+FIGURES_FRESH_S = 2 * 3600  # weekly and monthly figures; a pull may open ten pages
 RETRY_S = 10 * 60           # a failed pull is not asked again sooner
 RETRY_SLOW_S = 2 * 3600     # … and this long once it has failed three times running
 FORCE_MIN_S = 60            # the refresh button cannot ask more often than this
@@ -284,6 +294,7 @@ def pull_sme(held: dict | None) -> dict:
 
 _BOFA = re.compile(r"\b(bofa|bank of america)\b", re.I)
 _FMS = re.compile(r"survey|fund managers?", re.I)
+_HARTNETT = re.compile(r"hartnett|bull\s*(?:&|and)\s*bear (?:indicator|index|gauge)|\bflow show\b", re.I)
 _PULSE = re.compile(r"\b(markets|mliv) pulse\b", re.I)
 _BONDS = re.compile(r"treasur|bond|yield|\bfed\b|\brates?\b", re.I)
 
@@ -293,6 +304,12 @@ NEWS: dict[str, dict] = {
         "note": "press coverage; the report itself is for BofA clients",
         "query": '"BofA" "survey" fund managers when:45d',
         "keep": lambda t, s: bool(_BOFA.search(t) and _FMS.search(t)),
+    },
+    "bull_bear": {
+        "label": "BofA weekly note · Bull & Bear Indicator",
+        "note": "press coverage of Michael Hartnett's Flow Show; the note itself is for BofA clients",
+        "query": 'BofA Hartnett OR "Bull & Bear Indicator" when:30d',
+        "keep": lambda t, s: bool(_HARTNETT.search(t)),
     },
     "pulse": {
         "label": "Bloomberg Markets Pulse",
@@ -341,24 +358,35 @@ def _pull_news(key: str) -> dict:
 # ── Background pulls ─────────────────────────────────────────────────────────
 
 SURVEYS: dict[str, Callable[[dict | None], dict]] = {"spf": pull_spf, "sme": pull_sme}
-KEYS = (*SURVEYS, *NEWS)
+FIGURES = "figures"
+KEYS = (*SURVEYS, *NEWS, FIGURES)
+
+
+def _read(key: str, held: dict | None) -> dict:
+    if key in SURVEYS:
+        return SURVEYS[key](held)
+    return bofa_press.pull(held) if key == FIGURES else _pull_news(key)
 
 
 def _pull(key: str) -> None:
+    more = False
     try:
         now = time.time()
         prev = _store.get(key) or {}
         try:
-            data = SURVEYS[key](prev.get("data")) if key in SURVEYS else _pull_news(key)
+            data = _read(key, prev.get("data"))
             _store.put(key, {"data": data, "ts": now, "tried": now, "fails": 0, "error": None})
+            more = key == FIGURES and data["left"] > 0
         except Exception as exc:  # noqa: BLE001 - kept with the entry, retried on the clock
-            print(f"[research_feed] {key}: {type(exc).__name__}: {exc}")
+            logger.warning(f"{key}: {type(exc).__name__}: {exc}")
             held = prev.get("data")
             _store.put(key, {"data": held, "ts": prev["ts"] if held else now, "tried": now,
                              "fails": prev.get("fails", 0) + 1, "error": type(exc).__name__})
     finally:
         with _lock:
             _inflight.discard(key)
+    if more:  # stories never opened: until they are, a figure can carry too late a day
+        _schedule(key)
 
 
 def _due(key: str, entry: dict | None, now: float, force: bool) -> bool:
@@ -369,7 +397,7 @@ def _due(key: str, entry: dict | None, now: float, force: bool) -> bool:
         return age > FORCE_MIN_S
     if entry.get("error"):
         return age > (RETRY_SLOW_S if entry.get("fails", 0) >= 3 else RETRY_S)
-    return age > (SURVEY_FRESH_S if key in SURVEYS else NEWS_FRESH_S)
+    return age > (SURVEY_FRESH_S if key in SURVEYS else FIGURES_FRESH_S if key == FIGURES else NEWS_FRESH_S)
 
 
 def _schedule(key: str) -> None:
@@ -407,5 +435,6 @@ def snapshot(*, fetch: bool = True, force: bool = False) -> dict:
         "sme": {**state("sme"), "survey": data("sme") or None},
         "news": [{"id": k, "label": n["label"], "note": n["note"], **state(k),
                   "items": data(k).get("items") or []} for k, n in NEWS.items()],
+        "figures": {**state(FIGURES), "rows": bofa_press.latest(data(FIGURES))},
         "pending": pending,
     }

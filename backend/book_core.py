@@ -7,7 +7,8 @@ Monte Carlo ask here instead of each adding the book up again:
                       value, exposure, the most it can lose. Callers go through
                       `portfolio_options.value_option_rows`, which fetches.
   value_book(...)     every stock lot valued, and the whole book added up: NAV,
-                      gross / net exposure per symbol, leverage, option totals.
+                      gross / net exposure per symbol, leverage, option totals,
+                      and cost, value and P&L (`held`, per account in `accounts`).
   summarize(...)      GET /summary: realized P&L, income and derived cash.
   dividends           every dividend and their totals: `dividend_core.compute`.
   cash_days(...)      one account's cash day by day: derived, and from the
@@ -35,8 +36,10 @@ import nav_core
 from native_ext import load_logged
 from portfolio_currency import (
     convert_amount,
+    dated_cost_thb,
     entry_fee_in_report,
     live_usd_thb,
+    lot_cost,
     normalize_currency,
     realized_economic_pnl_in_report,
     realized_pnl_in_report,
@@ -47,7 +50,7 @@ from portfolio_currency import (
 
 logger = logging.getLogger(__name__)
 
-KERNEL_VERSION = 4  # bt_core::book::BOOK_VERSION
+KERNEL_VERSION = 6  # bt_core::book::BOOK_VERSION
 _native, ENGINE = load_logged("book", KERNEL_VERSION)
 
 # A Yahoo IV under this is a market-shut placeholder, not a volatility.
@@ -268,12 +271,16 @@ _OPTION_NUM = ("delta", "delta_notional_base", "delta_exp_usd", "gamma_exp_usd",
 def _option_json(o: Mapping) -> dict:
     """A lot `value_option_rows` priced, as bt_core::book::ValuedOption."""
     return {
+        "account_id": str(o.get("account_id") or ""),
         "underlying": str(o.get("underlying") or ""),
         "currency": normalize_currency(o.get("currency"), "USD"),
         "option_type": str(o.get("option_type") or "call"),
         "quantity": num(o.get("quantity")) or 0.0,
         "multiplier": num(o.get("multiplier")) or 100.0,
         "market_value_base": num(o.get("market_value_base")) or 0.0,
+        # Asked for, not defaulted: a cost read as 0 would turn the whole value into profit.
+        "cost_basis_base": float(o["cost_basis_base"]),
+        "cost_basis_native": float(o["cost_basis_native"]),
         "cost_basis_usd": num(o.get("cost_basis_usd")) or 0.0,
         **{k: num(o.get(k)) for k in _OPTION_NUM},
     }
@@ -307,8 +314,7 @@ def _stock_twin(s: Mapping, base: str, thb_per_usd: float) -> dict:
         out["unrealized_pct"] = round((price - entry) / entry * 100, 2)
         out["unrealized_pnl_thb"] = now(pnl, "THB")
         out["unrealized_pnl_base"] = now(pnl, base)
-        cost = s["amount"] or entry * vol
-        out["cost_basis_base"] = round(trade_value_in_report(s, cost, base, when="entry"), 2)
+        out["cost_basis_base"] = round(trade_value_in_report(s, lot_cost(s), base, when="entry"), 2)
         out["market_value_base"] = round(trade_value_in_report(s, price * vol, base, when="live"), 2)
     if price and prev and prev > 0 and s["day_is_current"]:
         day = (price - prev) * vol
@@ -357,6 +363,46 @@ def _option_totals_twin(opts: Sequence[dict]) -> dict:
     }
 
 
+def _held_twin(stocks: Sequence[dict], stock_values: Sequence[float], opts: Sequence[dict],
+               base: str) -> tuple[dict, list[dict]]:
+    """bt_core::book::held: (the scope, each account) — cost, value and P&L = value - cost."""
+    def empty() -> dict:
+        return {k: {"lots": 0, "cost": 0.0, "value": 0.0, "pnl": 0.0, "pnl_pct": None, "price_pnl": 0.0,
+                    "fx_pnl": 0.0, "day_pnl": None, "day_lots": 0, "day_prior": 0.0}
+                for k in ("stocks", "options", "total")}
+
+    everything, accounts = empty(), {}
+
+    def count(account_id: str, kind: str, day: Optional[tuple[float, float]], **parts: float) -> None:
+        for book in (everything, accounts.setdefault(account_id, empty())):
+            for h in (book[kind], book["total"]):
+                h["lots"] += 1
+                for k, v in parts.items():
+                    h[k] += v
+                if day is not None:
+                    h["day_pnl"] = (h["day_pnl"] or 0.0) + day[0]
+                    h["day_lots"] += 1
+                    h["day_prior"] += day[1]
+
+    for s, value in zip(stocks, stock_values):
+        ccy, vol, prev = trade_currency(s), s["volume"] or 0.0, s["prev_close"]
+        cost = trade_value_in_report(s, lot_cost(s), base, when="entry")
+        now = convert_amount(lot_cost(s), ccy, base)
+        day = None
+        if s["price"] and prev and prev > 0 and s["day_is_current"]:
+            day = (convert_amount((s["price"] - prev) * vol, ccy, base), convert_amount(prev * vol, ccy, base))
+        count(s["account_id"], "stocks", day, cost=cost, value=value, price_pnl=value - now, fx_pnl=now - cost)
+    for o in opts:
+        cost, value = o["cost_basis_base"], o["market_value_base"]
+        now = convert_amount(o["cost_basis_native"], o["currency"], base)
+        count(o["account_id"], "options", None, cost=cost, value=value, price_pnl=value - now, fx_pnl=now - cost)
+    for book in (everything, *accounts.values()):
+        for h in book.values():
+            h["pnl"] = h["value"] - h["cost"]
+            h["pnl_pct"] = h["pnl"] / abs(h["cost"]) * 100 if h["cost"] else None
+    return everything, [{"account_id": a, **book} for a, book in accounts.items()]
+
+
 def _book_twin(stocks: Sequence[dict], opts: Sequence[dict], cash: Optional[float], base: str) -> dict:
     thb_per_usd = live_usd_thb()
     rows: dict[str, dict] = {}
@@ -387,17 +433,19 @@ def _book_twin(stocks: Sequence[dict], opts: Sequence[dict], cash: Optional[floa
             u = o["underlying"].upper()
             slot(u, f"{u} (options Δ)", True, o["currency"])["options"] += o["delta_notional_base"]
 
+    # Before a fully hedged symbol leaves the exposure: its shares are still worth money.
+    stock_sum = sum((e["stock"] for e in rows.values()), 0.0)
     exposure = [e for e in rows.values() if e["stock"] + e["options"] != 0]
-    stock_sum = net = gross = short = gross_stocks = gross_options = 0.0
+    net = gross = short = gross_stocks = gross_options = 0.0
     for e in exposure:
         e["net"] = e["stock"] + e["options"]
-        stock_sum += e["stock"]
         net += e["net"]
         gross += abs(e["net"])
         short += min(e["net"], 0.0)
         gross_stocks += abs(e["stock"])
         gross_options += abs(e["options"])
     worth = stock_sum + (cash or 0.0) + options
+    held, accounts = _held_twin(stocks, stock_values, opts, base)
     return {
         "stocks": [_stock_twin(s, base, thb_per_usd) for s in stocks],
         "stock_values": stock_values,
@@ -410,6 +458,7 @@ def _book_twin(stocks: Sequence[dict], opts: Sequence[dict], cash: Optional[floa
             "leverage": {"stocks": gross_stocks / worth, "options": gross_options / worth, "total": gross / worth}
             if cash is not None and worth > 0 else None,
             "option_totals": _option_totals_twin(opts),
+            "held": held, "accounts": accounts,
         },
     }
 
@@ -507,7 +556,7 @@ def _summary_twin(b: dict, live: float) -> dict:
                 s[k] -= v
     # Cost of what is open, at the ENTRY rate — the basis /allocation-detail reports.
     for row in b["open"]:
-        cost = row["amount"] or (row["price_entry"] or 0.0) * (row["volume"] or 0.0)
+        cost = lot_cost(row)
         sums[row["account_id"]]["open_cost"] += trade_value_in_report(row, cost, base, when="entry")
         if not in_thb:
             sums[row["account_id"]]["cash_thb"] -= trade_value_in_report(row, cost, "THB", when="entry")
@@ -673,9 +722,8 @@ def _cash_days_twin(b: dict) -> list[dict]:
     lots = []
     for t in b["lots"]:
         option = t["symbol"].upper().startswith(("PUT_", "CALL_"))
-        cost = t["amount"] or (t["price_entry"] or 0.0) * (t["volume"] or 0.0)
         lots.append(((t["date_entry"] or "")[:10], (t["date_exit"] or "")[:10],
-                     0.0 if option else trade_value_in_report(t, cost, "THB", when="entry"),
+                     (0.0, 0.0) if option else dated_cost_thb(t),
                      entry_fee_in_report(t, "THB") if t["fee_entry"] else 0.0,
                      realized_pnl_in_report(t, "THB") if t["win_loss"] != "P" else 0.0))
     dividends = [(x, dividend_core.value_in(x, "THB")) for x in b["dividends"]]
@@ -697,8 +745,7 @@ def _cash_days_twin(b: dict) -> list[dict]:
                 trades += realized
             if entry and entry <= d:
                 trades -= fee
-                if not gone:
-                    trades -= cost
+                trades -= cost[1] if gone else cost[0]
         adjusted = 0.0
         for day, amount in adjustments:
             if day and day <= d:

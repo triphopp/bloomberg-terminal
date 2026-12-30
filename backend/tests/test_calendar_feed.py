@@ -72,6 +72,10 @@ def env(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fred, "_fetch", fake_fred)
     monkeypatch.setattr(fred, "_fetch_obs", lambda series, year: fred_calls.append((series, year)) or [])
+    fc = fred.macro_forecasts
+    monkeypatch.setattr(fc, "_store", PersistentStore(None, max_age=fc.KEEP_S))
+    monkeypatch.setattr(fc, "ensure", lambda force=False: None)
+    monkeypatch.setattr(feed.ec, "_bea_schedule", lambda: {})
     fomc = feed.fomc_decisions
     monkeypatch.setattr(fomc, "_store", PersistentStore(None, max_age=fomc.KEEP_S))
     monkeypatch.setattr(fomc, "_inflight", set())
@@ -203,7 +207,7 @@ def test_every_fred_release_on_cal_is_consistent(env):
     for r in fred.RELEASES.values():
         assert r.impact in ("high", "medium", "low")
     reads = {s for r in fred.RELEASES.values() for s in r.series}
-    assert {"GDPC1", "PCEPI", "CPIAUCSL", "PAYEMS", "NFCI", "STLFSI4", "MORTGAGE30US",
+    assert {"GDPC1", "PCEPI", "CPIAUCNS", "PAYEMS", "NFCI", "STLFSI4", "MORTGAGE30US",
             "UMCSENT", "SAHMREALTIME", "CFNAI"} <= reads
 
 
@@ -314,6 +318,8 @@ def test_a_release_that_has_come_carries_what_it_printed(env):
                               "text": "4.30%", "prev_text": "2.20%", "period": "Q3 2026"}]
     assert gdp["detail"].startswith("Real GDP q/q saar 4.30% (Q3 2026, prev 2.20%) · FRED release 53")
     assert by["macro:GDP:2026-10-29"]["actual"][0]["text"] == "3.40%"
+    # A second estimate revises a figure already out: nothing was expected of it.
+    assert gdp["forecast"] == [] and gdp["forecast_note"] == "revision"
     assert by["macro:GDP:2026-12-23"]["actual"] is None          # its day has not come
     # Not a FRED release: its figures come from federalreserve.gov (fomc_decisions,
     # 2026-12-10), which this test does not serve — held as "not read yet".

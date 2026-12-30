@@ -19,11 +19,11 @@ data. One dark UI backed by a Python data service.
 | Key | View | What it shows |
 |-----|------|---------------|
 | `1` | **MKT** | Watchlist (WATCH / FREQ / ACTIVE feeds), main chart with indicators, STRUCTURE panel (DEPTH · CORR · GEOM · ROT · IV), MARKET MONITOR board (indices, US/JP rates, volatility, FX) |
-| `2` | **NEWS** | Per-ticker news from 7 sources grouped by sector, topic feed, social, indicator DATA board, Polymarket column; ASK as a column of the view |
+| `2` | **NEWS** | Per-ticker news from 7 sources grouped by sector, topic feed, survey RESEARCH, Polymarket column; ASK as a column of the view |
 | `3` / `b` | **BOND** | MARKET: 10Y yield decomposition, Treasury and credit legs, corporate issuance (SEC 424B filings) with an event study, Treasury auctions, debt stock, CFTC Treasury-futures positioning · CONDITIONS: crisis level, financial-stress indices, breakevens, mortgage and delinquency data |
 | `4` / `p` | **PORT** | PORTFOLIO (positions, options, trades, cash, entry) · ANALYTICS (P&L, TWR growth, XIRR) · RISK (VaR/CVaR, trade guard, what-if, margin) · TOOLS (THESES · QUESTIONS · TRACK · IMPORT · AUDIT) |
 | `5` | **FUND** | The pooled fund, a book apart from PORT: members, deposits, holdings, trades, entry, setup, plus ANALYTICS and RISK on the fund's own scope |
-| `6` / `t` | **TAIL** | Named market events, 6 risk dimensions → composite, macro context (release calendar, Fed, curve, oil balance), sector rotation, CFTC positioning |
+| `6` / `t` | **TAIL** | **NOW**: risk level and why, 6 risk dimensions, named market events, next dates, last 90 sessions · **BACKDROP** (never counted): business cycle, stock markets that are falling, macro prints, energy balance, CFTC crowding, sector turnover |
 | `7` | **CAL** | One calendar over every dated thing: macro releases, earnings / ex-dividend dates of thesis symbols and holdings, what the theses wait on (notes, question dates, tracked numbers), option expiries; month grid or agenda, reminders in the alert strip |
 | `h` | **HMAP** | One equity market as a sector treemap sized by market cap (`heatmap(US)`, `heatmap(TH, 52w)` …) |
 | `c` | **ASK** | Chat drawer over any view (see below) |
@@ -109,7 +109,7 @@ By hand:
 cd backend
 pip install -r requirements.txt
 cp .env.example .env          # add FRED_API_KEY at minimum
-python native/bt_native/build.py  # optional: Rust kernels (needs rustup); numpy otherwise
+python native/bt_native/build.py  # the Rust kernels (needs rustup)
 
 # frontend (repo root)
 npm install
@@ -122,8 +122,7 @@ cp .env.local.example .env.local
 |-----|---------|
 | Windows tray launcher | `ceres.exe` in the repo root (build with `tools\launcher\build.bat`; `start.bat` builds it on first run) |
 | Everything, one command | `npm run dev:all` (backend + frontend + Ollama) or `npm run dev:no-ollama` |
-| Two terminals (Windows) | `cd backend && python dev_server.py --port 9317` and `npm run dev` |
-| Two terminals (macOS/Linux) | `cd backend && python -m uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3` and `npm run dev` |
+| Two terminals | `cd backend && python dev_server.py --port 9317` and `npm run dev` |
 
 The UI opens at **http://ceres.localhost:9318** (or `localhost:9318`). The backend listens on
 **9317**. The launcher starts both servers hidden, writes `logs\backend.log` / `logs\frontend.log`,
@@ -159,7 +158,6 @@ beats the default in code, so a port or key migration can silently not apply on 
 | `FISCAL_AI_API_KEY` | Fiscal.ai fundamentals and transcripts (MCP) |
 | `BINANCE_API_KEY` | Crypto order-footprint indicator (read-only key) |
 | `THESES_DIR`, `SOURCES_DIR`, `OBSIDIAN_WIKI_DIR`, `GRAPHS_DIR` | Thesis import/export, Zettelkasten export, analysis pages |
-| `RSSHUB_URL`, `FACEBOOK_ACCESS_TOKEN` | Social feed |
 | `BOT_API_TOKEN`, `BOT_IR_TOKEN`, `BOT_FX_TOKEN`, `BOT_STATS_TOKEN` | Bank of Thailand API |
 | `SEC2_API_KEY` | SEC Thailand open data (Fund v2, Bond v2, One Report) |
 | `SYNC_DIR`, `OPLOG_ENABLED`, `OPLOG_DEVICE_ID` … | Sync between machines (op-log through the cloud folder) |

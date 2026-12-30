@@ -30,7 +30,7 @@ type TerminalHeaderProps = {
   centerSlot?: React.ReactNode;
   /** Just left of the status controls; gives way when the row is tight. */
   rightSlot?: React.ReactNode;
-  onSettingsClick?: () => void;
+  onSettingsClick: () => void;
   onBack?: () => void;
 };
 
@@ -103,7 +103,7 @@ export function TerminalHeader({
             type="button"
             onClick={onCashClick}
             className="h-10 w-10 flex items-center justify-center"
-            aria-label="Record money"
+            aria-label="Record money or a trade"
           >
             <ArrowRightLeft className="h-4 w-4 text-bb-text-sec" />
           </button>
@@ -124,16 +124,14 @@ export function TerminalHeader({
           >
             <Search className="h-4 w-4" style={{ color: colors.accent }} />
           </button>
-          {onSettingsClick && currentView === "market" && (
-            <button
-              type="button"
-              onClick={onSettingsClick}
-              className="h-10 w-10 flex items-center justify-center"
-              aria-label="Layout settings"
-            >
-              <Settings className="h-4 w-4" style={{ color: colors.textSecondary }} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onSettingsClick}
+            className="h-10 w-10 flex items-center justify-center"
+            aria-label="Settings"
+          >
+            <Settings className="h-4 w-4 text-bb-text-sec" />
+          </button>
         </div>
       </div>
     );
@@ -237,13 +235,13 @@ export function TerminalHeader({
           <span>HELP</span>
         </button>
 
-        {/* Record money — the deposit / transfer / conversion form over any view */}
+        {/* Record — money that moved, or a trade, over any view */}
         <button
           type="button"
           onClick={onCashClick}
           className="flex items-center px-2 h-full transition-colors hover:opacity-70"
-          title="Record money (M)"
-          aria-label="Record money"
+          title="Record money (M) or a trade (Shift+M)"
+          aria-label="Record money or a trade"
         >
           <ArrowRightLeft className="h-2.5 w-2.5 text-bb-text-sec" />
         </button>
@@ -284,18 +282,15 @@ export function TerminalHeader({
           </kbd>
         </button>
 
-        {/* Layout settings — market view only */}
-        {onSettingsClick && currentView === "market" && (
-          <button
-            type="button"
-            onClick={onSettingsClick}
-            className="flex items-center gap-0.5 px-1.5 h-full transition-colors hover:opacity-70"
-            style={{ color: colors.textSecondary, fontSize: 9, borderLeft: sep }}
-            title="Layout settings"
-          >
-            <Settings className="h-2.5 w-2.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onSettingsClick}
+          className="flex items-center px-2 h-full transition-colors hover:opacity-70"
+          title="Settings"
+          aria-label="Settings"
+        >
+          <Settings className="h-2.5 w-2.5 text-bb-text-sec" />
+        </button>
       </div>
     </div>
   );

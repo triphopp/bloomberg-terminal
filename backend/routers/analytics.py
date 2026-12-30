@@ -19,6 +19,7 @@ Results are cached via TTLCache.get_or_set — stampede-safe.
 """
 from __future__ import annotations
 
+import logging
 import math
 from typing import Optional
 
@@ -30,6 +31,8 @@ from fastapi import APIRouter, Query, HTTPException
 
 import risk_free
 from cache import TTLCache
+
+logger = logging.getLogger("analytics")
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 _cache = TTLCache(ttl=300, maxsize=200)   # 5-min cache, analytics can be slow
@@ -646,8 +649,8 @@ def get_rank(
         for sym in sym_list:
             try:
                 rows.append(_symbol_summary(sym, period))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("summary %s: %s", sym, exc)
         reverse = by != "drawdown"   # drawdown: smaller absolute = better → ascending
         rows.sort(key=lambda r: r[by], reverse=reverse)
         return {"rows": rows, "by": by, "period": period}

@@ -12,6 +12,12 @@ Every yfinance HTTP call goes through `YfData._make_request`, so one semaphore
 there bounds the whole process no matter how many threads the routers start.
 Requests beyond the cap wait their turn instead of opening another socket.
 
+Whose turn it is (2026-12-28, `LaneGate`): a page before a background job, the main
+figures of PORT before the rest (`request_lane.py`). Being first in the queue is not
+enough, since a request that hangs keeps its slot for 10 s, so background work never
+holds more than half of the slots and one is left for the main figures. Nobody starves:
+every AGE_S of waiting moves a request up one lane.
+
     YAHOO_MAX_CONCURRENT   default 6
 
 Also here, the other app-wide yfinance patches: a memory front for its timezone
@@ -23,12 +29,89 @@ Imported for its side effect in main.py, before any router.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
+import time
+
+import request_lane
+
+logger = logging.getLogger("yahoo_gate")
 
 MAX_CONCURRENT = max(1, int(os.getenv("YAHOO_MAX_CONCURRENT", "6")))
 
-_sem = threading.BoundedSemaphore(MAX_CONCURRENT)
+#: Waiting this long is worth one lane.
+AGE_S = 8.0
+
+
+class _Turn:
+    __slots__ = ("lane", "since", "go")
+
+    def __init__(self, lane: int):
+        self.lane = lane
+        self.since = time.monotonic()
+        self.go = threading.Event()
+
+
+class LaneGate:
+    """A semaphore of `slots` that serves the lanes of request_lane.py in order."""
+
+    def __init__(self, slots: int):
+        self.slots = slots
+        #: Most slots a lane and the lanes below it may hold together.
+        self.limit = {request_lane.MAIN: slots,
+                      request_lane.SCREEN: max(1, slots - 1),
+                      request_lane.BACKGROUND: max(1, slots // 2)}
+        self._lock = threading.Lock()
+        self._running = [0, 0, 0]
+        self._waiting: list[_Turn] = []      # in order of arrival
+
+    def _may_run(self, lane: int) -> bool:
+        return sum(self._running) < self.slots and sum(self._running[lane:]) < self.limit[lane]
+
+    def _serve(self) -> None:
+        """Hand out what is free. Holds the lock."""
+        while self._waiting and sum(self._running) < self.slots:
+            now = time.monotonic()
+            ready = [t for t in self._waiting if self._may_run(t.lane)]
+            if not ready:
+                return
+            # min() keeps the first of equals: arrival order inside a lane.
+            turn = min(ready, key=lambda t: max(0, t.lane - int((now - t.since) / AGE_S)))
+            self._waiting.remove(turn)
+            self._running[turn.lane] += 1
+            turn.go.set()
+
+    def acquire(self, lane: int) -> None:
+        turn = _Turn(lane)
+        with self._lock:
+            self._waiting.append(turn)
+            self._serve()
+        try:
+            turn.go.wait()
+        except BaseException:                # Ctrl-C in a script: give the place back
+            with self._lock:
+                if turn in self._waiting:
+                    self._waiting.remove(turn)
+                else:
+                    self._running[lane] -= 1
+                    self._serve()
+            raise
+
+    def release(self, lane: int) -> None:
+        with self._lock:
+            self._running[lane] -= 1
+            self._serve()
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            waiting = [t.lane for t in self._waiting]
+            running = list(self._running)
+        return {"running": dict(zip(request_lane.NAMES, running)),
+                "waiting": {n: waiting.count(i) for i, n in enumerate(request_lane.NAMES)}}
+
+
+_gate = LaneGate(MAX_CONCURRENT)
 
 
 def install() -> bool:
@@ -37,11 +120,11 @@ def install() -> bool:
     try:
         from yfinance.data import YfData
     except Exception as exc:  # pragma: no cover - yfinance missing/renamed
-        print(f"[yahoo_gate] not installed: {exc}")
+        logger.warning(f"not installed: {exc}")
         return False
     orig = getattr(YfData, "_make_request", None)
     if orig is None:
-        print("[yahoo_gate] not installed: YfData._make_request not found")
+        logger.warning("not installed: YfData._make_request not found")
         return False
     if getattr(orig, "_yahoo_gated", False):
         return True
@@ -51,14 +134,17 @@ def install() -> bool:
     def gated(self, *args, **kwargs):
         url = args[0] if args else kwargs.get("url")
         src = uh.source_of(url) or "Yahoo"
-        with _sem:
-            try:
-                resp = orig(self, *args, **kwargs)
-            except Exception as exc:
-                # Every Yahoo failure reaches the health board — it used to
-                # surface only as "possibly delisted" lines in the log.
-                uh.record(src, uh.classify_exception(exc), target=uh.target_of(url))
-                raise
+        lane = request_lane.lane()
+        _gate.acquire(lane)
+        try:
+            resp = orig(self, *args, **kwargs)
+        except Exception as exc:
+            # Every Yahoo failure reaches the health board — it used to
+            # surface only as "possibly delisted" lines in the log.
+            uh.record(src, uh.classify_exception(exc), target=uh.target_of(url))
+            raise
+        finally:
+            _gate.release(lane)
         code = getattr(resp, "status_code", None)
         # 401 = Yahoo's "Invalid Crumb": yfinance fetches a new crumb and
         # retries on its own. Routine, not a failure.
@@ -94,7 +180,7 @@ def install_download_origin() -> bool:
         from yfinance import multi
         threaded = multi._download_one_threaded
     except Exception as exc:  # pragma: no cover - yfinance internals renamed
-        print(f"[yahoo_gate] download origin not installed: {exc}")
+        logger.warning(f"download origin not installed: {exc}")
         return False
 
     import call_origin
@@ -120,7 +206,7 @@ def install_download_origin() -> bool:
         import multitasking
         one = threaded.__wrapped__
     except Exception as exc:  # pragma: no cover - yfinance internals renamed
-        print(f"[yahoo_gate] download origin not installed: {exc}")
+        logger.warning(f"download origin not installed: {exc}")
         return False
 
     def with_origin(*args, **kwargs):
@@ -130,6 +216,10 @@ def install_download_origin() -> bool:
     with_origin.__wrapped__ = one  # type: ignore[attr-defined]
     multi._download_one_threaded = with_origin
     return True
+
+
+def snapshot() -> dict:
+    return {"installed": INSTALLED, "max_concurrent": MAX_CONCURRENT, **_gate.snapshot()}
 
 
 DOWNLOAD_ORIGIN_INSTALLED = install_download_origin()
@@ -154,7 +244,7 @@ def install_tz_memo() -> bool:
     try:
         from yfinance.cache import _TzCache
     except Exception as exc:  # pragma: no cover - yfinance internals renamed
-        print(f"[yahoo_gate] tz memo not installed: {exc}")
+        logger.warning(f"tz memo not installed: {exc}")
         return False
     orig_lookup, orig_store = _TzCache.lookup, _TzCache.store
     if getattr(orig_lookup, "_tz_memo", False):

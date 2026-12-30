@@ -392,11 +392,18 @@ export function useOptionsSurface(
   symbol: string | null,
   enabled = false,
   refetchMs: number | false = false,
-  saved = SAVED_AUTO
+  saved = SAVED_AUTO,
+  /** Also the expiries past the first ten, up to the first one this many days out. */
+  reach?: number
 ) {
   return useQuery({
-    queryKey: ["options", "surface", symbol, saved],
-    queryFn: () => optionsFetch("options/surface", { symbol: symbol as string, saved }),
+    queryKey: ["options", "surface", symbol, saved, reach ?? 0],
+    queryFn: () =>
+      optionsFetch("options/surface", {
+        symbol: symbol as string,
+        saved,
+        ...(reach ? { reach: String(reach) } : {}),
+      }),
     enabled: !!symbol && enabled,
     staleTime: 10 * 60_000,
     refetchInterval: refetchMs,

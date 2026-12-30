@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { errorText } from "../../../lib/api";
 import { tradeDay } from "../../../lib/trade-day";
 import { type FeeEstimate, feeBreakdown, fetchFeeEstimate } from "../accounting-types";
-import { type Colors, fmt, fmtPx } from "../helpers";
+import { type Colors, fmt, fmtAmt, fmtPx, fmtQty } from "../helpers";
+import { type KeptPart, soldFromJar } from "../reserve-view";
 import { sellPlan } from "../sell-plan";
 import type { Trade } from "../types";
 import { NumInput } from "../ui/NumInput";
@@ -17,6 +18,10 @@ interface Props {
   allLots?: Trade[]; // all open lots — enables multi-lot full sell
   /** The receiving account a sell slip printed ("DIME! FCD") — ledger routing. */
   settlementLabel?: string | null;
+  /** The part of this share kept in the reserve for loan payments. */
+  kept?: KeptPart;
+  /** Why the reserve could not be read; null = it was. */
+  reserveUnread?: string | null;
   /** ENTRY's SELL form (often read off a slip): the order starts from what it
    *  holds, not the live price / today / the whole position. `sha256` and
    *  `feeItems` are the slip's — sent with the sale as its evidence while the
@@ -39,6 +44,8 @@ export function SellModal({
   avgEntry,
   allLots,
   settlementLabel,
+  kept,
+  reserveUnread,
   fromEntry,
   colors,
   onClose,
@@ -253,6 +260,23 @@ export function SellModal({
           </div>
         </div>
 
+        {reserveUnread && (
+          <p role="alert" className="mb-3 text-[10px] text-bb-warn">
+            The reserve could not be read ({reserveUnread}): part of these units may be kept for
+            loan payments.
+          </p>
+        )}
+        {kept && (
+          <p
+            className={`mb-3 text-[10px] ${soldFromJar(kept, soldVolume) > 0 ? "text-bb-warn" : "text-bb-text-sec"}`}
+          >
+            {fmtQty(kept.units)} units (฿{fmtAmt(kept.amount)}) are in the reserve for loan payments
+            and {fmtQty(kept.unitsLeft)} are not, over every account.
+            {soldFromJar(kept, soldVolume) > 0 &&
+              ` This sale takes ${fmtQty(soldFromJar(kept, soldVolume))} of the reserve's units: the reserve then counts them as cash, so keep that money for the payments.`}
+          </p>
+        )}
+
         {/* Partial toggle */}
         <label
           className="flex items-center gap-2 mb-3 cursor-pointer text-[9px] font-mono"
@@ -354,7 +378,7 @@ export function SellModal({
             style={{ color: colors.textSecondary }}
             title={feeBreakdown(feeEst)}
           >
-            Fees (commission + VAT + SEC + TAF)
+            Broker fees
           </label>
           <NumInput
             id="sell-fee"

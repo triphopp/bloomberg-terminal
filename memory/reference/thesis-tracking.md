@@ -35,7 +35,6 @@
 | `source_url` | ลิงก์ที่เปิดแล้วถึง | หน้า SEC filings ของ Micron |
 | `source_locator` | อยู่ตรงไหนในเอกสาร | Balance sheet → Inventories; Income statement → Cost of goods sold |
 | `source_tool` | agent ดึงด้วยอะไร | `get_stock_data(MU, kind=balance-sheet)` · `get_filings(MU, forms=10-Q)` |
-| `series_id` | ถ้าระบบเก็บ series นี้เองอยู่แล้ว (`/api/v2/series`) | `dx.contract.dram.ddr4_8gb_1gx8` |
 | `question` | Q-ref ของคำถามที่ตัวเลขนี้ช่วยตอบ (คำถาม "ทำไม" จะห้อยใต้ข้อนี้) | Q-0022 |
 | `cadence` | `QUARTERLY` `MONTHLY` `WEEKLY` `DAILY` `EVENT` | QUARTERLY |
 

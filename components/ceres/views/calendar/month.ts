@@ -120,15 +120,6 @@ export function byDay(events: CalEvent[]): Map<string, CalEvent[]> {
   return out;
 }
 
-/** Kinds present under the current scope, with how many — the kind chips. */
-export function kindCounts(events: CalEvent[], f: CalFilter): { kind: string; n: number }[] {
-  const counts = new Map<string, number>();
-  for (const e of events) {
-    if (matchesScope(e, f)) counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
-  }
-  return [...counts.entries()].map(([kind, n]) => ({ kind, n }));
-}
-
 /** Toggle one category; choosing the last missing one is the same as ALL. */
 export function toggleCategory(current: CalCategory[], c: CalCategory): CalCategory[] {
   const next = current.includes(c) ? current.filter((x) => x !== c) : [...current, c];
@@ -144,7 +135,7 @@ const KIND_SHORT: Record<string, string> = {
   TRACK: "ตัวเลข",
   EXPIRY: "OPT หมดอายุ",
   REVIEW: "ทบทวน HOLD",
-  RENEWAL: "ต้นทุน",
+  RENEWAL: "ค่าใช้จ่าย",
   LOAN: "เงินกู้",
   // Fed Board appearances (backend/fed_board_calendar.py) — the macro codes stay as they are.
   FEDSPEAK: "Fed พูด",
@@ -157,17 +148,69 @@ export function kindLabel(kind: string): string {
   return KIND_SHORT[kind] ?? kind;
 }
 
-/** What a grid cell says about one event — it has ~14 characters. */
-export function cellLabel(e: CalEvent): string {
+/** One event as a line says it: the name on the left, its figure on the right. */
+export interface EventParts {
+  name: string;
+  /** What the release printed, or what it is expected to print. */
+  figure?: string;
+  /** `figure` is a forecast — it has not printed. */
+  expected?: boolean;
+}
+
+export function eventParts(e: CalEvent): EventParts {
   // A release that has printed shows its headline figure: "GDP 4.30%".
   // A Fed speaker shows who: "Cook" · "ให้การ Bowman"; the Beige Book its name.
-  if (e.kind === "FEDSPEAK") return e.tag ?? kindLabel(e.kind);
-  if (e.kind === "TESTIMONY") return e.tag ? `ให้การ ${e.tag}` : kindLabel(e.kind);
-  if (e.kind === "BEIGE") return kindLabel(e.kind);
-  if (e.category === "MACRO") return e.actual?.length ? `${e.kind} ${e.actual[0].text}` : e.kind;
+  if (e.kind === "FEDSPEAK") return { name: e.tag ?? kindLabel(e.kind) };
+  if (e.kind === "TESTIMONY") return { name: e.tag ? `ให้การ ${e.tag}` : kindLabel(e.kind) };
+  // A charge is named by what is paid for: "ChatGPT Plus".
+  if (e.kind === "RENEWAL") return { name: e.tag ?? e.title };
+  if (e.kind === "BEIGE") return { name: kindLabel(e.kind) };
+  if (e.category === "MACRO") {
+    if (e.actual?.length) return { name: e.kind, figure: e.actual[0].text };
+    // Not out yet: what it is expected to print — "GDP คาด 0.78%".
+    if (e.forecast?.length) return { name: e.kind, figure: e.forecast[0].text, expected: true };
+    return { name: e.kind };
+  }
   if (e.category === "COMPANY" || e.category === "PORT")
-    return `${e.symbol ?? ""} ${kindLabel(e.kind)}`.trim();
-  return `${e.symbol ?? ""} ${e.title}`.trim();
+    return { name: `${e.symbol ?? ""} ${kindLabel(e.kind)}`.trim() };
+  return { name: `${e.symbol ?? ""} ${e.title}`.trim() };
+}
+
+/** The same in one string. */
+export function cellLabel(e: CalEvent): string {
+  const { name, figure, expected } = eventParts(e);
+  return figure ? `${name} ${expected ? "คาด " : ""}${figure}` : name;
+}
+
+/** In a cell the user's own dates come first; a macro print can wait for "+N". */
+const RANK: Record<CalCategory, number> = { THESIS: 0, PORT: 1, COMPANY: 2, MACRO: 3 };
+const IMPACT_RANK = { high: 0, medium: 1, low: 2 } as const;
+export function cellOrder(a: CalEvent, b: CalEvent): number {
+  return (
+    Number(b.due) - Number(a.due) ||
+    RANK[a.category] - RANK[b.category] ||
+    (a.impact ? IMPACT_RANK[a.impact] : 3) - (b.impact ? IMPACT_RANK[b.impact] : 3)
+  );
+}
+
+// ── How the grid uses its height ────────────────────────────────────────────
+
+/** The weeks with a day of this month in them (4–6): a week that belongs wholly
+ *  to the next month would take a sixth of the screen to show nothing asked for. */
+export function visibleWeeks(y: number, m0: number): string[][] {
+  return monthGrid(y, m0).filter((w) => w.some((d) => inMonth(d, y, m0)));
+}
+
+/** Share of the height each week gets, by its fullest day — between 3 and 8 lines,
+ *  so an empty week stays readable and one crowded day cannot starve the rest. */
+export function weekWeights(weeks: string[][], count: (day: string) => number): number[] {
+  return weeks.map((w) => Math.min(8, Math.max(3, ...w.map(count))) + 1);
+}
+
+/** How many of `n` events a cell shows when `room` lines fit: all of them, or one
+ *  line less to leave the last for "+N". */
+export function linesShown(n: number, room: number): number {
+  return n <= room ? n : Math.max(0, room - 1);
 }
 
 export function monthTitle(y: number, m0: number): string {
@@ -198,4 +241,19 @@ export function shortDay(day: string): string {
 /** "พ. 28 ต.ค. 2026" */
 export function dayTitle(day: string): string {
   return `${WEEKDAYS[weekdayMon0(day)]}. ${shortDay(day)}`;
+}
+
+/** "พ. 28 ต.ค." — a list whose year is plain from where it stands. */
+export function dayShort(day: string): string {
+  const { m0, d } = parts(day);
+  return `${WEEKDAYS[weekdayMon0(day)]}. ${d} ${MONTHS_TH_SHORT[m0]}`;
+}
+
+/** Monday-first weeks from today's to this day's: 0 = the same week, 1 = next week. */
+export function weeksAhead(day: string, today: string): number {
+  const monday = (x: string) => {
+    const { y, m0, d } = parts(addDays(x, -weekdayMon0(x)));
+    return Date.UTC(y, m0, d);
+  };
+  return Math.round((monday(day) - monday(today)) / (7 * 86_400_000));
 }

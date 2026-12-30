@@ -78,8 +78,9 @@ async def gcal_sync_now():
 
 @router.put("/api/gcal/settings")
 def gcal_settings(body: dict = Body(...)):
-    """{categories: [MACRO|COMPANY|THESIS|PORT], macro_impact: high|medium|all}. A change pushes
-    a pass, so an unticked category leaves Google straight away."""
+    """{categories: [MACRO|COMPANY|THESIS|PORT], macro_impact: high|medium|all, loans: true|false}
+    (loans = their payment days alone, with PORT off). A change pushes a pass, so an unticked
+    category leaves Google straight away."""
     saved = gc.save_settings(body)
     if gc.status()["connected"]:
         threading.Thread(target=gc.run_if_connected, daemon=True, name="gcal-settings-sync").start()

@@ -22,6 +22,7 @@ import io
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
+import logging
 import requests
 from fastapi import APIRouter
 
@@ -29,6 +30,8 @@ from api_schemas import RatesCurveOut
 from cache import TTLCache
 from config import FRED_API_KEY
 from routers.global_yields import _fred_fetch
+
+logger = logging.getLogger("rates")
 
 router = APIRouter()
 _cache = TTLCache(ttl=3600, maxsize=8)
@@ -166,7 +169,7 @@ def _fetch_us() -> tuple[list[dict], str | None]:
             try:
                 tenor, series = fut.result()
             except Exception as exc:  # one dead series must not kill the curve
-                print(f"[rates] US tenor failed: {exc}")
+                logger.warning(f"US tenor failed: {exc}")
                 continue
             row = _row("US", tenor, series)
             if row:
@@ -260,7 +263,7 @@ def jgb_by_tenor(start: str | None = None) -> dict[str, list[tuple[str, float]]]
             _get_mof(_JGB_HISTORY, "jgb:history", 24 * 3600)
         )
     except Exception as exc:
-        print(f"[rates] MOF history unavailable, month file only: {exc}")
+        logger.warning(f"MOF history unavailable, month file only: {exc}")
         all_hist = []
 
     merged: dict[str, dict[str, float]] = {
@@ -290,7 +293,7 @@ def _fetch_jp() -> tuple[list[dict], str, bool]:
             return rows, "mof", False
         raise ValueError("MOF parsed but produced no rows")
     except Exception as exc:
-        print(f"[rates] MOF failed ({exc}) — falling back to FRED monthly 10Y")
+        logger.warning(f"MOF failed ({exc}) — falling back to FRED monthly 10Y")
         return _fetch_jp_fred_fallback(), "fred", True
 
 

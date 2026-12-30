@@ -2,6 +2,7 @@
 Market Data API — Python/FastAPI backend
 Run: uvicorn main:app --port 9317 --reload --timeout-graceful-shutdown 3
 """ # reload trigger
+import stdio_utf8  # noqa: F401 — UTF-8 log output; a print() of Thai text raised on Windows
 import blas_threads  # noqa: F401 — caps OpenBLAS/OMP pools; must run before numpy loads
 import logging
 import sqlite3
@@ -12,10 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+import log_setup
+
+log_setup.install()  # every line timed, WARNING+ also in logs/errors.jsonl; before the routers
 logger = logging.getLogger("api")
 
 
@@ -82,7 +82,7 @@ from analytics.regime_v2 import ensure_v2_fresh
 from contextlib import asynccontextmanager
 
 from analytics.bc_calibration import ensure_calibrated
-from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, social, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, series, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, subscriptions as subscriptions_router, loans as loans_router, portfolio_themes as portfolio_themes_router
+from routers import market, stock, options, pins, clippings, news, news_watchlist, news_rotation, news_archive as news_archive_router, news_themes, news_research, news_ai, macro, global_yields, rates, crisis, sovereign, portfolio, portfolio_v2, backtest_v2, fx, crypto, etf, footprint, central_banks, polymarket, polymarket_stock, company_filings, bot, screener, config_router, circuit_breaker, listing_gate, sectors, risk, allocation, country_rotation, sector, sec, sec_v2, bonds, regime, rotation, alerts, alert_rules, ticker, analytics, fear_greed, tail_risk, paper_trading, providers, sync_router, watchlist_signals, theses, zettel, questions, tracking, antithesis, graphs, reads, ir_stress, market_state, dcf, discover, market_heatmap, cot, perps, stream, google_trends, fiscal_ai, trade_history, trade_journal as trade_journal_router, webull, tape, fund, cycle as cycle_router, world_breadth as world_breadth_router, subscriptions as subscriptions_router, loans as loans_router, reserve as reserve_router, portfolio_themes as portfolio_themes_router, peers as peers_router
 from routers import health as upstream_health_router
 from routers import chart_drawings
 from routers import changes as changes_router
@@ -94,7 +94,9 @@ from routers import calendar_feed as calendar_router
 from routers import rs_rating as rs_rating_router
 from routers import gcal as gcal_router
 from routers import ledger as ledger_router
+from routers import app_settings as app_settings_router
 import ledger as ledger_core
+import native_ext
 import sync
 from sync import oplog
 from sources.errors import UpstreamRateLimited, is_rate_limit
@@ -110,7 +112,6 @@ import iv_scheduler
 import chain_store
 import option_oi
 import sip_archive
-import series_scheduler
 import fact_sheet_scheduler
 import tail_snapshots
 import news_archive
@@ -229,11 +230,6 @@ chain_store.start_background()
 # (sip_archive.py), read by OPT → TAPE. Pulls only while the US market is shut. SIP_ARCHIVE=off disables.
 sip_archive.start_background()
 
-# Memory spot/contract prices and anything else added to series_sources. Same
-# reason as the IV recorder above: the publishers show only today's number and
-# sell the history, so the series exists only if something writes it down daily.
-series_scheduler.start_background_recorder()
-
 # Fund fact sheet: last month-end's PDF, built once the month has closed
 # (fact_sheet_scheduler.py, output outside the repo). FACT_SHEET_AUTO=0 disables.
 fact_sheet_scheduler.start_background()
@@ -271,7 +267,6 @@ app.include_router(news_archive_router.router, tags=["News"])
 app.include_router(news_themes.router, tags=["News"])
 app.include_router(news_research.router, tags=["News"])
 app.include_router(news_ai.router, tags=["News"])
-app.include_router(social.router)
 app.include_router(macro.router)
 app.include_router(global_yields.router)
 app.include_router(rates.router, tags=["Rates"])
@@ -292,6 +287,7 @@ app.include_router(dcf.router, tags=["DCF"])
 app.include_router(bot.router)
 app.include_router(screener.router)
 app.include_router(config_router.router)
+app.include_router(app_settings_router.router, tags=["Settings"])
 app.include_router(circuit_breaker.router)
 app.include_router(listing_gate.router)
 app.include_router(sectors.router)
@@ -299,6 +295,7 @@ app.include_router(portfolio_v2.router)
 app.include_router(subscriptions_router.router, tags=["Subscriptions"])
 app.include_router(portfolio_themes_router.router, tags=["Portfolio"])
 app.include_router(loans_router.router, tags=["Loans"])
+app.include_router(reserve_router.router, tags=["Reserve"])
 app.include_router(ledger_router.router, tags=["Ledger"])
 from routers import slip_ocr as slip_ocr_router  # noqa: E402  (engine in backend/slip_ocr/)
 app.include_router(slip_ocr_router.router, tags=["Slip OCR"])
@@ -310,7 +307,6 @@ app.include_router(antithesis.router, tags=["Antithesis"])
 app.include_router(graphs.router, tags=["Graphs"])
 app.include_router(research_figures.router, tags=["Figures"])
 app.include_router(reads.router, tags=["Reads"])
-app.include_router(series.router, tags=["Series"])
 app.include_router(chart_drawings.router)
 app.include_router(changes_router.router, tags=["Changes"])
 app.include_router(backtest_v2.router)
@@ -331,6 +327,8 @@ app.include_router(analytics.router)
 app.include_router(fear_greed.router)
 app.include_router(tail_risk.router)
 app.include_router(cycle_router.router)
+app.include_router(world_breadth_router.router, tags=["TailRisk"])
+app.include_router(peers_router.router, tags=["Stock"])
 app.include_router(calendar_router.router, tags=["Calendar"])
 app.include_router(gcal_router.router, tags=["Calendar"])
 app.include_router(upstream_health_router.router)
@@ -393,6 +391,8 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
     """Log 5xx details server-side; return a generic message to the client so
     internal paths / stack info never leak. <500 errors pass through unchanged."""
     if exc.status_code >= 500:
+        # `exc_info` stays out: the line is enough here, and error_log.py finds the
+        # exception (with what it was raised from) and keeps its traceback once.
         logger.error("%s %s -> %s: %s", request.method, request.url.path,
                      exc.status_code, exc.detail)
         return JSONResponse(
@@ -420,6 +420,13 @@ def _rate_limited_response(request: Request, exc: BaseException) -> JSONResponse
     err = UpstreamRateLimited("Yahoo Finance")
     return JSONResponse(status_code=err.status_code, content={"detail": err.detail},
                         headers=err.headers)
+
+
+@app.exception_handler(native_ext.NativeUnavailable)
+async def _native_unavailable_handler(request: Request, exc: native_ext.NativeUnavailable):
+    """A Rust kernel without a Python twin and no current build of it here: say
+    what to run, never answer with another number."""
+    return JSONResponse(status_code=503, content={"code": "rust_build", "detail": str(exc)})
 
 
 @app.exception_handler(ledger_core.LedgerError)
@@ -453,7 +460,8 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
     # module exists to remove.
     if is_rate_limit(exc):
         return _rate_limited_response(request, exc)
-    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    setattr(exc, log_setup.LOGGED_MARK, True)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 

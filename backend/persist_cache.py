@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import atexit
 import json
+import logging
 import os
 import threading
 import time
 from pathlib import Path
+
+logger = logging.getLogger("persist_cache")
 
 DIR = Path(__file__).resolve().parent / "cache"
 _VERSION = 1
@@ -92,7 +95,7 @@ class PersistentStore:
         except FileNotFoundError:
             return
         except Exception as exc:  # noqa: BLE001 - a bad cache file is just a cold start
-            print(f"[persist_cache] {self._path.name} unreadable: {type(exc).__name__}")
+            logger.warning(f"{self._path.name} unreadable: {type(exc).__name__}")
             return
         if not isinstance(entries, dict):
             return
@@ -124,4 +127,4 @@ class PersistentStore:
             )
             os.replace(tmp, self._path)
         except Exception as exc:  # noqa: BLE001 - persistence is a bonus, never a failure
-            print(f"[persist_cache] could not write {self._path.name}: {type(exc).__name__}")
+            logger.warning(f"could not write {self._path.name}: {type(exc).__name__}")

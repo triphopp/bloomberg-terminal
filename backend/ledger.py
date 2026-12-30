@@ -19,6 +19,7 @@ Errors are `LedgerError` with a `code`; the router maps them to HTTP.
 """
 from __future__ import annotations
 
+import logging
 import contextvars
 import fnmatch
 import hashlib
@@ -32,6 +33,9 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Iterable, Optional
 import account_scope
+from absent import warn_unless_absent
+
+logger = logging.getLogger("ledger")
 
 _NS = uuid.UUID("0b7d6a3e-5c1f-4e8a-9d2b-7a4c3e1f9b60")
 
@@ -193,9 +197,7 @@ def set_wallet(conn, account_id: str, wallet: str, currency: str, is_default: bo
         conn.execute("UPDATE ledger_wallets SET is_default = 0 WHERE account_id = ? AND currency = ? "
                      "AND wallet <> ?", (account_id, currency, wallet))
     label = (broker_label or "").strip() or None
-    # UPDATE-then-INSERT, not an UPSERT: an UPSERT's conflict clause overrides
-    # the OR IGNORE inside the op-log capture trigger, so re-saving a row that
-    # is still waiting to sync fails on sync_pending's key.
+    # UPDATE-then-INSERT: until 2026-12-27 an UPSERT failed here (sync/oplog.py `note`).
     vals = (currency, 1 if is_default else 0, note or "", label, _now_ms())
     if not conn.execute("UPDATE ledger_wallets SET currency = ?, is_default = ?, note = ?, broker_label = ?, "
                         "updated_at = ? WHERE account_id = ? AND wallet = ?", (*vals, account_id, wallet)).rowcount:
@@ -321,7 +323,8 @@ def opening_day(conn, account_id: str) -> Optional[str]:
     """The latest day the account's balances were set from the broker."""
     try:
         row = conn.execute("SELECT day FROM v_broker_opening WHERE account_id = ?", (account_id,)).fetchone()
-    except sqlite3.OperationalError:      # a DB from before the view
+    except sqlite3.OperationalError as exc:  # a DB from before the view
+        warn_unless_absent(logger, exc, "opening day %s, none assumed", account_id)
         return None
     return row[0] if row else None
 
@@ -1170,7 +1173,8 @@ def flush_dirty(conn, mark: int) -> list[dict]:
     """Project the accounts this transaction's legacy writes touched."""
     try:
         rows = conn.execute("SELECT id, account_id FROM ledger_dirty WHERE id > ?", (mark,)).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "ledger not flushed")
         return []
     if not rows:
         return []

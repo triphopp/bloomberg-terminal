@@ -18,14 +18,27 @@ and ended by the launcher's job object. The listening socket belongs to this
 process, so a request that arrives during the swap waits for the new worker
 instead of being refused.
 
+It also keeps the Rust kernels current (2026-12-24): on start it builds
+`bt_native` in the background when the installed build is missing or older than
+the checkout (`native/bt_native/build.py --if-needed`), and it reloads the
+worker when a new build lands, whoever built it (this, a pull's hook, an agent).
+
 Elsewhere uvicorn's own restart (SIGTERM) is already prompt and is left alone.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import logging
 import os
+import subprocess
 import sys
+import threading
 from pathlib import Path
+
+import log_setup
+
+BUILD_KERNELS = Path(__file__).resolve().parent / "native" / "bt_native" / "build.py"
 
 
 def _children(pid: int | None) -> list:
@@ -40,6 +53,47 @@ def _children(pid: int | None) -> list:
         return []
 
 
+def installed_kernels() -> tuple:
+    """What tells one installed bt_native from the next: its library files with
+    their time and size. () when it is not installed, or is being replaced."""
+    importlib.invalidate_caches()
+    try:
+        spec = importlib.util.find_spec("bt_native")
+        if spec is None or not spec.origin:
+            return ()
+        files = [p for p in Path(spec.origin).parent.iterdir() if p.suffix in (".pyd", ".so")]
+        return tuple(sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files))
+    except (OSError, ImportError, ValueError):
+        return ()
+
+
+class KernelWatch:
+    """changed() is the new library files, once, when another build of the
+    kernels is in place: seen twice the same, so never one half written."""
+
+    def __init__(self, read=installed_kernels) -> None:
+        self._read = read
+        self._running = self._last = read()
+
+    def changed(self) -> list[Path]:
+        now, before = self._read(), self._last
+        self._last = now
+        if not now or now != before or now == self._running:
+            return []
+        self._running = now
+        return [Path(name) for name, *_ in now]
+
+
+def build_kernels_if_needed() -> None:
+    """Runs beside the server, which answers meanwhile. Its output goes where
+    ours does (logs/backend.log); a failure is said there and stops nothing."""
+    try:
+        subprocess.run([sys.executable, str(BUILD_KERNELS), "--if-needed"],
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as exc:
+        logging.getLogger("dev_server").warning("bt_native build did not start: %s", exc)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=9317)
@@ -48,11 +102,18 @@ def main() -> None:
     parser.add_argument("--app", default="main:app", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    log_setup.install(errors=False)   # the worker alone writes logs/errors.jsonl
     import uvicorn
     from uvicorn._subprocess import get_subprocess
     from uvicorn.supervisors import ChangeReload
 
+    kernels = KernelWatch()
+
     class Reload(ChangeReload):  # WatchFiles when installed, else mtime polling
+        def should_restart(self):
+            # Comes round at least every ~5 s when nothing is saved (yield_on_timeout).
+            return super().should_restart() or kernels.changed() or None
+
         def restart(self) -> None:
             if sys.platform != "win32":
                 return super().restart()
@@ -88,9 +149,13 @@ def main() -> None:
         reload_excludes=[str(here / d) for d in ("tests", "scripts") if (here / d).is_dir()],
         # For the stop that IS asked (Ctrl+C in a console): do not wait on open streams.
         timeout_graceful_shutdown=3,
+        # log_setup gives both processes one format (the worker through main.py).
+        log_config=None,
     )
     server = uvicorn.Server(config)
     sock = config.bind_socket()
+    if args.app == "main:app":
+        threading.Thread(target=build_kernels_if_needed, daemon=True).start()
     Reload(config, target=server.run, sockets=[sock]).run()
 
 

@@ -231,6 +231,48 @@ body.light select option {
   }
 }
 
+/* ── Forms on a phone ───────────────────────────────────────────────────────
+ * `touch-form` on a form's root: below 768px (hooks/use-mobile) every control in
+ * it is 44px tall and typed text is 16px — iOS zooms the page into any field set
+ * smaller. The desktop classes (text-[8px] …) stay as they are; only a phone
+ * reads these. !important on fields and small print: some sizes are inline.
+ * Used by RECORD (views/portfolio/tabs/ImportTab) and the ⇄ panel (core/quick-cash).
+ */
+@media (max-width: 767px) {
+  .touch-form :is(input:not([type="checkbox"], [type="file"]), select) {
+    min-height: 44px;
+    font-size: 16px !important;
+  }
+  .touch-form textarea {
+    min-height: 88px;
+    font-size: 16px !important;
+  }
+  .touch-form button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* An icon alone sits in the middle of its larger target. */
+  .touch-form button:has(> svg:only-child) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .touch-form input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
+  .touch-form label:has(> input[type="checkbox"]) {
+    min-height: 44px;
+  }
+  .touch-form :is(.text-\[7px\], .text-\[8px\], [style*="font-size: 8px"]) {
+    font-size: 12px !important;
+  }
+  .touch-form :is(.text-\[9px\], .text-\[10px\], [style*="font-size: 9px"]):not(input, select, textarea) {
+    font-size: 13px;
+  }
+}
+
 /* ── Toasts (sonner, components/ui/sonner.tsx) ──────────────────────────────
  * Same frame as the modals: black surface, 1px border, square corners, mono.
  * The 2px left rule carries the severity: --bb-toast-rule from the caller,
@@ -279,7 +321,10 @@ body.light select option {
   font-weight: 700;
   letter-spacing: 0.08em;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
+.bb-toast-cancel + .bb-toast-action { margin-left: 4px; }
 .bb-toast-action { color: var(--bb-accent); }
 .bb-toast-cancel { color: var(--bb-text-dim); }
 

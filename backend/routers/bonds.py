@@ -32,6 +32,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -526,6 +527,7 @@ class _Backfill:
             except Exception as exc:
                 failures += 1
                 self.last_error = f"{day}: {type(exc).__name__}"
+                logging.getLogger("bonds").warning("issuance of %s not read: %s", day, exc)
                 if failures >= 3:
                     # Negative-cache the whole source: no hammering a down SEC
                     self.cooldown_until = time.time() + _FAIL_COOLDOWN_S

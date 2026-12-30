@@ -98,8 +98,14 @@ mod tests {
         let d = parse_iso("2026-12-08").unwrap();
         assert_eq!(format_iso(d), "2026-12-08");
         assert_eq!(weekday(d), 1); // Tuesday
-        assert_eq!(format_iso(parse_iso("2024-02-28").unwrap() + 1), "2024-02-29");
-        assert_eq!(format_iso(parse_iso("2025-02-28").unwrap() + 1), "2025-03-01");
+        assert_eq!(
+            format_iso(parse_iso("2024-02-28").unwrap() + 1),
+            "2024-02-29"
+        );
+        assert_eq!(
+            format_iso(parse_iso("2025-02-28").unwrap() + 1),
+            "2025-03-01"
+        );
         assert_eq!(parse_iso("2026-02-30"), None);
         assert_eq!(parse_iso("2026-01-15 10:30:00"), parse_iso("2026-01-15"));
     }

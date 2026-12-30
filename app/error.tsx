@@ -7,6 +7,8 @@
  */
 
 import { describeCrash } from "@/components/ceres/lib/crash";
+import { reportError } from "@/components/ceres/lib/report-error";
+import { useEffect } from "react";
 
 // Fixed on purpose: this page draws when the providers / theme themselves crashed.
 const RED = "#ff5c5c"; // hex-ok: crash fallback, independent of the theme
@@ -19,6 +21,7 @@ const BTN_EDGE = "1px solid #FF980088"; // hex-ok: crash fallback, independent o
 
 export default function TerminalError({ error, reset }: { error: Error; reset: () => void }) {
   const crash = describeCrash(error);
+  useEffect(() => reportError("crash", error, "SHELL"), [error]);
   const btn = {
     fontSize: 10,
     fontWeight: 700,

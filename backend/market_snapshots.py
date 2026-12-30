@@ -6,6 +6,7 @@ is never silently substituted. Consumers must not mutate cached DataFrames.
 """
 from datetime import datetime, timezone
 from typing import Any
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -20,6 +21,8 @@ from sources import market_data
 import overnight_quotes
 import symbol_names
 
+logger = logging.getLogger("market_snapshots")
+
 
 def _safe_float(val: Any):
     try:
@@ -27,6 +30,13 @@ def _safe_float(val: Any):
     except (TypeError, ValueError):
         return None
 
+
+
+def finite_or_none(val: Any):
+    """A number that can be used, else None. yfinance's fast_info hands out the last or
+    second-last Close without looking at it, and Yahoo leaves that Close blank at times:
+    the NaN passes every `is None` / `if price` test and fails only in the JSON."""
+    return None if isinstance(val, Real) and not math.isfinite(val) else val
 
 
 def get_raw_info(symbol: str, ttl: float = 60):
@@ -95,7 +105,7 @@ def _v7_load(chunk: list[str]) -> None:
                 got[sym] = q
     except Exception as exc:  # noqa: BLE001 — callers fall back per symbol
         ok = False
-        print(f"[v7-quote] batch of {len(chunk)} failed: {exc}")
+        logger.warning(f"v7-quote: batch of {len(chunk)} failed: {exc}")
     now = time.monotonic()
     with _v7_lock:
         for s in chunk:
@@ -188,7 +198,7 @@ def fast_info_future(symbol: str):
         fields = ("last_price", "previous_close", "regular_market_previous_close",
             "timezone", "exchange", "regular_market_volume", "three_month_average_volume",
             "market_cap", "year_high", "year_low", "open", "shares")
-        result = SimpleNamespace(**{key: getattr(fi, key, None) for key in fields})
+        result = SimpleNamespace(**{key: finite_or_none(getattr(fi, key, None)) for key in fields})
         if result.last_price is None:
             raise HTTPException(404, f"Quote unavailable for {symbol}")
         return result
@@ -290,8 +300,8 @@ def _load_quote(symbol: str, lite: bool = False):
         except HTTPException as exc:
             if exc.status_code == 429:
                 raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("quote info %s: %s", symbol, exc)
 
         fi = _FastInfoFallback(symbol)
 
@@ -335,6 +345,9 @@ def _load_quote(symbol: str, lite: bool = False):
                 symbol, info.get("shortName") or info.get("longName")),
             "fullExchangeName":           info.get("fullExchangeName"),
             "exchange":                   info.get("exchange") or getattr(fi, "exchange", None),
+            # EQUITY / ETF / INDEX …: which tabs of the stock page can have anything in them.
+            "quoteType":                  info.get("quoteType"),
+            "financialCurrency":          info.get("financialCurrency"),
             "currency":                   info.get("currency"),
             "regularMarketPrice":         round(price, 4),
             "regularMarketChange":        change,
@@ -354,7 +367,8 @@ def _load_quote(symbol: str, lite: bool = False):
             "averageDailyVolume3Month":   info.get("averageVolume3Month") or getattr(fi, "three_month_average_volume", None),
             "fiftyTwoWeekHigh":           info.get("fiftyTwoWeekHigh") or getattr(fi, "year_high", None),
             "fiftyTwoWeekLow":            info.get("fiftyTwoWeekLow") or getattr(fi, "year_low", None),
-            "dividendYield":              info.get("dividendYield"),
+            "dividendYield":              info.get("dividendYield"),  # a percent already
+            "dividendRate":               info.get("dividendRate"),   # a share, a year; None for a fund
             "epsTrailingTwelveMonths":    info.get("trailingEps"),
             "regularMarketOpen":          info.get("regularMarketOpen") or getattr(fi, "open", None),
             "regularMarketPreviousClose": round(prev, 4),
@@ -412,7 +426,7 @@ def _load_quote(symbol: str, lite: bool = False):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[quote] {symbol}: {exc}")
+        logger.warning(f"quote: {symbol}: {exc}")
         raise as_http_error(exc) from exc
 
 

@@ -29,6 +29,7 @@ What the endpoints exist to enforce:
 Crossing a kill line changes nothing on the thesis itself: it is shown, logged
 as KILLER_HIT, and left for the user to act on.
 """
+import logging
 import json
 import operator
 import sqlite3
@@ -47,6 +48,9 @@ from routers.questions import (
 )
 from routers.theses import _log_event
 from sync.config import device_id
+from absent import warn_unless_absent
+
+logger = logging.getLogger("tracking")
 
 router = APIRouter(prefix="/api/v2/tracking", dependencies=[Depends(capture_actor)])
 
@@ -197,10 +201,11 @@ def _check_metric_fields(conn, m: dict) -> list[str]:
     if m["series_id"]:
         try:
             known = conn.execute("SELECT 1 FROM series_meta WHERE id = ?", (m["series_id"],)).fetchone()
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            warn_unless_absent(logger, exc, "series check")
             known = None
         if not known:
-            bad.append(f"series_id: no indicator series '{m['series_id']}' — see GET /api/v2/series")
+            bad.append(f"series_id: no indicator series '{m['series_id']}' — none is recorded any more, leave it empty")
     return bad
 
 
@@ -381,7 +386,8 @@ def _series(conn, series_id: Optional[str]) -> Optional[dict]:
         points = [dict(r) for r in conn.execute(
             "SELECT date, value FROM series_points WHERE series_id = ? AND value IS NOT NULL "
             "ORDER BY date DESC LIMIT 2", (series_id,))]
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "series %s", series_id)
         return None
     return {**dict(meta), "points": points}
 

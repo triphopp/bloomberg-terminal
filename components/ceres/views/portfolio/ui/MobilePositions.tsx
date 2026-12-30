@@ -17,6 +17,7 @@ import { useState } from "react";
 import { fmtX } from "../../../lib/option-leverage";
 import { signedAmt } from "../book-day";
 import { fmtAmt } from "../helpers";
+import type { BookTotals } from "../queries";
 import type { OptionLot } from "../tabs/OptionsTab";
 import { toneClass } from "./MobilePort";
 
@@ -33,6 +34,8 @@ export interface MobileRow {
   key: string;
   symbol: string;
   lots: number;
+  /** Percent of it kept in the reserve for loan payments; null = none. */
+  reserved: number | null;
   qty: string;
   /** Last price, formatted with its currency symbol; null = no quote. */
   last: string | null;
@@ -147,21 +150,17 @@ export function MobileBookBar({
 /** The option book in one tappable line → PORTFOLIO → OPTIONS. USD, as there. */
 export function MobileOptionsLine({
   lots,
-  deltaNotional,
-  pct,
+  leverage,
   onOpen,
 }: {
   lots: OptionLot[];
-  /** Of the whole option book, display currency — the book engine's total. */
-  deltaNotional: number | null | undefined;
-  /** value (display currency) → % of NAV. */
-  pct: (v: number | null | undefined) => number | null;
+  /** Multiples of NAV from the book engine; null until the cash is known. */
+  leverage: BookTotals["leverage"] | undefined;
   onOpen?: () => void;
 }) {
   if (lots.length === 0) return null;
   const mv = lots.reduce((a, l) => a + (l.market_value_usd ?? 0), 0);
   const unreal = lots.reduce((a, l) => a + (l.unrealized_pnl_usd ?? 0), 0);
-  const share = pct(deltaNotional);
   return (
     <div className="shrink-0 border-b border-bb-border">
       <button
@@ -169,11 +168,21 @@ export function MobileOptionsLine({
         onClick={onOpen}
         className="flex h-11 w-full items-center gap-2 px-3 text-left font-mono text-[11px] tabular-nums"
       >
-        <span className="font-bold text-bb-accent">OPTIONS</span>
-        <span className="text-bb-text-sec">{lots.length} open</span>
-        {share != null && <span className="text-bb-text">{fmtX(share / 100)} NAV</span>}
-        <span className="ml-auto text-bb-text">${fmtAmt(mv)}</span>
-        <span className={`font-bold ${toneClass(unreal)}`}>{signedAmt(unreal, "$", fmtAmt)}</span>
+        <span className="flex flex-col leading-tight">
+          <span className="text-bb-text-sec">
+            <span className="font-bold text-bb-accent">OPTIONS</span> {lots.length} open
+          </span>
+          {leverage && (
+            <span className="text-bb-text-sec">
+              <span className="text-bb-text">{fmtX(leverage.options)}</span> · TOTAL{" "}
+              <span className="font-bold text-bb-text">{fmtX(leverage.total)}</span> NAV
+            </span>
+          )}
+        </span>
+        <span className="ml-auto flex flex-col text-right leading-tight">
+          <span className="text-bb-text">${fmtAmt(mv)}</span>
+          <span className={`font-bold ${toneClass(unreal)}`}>{signedAmt(unreal, "$", fmtAmt)}</span>
+        </span>
         <ChevronRight aria-hidden className="h-4 w-4 text-bb-text-sec" />
       </button>
     </div>
@@ -283,6 +292,11 @@ export function MobilePositions({ groups, sym }: { groups: MobileGroup[]; sym: s
                             </span>
                             {r.lots > 1 && (
                               <span className="text-[10px] text-bb-text-dim">×{r.lots}</span>
+                            )}
+                            {r.reserved != null && (
+                              <span className="shrink-0 text-[10px] font-bold text-bb-blue">
+                                RSV {r.reserved}%
+                              </span>
                             )}
                           </span>
                           <span className={`text-right text-[13px] font-bold ${toneClass(r.pnl)}`}>

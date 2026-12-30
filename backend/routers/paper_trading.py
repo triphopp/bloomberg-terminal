@@ -2,6 +2,7 @@
 Paper Trading — Simulated order execution with virtual accounts.
 Separate from real portfolio. Uses same yfinance price cache.
 """
+import logging
 import uuid
 from datetime import date, datetime
 from typing import Optional
@@ -14,6 +15,8 @@ from db import get_db
 from sources import market_data
 from providers.base_options import OptionContract
 from providers.yahoo_options import YahooOptionsProvider
+
+logger = logging.getLogger("paper_trading")
 
 router = APIRouter(prefix="/api/paper")
 
@@ -69,7 +72,8 @@ def _get_price(symbol: str) -> Optional[float]:
         if result:
             _price_cache.set(sym, result)
         return result
-    except Exception:
+    except Exception as exc:
+        logger.warning("price %s: %s", sym, exc)
         return None
 
 
@@ -93,8 +97,8 @@ def _batch_prices(symbols: list[str]) -> dict[str, Optional[float]]:
                 _price_cache.set(sym, price)
             else:
                 result[sym] = None
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("batch prices: %s", exc)
     for sym in to_fetch:
         if sym not in result or result[sym] is None:
             try:
@@ -104,7 +108,8 @@ def _batch_prices(symbols: list[str]) -> dict[str, Optional[float]]:
                 result[sym] = p
                 if p:
                     _price_cache.set(sym, p)
-            except Exception:
+            except Exception as exc:
+                logger.warning("price %s: %s", sym, exc)
                 result[sym] = None
     return result
 
@@ -622,8 +627,8 @@ async def _get_option_market_price(underlying: str, expiry: str,
             return data.last_price
         if data and data.bid and data.ask:
             return round((data.bid + data.ask) / 2, 4)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("option price: %s", exc)
     return None
 
 

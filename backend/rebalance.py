@@ -171,7 +171,7 @@ def plan(
 
         if s.get("instrument") == "option" or mv is None or not s.get("priced", True) or vol <= 0:
             row["status"] = "SKIP"
-            row["reasons"].append("ออปชัน / ไม่มีราคา — ไม่คำนวณจำนวนหุ้น")
+            row["reasons"].append("option / no price — shares not worked out")
             continue
 
         band_hit = band > 0 and over > band
@@ -181,12 +181,12 @@ def plan(
             if band_hit:
                 row["status"] = "WATCH"
                 row["reasons"].append(
-                    f"น้ำหนักเกินเป้า {over:+.1f} จุด แต่กำไร {gain if gain is not None else 0:.1f}% "
-                    f"ยังไม่ถึง {rules.min_gain_pct:.0f}%")
+                    f"weight {over:+.1f} pts over target, but the gain {gain if gain is not None else 0:.1f}% "
+                    f"is under {rules.min_gain_pct:.0f}%")
             elif near:
                 row["status"] = "WATCH"
                 row["reasons"].append(
-                    f"กำไร {gain:.1f}% แล้ว น้ำหนักเกินเป้า {over:+.1f}/{band:.1f} จุด — ใกล้ถึง band")
+                    f"gain {gain:.1f}%, weight {over:+.1f}/{band:.1f} pts over target — close to the band")
             continue
 
         # Size: back to target, halfway, or the band edge.
@@ -199,25 +199,25 @@ def plan(
         row["est_realized"] = round(float(s.get("unrealized") or 0) * shares / vol, 2)
         row["new_weight_pct"] = round(weight - row["sell_value"] / total_mv * 100, 2) if total_mv else weight
         row["reasons"].append(
-            f"กำไร {gain:.1f}% · น้ำหนัก {weight:.1f}% เทียบเป้า {target:.1f}% "
-            f"({'ที่ตั้งไว้' if explicit else 'ตามเงินที่ลงไป'}) เกิน {over:.1f} จุด > band {band:.1f}")
+            f"gain {gain:.1f}% · weight {weight:.1f}% against a target of {target:.1f}% "
+            f"({'set by you' if explicit else 'by money put in'}), {over:.1f} pts over > band {band:.1f}")
 
         waits: list[tuple[str, date]] = []
         if held_days is not None and held_days < rules.min_hold_days:
-            waits.append((f"เพิ่งถือ {held_days} วัน (ขั้นต่ำ {rules.min_hold_days})",
+            waits.append((f"held only {held_days} days (minimum {rules.min_hold_days})",
                           fe + timedelta(days=rules.min_hold_days)))
         if ls and (today - ls).days < rules.min_gap_days:
-            waits.append((f"เพิ่งขายเมื่อ {ls.isoformat()} (เว้น {rules.min_gap_days} วัน)",
+            waits.append((f"sold on {ls.isoformat()} (wait {rules.min_gap_days} days)",
                           ls + timedelta(days=rules.min_gap_days)))
         edates = earnings.get(sym)
         if edates:
             win = _earnings_window([d for d in (_to_date(x) for x in edates) if d], today, rules)
             if win:
                 row["earnings_window"] = [win[0].isoformat(), win[1].isoformat()]
-                waits.append((f"ช่วงประกาศงบ {win[0].isoformat()} – {win[1].isoformat()}",
+                waits.append((f"earnings window {win[0].isoformat()} – {win[1].isoformat()}",
                                win[1] + timedelta(days=1)))
         elif sym in earnings:
-            row["reasons"].append("ไม่ทราบวันประกาศงบ — ตรวจเองก่อนขาย")
+            row["reasons"].append("earnings date unknown — check before selling")
 
         if waits:
             row["status"] = "WAIT"
@@ -225,7 +225,7 @@ def plan(
             row["ready_on"] = max(w[1] for w in waits).isoformat()
         elif shares <= 0:
             row["status"] = "SMALL"
-            row["reasons"].append("ขนาดที่ต้องขายเล็กกว่า 1 lot")
+            row["reasons"].append("the amount to sell is under 1 lot")
         else:
             row["status"] = "TRIM"
 

@@ -3,12 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { ChartEventMarker } from "../chart/types";
+import { apiGet } from "../lib/api";
 
-async function stockFetch(params: Record<string, string>) {
-  const res = await fetch(`/api/stock?${new URLSearchParams(params)}`);
-  if (!res.ok) return null;
-  return res.json();
-}
+// A refusal throws. Answered as null it was kept as "no events" for the whole staleTime
+// (an hour, six for the macro calendar).
+// biome-ignore lint/suspicious/noExplicitAny: each payload is read field by field below
+const stockFetch = (params: Record<string, string>, signal?: AbortSignal): Promise<any> =>
+  apiGet(`/api/stock?${new URLSearchParams(params)}`, signal);
 
 interface DividendEntry {
   date: string;
@@ -73,17 +74,27 @@ function todayIso(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-export function useStockEvents(symbol: string | null, enabled = true) {
-  const divQuery = useQuery({
+/** Dividends and splits — one query for the chart's chips and the box behind the header price. */
+export function useStockDividends(symbol: string | null, enabled = true) {
+  return useQuery<{
+    dividends?: DividendEntry[];
+    splits?: SplitEntry[];
+    upcomingDividends?: UpcomingDividendEntry[];
+  }>({
     queryKey: ["stock", "dividends", symbol],
-    queryFn: () => stockFetch({ symbol: symbol ?? "", type: "dividends" }),
+    queryFn: ({ signal }) => stockFetch({ symbol: symbol ?? "", type: "dividends" }, signal),
     enabled: !!symbol && enabled,
     staleTime: 3_600_000,
   });
+}
+
+export function useStockEvents(symbol: string | null, enabled = true) {
+  const divQuery = useStockDividends(symbol, enabled);
 
   const earningsQuery = useQuery({
     queryKey: ["stock", "earnings-calendar", symbol],
-    queryFn: () => stockFetch({ symbol: symbol ?? "", type: "earnings-calendar" }),
+    queryFn: ({ signal }) =>
+      stockFetch({ symbol: symbol ?? "", type: "earnings-calendar" }, signal),
     enabled: !!symbol && enabled,
     staleTime: 3_600_000,
   });
@@ -92,11 +103,11 @@ export function useStockEvents(symbol: string | null, enabled = true) {
   // queries because the dates only change when FRED publishes a new schedule.
   const macroQuery = useQuery({
     queryKey: ["macro", "calendar"],
-    queryFn: async () => {
-      const res = await fetch("/api/macro/calendar?back_days=1095&ahead_days=120");
-      if (!res.ok) return null;
-      return res.json();
-    },
+    queryFn: ({ signal }) =>
+      apiGet<{ events?: MacroEvent[] }>(
+        "/api/macro/calendar?back_days=1095&ahead_days=120",
+        signal
+      ),
     enabled: !!symbol && enabled,
     staleTime: 6 * 3_600_000,
   });

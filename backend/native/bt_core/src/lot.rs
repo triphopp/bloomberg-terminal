@@ -1,8 +1,7 @@
 //! One row of `trades` as the accounting code reads it.
 //!
 //! Fields stay `Option` where SQLite can hold NULL, because the Python code
-//! gives NULL and 0 different meanings in places (`amount or price × volume`,
-//! `if fee_entry`). `yf_symbol` is resolved by Python (`_trade_yf_symbol`):
+//! gives NULL and 0 different meanings in places (`if fee_entry`). `yf_symbol` is resolved by Python (`_trade_yf_symbol`):
 //! mapping a symbol to a provider ticker is data, not arithmetic.
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +35,10 @@ pub struct Lot {
     pub volume: Option<f64>,
     #[serde(default)]
     pub price_entry: Option<f64>,
+    /// What this lot itself was paid per unit. No sale rewrites it, unlike
+    /// `price_entry`, which is the average of the lot's whole pool.
+    #[serde(default)]
+    pub lot_price: Option<f64>,
     #[serde(default)]
     pub amount: Option<f64>,
     #[serde(default)]
@@ -71,14 +74,25 @@ impl Lot {
         s.starts_with("PUT_") || s.starts_with("CALL_")
     }
 
-    /// `_f(t.get("amount")) or _f(t["price_entry"]) * _f(t["volume"])` —
-    /// the native cost of the lot. A zero amount falls through to price × qty.
+    /// The native cost of the lot: average × quantity (`portfolio_currency.lot_cost`).
+    ///
+    /// The average is the same on every lot of a pool, so the lots add up to what
+    /// the pool cost. `amount` is what this lot alone was paid: mixed with averages
+    /// it counts part of the pool twice. It answers only when no price was written.
     pub fn cost_native(&self) -> f64 {
-        let a = self.amount.unwrap_or(0.0);
-        if a != 0.0 {
-            a
+        let c = self.price_entry.unwrap_or(0.0) * self.volume.unwrap_or(0.0);
+        if c != 0.0 {
+            c
         } else {
-            self.price_entry.unwrap_or(0.0) * self.volume.unwrap_or(0.0)
+            self.amount.unwrap_or(0.0)
         }
+    }
+
+    /// Price the lot was bought at × quantity; None when it was not recorded.
+    pub fn paid_native(&self) -> Option<f64> {
+        self.lot_price
+            .filter(|p| *p != 0.0)
+            .map(|p| p * self.volume.unwrap_or(0.0))
+            .filter(|c| *c != 0.0)
     }
 }

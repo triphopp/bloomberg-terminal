@@ -3,6 +3,7 @@ Credit Risk / Stress Indicators router — crisis level 0-3 based on FRED data.
 """
 import io
 import json
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -22,6 +23,8 @@ from routers.macro import (
     _is_fresh,
     _load_series_cache,
 )
+
+logger = logging.getLogger("crisis")
 
 router = APIRouter()
 
@@ -95,7 +98,7 @@ def _fetch_shiller_cape() -> float | None:
             return None
         return float(series.iloc[-1])
     except Exception as exc:
-        print(f"[cape] fetch failed: {exc}")
+        logger.warning(f"cape: fetch failed: {exc}")
         return None
 
 _CREDIT_CACHE_FILE = Path(__file__).parent.parent / "credit_series.json"
@@ -109,8 +112,8 @@ def _load_credit_cache() -> dict:
     try:
         if _CREDIT_CACHE_FILE.exists():
             return json.loads(_CREDIT_CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("credit cache unreadable: %s", exc)
     return {}
 
 
@@ -119,8 +122,8 @@ def _save_credit_cache(cache: dict) -> None:
         _CREDIT_CACHE_FILE.write_text(
             json.dumps(cache, separators=(",", ":")), encoding="utf-8"
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("credit cache not written: %s", exc)
 
 
 # ── Refresh logic ─────────────────────────────────────────────────────────────
@@ -187,8 +190,8 @@ def _refresh_credit(cache: dict) -> bool:
         for k in still_empty:
             if not _is_fresh(cache.get(k)):
                 _miss_until[k] = time.time() + _MISS_BACKOFF_S
-                print(f"[crisis] {k} ({_CREDIT_CFG[k]['fred_id']}) empty from every source — "
-                      f"not retrying for {_MISS_BACKOFF_S // 3600}h", flush=True)
+                logger.warning(f"{k} ({_CREDIT_CFG[k]['fred_id']}) empty from every source — "
+                      f"not retrying for {_MISS_BACKOFF_S // 3600}h")
 
     # Phase 3: Shiller CAPE (fetches Yale Excel file, 7-day cache)
     if not _is_fresh(cache.get("cape")):
@@ -255,8 +258,8 @@ def _yf_fallback_credit(cache: dict, keys: list[str]) -> None:
                 prev_2y = rt.get("2y", y2)
                 prev_sp = round((rt.get("10y", y10) or y10) - (prev_2y or y2 or 0), 3)
                 _store("yield_10y2y", spread, prev_sp)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Yahoo credit fallback: %s", exc)
 
 
 # ── Assemble response ─────────────────────────────────────────────────────────
@@ -423,6 +426,6 @@ def clear_crisis_cache():
             if isinstance(entry, dict):
                 entry["ts"] = 0
         _save_credit_cache(cache)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not cleared: %s", exc)
     return {"cleared": True}

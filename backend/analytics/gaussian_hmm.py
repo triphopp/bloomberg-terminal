@@ -119,7 +119,7 @@ def fit(
             fit_native(model, X)
             return model
         except Exception as exc:  # noqa: BLE001 — hmmlearn decides instead
-            log.debug("bt_native.hmm refused (%s); hmmlearn fits instead", exc)
+            log.info("bt_native.hmm refused (%s); hmmlearn fits instead", exc)
     model = _new_model(n_components, covariance_type, n_iter, tol, random_state)
     model.fit(X)
     return model

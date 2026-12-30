@@ -41,15 +41,20 @@ import {
   headlineOf,
   isGuardEvent,
   isModalEvent,
-  riskLinkLabel,
-  riskTargetOf,
   severityOf,
 } from "../alerts/guard-alert";
-import { describeLoan, isLoanEvent, loanHeadline, loanIdOf } from "../alerts/loan-alert";
+import {
+  describeLoan,
+  isLoanEvent,
+  loanHeadline,
+  loanIdOf,
+  payableDay,
+} from "../alerts/loan-alert";
 import { useOpenDepth } from "../alerts/useOpenAlertTarget";
 import { useOpenCash } from "../alerts/useOpenCash";
 import { useOpenRisk } from "../alerts/useOpenRisk";
 import { useOpenCalendarTarget } from "../alerts/useOpenTools";
+import { usePayInstalment } from "../alerts/usePayInstalment";
 import { describeWebull, isWebullEvent, webullHeadline } from "../alerts/webull-alert";
 import { isQuietGuard, splitGuardBatch } from "../lib/guard-inbox";
 import { type AlertEvent, ruleDisplayName, useAlertEvents } from "./useAlertRules";
@@ -118,10 +123,12 @@ export interface UseAlertNotificationsResult {
   /** Unacked events whose rule asked for the ticker, newest first. */
   tickerEvents: AlertEvent[];
   ackEvents: ReturnType<typeof useAlertEvents>["ackEvents"];
+  /** Set while the alerts cannot be read: nothing new pops up until they can. */
+  error: Error | null;
 }
 
 export function useAlertNotifications(): UseAlertNotificationsResult {
-  const { events, ackEvents } = useAlertEvents({ acked: false, limit: 50 });
+  const { events, ackEvents, error } = useAlertEvents({ acked: false, limit: 50 });
   // Mirrors the localStorage mark. Also covers the window between a toast
   // firing and the write landing, and keeps working when storage is blocked.
   const announcedRef = useRef<number | null>(null);
@@ -131,6 +138,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
   const openCalendarTarget = useOpenCalendarTarget();
   const openDepth = useOpenDepth();
   const openCash = useOpenCash();
+  const payInstalment = usePayInstalment();
 
   const announce = useCallback(
     (event: AlertEvent) => {
@@ -139,13 +147,10 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
           enqueueModal((q) => (q.some((e) => e.id === event.id) ? q : [...q, event]));
         } else if (isGuardEvent(event)) {
           // The left rule carries the severity (see .bb-toast in globals.css).
-          // The action is the way to the page where the event is acted on —
-          // a rebalance alert lands on PORT → RISK → REBALANCE, not the summary.
-          const target = riskTargetOf(event) ?? "summary";
           toast(`${event.symbol} · ${headlineOf(event)}`, {
             description: describeGuard(event),
             style: { "--bb-toast-rule": SEVERITY_COLOR[severityOf(event)] } as CSSProperties,
-            action: { label: `${riskLinkLabel(target)} →`, onClick: () => openRisk(target) },
+            action: { label: "OPEN RISK →", onClick: openRisk },
           });
         } else if (isWebullEvent(event)) {
           // What ended, and the way to where it is put right.
@@ -155,10 +160,25 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
             action: { label: "OPEN DEPTH →", onClick: openDepth },
           });
         } else if (isLoanEvent(event)) {
+          const due = payableDay(event);
+          const open = {
+            label: loanIdOf(event) ? "OPEN LOAN →" : "OPEN RESERVE →",
+            onClick: () => openCash(loanIdOf(event)),
+          };
           toast(loanHeadline(event), {
             description: describeLoan(event),
             style: { "--bb-toast-rule": "var(--bb-warn)" } as CSSProperties,
-            action: { label: "OPEN LOAN →", onClick: () => openCash(loanIdOf(event)) },
+            ...(due
+              ? {
+                  // Long enough to be read and answered.
+                  duration: 30_000,
+                  action: {
+                    label: "PAID",
+                    onClick: () => void payInstalment(loanIdOf(event), due),
+                  },
+                  cancel: open,
+                }
+              : { action: open }),
           });
         } else {
           toast(`${event.symbol} · ${ruleDisplayName(event.ruleName, event.symbol)}`, {
@@ -170,7 +190,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
         playBeep();
       }
     },
-    [enqueueModal, openRisk, openDepth, openCash]
+    [enqueueModal, openRisk, openDepth, openCash, payInstalment]
   );
 
   useEffect(() => {
@@ -215,7 +235,7 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
       toast(`TRADE GUARD · +${heldFresh} more`, {
         description: "รายการที่เหลือรออยู่ใน PORT → RISK",
         style: { "--bb-toast-rule": "#FFB300" } as CSSProperties,
-        action: { label: "OPEN RISK →", onClick: () => openRisk("summary") },
+        action: { label: "OPEN RISK →", onClick: openRisk },
       });
     }
     for (const t of calendarToasts(ordered.filter(isReminder))) {
@@ -237,5 +257,6 @@ export function useAlertNotifications(): UseAlertNotificationsResult {
     // A guard condition past its first few events is listed in PORT → RISK only.
     tickerEvents: events.filter((e) => e.notify.includes("ticker") && !isQuietGuard(e)),
     ackEvents,
+    error,
   };
 }

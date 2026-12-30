@@ -24,6 +24,8 @@ import {
   useCotSnapshot,
 } from "../../hooks/useCot";
 import { errorText } from "../../lib/api";
+import { Card } from "../portfolio/ui/Section";
+import { Waiting, colors, md, signed } from "./ui";
 
 const CLASS_ORDER: CotContract["class"][] = ["rates", "vol", "equity", "fx", "crypto", "commod"];
 const CLASS_LABEL: Record<CotContract["class"], string> = {
@@ -35,64 +37,66 @@ const CLASS_LABEL: Record<CotContract["class"], string> = {
   commod: "COMMOD",
 };
 
-const SHORT = "#FF5252";
-const LONG = "#4CAF50";
+const COLS =
+  "grid grid-cols-[84px_44px_minmax(0,1fr)_44px_minmax(0,1fr)] items-center gap-x-2 md:grid-cols-[96px_46px_minmax(0,1fr)_46px_minmax(0,1fr)_38px]";
 
-function Cell({ g, title }: { g: CotGroupStats | undefined; title: string }) {
-  if (!g) return <span style={{ color: "#333", fontSize: 9.5, textAlign: "right" }}>—</span>;
+const NOTE =
+  "Net position as a share of open interest; the dot is where that stands within the contract's own last three years, 0 = most short, 100 = most long. Amber = crowded: percentile at 5 or below, 95 or above, or z of 2 or more. A crowded book is fuel for a forced unwind, but it can stay crowded for months: against SPY tail days the flag tested WEAK (2026-09-25), it is on most weeks. Funds short Treasuries are mostly the hedge leg of the basis trade, not a bet on falling prices. Positions are normally as of Tuesday, released Friday 15:30 ET.";
+
+/** Net % of open interest, then its place in the three-year range. */
+function Group({ g, who }: { g: CotGroupStats | undefined; who: string }) {
+  if (!g) {
+    return (
+      <>
+        <span className="text-right text-bb-text-dim">—</span>
+        <span />
+      </>
+    );
+  }
   const ex = cotExtreme(g);
-  const color = ex === "short" ? SHORT : ex === "long" ? LONG : "#8a8a8a";
+  const dot = ex ? "bg-amber-400" : "bg-bb-text-sec";
+  const title = `${who}: net ${fmtContracts(g.net)} contracts · week ${fmtContracts(g.d_net)} · z ${g.z ?? "—"} · percentile ${g.pct ?? "—"} of ${g.n} weeks · traders long ${g.traders_long ?? "—"}, short ${g.traders_short ?? "—"}`;
   return (
-    <span
-      className="tabular-nums"
-      style={{ color, fontSize: 9.5, textAlign: "right", fontWeight: ex ? "bold" : "normal" }}
-      title={`${title}\nnet ${fmtContracts(g.net)} (${g.net_oi.toFixed(1)}% OI) · Δ1w ${fmtContracts(
-        g.d_net
-      )}\nz ${g.z ?? "—"} · pct ${g.pct ?? "—"} (n=${g.n})\ntraders L/S ${g.traders_long ?? "—"}/${
-        g.traders_short ?? "—"
-      }`}
-    >
-      {g.net_oi >= 0 ? "+" : "−"}
-      {Math.abs(g.net_oi).toFixed(1)}%
-      <span style={{ color: ex ? color : "#555", fontWeight: "normal" }}>
-        {" "}
-        p{g.pct == null ? "—" : Math.round(g.pct)}
+    <>
+      <span
+        className={`text-right tabular-nums ${ex ? "font-bold text-amber-400" : "text-bb-text-sec"}`}
+        title={title}
+      >
+        {signed(g.net_oi, 0, "%")}
       </span>
-    </span>
+      <span className="relative block h-[10px]" title={title}>
+        <span className="absolute inset-x-0 top-1/2 h-px bg-bb-border" />
+        <span className="absolute left-1/2 top-[2px] h-[6px] w-px bg-bb-border" />
+        {g.pct != null && (
+          <>
+            {/* Beside the dot, not in it: a round chip with text inside loses its fill (globals.css). */}
+            <span className="sr-only">percentile {Math.round(g.pct)}</span>
+            <span
+              className={`absolute top-1/2 h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full ${dot}`}
+              style={{ left: `${g.pct}%` }}
+            />
+          </>
+        )}
+      </span>
+    </>
   );
 }
 
 export function PositioningPanel({ enabled = true }: { enabled?: boolean }) {
   const { data, isLoading, error } = useCotSnapshot(enabled);
-  const box = "flex flex-col gap-1 p-2 border";
-
   if (isLoading || !data) {
-    return (
-      <div className={box} style={{ borderColor: "#1e1e1e" }}>
-        <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>
-          POSITIONING · CFTC
-        </span>
-        <span style={{ color: error ? "#8a6a3a" : "var(--bb-text-dim)", fontSize: 9.5 }}>
-          {error ? `NO DATA — ${errorText(error)}` : "loading…"}
-        </span>
-      </div>
-    );
+    return <Waiting title="WHO IS CROWDED" error={error ? errorText(error) : null} />;
   }
-
   if (!data.contracts?.length) {
     return (
-      <div className={box} style={{ borderColor: "#1e1e1e" }}>
-        <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>
-          POSITIONING · CFTC
-        </span>
-        <span style={{ color: "#8a6a3a", fontSize: 9.5 }}>
-          {data.status?.running
-            ? "กำลังดึงประวัติจาก CFTC ครั้งแรก (~1 นาที)…"
-            : data.status?.last_error
-              ? `NO DATA — ${data.status.last_error}`
-              : "NO DATA"}
-        </span>
-      </div>
+      <Waiting
+        title="WHO IS CROWDED"
+        error={
+          data.status?.running
+            ? "first pull of the CFTC history, about a minute"
+            : (data.status?.last_error ?? "CFTC did not answer")
+        }
+      />
     );
   }
 
@@ -103,117 +107,76 @@ export function PositioningPanel({ enabled = true }: { enabled?: boolean }) {
   );
 
   return (
-    <div className={box} style={{ borderColor: "#1e1e1e" }}>
-      <div className="flex items-baseline gap-2">
-        <span style={{ color: "#888", fontSize: 10, letterSpacing: "0.12em" }}>
-          POSITIONING · CFTC
-        </span>
-        <span
-          style={{ color: behind ? "#B06000" : "#5a5a5a", fontSize: 9 }}
-          title="ตำแหน่ง ณ วันอังคาร ประกาศวันศุกร์ 15:30 ET — ข้อมูลรายสัปดาห์ ช้า 3 วันเสมอ"
-        >
-          as of Tue {data.as_of?.slice(5)} · released Fri {data.released?.slice(5)}
-          {behind ? ` · BEHIND (expect ${data.status.expected_as_of.slice(5)})` : ""}
-        </span>
-      </div>
-
-      {/* Flags first — the one-line answer */}
-      {data.flags.length === 0 ? (
-        <span style={{ color: "#5a5a5a", fontSize: 9.5 }}>
-          no crowding flag (|z| ≥ 2 or pct ≤ 5 / ≥ 95)
-        </span>
-      ) : (
-        <div className="flex flex-col">
-          {data.flags.map((f) => (
-            <div
-              key={`${f.id}-${f.contract}`}
-              className="flex items-center gap-1.5"
-              style={{ lineHeight: 1.6 }}
-              title={f.why}
-            >
-              <span
-                style={{
-                  width: 5,
-                  height: 5,
-                  borderRadius: "50%",
-                  backgroundColor: f.side === "short" ? SHORT : LONG,
-                  flexShrink: 0,
-                }}
-              />
-              <span style={{ color: "#FFCC44", fontSize: 10 }}>{f.label}</span>
-              <span style={{ color: "#777", fontSize: 9.5 }}>{f.contract_label}</span>
-              <span className="ml-auto tabular-nums" style={{ color: "#AAA", fontSize: 9.5 }}>
-                z {f.z >= 0 ? "+" : ""}
-                {f.z.toFixed(1)} · p{Math.round(f.pct)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Table: focus group (lev / managed money) + asset managers */}
-      <div
-        className="grid items-baseline gap-x-2"
-        style={{
-          gridTemplateColumns: "minmax(70px,1fr) auto auto auto",
-          borderTop: "1px solid #141414",
-          paddingTop: 2,
-        }}
-      >
-        <span style={{ color: "#555", fontSize: 8.5 }}>NET % OI · pct 3Y</span>
-        <span style={{ color: "#555", fontSize: 8.5, textAlign: "right" }}>FUNDS</span>
-        <span style={{ color: "#555", fontSize: 8.5, textAlign: "right" }}>ASSET MGR</span>
-        <span
-          style={{ color: "#555", fontSize: 8.5, textAlign: "right" }}
-          title="top-4 traders' gross short, % OI"
-        >
-          TOP4 S
-        </span>
-        {rows.map((c, i) => {
-          const newClass = i === 0 || rows[i - 1].class !== c.class;
-          return (
-            <div key={c.code} className="contents">
-              {newClass && (
-                <span
-                  style={{
-                    gridColumn: "1 / -1",
-                    color: "#4a4a4a",
-                    fontSize: 8,
-                    letterSpacing: "0.15em",
-                    paddingTop: 2,
-                  }}
-                >
-                  {CLASS_LABEL[c.class]}
+    <Card
+      title="WHO IS CROWDED"
+      sub={
+        <>
+          CFTC futures positions of {md(data.as_of)}
+          {behind && (
+            <span className="text-amber-400"> · {md(data.status.expected_as_of)} is due</span>
+          )}
+        </>
+      }
+      note={NOTE}
+      colors={colors}
+    >
+      <div className="font-mono text-[10px]">
+        <div className="pb-3">
+          {data.flags.length === 0 ? (
+            <span className="text-bb-text-sec">Nobody is at an extreme of three years</span>
+          ) : (
+            data.flags.map((f) => (
+              <div key={`${f.id}-${f.contract}`} className="py-[1px]" title={f.why}>
+                <b className="text-amber-400">{f.contract_label}</b> {f.label}{" "}
+                <span className="text-bb-text-sec">
+                  · z {signed(f.z, 1)} · percentile {Math.round(f.pct)}
                 </span>
-              )}
-              <span
-                className="truncate"
-                style={{ color: "#9a9a9a", fontSize: 9.5 }}
-                title={`${c.label} · OI ${fmtContracts(c.oi)}`}
-              >
+              </div>
+            ))
+          )}
+        </div>
+        <div className={`${COLS} pb-1 text-[8px] text-bb-text-sec opacity-75`}>
+          <span />
+          <span className="text-right">FUNDS</span>
+          <span className="flex justify-between">
+            <span>most short</span>
+            <span>most long</span>
+          </span>
+          <span className="text-right">ASSET M.</span>
+          <span className="flex justify-between">
+            <span>most short</span>
+            <span>most long</span>
+          </span>
+          <span
+            className="hidden text-right md:block"
+            title="Gross short of the four largest traders, % of open interest"
+          >
+            TOP 4 S
+          </span>
+        </div>
+        {rows.map((c, i) => (
+          <div key={c.code}>
+            {(i === 0 || rows[i - 1].class !== c.class) && (
+              <div className="pt-1 text-[8px] text-bb-text-sec opacity-60">
+                {CLASS_LABEL[c.class]}
+              </div>
+            )}
+            <div className={`${COLS} py-[1px]`}>
+              <span className="truncate" title={`Open interest ${fmtContracts(c.oi)}`}>
                 {c.label}
               </span>
-              <Cell
+              <Group
                 g={c.groups[c.focus]}
-                title={c.focus === "mm" ? "Managed money" : "Leveraged funds"}
+                who={c.focus === "mm" ? "Managed money" : "Leveraged funds"}
               />
-              <Cell g={c.groups.am} title="Asset managers / institutional" />
-              <span
-                className="tabular-nums"
-                style={{ color: "#666", fontSize: 9.5, textAlign: "right" }}
-              >
+              <Group g={c.groups.am} who="Asset managers" />
+              <span className="hidden text-right tabular-nums text-bb-text-sec md:block">
                 {c.conc4_short == null ? "—" : `${c.conc4_short.toFixed(0)}%`}
               </span>
             </div>
-          );
-        })}
+          </div>
+        ))}
       </div>
-
-      <span style={{ color: "#4a4a4a", fontSize: 8.5, lineHeight: 1.5 }}>
-        แดง = short แออัด · เขียว = long แออัด (net/OI เทียบ 3 ปีของตัวเอง). Lev short UST ส่วนใหญ่เป็นขา
-        hedge ของ basis trade ไม่ใช่การเดิมพันขาลง. ไม่นับใน risk level — backtest 2026-09-25 กับ SPY tail
-        day: WEAK (ติดเกือบทุกวัน).
-      </span>
-    </div>
+    </Card>
   );
 }

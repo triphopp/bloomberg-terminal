@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 pyo3 = { version = "0.24", features = ["abi3-py39"] }
 numpy = "0.24"
 libm = "0.2"
+# errlog: the lines of logs/errors.jsonl, fields in the order they are written.
+serde_json = { version = "1", features = ["preserve_order"] }
 # The portfolio accounting crate, re-exported as `bt_native.acct`.
 bt_core = { path = "../bt_core" }
 

@@ -14,17 +14,22 @@
  * Layout (2026-12-22, an ANALYTICS section): left, the actions on one grid
  * (● · rule · symbol · three readings · next step · buttons), what is held on
  * purpose folded; right, each rule as a bar of how much of its limit is used.
+ * Open options are judged too (2026-12-27): one line per lot past the per-name cap or near
+ * expiry — its size as shares, days left, what it can still lose.
  * Backend: /api/v2/portfolio/risk/guard[/override|/report] (backend/trade_guard.py).
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { useOpenPortOptions } from "../../../alerts/useOpenPortOptions";
+
 import { ANALYTICS_SIDE_COLS } from "../constants";
 import type { Colors } from "../helpers";
 import { fmtAmt, fmtPx } from "../helpers";
 import { NumInput } from "./NumInput";
 import { Card, LedgerRow } from "./Section";
+import { daysUntil, reviewChoices, reviewDay } from "./hold-review";
 
 type Light = "GREEN" | "YELLOW" | "RED";
 
@@ -58,6 +63,21 @@ interface GuardAction {
   override_id?: string;
   sector?: string;
   weight_pct?: number;
+  option_id?: string;
+}
+
+/** An open option lot against its rules (trade_guard.option_rows). */
+interface GuardOption {
+  id: string;
+  symbol: string;
+  /** "465.00C 2027-01-15" */
+  contract: string;
+  /** The shares it stands for, % of NAV, signed; null without a delta. */
+  size_pct: number | null;
+  days_left: number;
+  /** What a bought lot is worth now; null for a sold one. */
+  max_loss: number | null;
+  flags: string[];
 }
 
 interface GuardRow {
@@ -89,6 +109,7 @@ interface GuardData {
   light: Light;
   actions: GuardAction[];
   positions: GuardRow[];
+  options: GuardOption[];
   invested_value: number;
   cash_value: number | null;
   nav_value: number | null;
@@ -195,9 +216,9 @@ const LEVEL_COLOR: Record<GuardAction["level"], string> = {
 };
 
 const LIGHT_LABEL: Record<Light, string> = {
-  GREEN: "ปกติ",
-  YELLOW: "ระวัง",
-  RED: "หยุดเปิดไม้ใหม่ — จัดการรายการสีแดงก่อน",
+  GREEN: "OK",
+  YELLOW: "CAUTION",
+  RED: "NO NEW TRADES — clear the red rows first",
 };
 
 const FLAG_COLOR: Record<string, string> = {
@@ -210,70 +231,63 @@ const FLAG_COLOR: Record<string, string> = {
 /** Codes a HOLD can silence — the per-holding exit signals. */
 const HOLDABLE = new Set(["STOP_HIT", "NEAR_STOP", "TIME"]);
 
-/** Review periods offered when recording a HOLD (days). */
-const REVIEW_CHOICES = [7, 14, 30, 90, 180];
-
 /** Short "what to do" per code — the long sentence stays in the row tooltip. */
 const NEXT_STEP: Record<string, string> = {
-  STOP_HIT: "ขาย หรือ HOLD พร้อมเหตุผล",
-  NEAR_STOP: "เตรียมแผนออก",
-  TIME: "รีวิว: ขาย · HOLD · ตั้ง Value/Core",
-  OVERWEIGHT: "ลดขนาดลง",
-  SECTOR: "อย่าเพิ่มตัวในกลุ่มนี้",
-  DAY_LOSS: "หยุดเปิดไม้ใหม่วันนี้",
-  DD_STOP: "หยุดเปิดไม้ใหม่ · รีวิวพอร์ต",
-  DD_HALF: "ไม้ใหม่ครึ่งไซซ์",
-  STREAK: "ครึ่งไซซ์จนกว่าจะชนะ 1 ไม้",
+  STOP_HIT: "Sell, or HOLD with a reason",
+  NEAR_STOP: "Plan the exit",
+  TIME: "Review: sell · HOLD · tag Value/Core",
+  OVERWEIGHT: "Trim it",
+  SECTOR: "Add nothing in this sector",
+  OPTION_SIZE: "Review the size",
+  OPTION_EXPIRY: "Close, roll or let it expire",
+  DAY_LOSS: "No new trades today",
+  DD_STOP: "No new trades · review the book",
+  DD_HALF: "New trades at half size",
+  STREAK: "Half size until one win",
 };
 
 /** Section heading per level — the list reads top-down by urgency. */
 const SECTION: Record<GuardAction["level"], string> = {
-  RED: "ทำตอนนี้",
-  YELLOW: "จับตา",
-  INFO: "ตั้งใจถือต่อ",
+  RED: "DO NOW",
+  YELLOW: "WATCH",
+  INFO: "HELD ON PURPOSE",
 };
 
 /** What each rule is called on the row — the code itself is in the tooltip. */
-const CODE_TH: Record<string, string> = {
-  STOP_HIT: "หลุด stop",
-  NEAR_STOP: "ใกล้ stop",
-  TIME: "ถือนาน ไม่ไปไหน",
-  OVERWEIGHT: "ตัวใหญ่เกิน",
-  SECTOR: "กลุ่มใหญ่เกิน",
-  DAY_LOSS: "วันนี้ลงแรง",
-  DD_STOP: "ลงจากยอดสูงสุด",
-  DD_HALF: "ลงจากยอดสูงสุด",
-  STREAK: "แพ้ติดกัน",
-  DATA: "ข้อมูลไม่ครบ",
+const CODE_TEXT: Record<string, string> = {
+  STOP_HIT: "Stop hit",
+  NEAR_STOP: "Near stop",
+  TIME: "Going nowhere",
+  OVERWEIGHT: "Too big",
+  SECTOR: "Sector too big",
+  OPTION_SIZE: "Option too big",
+  OPTION_EXPIRY: "Near expiry",
+  DAY_LOSS: "Bad day",
+  DD_STOP: "Off the peak",
+  DD_HALF: "Off the peak",
+  STREAK: "Losing streak",
+  DATA: "Missing data",
 };
 
 const SCAN_LABEL: Record<GuardScan["state"], { text: string; color: string; title: string }> = {
-  OK: { text: "ON", color: "#00C853", title: "ตัวเตือนทำงานปกติ" },
-  STARTING: { text: "STARTING", color: "#888888", title: "รอบสแกนแรกยังไม่ถึงเวลา" },
-  ERROR: { text: "ERROR", color: "#FFB300", title: "รอบสแกนล่าสุดล้ม — ดู logs/backend.log" },
+  OK: { text: "ON", color: "#00C853", title: "The notifier is running" },
+  STARTING: { text: "STARTING", color: "#888888", title: "The first scan is not due yet" },
+  ERROR: { text: "ERROR", color: "#FFB300", title: "The last scan failed — see logs/backend.log" },
   STALE: {
     text: "STALE",
     color: "#FF4444",
-    title: "ไม่มีรอบสแกนสำเร็จเกิน 2 รอบ — จะไม่มีเตือน STOP HIT จนกว่าจะกลับมา",
+    title: "No scan has succeeded for 2 rounds — no STOP HIT alerts until it is back",
   },
-  OFF: { text: "OFF", color: "#FF4444", title: "TRADE_GUARD_SCAN_INTERVAL=0 — ปิดตัวเตือน" },
+  OFF: { text: "OFF", color: "#FF4444", title: "TRADE_GUARD_SCAN_INTERVAL=0 — notifier off" },
 };
 
 /** Row grid: ● · rule · symbol · three readings · next step · buttons. */
-const ROW_GRID = "8px 92px 76px 104px 92px 124px minmax(120px,1fr) auto";
+const ROW_GRID = "8px 92px 76px 116px 92px 132px minmax(120px,1fr) auto";
 
 const fmtR = (r: number | null) => (r == null ? "—" : `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`);
 
 const signed = (v: number | null | undefined, d = 2) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(d)}%`;
-
-const shortDate = (iso: string | null | undefined) => {
-  if (!iso) return "—";
-  const d = new Date(`${iso.slice(0, 10)}T00:00:00`);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
-};
 
 interface Reading {
   label: string;
@@ -289,6 +303,24 @@ function readingsOf(
   sym: string,
   colors: Colors
 ): Reading[] {
+  const opt = optionOf(a, d);
+  if (opt)
+    return [
+      {
+        label: "As shares",
+        value: opt.size_pct == null ? "—" : `${opt.size_pct.toFixed(2)}%`,
+        color: a.code === "OPTION_SIZE" ? LEVEL_COLOR.YELLOW : undefined,
+      },
+      {
+        label: "Days left",
+        value: String(opt.days_left),
+        color: opt.flags.includes("OPTION_EXPIRY") ? LEVEL_COLOR.YELLOW : undefined,
+      },
+      {
+        label: "Can lose",
+        value: opt.max_loss == null ? "sold side" : `${sym}${fmtAmt(opt.max_loss)}`,
+      },
+    ];
   const tone = (v: number | null | undefined) =>
     v == null ? undefined : v < 0 ? colors.negative : colors.positive;
   switch (a.code) {
@@ -296,10 +328,10 @@ function readingsOf(
     case "NEAR_STOP":
       return row
         ? [
-            { label: "ราคา", value: fmtPx(row.price) },
-            { label: "stop", value: fmtPx(row.stop), color: LEVEL_COLOR.RED },
+            { label: "Price", value: fmtPx(row.price) },
+            { label: "Stop", value: fmtPx(row.stop), color: LEVEL_COLOR.RED },
             {
-              label: a.code === "STOP_HIT" ? "ต่ำกว่า" : "ห่าง",
+              label: a.code === "STOP_HIT" ? "Below" : "Away",
               value: signed(row.to_stop_pct),
               color: a.code === "STOP_HIT" ? LEVEL_COLOR.RED : LEVEL_COLOR.YELLOW,
             },
@@ -308,9 +340,9 @@ function readingsOf(
     case "TIME":
       return row
         ? [
-            { label: "ถือ (วัน)", value: String(row.days_held ?? "—") },
-            { label: "กำไร", value: signed(row.return_pct), color: tone(row.return_pct) },
-            { label: "ราคา", value: fmtPx(row.price) },
+            { label: "Days held", value: String(row.days_held ?? "—") },
+            { label: "Gain", value: signed(row.return_pct), color: tone(row.return_pct) },
+            { label: "Price", value: fmtPx(row.price) },
           ]
         : [];
     case "OVERWEIGHT": {
@@ -318,59 +350,63 @@ function readingsOf(
       const cap = d.rules.max_weight_pct;
       const trim = ((row.weight_pct - cap) / 100) * d.invested_value;
       return [
-        { label: "น้ำหนัก", value: `${row.weight_pct.toFixed(2)}%`, color: FLAG_COLOR.OVERWEIGHT },
-        { label: "เพดาน", value: `${cap}%` },
-        { label: "ลดราว", value: `${sym}${fmtAmt(Math.max(trim, 0))}` },
+        { label: "Weight", value: `${row.weight_pct.toFixed(2)}%`, color: FLAG_COLOR.OVERWEIGHT },
+        { label: "Cap", value: `${cap}%` },
+        { label: "Trim by", value: `${sym}${fmtAmt(Math.max(trim, 0))}` },
       ];
     }
     case "SECTOR":
       return [
-        { label: "น้ำหนัก", value: `${(a.weight_pct ?? 0).toFixed(2)}%`, color: LEVEL_COLOR.YELLOW },
-        { label: "เพดาน", value: `${d.rules.max_sector_pct}%` },
+        { label: "Weight", value: `${(a.weight_pct ?? 0).toFixed(2)}%`, color: LEVEL_COLOR.YELLOW },
+        { label: "Cap", value: `${d.rules.max_sector_pct}%` },
       ];
     case "DAY_LOSS":
       return [
-        { label: "วันนี้", value: signed(d.day_pnl_pct, 2), color: tone(d.day_pnl_pct) },
-        { label: "เพดาน", value: `−${d.rules.day_loss_limit_pct}%` },
+        { label: "Today", value: signed(d.day_pnl_pct, 2), color: tone(d.day_pnl_pct) },
+        { label: "Cap", value: `−${d.rules.day_loss_limit_pct}%` },
       ];
     case "DD_STOP":
     case "DD_HALF":
       return [
-        { label: "ตอนนี้", value: signed(d.nav_drawdown_pct), color: tone(d.nav_drawdown_pct) },
+        { label: "Now", value: signed(d.nav_drawdown_pct), color: tone(d.nav_drawdown_pct) },
         {
-          label: "เพดาน",
+          label: "Cap",
           value: `−${a.code === "DD_STOP" ? d.rules.dd_stop_pct : d.rules.dd_half_pct}%`,
         },
-        { label: "ไม้ใหม่", value: `×${d.size_multiplier}` },
+        { label: "New trades", value: `×${d.size_multiplier}` },
       ];
     case "STREAK":
       return [
-        { label: "แพ้", value: String(d.loss_streak) },
-        { label: "เพดาน", value: String(d.rules.loss_streak) },
-        { label: "ไม้ใหม่", value: `×${d.size_multiplier}` },
+        { label: "Losses", value: String(d.loss_streak) },
+        { label: "Cap", value: String(d.rules.loss_streak) },
+        { label: "New trades", value: `×${d.size_multiplier}` },
       ];
     default:
       return [];
   }
 }
 
+const optionOf = (a: GuardAction, d: GuardData) =>
+  a.option_id ? d.options.find((o) => o.id === a.option_id) : undefined;
+
 function subjectOf(a: GuardAction): string {
   if (a.symbol) return a.symbol;
   if (a.code === "SECTOR") return a.sector ?? "SECTOR";
-  return "ทั้งพอร์ต";
+  return "Whole book";
 }
 
 /** What to do next, including why a HOLD stopped covering the line. */
-function nextOf(a: GuardAction, row: GuardRow | undefined): string {
+function nextOf(a: GuardAction, row: GuardRow | undefined, opt?: GuardOption): string {
+  if (opt) return `${opt.contract} · ${NEXT_STEP[a.code] ?? "No IV — size unknown"}`;
   const ov = row?.override;
   if (a.level === "INFO" && ov) {
     const floor = ov.floor_price != null ? ` · floor ${fmtPx(ov.floor_price)}` : "";
-    return `HOLD ถึง ${shortDate(ov.review_on)}${floor} — ${ov.reason || "ไม่ระบุเหตุผล"}`;
+    return `HOLD until ${reviewDay(ov.review_on)}${floor} — ${ov.reason || "no reason given"}`;
   }
   if (ov && !ov.active && ov.codes.includes(a.code)) {
     return ov.ended === "REVIEW"
-      ? `HOLD หมดอายุ ${shortDate(ov.review_on)} → ตัดสินใจใหม่`
-      : `หลุด floor ${ov.floor_price != null ? fmtPx(ov.floor_price) : ""} → ตัดสินใจใหม่`;
+      ? `HOLD ended ${reviewDay(ov.review_on)} → decide again`
+      : `Broke the floor ${ov.floor_price != null ? fmtPx(ov.floor_price) : ""} → decide again`;
   }
   if (a.code === "DATA") return a.text.replace(a.symbol ? `${a.symbol} ` : "", "");
   return NEXT_STEP[a.code] ?? a.text;
@@ -392,6 +428,7 @@ export function TradeGuardCard({
   after?: React.ReactNode;
 }) {
   const qc = useQueryClient();
+  const openOptions = useOpenPortOptions();
   const [showHeld, setShowHeld] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [showReport, setShowReport] = useState(false);
@@ -437,17 +474,25 @@ export function TradeGuardCard({
 
   const openHold = (a: GuardAction, k: string) => {
     const row = rowOf(a);
+    // A live HOLD opens with what it says now, so changing one thing keeps the rest.
+    const live = a.level === "INFO" ? row?.override : null;
+    const floorNow = live ? live.floor_price : row?.hold_floor_default;
+    setActErr(null);
     setHolding(k);
-    setReason("");
-    setReviewDays(data?.rules.hold_review_days ?? 14);
-    setFloor(row?.hold_floor_default ? String(row.hold_floor_default) : "");
+    setReason(live?.reason ?? "");
+    setReviewDays(daysUntil(live?.review_on) ?? data?.rules.hold_review_days ?? 14);
+    setFloor(floorNow ? String(floorNow) : "");
   };
 
   const submitHold = async (a: GuardAction) => {
     const row = rowOf(a);
     // Hold every exit signal the holding shows now, not only the clicked line —
     // one decision per holding.
-    const codes = (row?.flags ?? [a.code]).filter((f) => HOLDABLE.has(f));
+    // An edited HOLD also keeps the signals it already covers.
+    const kept = a.level === "INFO" ? (row?.override?.codes ?? []) : [];
+    const codes = [...new Set([...kept, ...(row?.flags ?? [a.code])])].filter((f) =>
+      HOLDABLE.has(f)
+    );
     const floorNum = Number.parseFloat(floor);
     setBusy(true);
     setActErr(null);
@@ -470,7 +515,10 @@ export function TradeGuardCard({
       if (!r.ok || d.ok === false) throw new Error(d.error || `HTTP ${r.status}`);
       setHolding(null);
       setReason("");
-      await qc.invalidateQueries({ queryKey });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey }),
+        qc.invalidateQueries({ queryKey: ["risk-decisions"] }),
+      ]);
     } catch (e) {
       setActErr((e as Error).message);
     } finally {
@@ -532,8 +580,8 @@ export function TradeGuardCard({
 
   return (
     <Card
-      title="ต้องจัดการตอนนี้"
-      sub="TRADE GUARD · กติกาตัดขาดทุนและขนาดไม้"
+      title="NEEDS ACTION"
+      sub="TRADE GUARD · stop-loss and position-size rules"
       colors={colors}
       right={
         data && (
@@ -548,18 +596,24 @@ export function TradeGuardCard({
       note={data && <RulesNote rules={data.rules} />}
     >
       {isLoading ? (
-        <span className="text-[10px] text-bb-text-sec">กำลังตรวจกติกา…</span>
+        <span className="text-[10px] text-bb-text-sec">Checking the rules…</span>
       ) : error || !data ? (
-        <span className="text-[10px]" style={{ color: colors.negative }}>
-          โหลดไม่ได้ — {String(error ?? "no data")}
-        </span>
+        // The alerts and the other checks have answers of their own.
+        <div className="flex flex-col gap-4 font-mono">
+          <span className="text-[10px]" style={{ color: colors.negative }}>
+            The rules could not be checked — {String(error ?? "no data")}
+          </span>
+          {before}
+          {after}
+        </div>
       ) : (
         <div className={ANALYTICS_SIDE_COLS}>
           <div className="min-w-0 flex flex-col gap-4 font-mono">
             {before}
             {groups.length === 0 ? (
               <span style={{ color: colors.textSecondary, fontSize: 10 }}>
-                ไม่มีอะไรต้องทำ — ทุกตัวอยู่เหนือ stop ไม่มีตัวค้างนาน ขนาดไม่เกินเพดาน
+                Nothing to do — every holding is above its stop, none has stalled, sizes are within
+                the caps
               </span>
             ) : (
               <div className="overflow-x-auto">
@@ -581,6 +635,12 @@ export function TradeGuardCard({
                             className="text-bb-text-sec"
                           >
                             {showHeld ? "▾" : "▸"} {SECTION[g.lv]} {g.items.length}
+                            {!showHeld && (
+                              <span className="text-bb-text-dim">
+                                {" "}
+                                · {g.items.map(subjectOf).join(" · ")}
+                              </span>
+                            )}
                           </button>
                         ) : (
                           `${SECTION[g.lv]} ${g.items.length}`
@@ -589,9 +649,11 @@ export function TradeGuardCard({
                       {(g.lv === "INFO" && !showHeld ? [] : g.items).map((a, i) => {
                         const k = a.yf_symbol ? actionKey(a) : null;
                         const row = a.yf_symbol ? rowOf(a) : undefined;
-                        const canHold = a.level !== "INFO" && HOLDABLE.has(a.code) && !!k;
+                        const canHold = HOLDABLE.has(a.code) && !!k;
                         const readings = readingsOf(a, row, data, sym, colors);
                         const dim = a.level === "INFO";
+                        const until = dim ? row?.override?.review_on : null;
+                        const daysLeft = daysUntil(until);
                         return (
                           <div key={`${a.code}-${a.symbol}-${a.sector}-${i}`} className="contents">
                             <span style={{ color: LEVEL_COLOR[a.level] }}>●</span>
@@ -599,7 +661,7 @@ export function TradeGuardCard({
                               className={`whitespace-nowrap ${dim ? "text-bb-text-sec" : "text-bb-text"}`}
                               title={a.code}
                             >
-                              {CODE_TH[a.code] ?? a.code}
+                              {CODE_TEXT[a.code] ?? a.code}
                             </span>
                             <span
                               className="font-bold truncate"
@@ -636,17 +698,31 @@ export function TradeGuardCard({
                               style={{ color: colors.textSecondary }}
                               title={a.text}
                             >
-                              {nextOf(a, row)}
+                              {nextOf(a, row, optionOf(a, data))}
                             </span>
                             <span className="text-right whitespace-nowrap" style={{ fontSize: 9 }}>
+                              {a.option_id && (
+                                <button
+                                  type="button"
+                                  onClick={openOptions}
+                                  className="font-bold text-bb-accent"
+                                  title="Open PORT → OPTIONS"
+                                >
+                                  OPTIONS →
+                                </button>
+                              )}
                               {canHold && holding !== k && (
                                 <button
                                   type="button"
                                   onClick={() => openHold(a, k)}
                                   style={{ color: colors.accent, fontWeight: 700 }}
-                                  title="บันทึกว่าตั้งใจถือต่อ พร้อมเหตุผล วันทบทวน และ floor — ครบกำหนดหรือหลุด floor จะกลับมาเตือน"
+                                  title={
+                                    dim
+                                      ? "Change the review date, the reason or the floor — saved as a new decision, the old one stays in the record"
+                                      : "Record that you mean to keep it, with a reason, a review date and a floor — it warns again on that day or below the floor"
+                                  }
                                 >
-                                  HOLD
+                                  {dim ? "EDIT" : "HOLD"}
                                 </button>
                               )}
                               {dim && a.override_id && (
@@ -654,8 +730,9 @@ export function TradeGuardCard({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => a.override_id && undoHold(a.override_id)}
+                                  className="ml-3"
                                   style={{ color: colors.textSecondary }}
-                                  title="ยกเลิก HOLD (กดผิด) — กลับมาเตือนตามปกติ"
+                                  title="Undo the HOLD (pressed by mistake) — warnings return"
                                 >
                                   UNDO
                                 </button>
@@ -675,7 +752,7 @@ export function TradeGuardCard({
                                     if (e.key === "Enter" && reason.trim()) submitHold(a);
                                     if (e.key === "Escape") setHolding(null);
                                   }}
-                                  placeholder="เหตุผลที่ถือต่อ (บังคับ)"
+                                  placeholder="Why keep it (required)"
                                   className="px-1 flex-1"
                                   style={{
                                     minWidth: 200,
@@ -691,16 +768,19 @@ export function TradeGuardCard({
                                     onChange={(e) => setReviewDays(Number(e.target.value))}
                                     style={{ color: colors.text, fontSize: 9 }}
                                   >
-                                    {REVIEW_CHOICES.map((n) => (
-                                      <option key={n} value={n}>
-                                        {n} วัน
+                                    {daysLeft != null && (
+                                      <option value={daysLeft}>keep {reviewDay(until)}</option>
+                                    )}
+                                    {reviewChoices().map((c) => (
+                                      <option key={c.days} value={c.days}>
+                                        {c.label}
                                       </option>
                                     ))}
                                   </select>
                                 </label>
                                 <span
                                   className="flex items-baseline gap-1"
-                                  title="ถ้าราคาลงถึงระดับนี้ HOLD จบ และกลับมาเตือนแดง — ค่าเริ่มต้น = ต่ำกว่าราคาตอนนี้อีก 1R"
+                                  title="At this price the HOLD ends and the red warning returns — default = 1R below the price now"
                                 >
                                   <span style={labelStyle}>FLOOR</span>
                                   <NumInput
@@ -753,7 +833,7 @@ export function TradeGuardCard({
                 onClick={() => setShowTable((v) => !v)}
                 style={{ color: colors.accent }}
               >
-                {showTable ? "▾" : "▸"} จุดตัดขาดทุนทุกตัว {data.positions.length}
+                {showTable ? "▾" : "▸"} ALL STOPS {data.positions.length}
               </button>
               <button
                 aria-pressed={showReport}
@@ -761,7 +841,7 @@ export function TradeGuardCard({
                 onClick={() => setShowReport((v) => !v)}
                 style={{ color: colors.accent }}
               >
-                {showReport ? "▾" : "▸"} ผลของการทำตามกติกา
+                {showReport ? "▾" : "▸"} RESULTS OF FOLLOWING THE RULES
               </button>
               {(data.counts.manual_stops ?? 0) < (data.counts.positions ?? 0) && !stopPlan && (
                 <button
@@ -769,19 +849,24 @@ export function TradeGuardCard({
                   disabled={busy}
                   onClick={() => runStops(true)}
                   style={{ color: colors.accent }}
-                  title="เขียน stop อัตโนมัติ (ATR) ลงช่อง S/L ของไม้ที่ยังไม่มี — ดูรายการก่อนยืนยัน"
+                  title="Write the automatic (ATR) stop into S/L of lots that have none — review the list before confirming"
                 >
-                  เขียน stop ให้ตัวที่ยังไม่มี
+                  WRITE MISSING STOPS
                 </button>
               )}
               <span className="ml-auto tabular-nums" style={{ color: colors.textSecondary }}>
-                ตั้ง stop แล้ว {data.counts.manual_stops ?? 0}/{data.counts.positions ?? 0}
+                Stops set {data.counts.manual_stops ?? 0}/{data.counts.positions ?? 0}
                 {data.atr_pending.length > 0 && (
                   <span
                     style={{ color: "#B06000" }}
-                    title="ประวัติราคายังโหลดไม่เสร็จ — ใช้ stop 8% ชั่วคราว"
+                    title="Price history still loading — an 8% stop is used for now"
                   >
                     {" · "}ATR pending {data.atr_pending.join(", ")}
+                  </span>
+                )}
+                {data.skipped.some((s) => s.symbol === "OPTIONS") && (
+                  <span role="alert" className="text-bb-warn">
+                    {" · "}Options not judged: they could not be read
                   </span>
                 )}
                 {data.skipped.length > 0 && (
@@ -799,18 +884,18 @@ export function TradeGuardCard({
               >
                 {stopPlan.dry_run ? (
                   stopPlan.lots === 0 ? (
-                    <span style={{ color: colors.textSecondary }}>ไม่มีไม้ที่ต้องเขียน stop</span>
+                    <span style={{ color: colors.textSecondary }}>No lot needs a stop written</span>
                   ) : (
                     <>
                       <span style={{ color: colors.text }}>
-                        จะเขียน S/L ลง {stopPlan.lots} ไม้ ({stopPlan.plan.length} ตัว) — สำรอง DB
-                        ก่อนเขียน, ไม้ที่มี S/L อยู่แล้วไม่แตะ:
+                        Will write S/L to {stopPlan.lots} lots ({stopPlan.plan.length} symbols) —
+                        the DB is backed up first, lots that have an S/L are left alone:
                       </span>
                       <span className="tabular-nums" style={{ color: colors.textSecondary }}>
                         {stopPlan.plan
                           .map(
                             (p) =>
-                              `${p.symbol} ${fmtPx(p.stop)} (−${p.stop_distance_pct.toFixed(2)}%${p.below_stop ? ", หลุดแล้ว" : ""})`
+                              `${p.symbol} ${fmtPx(p.stop)} (−${p.stop_distance_pct.toFixed(2)}%${p.below_stop ? ", already below" : ""})`
                           )
                           .join(" · ")}
                       </span>
@@ -818,12 +903,13 @@ export function TradeGuardCard({
                   )
                 ) : (
                   <span style={{ color: colors.positive }}>
-                    เขียน S/L แล้ว {stopPlan.lots} ไม้ · backup {stopPlan.backup?.split(/[\\/]/).pop()}
+                    S/L written to {stopPlan.lots} lots · backup{" "}
+                    {stopPlan.backup?.split(/[\\/]/).pop()}
                   </span>
                 )}
                 {stopPlan.skipped.length > 0 && (
                   <span style={{ color: colors.textSecondary }}>
-                    ข้าม: {stopPlan.skipped.map((s) => `${s.symbol} (${s.reason})`).join(", ")}
+                    Skipped: {stopPlan.skipped.map((s) => `${s.symbol} (${s.reason})`).join(", ")}
                   </span>
                 )}
                 <span className="flex gap-3">
@@ -848,10 +934,11 @@ export function TradeGuardCard({
               </div>
             )}
 
-            {showTable && <StopsTable rows={data.positions} colors={colors} />}
+            {showTable && <StopsTable rows={data.positions} rules={data.rules} colors={colors} />}
             {showReport && (
               <ReportPanel
                 data={report.data}
+                rules={data.rules}
                 loading={report.isLoading}
                 error={report.error}
                 colors={colors}
@@ -873,6 +960,8 @@ function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym
     (m, p) => (!m || p.weight_pct > m.weight_pct ? p : m),
     null
   );
+  // The engine's order: the largest lot first.
+  const opt = d.options.find((o) => o.size_pct != null);
   const sectors = new Map<string, number>();
   for (const p of d.positions)
     sectors.set(p.sector, (sectors.get(p.sector) ?? 0) + Math.max(p.weight_pct, 0));
@@ -880,28 +969,38 @@ function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym
   const R = d.rules;
   const rows: { label: string; now: string; cap: string; used: number; mark?: number }[] = [
     {
-      label: "ขาดทุนวันนี้",
+      label: "Loss today",
       now: signed(d.day_pnl_pct, 2),
       cap: `−${R.day_loss_limit_pct}%`,
       used: Math.max(0, -(d.day_pnl_pct ?? 0)) / R.day_loss_limit_pct,
     },
     {
-      label: "ลงจากยอดสูงสุด",
+      label: "Down from the peak",
       now: signed(d.nav_drawdown_pct),
       cap: `−${R.dd_stop_pct}%`,
       used: Math.max(0, -(d.nav_drawdown_pct ?? 0)) / R.dd_stop_pct,
       mark: R.dd_half_pct / R.dd_stop_pct,
     },
     {
-      label: "แพ้ติดกัน",
-      now: `${d.loss_streak} ไม้`,
-      cap: `${R.loss_streak} ไม้`,
+      label: "Losses in a row",
+      now: `${d.loss_streak} trades`,
+      cap: `${R.loss_streak} trades`,
       used: d.loss_streak / R.loss_streak,
     },
+    ...(opt?.size_pct != null
+      ? [
+          {
+            label: `Largest option · ${opt.symbol}`,
+            now: `${opt.size_pct.toFixed(2)}%`,
+            cap: `${R.max_weight_pct}%`,
+            used: Math.abs(opt.size_pct) / R.max_weight_pct,
+          },
+        ]
+      : []),
     ...(big
       ? [
           {
-            label: `ตัวใหญ่สุด · ${big.symbol}`,
+            label: `Largest holding · ${big.symbol}`,
             now: `${big.weight_pct.toFixed(2)}%`,
             cap: `${R.max_weight_pct}%`,
             used: big.weight_pct / R.max_weight_pct,
@@ -911,7 +1010,7 @@ function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym
     ...(sector
       ? [
           {
-            label: `กลุ่มใหญ่สุด · ${sector[0]}`,
+            label: `Largest sector · ${sector[0]}`,
             now: `${sector[1].toFixed(2)}%`,
             cap: `${R.max_sector_pct}%`,
             used: sector[1] / R.max_sector_pct,
@@ -921,7 +1020,7 @@ function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym
   ];
   return (
     <div className="min-w-0 grid content-start gap-x-10 gap-y-3 font-mono sm:grid-cols-2 xl:grid-cols-1">
-      <h4 className="col-span-full text-[9px] text-bb-text-sec">ใช้เพดานไปแค่ไหนแล้ว</h4>
+      <h4 className="col-span-full text-[9px] text-bb-text-sec">How much of each limit is used</h4>
       {rows.map((r) => (
         <div key={r.label}>
           <div className="flex items-baseline justify-between gap-2 text-[9px]">
@@ -963,17 +1062,17 @@ function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym
         <LedgerRow
           colors={colors}
           rule
-          label="ถ้าทุกตัวลงไปถึง stop จะเสียอีก"
+          label="Lost if every holding hits its stop"
           value={`${sym}${fmtAmt(d.heat_value)}`}
-          title="เงินที่จะเสียเพิ่มจากราคาตอนนี้"
+          title="Further loss from the prices now"
         />
         {d.scan && (
           <LedgerRow
             colors={colors}
-            label="ตัวเตือนอัตโนมัติ"
+            label="Automatic alerts"
             value={SCAN_LABEL[d.scan.state].text}
             color={SCAN_LABEL[d.scan.state].color}
-            title={`${SCAN_LABEL[d.scan.state].title}${d.scan.last_ok_at ? `\nสแกนสำเร็จล่าสุด ${new Date(d.scan.last_ok_at).toLocaleString("en-GB")}` : ""}${d.scan.last_error ? `\n${d.scan.last_error}` : ""}`}
+            title={`${SCAN_LABEL[d.scan.state].title}${d.scan.last_ok_at ? `\nLast good scan ${new Date(d.scan.last_ok_at).toLocaleString("en-GB")}` : ""}${d.scan.last_error ? `\n${d.scan.last_error}` : ""}`}
           />
         )}
       </div>
@@ -984,17 +1083,26 @@ function Limits({ data: d, colors, sym }: { data: GuardData; colors: Colors; sym
 function RulesNote({ rules: R }: { rules: Record<string, number> }) {
   return (
     <>
-      หลุด stop: ราคาต่ำกว่า S/L ที่ตั้งเอง หรือ 2×ATR (5–12%) ถ้ายังไม่ตั้ง · ถือนานไม่ไปไหน: ตั้งแต่{" "}
-      {R.time_stop_days} วัน แต่กำไรไม่ถึง {R.time_stop_min_gain_pct}% · เพดานต่อตัว {R.max_weight_pct}%
-      ต่อกลุ่ม {R.max_sector_pct}% · ขาดทุนวันเดียว {R.day_loss_limit_pct}% หยุดเปิดไม้ใหม่ · ลงจากยอดสูงสุด{" "}
-      {R.dd_half_pct}% ไม้ใหม่ครึ่งไซซ์ (ขีดในแถบ) {R.dd_stop_pct}% หยุดเปิดไม้ใหม่ · แพ้ติดกัน {R.loss_streak}{" "}
-      ไม้ ครึ่งไซซ์ · HOLD ทบทวนทุก {R.hold_review_days ?? 14} วัน · ระบบแค่เตือน ไม่ส่งคำสั่งขาย หลุด stop
-      เตือนซ้ำวันละครั้งจนกว่าจะขายหรือ HOLD · ตัวเลขเป็นค่าตั้งต้น ไม่ได้ผ่าน backtest
+      Stop hit: price below your own S/L, or {R.stop_atr_mult}×ATR ({R.stop_min_pct}–
+      {R.stop_max_pct}%) when none is set · Going nowhere: held {R.time_stop_days} days or more with
+      a gain under {R.time_stop_min_gain_pct}% · Caps: {R.max_weight_pct}% a holding,{" "}
+      {R.max_sector_pct}% a sector (of the money in stocks) · Options: counted as the shares they
+      move like (delta), netted with the same stock, against the same {R.max_weight_pct}% but of
+      NAV, and named with {R.option_expiry_days} days or less to expiry; no effect on the size of
+      new trades · A {R.day_loss_limit_pct}% loss in one day: no new trades · Down from the peak:{" "}
+      {R.dd_half_pct}% new trades at half size (the tick on the bar), {R.dd_stop_pct}% no new trades
+      · {R.loss_streak} losses in a row: half size · A HOLD is reviewed every{" "}
+      {R.hold_review_days ?? 14} days · It only warns, it never sends a sell order; a stop hit warns
+      again once a day until sold or held · The numbers are not backtested; change them in SETTINGS
     </>
   );
 }
 
-function StopsTable({ rows, colors }: { rows: GuardRow[]; colors: Colors }) {
+function StopsTable({
+  rows,
+  rules,
+  colors,
+}: { rows: GuardRow[]; rules: Record<string, number>; colors: Colors }) {
   return (
     <div
       className="grid items-baseline gap-x-3"
@@ -1042,16 +1150,16 @@ function StopsTable({ rows, colors }: { rows: GuardRow[]; colors: Colors }) {
             style={{ textAlign: "right", color: colors.textSecondary, fontSize: 8.5 }}
             title={
               r.stop_source === "ATR"
-                ? `2×ATR ${r.atr_pct?.toFixed(2)}% ตอนเข้า → stop ห่าง ${r.stop_distance_pct.toFixed(2)}%`
+                ? `${rules.stop_atr_mult}×ATR ${r.atr_pct?.toFixed(2)}% at entry → stop ${r.stop_distance_pct.toFixed(2)}% away`
                 : r.stop_source === "MANUAL"
-                  ? "S/L ที่ใส่เอง"
-                  : "ไม่มีประวัติราคา — ใช้ 8%"
+                  ? "your own S/L"
+                  : `no price history — ${rules.stop_default_pct}% used`
             }
           >
             {r.stop_source === "MANUAL"
               ? "S/L"
               : r.stop_source === "ATR"
-                ? `-${r.stop_distance_pct.toFixed(2)}%`
+                ? `-${r.stop_distance_pct.toFixed(2)}% away`
                 : "8%"}
           </span>
           <span
@@ -1126,11 +1234,13 @@ function StatCell({ label, s, colors }: { label: string; s: RStats; colors: Colo
 
 function ReportPanel({
   data,
+  rules,
   loading,
   error,
   colors,
 }: {
   data: GuardReport | undefined;
+  rules: Record<string, number>;
   loading: boolean;
   error: unknown;
   colors: Colors;
@@ -1138,7 +1248,7 @@ function ReportPanel({
   if (loading)
     return (
       <span style={{ color: colors.textSecondary, fontSize: 10 }}>
-        loading report… (ครั้งแรกโหลดประวัติราคาทุกตัวที่เคยเทรด)
+        loading report… (the first time it loads the price history of everything ever traded)
       </span>
     );
   if (error || !data)
@@ -1170,15 +1280,18 @@ function ReportPanel({
       style={{ borderTop: `1px solid ${colors.border}`, fontSize: 10 }}
     >
       <span style={{ color: colors.textSecondary, fontSize: 9 }}>
-        ไม้ที่ปิดแล้ว วัดเป็น R (1R = ระยะ stop ที่ระบบจะตั้งตอนเข้า) · ผิดกติกา = เสียเกิน 1.5R หรือถือตัวขาดทุน ≥28 วัน
+        Closed trades in R (1R = the stop distance the rules would set at entry) · broke the rules =
+        lost over 1.5R, or held a loser ≥{rules.time_stop_days} days
       </span>
       <div className="flex gap-4 flex-wrap">
-        <StatCell label="ทั้งหมด" s={data.summary} colors={colors} />
-        <StatCell label="ทำตามกติกา" s={data.followed} colors={colors} />
-        <StatCell label="ผิดกติกา" s={data.broke} colors={colors} />
+        <StatCell label="All" s={data.summary} colors={colors} />
+        <StatCell label="Followed" s={data.followed} colors={colors} />
+        <StatCell label="Broke" s={data.broke} colors={colors} />
         {data.overridden.n > 0 && <StatCell label="HOLD" s={data.overridden} colors={colors} />}
         <div className="flex flex-col" style={{ minWidth: 150 }}>
-          <span style={{ color: colors.textSecondary, fontSize: 8.5 }}>ถ้าตัดทุกไม้ที่ −1R</span>
+          <span style={{ color: colors.textSecondary, fontSize: 8.5 }}>
+            If every trade were cut at −1R
+          </span>
           <span
             className="tabular-nums"
             style={{ color: rColor(data.capped_expectancy_r), fontSize: 12, fontWeight: 700 }}
@@ -1186,19 +1299,25 @@ function ReportPanel({
             {fmtR(data.capped_expectancy_r)}
           </span>
           <span style={{ color: colors.textSecondary, fontSize: 8.5 }}>
-            เพดานบน: สมมติ stop ได้ราคาพอดี
+            upper bound: assumes the stop fills at its price
           </span>
         </div>
       </div>
       <span style={{ color: colors.textSecondary, fontSize: 9 }}>
-        เสียเกิน stop {data.break_counts.LOSS_PAST_STOP ?? 0} · ถือตัวขาดทุนนาน{" "}
-        {data.break_counts.HELD_LOSER ?? 0} · ใส่ S/L เอง{" "}
-        {data.manual_stop_pct == null ? "—" : `${data.manual_stop_pct.toFixed(2)}%`} ของไม้
-        {data.atr_pending.length > 0 && ` · ATR pending ${data.atr_pending.length} ตัว (ใช้ 8%)`}
+        Lost past the stop {data.break_counts.LOSS_PAST_STOP ?? 0} · held a loser too long{" "}
+        {data.break_counts.HELD_LOSER ?? 0} · own S/L on{" "}
+        {data.manual_stop_pct == null ? "—" : `${data.manual_stop_pct.toFixed(2)}%`} of trades
+        {data.atr_pending.length > 0 &&
+          ` · ATR pending ${data.atr_pending.length} symbols (8% used)`}
       </span>
 
       {data.counterfactual && data.counterfactual.n > 0 && (
-        <CounterfactualBlock cf={data.counterfactual} sweep={data.sweep ?? []} colors={colors} />
+        <CounterfactualBlock
+          cf={data.counterfactual}
+          sweep={data.sweep ?? []}
+          rules={rules}
+          colors={colors}
+        />
       )}
 
       <div className="flex gap-6 flex-wrap items-start">
@@ -1235,7 +1354,7 @@ function ReportPanel({
             <div key={s.strategy} className="contents">
               <span
                 style={{ color: s.strategy === "(none)" ? "#FFB300" : colors.text }}
-                title={s.strategy === "(none)" ? "ไม้ที่ไม่ได้ระบุ strategy" : undefined}
+                title={s.strategy === "(none)" ? "trades with no strategy" : undefined}
               >
                 {s.strategy}
               </span>
@@ -1291,10 +1410,12 @@ function ReportPanel({
 function CounterfactualBlock({
   cf,
   sweep,
+  rules,
   colors,
 }: {
   cf: NonNullable<GuardReport["counterfactual"]>;
   sweep: NonNullable<GuardReport["sweep"]>;
+  rules: Record<string, number>;
   colors: Colors;
 }) {
   const pc = (v: number | undefined, d = 2) =>
@@ -1319,35 +1440,36 @@ function CounterfactualBlock({
       style={{ borderTop: `1px dashed ${colors.border}`, paddingTop: 4 }}
     >
       <span style={{ color: colors.text, fontSize: 9.5 }}>
-        ถ้าทำตาม stop จริง — เล่นซ้ำทีละวันจากราคาจริง (รวมไม้ชนะที่ stop จะตัดทิ้ง และวันเปิดกระโดดทะลุ stop)
+        Had every stop been followed — replayed day by day on real prices (winners the stop would
+        have cut and gaps through it included)
       </span>
       <div className="flex gap-6 flex-wrap tabular-nums" style={{ fontSize: 10 }}>
         <span>
-          <span style={{ color: colors.textSecondary }}>เฉลี่ย/ไม้ จริง </span>
+          <span style={{ color: colors.textSecondary }}>Average a trade, actual </span>
           <span style={{ color: col(cf.actual_avg_pct) }}>{pc(cf.actual_avg_pct)}</span>
-          <span style={{ color: colors.textSecondary }}> → ทำตาม stop </span>
+          <span style={{ color: colors.textSecondary }}> → with stops </span>
           <span style={{ color: col(cf.stop_avg_pct), fontWeight: 700 }}>
             {pc(cf.stop_avg_pct)}
           </span>
         </span>
         <span>
-          <span style={{ color: colors.textSecondary }}>ไม้แย่สุด </span>
+          <span style={{ color: colors.textSecondary }}>Worst trade </span>
           <span style={{ color: colors.negative }}>{pc(cf.actual_worst_pct)}</span>
           <span style={{ color: colors.textSecondary }}> → </span>
           <span style={{ color: colors.negative, fontWeight: 700 }}>{pc(cf.stop_worst_pct)}</span>
         </span>
         <span style={{ color: colors.textSecondary }}>
-          win {cf.actual_win_pct?.toFixed(2)}% → {cf.stop_win_pct?.toFixed(2)}% · โดน stop{" "}
-          {cf.stopped_pct?.toFixed(2)}% ของไม้ · ไม้ชนะที่ถูกตัด{" "}
-          <span style={{ color: "#FFB300" }}>{cf.winners_cut}</span> · ไม้ที่ stop ช่วย{" "}
+          win {cf.actual_win_pct?.toFixed(2)}% → {cf.stop_win_pct?.toFixed(2)}% · stopped out{" "}
+          {cf.stopped_pct?.toFixed(2)}% of trades · winners cut{" "}
+          <span style={{ color: "#FFB300" }}>{cf.winners_cut}</span> · losses reduced{" "}
           <span style={{ color: colors.positive }}>{cf.losses_saved}</span> · n {cf.n} (
-          {cf.coverage_pct.toFixed(2)}% ของไม้)
+          {cf.coverage_pct.toFixed(2)}% of trades)
         </span>
       </div>
       {cf.entry_mismatch.length > 0 && (
         <span style={{ color: "#B06000", fontSize: 8.5 }}>
-          เล่นซ้ำไม่ได้ {cf.entry_mismatch.length} ไม้ — ราคาเข้าไม่ตรงกับราคาตลาดวันนั้น (น่าจะเป็นต้นทุนเฉลี่ย AVCO
-          จากไม้ก่อนหน้า):{" "}
+          {cf.entry_mismatch.length} trades could not be replayed — the entry price is not a market
+          price of that day (probably the average cost carried from earlier lots):{" "}
           {cf.entry_mismatch
             .map((m) => `${m.symbol} ${m.date_entry} (${m.return_pct.toFixed(2)}%)`)
             .join(", ")}
@@ -1359,14 +1481,14 @@ function CounterfactualBlock({
           style={{ gridTemplateColumns: "repeat(7, auto)", justifyContent: "start", fontSize: 9.5 }}
         >
           {th("STOP", true)}
-          {th("เฉลี่ย/ไม้")}
-          {th("รวม")}
-          {th("แย่สุด")}
-          {th("โดน stop")}
-          {th("ชนะถูกตัด")}
-          {th("ช่วยได้")}
+          {th("AVERAGE")}
+          {th("TOTAL")}
+          {th("WORST")}
+          {th("STOPPED")}
+          {th("WINNERS CUT")}
+          {th("SAVED")}
           <div className="contents">
-            <span style={{ color: colors.textSecondary }}>ไม่มี stop (จริง)</span>
+            <span style={{ color: colors.textSecondary }}>no stop (actual)</span>
             <span
               className="tabular-nums"
               style={{ textAlign: "right", color: col(cf.actual_avg_pct) }}
@@ -1388,9 +1510,9 @@ function CounterfactualBlock({
               <span style={{ color: r === best ? colors.accent : colors.text }}>
                 {r.kind === "pct" ? `−${r.value}%` : `${r.value}×ATR`}
                 {r.kind === "atr" && r.value === 2 && (
-                  <span style={{ color: colors.textSecondary, fontSize: 8 }}> (ปัจจุบัน*)</span>
+                  <span style={{ color: colors.textSecondary, fontSize: 8 }}> (current*)</span>
                 )}
-                {r === best && <span style={{ fontSize: 8 }}> ดีสุด</span>}
+                {r === best && <span style={{ fontSize: 8 }}> best</span>}
               </span>
               <span
                 className="tabular-nums"
@@ -1421,8 +1543,9 @@ function CounterfactualBlock({
         </div>
       )}
       <span style={{ color: colors.textSecondary, fontSize: 8.5, opacity: 0.75 }}>
-        * ระบบใช้ 2×ATR แต่บีบให้อยู่ใน 5–12% ตารางนี้ไม่บีบ. ทุกแถวใช้ไม้ชุดเดียวกัน. ไม่คิดค่าธรรมเนียม/การซื้อกลับ —
-        stop ที่ตัดไม้ชนะในตารางนี้ คือไม่ได้กลับเข้าไปใหม่.
+        * The rules use {rules.stop_atr_mult}×ATR held within {rules.stop_min_pct}–
+        {rules.stop_max_pct}%; this table does not hold it. Every row uses the same trades. No fees
+        and no buying back — a winner cut here is not entered again.
       </span>
     </div>
   );

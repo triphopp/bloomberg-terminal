@@ -166,7 +166,61 @@ const RULES: { id: string; re: RegExp; fix: string }[] = [
     re: /^[ \t]*(export\s+)?(async\s+)?function\s+(getJson|getJSON|fetchJson|fetchJSON|jsonOrThrow)\b/gm,
     fix: "import apiGet / readJson from components/ceres/lib/api.ts instead of another copy",
   },
+  {
+    // A refusal turned into "nothing": the panel then says "none" (2026-12-28).
+    id: "refused-is-empty",
+    re: /\b(\w+)\.ok\s*\?\s*(?:\(?await\s+)?\1\.json\(\)\)?\s*:\s*(?:null|undefined|\[\]|\{\})/g,
+    fix: "apiGet, and show errorText(e) where the data would stand",
+  },
+  {
+    id: "unchecked-json",
+    re: /\(await fetch\([^;]*?\)\)\.json\(\)/g,
+    fix: "apiGet(url, signal) from components/ceres/lib/api.ts",
+  },
 ];
+
+/** `const r = await fetch(…)` whose `r.json()` is used without a look at `r.ok` / `r.status`. */
+function uncheckedAwait(src: string): number[] {
+  const at: number[] = [];
+  for (const m of src.matchAll(/\b(\w+)\s*\.json\(\)/g)) {
+    const end = m.index ?? 0;
+    const opened = [
+      ...src
+        .slice(0, end)
+        .matchAll(new RegExp(`\\b(?:const|let)\\s+${m[1]}\\s*=\\s*await\\s+fetch\\(`, "g")),
+    ].pop();
+    // 300 characters on: some read the reason out of the body first, then refuse.
+    if (
+      opened &&
+      !new RegExp(`\\b${m[1]}\\.(ok|status)\\b`).test(src.slice(opened.index, end + 300))
+    )
+      at.push(end);
+  }
+  return at;
+}
+
+test("the scan sees a body used without a look at the status", () => {
+  assert.equal(uncheckedAwait("const r = await fetch(u);\nset(await r.json());").length, 1);
+  assert.equal(
+    uncheckedAwait("const r = await fetch(u);\nif (!r.ok) throw 1;\nr.json()").length,
+    0
+  );
+  assert.equal(
+    uncheckedAwait("const r = await fetch(u); const d = await r.json(); if (!r.ok) throw d").length,
+    0
+  );
+});
+
+test("a proxy does not answer 200 when the backend did not answer", () => {
+  const found = sourceFiles(join(ROOT, "app", "api")).filter((file) =>
+    /error[^\n]*\{\s*status:\s*200/.test(readFileSync(file, "utf8"))
+  );
+  assert.deepEqual(
+    found.map((f) => relative(ROOT, f)),
+    [],
+    "a panel reads it as an empty answer: use backendProxy"
+  );
+});
 
 test("components read /api/** through lib/api.ts (exception: `api-ok: <reason>`)", () => {
   const found: string[] = [];
@@ -182,6 +236,11 @@ test("components read /api/** through lib/api.ts (exception: `api-ok: <reason>`)
         if (line.includes("api-ok:") || (lines[at - 1] ?? "").includes("api-ok:")) continue;
         found.push(`${relative(ROOT, file)}:${at + 1} [${r.id}] → ${r.fix}`);
       }
+    }
+    for (const index of uncheckedAwait(src)) {
+      const at = src.slice(0, index).split("\n").length - 1;
+      if (`${lines[at - 1] ?? ""}${lines[at]}`.includes("api-ok:")) continue;
+      found.push(`${relative(ROOT, file)}:${at + 1} [unchecked-json] → apiGet(url, signal)`);
     }
   }
   assert.deepEqual(found, [], `\n${found.join("\n")}`);

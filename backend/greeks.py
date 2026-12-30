@@ -9,6 +9,7 @@ All Greeks use finite differences on adjusted price for consistency.
 Theta is per-calendar-day, vega is per 1pp IV move.
 """
 
+import logging
 import math
 from datetime import date, datetime
 
@@ -16,6 +17,8 @@ import numpy as np
 from scipy.stats import norm
 
 from risk_free import FALLBACK_USD_CONTINUOUS
+
+logger = logging.getLogger("greeks")
 
 
 
@@ -193,5 +196,6 @@ def estimate_moments(symbol: str, lookback_days: int = 252) -> dict:
             "skew": round(max(min(skew, 3.0), -3.0), 4),
             "kurt": round(max(min(kurt, 10.0), -1.5), 4),
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning("skew and kurtosis %s, 0 used: %s", symbol, exc)
         return {"skew": 0.0, "kurt": 0.0}

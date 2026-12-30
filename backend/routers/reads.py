@@ -17,6 +17,7 @@ these endpoints is refused, and opening a page does not count as reading it.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 from datetime import datetime
 from typing import Optional
@@ -27,6 +28,9 @@ from pydantic import BaseModel
 from actor import capture_actor, is_agent
 from db import get_db
 from sync.config import device_id
+from absent import warn_unless_absent
+
+logger = logging.getLogger("reads")
 
 router = APIRouter(prefix="/api/v2/reads", dependencies=[Depends(capture_actor)])
 
@@ -93,7 +97,8 @@ def _items(conn, types: tuple[str, ...] = TYPES) -> list[dict]:
     for t in types:
         try:
             rows = conn.execute(_SOURCES[t]).fetchall()
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            warn_unless_absent(logger, exc, "%s", t)
             continue
         seen_ids: set[str] = set()
         for r in rows:

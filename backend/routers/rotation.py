@@ -18,6 +18,7 @@ and the drill-down (/constituents) lists the members that definition names.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any, Optional
@@ -29,6 +30,8 @@ from fastapi import APIRouter, Query
 
 import rotation_calc
 import sector_membership as sm
+
+logger = logging.getLogger("rotation")
 
 router = APIRouter(prefix="/api/rotation", tags=["rotation"])
 
@@ -128,7 +131,8 @@ def _rrg_frame(close: pd.Series, bench: pd.Series) -> Optional[pd.DataFrame]:
     """
     try:
         return rotation_calc.rrg_frame(close, bench)
-    except Exception:
+    except Exception as exc:
+        logger.warning("RRG frame: %s", exc)
         return None
 
 
@@ -416,7 +420,8 @@ def _ssga_holdings(etf: str) -> Optional[dict]:
         if not parsed["rows"]:
             raise ValueError("no holdings in file")
         parsed["url"] = url
-    except Exception:
+    except Exception as exc:
+        logger.warning("SSGA holdings %s: %s", etf, exc)
         with _lock:
             _cache[f"ssga-fail|{etf}"] = (time.time(), True)
         return None
@@ -441,7 +446,8 @@ def _yahoo_top_holdings(etf: str) -> Optional[list[dict]]:
             w = rec.get("Holding Percent")
             rows.append({"ticker": s, "name": str(rec.get("Name") or s).strip(),
                          "weight": round(float(w) * 100, 4) if pd.notna(w) else None})
-    except Exception:
+    except Exception as exc:
+        logger.warning("Yahoo holdings %s: %s", etf, exc)
         rows = []
     with _lock:  # an empty list is the negative cache: retried after a day, not per click
         _cache[key] = (time.time() if rows else time.time() - (_HOLDINGS_TTL - _HOLDINGS_FAIL_TTL), rows)
@@ -721,7 +727,8 @@ def _build_tilt(window: int) -> dict:
         etf_aum.capture_async()
         aum = etf_aum.flows(window=window)
         aum["coverage"] = etf_aum.coverage()
-    except Exception:
+    except Exception as exc:
+        logger.warning("ETF AUM record: %s", exc)
         aum = {"available": False, "error": "aum record unavailable"}
 
     return {

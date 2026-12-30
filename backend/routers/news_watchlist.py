@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 import html
 import json
+import logging
 import re
 import threading
 import time
@@ -42,6 +43,8 @@ from persist_cache import PersistentStore
 from feed_gate import HostResting
 from rss import fetch_bytes, fetch_items
 from sources import market_data
+
+logger = logging.getLogger("news_watchlist")
 
 router = APIRouter()
 
@@ -148,7 +151,8 @@ def _meta_from_db(symbol: str) -> dict | None:
                    FROM sector_classifications WHERE symbol = ? LIMIT 1""",
                 (symbol,),
             ).fetchone()
-    except Exception:
+    except Exception as exc:
+        logger.warning("company row %s: %s", symbol, exc)
         return None
     if not row:
         return None
@@ -213,7 +217,7 @@ def _resolve_meta(symbol: str) -> dict:
                 final = True
                 _meta_store.put(sym, {**meta, "ts": time.time()})
         except Exception as exc:
-            print(f"[news/watchlist] meta {sym}: {exc}")
+            logger.warning(f"news/watchlist: meta {sym}: {exc}")
 
         if meta["company"] == sym:
             # `.info` can come back empty under throttling; symbol search is a much
@@ -225,7 +229,7 @@ def _resolve_meta(symbol: str) -> dict:
                         meta["company"] = hit.short_name or hit.long_name or sym
                         break
             except Exception as exc:
-                print(f"[news/watchlist] search {sym}: {exc}")
+                logger.warning(f"news/watchlist: search {sym}: {exc}")
 
     if not meta["sector"]:
         # Crypto pairs / FX / index symbols never carry a GICS sector
@@ -277,7 +281,7 @@ def _remember_sector(symbol: str, meta: dict) -> None:
             },
         )
     except Exception as exc:  # noqa: BLE001 - caching is a bonus, never a failure
-        print(f"[news/watchlist] remember sector {symbol}: {exc}")
+        logger.warning(f"news/watchlist: remember sector {symbol}: {exc}")
 
 
 def _search_terms(symbol: str, company: str) -> list[str]:
@@ -330,7 +334,7 @@ def _rss(url: str, source: str, limit: int) -> list[dict]:
     try:
         return _rss_items(url, source, limit)
     except Exception as exc:
-        print(f"[news/watchlist] {source}: {exc}")
+        logger.warning(f"news/watchlist: {source}: {exc}")
         return []
 
 
@@ -352,14 +356,14 @@ def _src_yfinance(symbol: str, company: str, limit: int) -> list[dict]:
         items = yahoo_search.search_news(symbol, limit)
     except Exception as exc:
         failed = exc
-        print(f"[news/watchlist] yahoo search {symbol}: {exc}")
+        logger.warning(f"news/watchlist: yahoo search {symbol}: {exc}")
 
     if not items:
         # Newer yfinance nests the payload under entry["content"]
         try:
             raw = yf.Ticker(symbol).news or []
         except Exception as exc:
-            print(f"[news/watchlist] yf.Ticker.news {symbol}: {exc}")
+            logger.warning(f"news/watchlist: yf.Ticker.news {symbol}: {exc}")
             if failed is not None:
                 raise  # neither index answered
             raw = []
@@ -589,7 +593,7 @@ def _pull_source(key: str, symbol: str, company: str, source: str, per_source: i
         if status == 404:
             items = []  # the source does not cover this symbol: an answer, not an outage
         else:
-            print(f"[news/watchlist] {symbol}/{source}: {exc}")
+            logger.warning(f"news/watchlist: {symbol}/{source}: {exc}")
             news_archive.record_pull(origin="watchlist", symbol=symbol, via=source, ok=False,
                                      error=news_archive.error_label(exc))
             return keep_previous(now + _NEWS_RETRY_S)
@@ -744,7 +748,7 @@ def _poly_for_symbol(symbol: str, company: str, limit: int) -> list[dict]:
                 if pattern.search(row["title"]) or pmb.match_symbol(row, symbol, company_words):
                     found.setdefault(row["slug"], row)
     except Exception as exc:
-        print(f"[news/watchlist] poly {symbol}: {exc}")
+        logger.warning(f"news/watchlist: poly {symbol}: {exc}")
         return []  # Gamma did not answer — not "no markets"; ask again next time
 
     events = sorted(found.values(), key=lambda r: -r["vol24"])[:limit]
@@ -792,7 +796,8 @@ def _metas_from_db(symbols: list[str]) -> dict[str, dict]:
                     WHERE symbol IN ({",".join("?" * len(symbols))})""",
                 symbols,
             ).fetchall()
-    except Exception:
+    except Exception as exc:
+        logger.warning("company rows: %s", exc)
         return {}
     found: dict[str, dict] = {}
     for row in rows:

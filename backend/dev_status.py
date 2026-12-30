@@ -100,11 +100,12 @@ def request_restart() -> str | None:
     launcher — exit; the launcher's watchdog starts a fresh process (5s).
     Otherwise it was started by hand and only its owner can restart it.
     """
+    # Both wait for the HTTP response to go out: the reloader takes the worker down
+    # within milliseconds, and the page then read a restart that worked as a failure.
     if reload_mode():
-        os.utime(ROOT / "main.py", None)
+        threading.Timer(0.5, os.utime, (ROOT / "main.py", None)).start()
         return "reload"
     if supervised():
-        # Let the HTTP response go out first.
         threading.Timer(0.5, lambda: os._exit(0)).start()
         return "launcher"
     return None

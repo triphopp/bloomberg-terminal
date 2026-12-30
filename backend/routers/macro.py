@@ -4,6 +4,7 @@ Macro Economics router — FRED primary, Alpha Vantage fallback, yfinance real-t
 import csv
 import io
 import json
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -16,6 +17,8 @@ from fastapi import APIRouter, Query
 from config import ALPHA_VANTAGE_KEY, FRED_API_KEY, MEM_CACHE_TTL
 from event_calendar import calendar_payload, next_fomc
 from sources import market_data
+
+logger = logging.getLogger("macro")
 
 router = APIRouter()
 
@@ -60,13 +63,13 @@ _FRED_API_BASE = "https://api.stlouisfed.org/fred/series/observations"  # JSON A
 # Combined indicator config — FRED series ID/transform + AV function/interval as fallback
 _INDICATOR_CFG: dict[str, dict] = {
     "cpi": {
-        "fred_id":    "CPIAUCSL",        "fred_xform": "yoy_pct",
+        "fred_id":    "CPIAUCNS",        "fred_xform": "yoy_pct",   # not seasonally adjusted = the y/y BLS headlines
         "av_fn":      "CPI",             "av_interval": "monthly",
     },
     # Ex food & energy — the one the Fed's own forecasts are written in. Headline
     # CPI moves on oil and groceries, which monetary policy does not reach.
     "cpi_core": {
-        "fred_id":    "CPILFESL",        "fred_xform": "yoy_pct",
+        "fred_id":    "CPILFENS",        "fred_xform": "yoy_pct",
         "av_fn":      None,              "av_interval": "monthly",
     },
     # PCE, not CPI, is the 2% target. It differs from CPI by 0.3-0.5pp most
@@ -82,8 +85,9 @@ _INDICATOR_CFG: dict[str, dict] = {
     },
     "gdp": {
         "fred_id":    "A191RL1Q225SBEA", "fred_xform": "direct",       # FRED: SAAR % change directly
-        "av_fn":      "REAL_GDP",        "av_interval": "quarterly",
-        "av_xform":   "yoy_pct_q",       # AV: level -> YoY % (same quarter vs year ago, avoids seasonal noise)
+        # Alpha Vantage only has the unadjusted level, good for a y/y — another
+        # figure under the same name. FRED down = the last one held stays.
+        "av_fn":      None,              "av_interval": "quarterly",
     },
     "unemployment": {
         "fred_id":    "UNRATE",          "fred_xform": "direct",
@@ -157,7 +161,8 @@ def _fetch_fred_api(series_id: str, limit: int = 80) -> list[dict]:
             except ValueError:
                 continue
         return rows   # already desc from API (sort_order=desc)
-    except Exception:
+    except Exception as exc:
+        logger.warning("FRED API %s: %s", series_id, exc)
         return []
 
 
@@ -189,14 +194,16 @@ def _fetch_fred_raw(series_id: str) -> list[dict]:
                 continue
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows
-    except Exception:
+    except Exception as exc:
+        logger.warning("FRED CSV %s: %s", series_id, exc)
         return []
 
 
 # Bump when _apply_transform's output changes, so the per-series disk cache
 # drops values computed by the old code instead of serving them until the TTL.
 # v2 (2026-09-28): lags by date, not by row — see _lagged.
-_XFORM_VERSION = 2
+# v3 (2026-12-27): CPI y/y from the unadjusted index, GDP never from Alpha Vantage.
+_XFORM_VERSION = 3
 
 
 def _month_key(date: str) -> int:
@@ -267,7 +274,8 @@ def _fetch_av_raw(av_fn: str, av_interval: str, av_maturity: str | None = None) 
                 for d in raw if d.get("value") not in (".", "", None)]
         rows.sort(key=lambda x: x["date"], reverse=True)
         return rows[:60]
-    except Exception:
+    except Exception as exc:
+        logger.warning("Alpha Vantage: %s", exc)
         return []
 
 
@@ -324,7 +332,8 @@ def _fetch_ism_proxy() -> tuple[list[dict], dict]:
         for k, f in futs.items():
             try:
                 raw[k] = f.result() or []
-            except Exception:
+            except Exception as exc:
+                logger.warning("ISM proxy part %s: %s", k, exc)
                 raw[k] = []
 
     scaled: dict[str, dict[str, float]] = {}   # part -> {YYYY-MM: value / sd}
@@ -362,7 +371,8 @@ def _fetch_ism_proxy() -> tuple[list[dict], dict]:
 def _get_yield_realtime(sym: str) -> float | None:
     try:
         return round(market_data.get_fast_info(sym).last_price or 0, 3) or None
-    except Exception:
+    except Exception as exc:
+        logger.warning("live yield %s: %s", sym, exc)
         return None
 
 
@@ -397,8 +407,8 @@ def _load_series_cache() -> dict:
     try:
         if _SERIES_CACHE_FILE.exists():
             return json.loads(_SERIES_CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("series cache unreadable: %s", exc)
     return {}
 
 
@@ -408,8 +418,8 @@ def _save_series_cache(cache: dict) -> None:
         _SERIES_CACHE_FILE.write_text(
             json.dumps(cache, separators=(",", ":")), encoding="utf-8"
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("series cache not written: %s", exc)
 
 
 def _is_fresh(entry: dict | None) -> bool:
@@ -448,7 +458,7 @@ def _last_release_moments(now: float) -> dict[str, float]:
     try:
         events, _ok = release_events(today - timedelta(days=45), today)
     except Exception as exc:
-        print(f"[Macro] release calendar unavailable: {type(exc).__name__}")
+        logger.warning(f"release calendar unavailable: {type(exc).__name__}")
         return {}
     out: dict[str, float] = {}
     for e in events:
@@ -554,7 +564,8 @@ def _refresh_series(cache: dict) -> bool:
     if not _is_fresh(cache.get("ism_proxy")):
         try:
             ism, parts = _fetch_ism_proxy()
-        except Exception:
+        except Exception as exc:
+            logger.warning("ISM proxy: %s", exc)
             ism, parts = [], {}
         if ism:
             cache["ism_proxy"] = {
@@ -709,8 +720,8 @@ def clear_macro_cache():
             if isinstance(entry, dict):
                 entry["ts"] = 0
         _save_series_cache(cache)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("cache not cleared: %s", exc)
     # Remove legacy monolithic cache file if it exists
     for legacy in ["macro_cache.json"]:
         try:

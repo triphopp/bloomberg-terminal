@@ -13,6 +13,7 @@ good pull is served (and reported stale) when FRED does not answer.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +28,8 @@ import last_good
 from analytics import alloc_rules
 from cache import TTLCache
 from config import FRED_API_KEY, FRED_JSON_URL
+
+logger = logging.getLogger("cycle")
 
 router = APIRouter(prefix="/api/cycle", tags=["cycle"])
 
@@ -49,14 +52,14 @@ def _fetch_series(series_id: str) -> pd.Series | None:
             headers={"User-Agent": "Mozilla/5.0"}, timeout=20,
         )
         if not r.ok:
-            print(f"[cycle] FRED {series_id}: HTTP {r.status_code}")
+            logger.warning(f"FRED {series_id}: HTTP {r.status_code}")
             return None
         rows = {o["date"]: float(o["value"]) for o in r.json().get("observations", [])
                 if o.get("value") not in (".", "", None)}
         return pd.Series(rows, name=series_id, dtype=float) if rows else None
     except Exception as exc:
         # Type only: the exception text embeds the request URL, API key included.
-        print(f"[cycle] FRED {series_id} failed: {type(exc).__name__}")
+        logger.warning(f"FRED {series_id} failed: {type(exc).__name__}")
         return None
 
 
@@ -89,7 +92,7 @@ def _fetch_market() -> pd.DataFrame | None:
                 closes.index = pd.to_datetime(closes.index).tz_localize(None)
                 out[column] = closes
         except Exception as exc:
-            print(f"[cycle] {symbol} history failed: {type(exc).__name__}")
+            logger.warning(f"{symbol} history failed: {type(exc).__name__}")
     return pd.DataFrame(out).sort_index() if out else None
 
 

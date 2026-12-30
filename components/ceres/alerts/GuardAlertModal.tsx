@@ -184,7 +184,7 @@ export function GuardAlertModal() {
             onClick={next}
             className="hover:opacity-70"
             style={{ color: "var(--bb-text-dim)" }}
-            title="ซ่อนไว้ก่อน — ยังค้างใน ticker"
+            title="Hide for now — it stays in the ticker"
           >
             LATER <span className="font-normal">ESC</span>
           </button>

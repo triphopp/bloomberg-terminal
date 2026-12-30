@@ -54,6 +54,34 @@ export function subPortSections<T extends { note?: string | null }>(
   return Array.from(out, ([sub, rs]) => ({ sub, rows: rs }));
 }
 
+/**
+ * What the sub-accounts add up to, from the balances typed for them — null until
+ * every one is a number: an empty box is a balance not given, never 0.
+ */
+export function subBalances(
+  subs: string[],
+  typed: Record<string, string>
+): { balances: Record<string, number>; total: number } | null {
+  const balances: Record<string, number> = {};
+  for (const sub of subs) {
+    const n = Number.parseFloat(typed[sub] ?? "");
+    if (!Number.isFinite(n)) return null;
+    balances[sub] = Math.round(n * 100) / 100;
+  }
+  const total = Object.values(balances).reduce((a, b) => a + b, 0);
+  return { balances, total: Math.round(total * 100) / 100 };
+}
+
+/** An account's cash by sub-account, with what nobody can be named for last. */
+export function subCashRows(cash: {
+  balances: Record<string, number>;
+  unassigned: number;
+}): [string, number][] {
+  const rows = Object.entries(cash.balances).sort(([a], [b]) => (a < b ? -1 : 1));
+  // Under 0.05 is the rounding of a figure shown in another currency.
+  return Math.abs(cash.unassigned) < 0.05 ? rows : [...rows, ["Not assigned", cash.unassigned]];
+}
+
 /** Every sub-port present, sorted — the filter chips. */
 export function subPortsIn(rows: { note?: string | null }[]): string[] {
   return [...new Set(rows.map((r) => subPortOf(r.note)).filter(Boolean))].sort();

@@ -106,7 +106,14 @@ def test_quote_is_the_last_yield_and_has_no_percent_change():
     assert set(lite) == set(market_snapshots.LITE_QUOTE_KEYS)
 
 
-def test_history_route_answers_an_intraday_ask_with_daily_bars():
+class _Today(date):
+    @classmethod
+    def today(cls):
+        return cls(2026, 12, 15)
+
+
+def test_history_route_answers_an_intraday_ask_with_daily_bars(monkeypatch):
+    monkeypatch.setattr(rate_series, "date", _Today)  # the day after the last bar of SERIES
     data = stock.stock_history("UST:3M", "1d", "5m")
     assert data["interval"] == "1d"
     assert data["quotes"], "no bars"

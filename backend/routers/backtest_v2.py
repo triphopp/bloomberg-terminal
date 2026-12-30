@@ -5,6 +5,7 @@ Endpoints:
   GET /api/v2/portfolio/backtest/holdings-timeline — monthly holdings stack
   GET /api/v2/portfolio/backtest/distribution     — P&L distribution histogram
 """
+import logging
 import bisect
 import math
 from collections import defaultdict
@@ -21,6 +22,8 @@ from portfolio_currency import (
     realized_pnl_in_report,
     trade_value_in_report,
 )
+
+logger = logging.getLogger("backtest_v2")
 
 router = APIRouter(prefix="/api/v2/portfolio/backtest")
 
@@ -44,7 +47,8 @@ def _fetch_benchmark(symbol: str, start: str, end: str) -> dict[str, float]:
         if hasattr(closes, "columns"):
             closes = closes.iloc[:, 0]
         return {d.strftime("%Y-%m-%d"): float(v) for d, v in closes.items()}
-    except Exception:
+    except Exception as exc:
+        logger.warning("benchmark %s: %s", symbol, exc)
         return {}
 
 

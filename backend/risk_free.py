@@ -20,11 +20,14 @@ fallback and says so in `source` (`series` is None).
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 from typing import Optional
 
 from cache import TTLCache
+
+logger = logging.getLogger("risk_free")
 
 #: Annual, decimal. Used only when every live source failed.
 FALLBACK: dict[str, float] = {"THB": 0.0175, "USD": 0.0425}
@@ -40,7 +43,8 @@ def from_fred() -> Optional[dict]:
     try:
         from routers.global_yields import _fred_fetch
         rows = _fred_fetch("DGS3MO", limit=10)
-    except Exception:  # noqa: BLE001 — the next source answers
+    except Exception as exc:  # noqa: BLE001 — the next source answers
+        logger.warning("FRED DGS3MO, next source used: %s", exc)
         return None
     if not rows:
         return None
@@ -60,7 +64,8 @@ def from_tbill() -> Optional[dict]:
     try:
         from sources import market_data
         closes = market_data.get_ticker("^IRX").history(period="1mo")["Close"].dropna()
-    except Exception:  # noqa: BLE001 — the fallback answers
+    except Exception as exc:  # noqa: BLE001 — the fallback answers
+        logger.warning("^IRX, next source used: %s", exc)
         return None
     if closes.empty:
         return None
@@ -84,7 +89,8 @@ def _from_bot() -> Optional[dict]:
             "series": "BOT/PolicyRate",
             "as_of": pol.get("effective_datetime") or pol.get("announcement_date"),
         }
-    except Exception:  # noqa: BLE001 — the fallback answers
+    except Exception as exc:  # noqa: BLE001 — the fallback answers
+        logger.warning("BOT policy rate, fallback used: %s", exc)
         return None
 
 

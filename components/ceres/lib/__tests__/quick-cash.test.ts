@@ -13,6 +13,7 @@ import {
   placesOf,
   problemOf,
   readLine,
+  slipDraft,
   typeAmount,
   undoOf,
   writeOf,
@@ -253,4 +254,90 @@ test("a day the broker's balance already covers is refused before it is sent", (
   assert.match(problemOf({ ...d, date: "2026-12-20" }, PLACES, TODAY) ?? "", /already includes/);
   assert.equal(problemOf({ ...d, date: "2026-12-21" }, PLACES, TODAY), null);
   assert.equal(problemOf({ ...d, date: "2026-12-25" }, PLACES, TODAY), "That day has not come yet");
+});
+
+test("a transfer slip becomes a money entry, with nothing guessed", () => {
+  const slip = {
+    flow_type: "DEPOSIT" as const,
+    account_id: "dime",
+    date: "2026-12-22",
+    amount: "50000.00",
+  };
+  const into = slipDraft(slip, PLACES);
+  assert.deepEqual(
+    [into.from, into.to, into.out, into.in, into.date],
+    [BANK, "dime:SAVE", "50000", "50000", "2026-12-22"]
+  );
+  assert.equal(problemOf(into, PLACES, TODAY), null);
+
+  const out = slipDraft({ ...slip, flow_type: "WITHDRAW", amount: "-1200.5" }, PLACES);
+  assert.deepEqual([out.from, out.to, out.out], ["dime:SAVE", BANK, "1200.5"]);
+
+  // Direction, account, day and amount not read: every one is left to the user.
+  const blank = slipDraft({ flow_type: null, account_id: null, date: null, amount: null }, PLACES);
+  assert.deepEqual([blank.from, blank.to, blank.out, blank.date], ["", "", "", ""]);
+  assert.equal(slipDraft({ ...slip, account_id: "nobody" }, PLACES).to, "");
+});
+
+// ── An account with sub-accounts ─────────────────────────────────────────────
+const SUBS = placesOf(
+  [
+    {
+      id: "finansia",
+      name: "Finansia",
+      ledger_mode: "LEGACY",
+      wallets: [],
+      balances: [],
+      sub_ports: ["Finansia (1000001)", "Finansia (1000002)"],
+    },
+    { id: "innovestx", name: "InnovestX", ledger_mode: "LEGACY", wallets: [], balances: [] },
+  ],
+  {
+    base_currency: "THB",
+    accounts: [
+      { account: { id: "finansia" }, cash_base: 900, sub_cash: { balances: { "1000001": 700 } } },
+    ],
+  }
+);
+
+test("each sub-account is a place of its own, the account is not one", () => {
+  assert.deepEqual(
+    SUBS.map((p) => [p.id, p.label, p.balance]),
+    [
+      [BANK, "Bank", null],
+      ["finansia:1000001", "Finansia 1000001", 700],
+      ["finansia:1000002", "Finansia 1000002", null],
+      ["innovestx", "InnovestX", null],
+    ]
+  );
+});
+
+test("a line says which sub-account by its number, or it is left to the user", () => {
+  const line = (text: string) => {
+    const d = readLine(text, SUBS, TODAY);
+    return [d.from, d.to, d.out];
+  };
+  assert.deepEqual(line("ฝาก 50000 finansia"), [BANK, "", "50000"]);
+  assert.deepEqual(line("ฝาก 50000 finansia 1000002"), [BANK, "finansia:1000002", "50000"]);
+  assert.deepEqual(line("ถอน 200 1000001"), ["finansia:1000001", BANK, "200"]);
+  assert.deepEqual(line("โอน 300 จาก 1000002 ไป 1000001"), [
+    "finansia:1000002",
+    "finansia:1000001",
+    "300",
+  ]);
+  const slip = { flow_type: "DEPOSIT", account_id: "finansia", date: TODAY, amount: "9" } as const;
+  assert.equal(slipDraft(slip, SUBS).to, "");
+});
+
+test("an entry of a sub-account carries its tag", () => {
+  const write = (from: string, to: string) =>
+    writeOf({ from, to, out: "5", in: "5", typed: "out", date: TODAY }, SUBS, "r")?.body;
+  assert.equal(write(BANK, "finansia:1000002")?.note, "Finansia (1000002)");
+  assert.equal(write(BANK, "innovestx")?.note, undefined);
+  const inside = write("finansia:1000001", "finansia:1000002");
+  assert.deepEqual(
+    [inside?.from_account_id, inside?.to_account_id, inside?.from_sub_port, inside?.to_sub_port],
+    ["finansia", "finansia", "Finansia (1000001)", "Finansia (1000002)"]
+  );
+  assert.equal(write("innovestx", "finansia:1000001")?.to_sub_port, "Finansia (1000001)");
 });

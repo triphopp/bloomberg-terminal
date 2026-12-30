@@ -2,15 +2,16 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom } from "jotai";
-import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import React, { useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { currentViewAtom, marketSearchSymbolAtom, optionsSymbolAtom } from "../../../atoms";
+import { useOpenCash } from "../../../alerts/useOpenCash";
+import { currentViewAtom, marketSearchSymbolAtom } from "../../../atoms";
 import { SessionGlyph } from "../../../core/market-session";
 import { useLiveQuery } from "../../../hooks/useLiveQuery";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import { useSectorQuadrants } from "../../../hooks/useSectorQuadrants";
-import { fmtX, optionLeverage } from "../../../lib/option-leverage";
+import { apiGet, errorText } from "../../../lib/api";
 import {
   QUADRANTS,
   QUAD_COLOR,
@@ -38,7 +39,6 @@ import {
 } from "../day-context";
 import {
   type Colors,
-  fmt,
   fmtAmt,
   fmtPct,
   fmtPx,
@@ -53,8 +53,10 @@ import { applyTicks } from "../live-patch";
 import { SellModal } from "../modals/SellModal";
 import { StockCardModal } from "../modals/StockCardModal";
 import { TradeEditModal } from "../modals/TradeEditModal";
-import { type BookTotals, type OpenPositionsPayload, portfolioQueries } from "../queries";
+import { type OpenPositionsPayload, portfolioQueries } from "../queries";
+import { thbOnScreen } from "../rate-note";
 import { priceTime } from "../saved-book";
+import { SESSION_CLASS, type SessionQuote, activeSession } from "../session-quote";
 import { subPortOf, subPortSections, subPortsIn } from "../sub-ports";
 import { TRANSFER_PX, transferCostHint } from "../takeover-hint";
 import type { Summary, Trade } from "../types";
@@ -67,6 +69,7 @@ import {
   MobilePositions,
   type MobileRow,
 } from "../ui/MobilePositions";
+import { AloneOptionRows, OptionsBlock, PairedOptionRows } from "../ui/PositionOptions";
 import {
   type CompanyEventLike,
   type CorporateMark,
@@ -75,11 +78,11 @@ import {
   corporateMarks,
 } from "../ui/corporate-events";
 import { LEVEL_COLOR, LEVEL_TEXT, marginPct, useMarginAssetLevels } from "../ui/margin";
-import { LEFT_HEADERS, byCostDesc } from "../ui/option-order";
+import { exposureKey, pairOptions } from "../ui/option-pairing";
 import { usePortfolioNav } from "../ui/usePortfolioNav";
 import { useSavedBook } from "../ui/useSavedBook";
+import { useReserveKept, useReserveUnread } from "../useReserveKept";
 import { fmtWeight } from "../weights";
-import type { OptionLot } from "./OptionsTab";
 
 // Row tint by the sector's MKT → ROT quadrant (+ a solid bar on the left edge).
 // 0.09 was too faint to tell the quadrants apart on a dark row.
@@ -87,354 +90,11 @@ const ROT_TINT = 0.17;
 
 const NO_POSITIONS: never[] = [];
 
-// ── Inline derivatives summary (read-only, no form) ──────────────────────────
-
 // Columns actually rendered = POSITION_COLS plus the auto PRE/POST column
 // injected while a live session is active. PRE/POST is intentionally NOT a
 // ColName so it can't be added/removed via the COLS picker. MGN is the same
 // kind of auto column: shown only while an account in view has margin on.
 type DisplayCol = ColName | "PRE/POST" | "MGN";
-
-// Pre-/post-market session quote (from /api/v2/portfolio/premarket)
-interface SessionQuote {
-  market_state: string | null;
-  regular_price: number | null;
-  pre_price: number | null;
-  pre_change: number | null;
-  pre_change_pct: number | null;
-  post_price: number | null;
-  post_change: number | null;
-  post_change_pct: number | null;
-  /** Exchange-local dates of each extended-hours quote. The backend nulls the
-   *  price when its date isn't today's; these stay so the UI can explain why. */
-  pre_date?: string | null;
-  post_date?: string | null;
-  /** 20:00–04:00 ET print when a source has one (backend overnight_quotes.py), else null */
-  ovn_price?: number | null;
-  ovn_change?: number | null;
-  ovn_change_pct?: number | null;
-}
-
-const SESSION_COLOR = { PRE: "#f59e0b", POST: "#38bdf8", OVN: "#2dd4bf" } as const;
-
-/** The live extended-hours side of a session quote, or null when neither is on. */
-function activeSession(
-  s: SessionQuote | undefined
-): { label: "PRE" | "POST" | "OVN"; price: number; change: number; pct: number | null } | null {
-  if (!s) return null;
-  // Overnight first: the backend sends it only inside 20:00–04:00 ET and only when a
-  // source has it; otherwise null and the Yahoo pre/post sides below take over.
-  if (s.ovn_price != null && s.ovn_change != null) {
-    return {
-      label: "OVN",
-      price: s.ovn_price,
-      change: s.ovn_change,
-      pct: s.ovn_change_pct ?? null,
-    };
-  }
-  const st = (s.market_state || "").toUpperCase();
-  // Prices are already freshness-filtered server-side; marketState just picks
-  // which side is the one currently running.
-  if (st.startsWith("PRE") && s.pre_price != null && s.pre_change != null) {
-    return { label: "PRE", price: s.pre_price, change: s.pre_change, pct: s.pre_change_pct };
-  }
-  if ((st.startsWith("POST") || st === "CLOSED") && s.post_price != null && s.post_change != null) {
-    return { label: "POST", price: s.post_price, change: s.post_change, pct: s.post_change_pct };
-  }
-  return null;
-}
-
-function DerivativesSection({
-  lots,
-  totals,
-  colors,
-  pct,
-  onOpenOptions,
-}: {
-  lots: OptionLot[];
-  totals?: BookTotals["option_totals"];
-  colors: Colors;
-  /** value (display currency) → % of NAV for the selected scope. */
-  pct: (v: number | null | undefined) => number | null;
-  /** A click on a row (not its symbol) → PORT → OPTIONS. Absent = rows do nothing. */
-  onOpenOptions?: () => void;
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  // A click on the underlying → the OPT view on that symbol.
-  const setOptionsSymbol = useSetAtom(optionsSymbolAtom);
-  const setCurrentView = useSetAtom(currentViewAtom);
-  const openOptView = (symbol: string) => {
-    setOptionsSymbol(symbol.toUpperCase());
-    setCurrentView("options");
-  };
-
-  if (lots.length === 0) return null;
-
-  // Reported in USD, the contracts' own currency. The base-currency figures on
-  // the same rows are what feeds NAV and the account rollup — that conversion
-  // still happens, it just isn't what this table shows.
-  const totalMv = lots.reduce((a, l) => a + (l.market_value_usd ?? 0), 0);
-  const totalUnreal = lots.reduce((a, l) => a + (l.unrealized_pnl_usd ?? 0), 0);
-  // Greeks added up by the book engine; a tick re-prices the mark, never these.
-  const totalDelta = totals?.delta_usd ?? 0;
-  const totalTheta = totals?.theta_usd ?? 0;
-  const totalGamma = totals?.gamma_usd ?? 0;
-  const navShare = pct(totals?.delta_notional);
-  const bookX = navShare == null ? null : navShare / 100;
-  // Largest cost first — same order as PORT → OPTIONS.
-  const sorted = [...lots].sort(byCostDesc);
-  const noGreeks = totals?.no_greeks ?? 0;
-
-  return (
-    <div className="flex-shrink-0 border-b" style={{ borderColor: "#f59e0b44" }}>
-      <button
-        aria-pressed={collapsed}
-        type="button"
-        // Wraps by whole figures on a narrow screen (nowrap inside each one).
-        className="w-full flex flex-wrap items-center gap-x-2 gap-y-0.5 whitespace-nowrap pl-[14px] pr-3 py-1 text-left text-[9px] font-bold"
-        style={{ background: "#f59e0b0a", color: "#f59e0b" }}
-        onClick={() => setCollapsed((c) => !c)}
-      >
-        <span className="-mr-0.5 w-2 text-[7px]">{collapsed ? "▶" : "▼"}</span>
-        DERIVATIVES · OPTIONS
-        <span className="font-normal text-[8px] opacity-60">{lots.length} open · USD</span>
-        <span className="font-normal text-[8px]" style={{ color: colors.text }}>
-          ${fmtAmt(totalMv)}
-        </span>
-        <span className="font-normal text-[8px]" style={{ color: pnlColor(totalUnreal) }}>
-          {totalUnreal >= 0 ? "+" : "-"}${fmtAmt(Math.abs(totalUnreal))}
-        </span>
-        <span
-          className="font-normal text-[8px] opacity-60"
-          title="Δ × qty × 100 × spot — dollars this book moves for a 100% move in the underlying, as opposed to what it cost"
-        >
-          Δexp ${fmtAmt(totalDelta)}
-        </span>
-        <span
-          className="font-normal text-[8px] text-bb-text"
-          title="Delta notional ÷ NAV — the stock these options stand for, in portfolios (1.00× = one more whole portfolio of stock)"
-        >
-          {fmtX(bookX)} NAV
-        </span>
-        <span
-          className="font-normal text-[8px] opacity-60"
-          title="Γ × qty × 100 × spot² × 1% — dollar delta gained per 1% move in the underlying"
-        >
-          Γexp ${fmtAmt(totalGamma)}
-        </span>
-        <span
-          className="font-normal text-[8px]"
-          style={{ color: pnlColor(totalTheta) }}
-          title="Θ × qty × 100 — dollars per calendar day. Negative while long options"
-        >
-          Θ/day {totalTheta >= 0 ? "+" : "-"}${fmtAmt(Math.abs(totalTheta))}
-        </span>
-        {noGreeks > 0 && (
-          <span className="font-normal text-[8px] text-amber-500">{noGreeks} no-IV excluded</span>
-        )}
-        <span className="ml-auto flex items-center gap-0.5 font-normal opacity-60">
-          <Clock className="w-2.5 h-2.5" /> ~15m delay
-        </span>
-      </button>
-
-      {!collapsed && (
-        // On top of the stock table now — a long options book scrolls in its
-        // own box instead of pushing the stocks off the screen.
-        // nowrap: a narrow screen scrolls the table sideways instead of
-        // breaking a date or an amount over two lines.
-        <div className="overflow-auto" style={{ maxHeight: "35vh" }}>
-          <table className="w-full whitespace-nowrap text-[9px] font-mono">
-            <thead>
-              <tr style={{ color: colors.textSecondary }}>
-                {[
-                  "Underlying",
-                  "Type",
-                  "Strike",
-                  "Expiry",
-                  "Qty",
-                  "Entry",
-                  "Mark",
-                  "Value",
-                  "Unrealized",
-                  "Δ",
-                  "Θ/day",
-                  "Δ exp",
-                  "Γ exp",
-                  "% PORT",
-                  "Δ % NAV",
-                  "LEV",
-                ].map((h) => (
-                  <th
-                    key={h}
-                    className={`${h === "Underlying" ? UNDERLYING_PAD : "px-2"} py-0.5 font-bold ${LEFT_HEADERS.has(h) ? "text-left" : "text-right"}`}
-                    title={
-                      h === "Γ exp"
-                        ? "Γ × qty × 100 × spot² × 1% — dollar delta gained per 1% move (USD)"
-                        : h === "% PORT"
-                          ? "Premium market value ÷ NAV (holdings + options + cash)"
-                          : h === "Δ % NAV"
-                            ? "Delta notional ÷ NAV — stock-equivalent exposure, signed"
-                            : h === "LEV"
-                              ? "Delta notional ÷ the lot's own value — the underlying moves 1%, the option about this many %"
-                              : undefined
-                    }
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((l) => {
-                const typeColor = l.option_type === "call" ? "#00FF00" : "#FF4444";
-                const nativeSym = l.currency === "USD" ? "$" : "";
-                return (
-                  <tr
-                    key={l.id}
-                    className={`border-b${onOpenOptions ? " cursor-pointer hover:bg-white/5" : ""}`}
-                    style={{ borderColor: "#1a1a1a" }}
-                    title={onOpenOptions ? "Open the option lots" : undefined}
-                    onClick={onOpenOptions}
-                    onKeyDown={
-                      onOpenOptions
-                        ? (e) => {
-                            if (e.key === "Enter") onOpenOptions();
-                          }
-                        : undefined
-                    }
-                  >
-                    <td className={`${UNDERLYING_PAD} py-1 font-bold`}>
-                      <button
-                        type="button"
-                        className="font-bold hover:underline"
-                        style={{ color: colors.text }}
-                        title={`Open OPT on ${l.underlying}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openOptView(l.underlying);
-                        }}
-                      >
-                        {l.underlying}
-                      </button>
-                    </td>
-                    <td className="px-2 py-1">
-                      <span
-                        className="text-[8px] px-0.5 rounded"
-                        style={{ color: typeColor, border: `1px solid ${typeColor}` }}
-                      >
-                        {l.option_type.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                      {nativeSym}
-                      {fmtPx(l.strike)}
-                    </td>
-                    <td
-                      className="px-2 py-1 text-right"
-                      style={{ color: l.expired ? "#FF4444" : colors.textSecondary }}
-                    >
-                      {l.expiry}
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                      {fmtQty(l.quantity)}
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                      {nativeSym}
-                      {fmtPx(l.entry_price)}
-                    </td>
-                    <td
-                      className="px-2 py-1 text-right"
-                      style={{ color: l.mark_stale ? "#f59e0b" : colors.text }}
-                      title={l.mark_stale ? "No quote — held at entry cost" : undefined}
-                    >
-                      {nativeSym}
-                      {fmtPx(l.mark)}
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                      {fmtAmt(l.market_value_usd)}
-                    </td>
-                    <td className="px-2 py-1 text-right">
-                      <span style={{ color: pnlColor(l.unrealized_pnl_usd) }}>
-                        {l.unrealized_pnl_usd >= 0 ? "+" : "-"}
-                        {fmtAmt(Math.abs(l.unrealized_pnl_usd))}
-                        {l.unrealized_pct_usd !== null && (
-                          <span className="text-[8px] ml-0.5">
-                            ({l.unrealized_pct_usd >= 0 ? "+" : ""}
-                            {fmt(l.unrealized_pct_usd)}%)
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                      {l.delta === null ? (
-                        <span style={{ color: "#444" }}>—</span>
-                      ) : (
-                        fmt(l.delta, 3)
-                      )}
-                    </td>
-                    <td className="px-2 py-1 text-right">
-                      {l.theta_exp_usd === null ? (
-                        <span style={{ color: "#444" }}>—</span>
-                      ) : (
-                        <span style={{ color: pnlColor(l.theta_exp_usd) }}>
-                          {fmt(l.theta_exp_usd, 2)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                      {l.delta_exp_usd === null ? (
-                        <span
-                          style={{ color: "#444" }}
-                          title="No IV — greeks undefined for this lot"
-                        >
-                          —
-                        </span>
-                      ) : (
-                        fmtAmt(l.delta_exp_usd)
-                      )}
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.textSecondary }}>
-                      {l.gamma_exp_usd == null ? (
-                        <span
-                          style={{ color: "#444" }}
-                          title="No IV — greeks undefined for this lot"
-                        >
-                          —
-                        </span>
-                      ) : (
-                        fmtAmt(l.gamma_exp_usd)
-                      )}
-                    </td>
-                    <td className="px-2 py-1 text-right" style={{ color: colors.text }}>
-                      {fmtWeight(pct(l.market_value_base))}
-                    </td>
-                    <td
-                      className="px-2 py-1 text-right"
-                      style={{
-                        color:
-                          l.delta_notional_base == null ? "#444" : pnlColor(l.delta_notional_base),
-                      }}
-                      title={
-                        l.delta_notional_base == null
-                          ? "No IV — delta undefined, exposure unknown"
-                          : undefined
-                      }
-                    >
-                      {fmtWeight(pct(l.delta_notional_base))}
-                    </td>
-                    <td className="px-2 py-1 text-right text-bb-text-sec">
-                      {fmtX(optionLeverage(l.delta_notional_base, l.market_value_base, null).own)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /**
  * Position cost in the display currency.
@@ -530,10 +190,7 @@ const Z_COLOR: Record<ZTone, string> = { quiet: "#555", normal: "#aaa", watch: "
 /** Right-aligned so digits line up by place value down the column. */
 /** Left padding of the SYMBOL column: the symbols start under the account name
  *  (3px rule + px-3 + its ▼ and gap), not against the edge of the table. */
-const SYMBOL_PAD = "pl-[27px] pr-2";
-/** The same line for DERIVATIVES above it, whose table lacks the 3px account rule
- *  (collapsed borders push the positions table in by about a pixel). */
-const UNDERLYING_PAD = "pl-[28px] pr-2";
+const SYMBOL_PAD = "pl-[27px] pr-2 max-xl:pr-1";
 
 const NUMERIC_COLS = new Set<DisplayCol>([
   "ENTRY",
@@ -583,7 +240,7 @@ export function OpenPositionsTab({
   colors: Colors;
   /** Jump to TOOLS → THESES for this symbol (existing thesis, or a new one). */
   onOpenThesis?: (symbol: string) => void;
-  /** Jump to PORT → OPTIONS (a click on a derivatives row). */
+  /** Jump to PORT → OPTIONS (a click on an option row). */
   onOpenOptions?: () => void;
   /** Where the host wants the book figures (PORT: the tab row, to save a line).
    *  null = that element is not there yet; undefined = keep them above the table. */
@@ -594,6 +251,7 @@ export function OpenPositionsTab({
   const {
     data: live = null,
     isPlaceholderData,
+    isError: liveFailed,
     isFetching: loading,
     refetch: reloadPositions,
   } = useLiveQuery<OpenPositionsPayload>({
@@ -607,6 +265,9 @@ export function OpenPositionsTab({
   // last one, its lots and cash checked against the database, only its prices old.
   const saved = useSavedBook(currency, accountId, isPlaceholderData ? null : live);
   const data = saved?.payload ?? live;
+  // PORT asks in three steps, not all at once: the book, then what is read beside it,
+  // then what only decorates a row (`decorate` below). A failed step lets the next one go.
+  const bookIn = live != null || liveFailed;
   const load = useCallback(() => {
     void reloadPositions();
   }, [reloadPositions]);
@@ -625,7 +286,10 @@ export function OpenPositionsTab({
   // same query update together. The 60s refetch still lands on top as truth.
   const qc = useQueryClient();
   const streamSymbols = useMemo(
-    () => (data?.positions ?? []).map((p) => p.yf_symbol).filter((s): s is string => !!s),
+    () => [
+      ...(data?.positions ?? []).map((p) => p.yf_symbol).filter((s): s is string => !!s),
+      ...(data?.options ?? []).map((o) => o.underlying.trim().toUpperCase()),
+    ],
     [data]
   );
   const onTicks = useCallback(
@@ -645,12 +309,6 @@ export function OpenPositionsTab({
   const isMobile = useIsMobile();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  // Each row is tinted by where its sector sits on MKT → ROT (Leading /
-  // Improving / Weakening / Lagging). The tint describes the sector, not the
-  // position, and its palette has no green/red — P&L keeps those.
-  // After the book: on a cold backend its two tables take seconds of the same Yahoo
-  // slots the prices are waiting for, and all they add is a tint.
-  const rrg = useSectorQuadrants(live != null);
   const [stockCard, setStockCard] = useState<{
     accountId: string;
     symbol: string;
@@ -682,15 +340,40 @@ export function OpenPositionsTab({
   const { data: premarketData } = useLiveQuery({
     queryKey: portfolioQueries.premarket(accountId).queryKey,
     queryFn: portfolioQueries.premarket(accountId).queryFn,
-    enabled: symbols.length > 0,
+    enabled: bookIn && (symbols.length > 0 || (data?.options?.length ?? 0) > 0),
   });
-  const session = (premarketData?.quotes ?? EMPTY_SESSION) as Record<string, SessionQuote>;
+  const session = premarketData?.quotes ?? EMPTY_SESSION;
 
   // Daily sigma (EWMA) + VaR/CVaR — what makes "today +3%" readable as 1.5σ.
   const { data: sigma } = useQuery({
     ...portfolioQueries.sigma(currency, accountId),
-    enabled: live != null && symbols.length > 0, // a year of bars: not ahead of the prices
+    enabled: bookIn && symbols.length > 0, // a year of bars: not ahead of the prices
   });
+
+  // The bad-day loss of RISK, options included: one figure on both pages.
+  const riskLineQ = useQuery({
+    ...portfolioQueries.riskLine(accountId),
+    enabled: bookIn && (symbols.length > 0 || (data?.options?.length ?? 0) > 0),
+  });
+  const decorate = riskLineQ.isFetched;
+  // Each row is tinted by where its sector sits on MKT → ROT (Leading /
+  // Improving / Weakening / Lagging). The tint describes the sector, not the
+  // position, and its palette has no green/red — P&L keeps those.
+  const rrg = useSectorQuadrants(decorate);
+  // Shares of which a part is kept for the loan payments.
+  const kept = useReserveKept(accountId, bookIn && symbols.length > 0);
+  const reserveUnread = useReserveUnread(accountId, sellCtx != null);
+  const openCash = useOpenCash();
+  const badDay = riskLineQ.data?.latest;
+  const lotBadDay = useMemo(() => {
+    const r = riskLineQ.data;
+    if (!r?.latest) return undefined;
+    return {
+      date: r.latest.date,
+      book: r.latest.cvar,
+      lots: Object.fromEntries((r.lots ?? []).map((l) => [l.id, l])),
+    };
+  }, [riskLineQ.data]);
 
   // XD / earnings / split after the symbol — the CAL feed's COMPANY events of
   // the holdings (backend/calendar_feed.py); nothing stored here.
@@ -698,18 +381,19 @@ export function OpenPositionsTab({
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }, []);
-  const { data: calEvents } = useQuery({
+  const { data: calEvents, error: calError } = useQuery({
     queryKey: ["port-corporate-marks", calToday],
-    queryFn: async (): Promise<CompanyEventLike[]> => {
+    queryFn: async ({ signal }): Promise<CompanyEventLike[]> => {
       const end = new Date(`${calToday}T00:00:00`);
       end.setDate(end.getDate() + Math.max(...Object.values(MARK_HORIZON)));
       const endStr = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
-      const r = await fetch(`/api/calendar?start=${calToday}&end=${endStr}`);
-      if (!r.ok) return [];
-      const d = (await r.json()) as { events?: CompanyEventLike[] };
+      const d = await apiGet<{ events?: CompanyEventLike[] }>(
+        `/api/calendar?start=${calToday}&end=${endStr}`,
+        signal
+      );
       return d.events ?? [];
     },
-    enabled: symbols.length > 0,
+    enabled: decorate && symbols.length > 0,
     staleTime: 15 * 60_000,
     refetchInterval: 30 * 60_000,
   });
@@ -726,7 +410,8 @@ export function OpenPositionsTab({
   }, [costRows]);
 
   const positions = data?.positions ?? NO_POSITIONS; // stable while loading — `?? []` re-ran the memos below every render
-  const thb_per_usd = data?.thb_per_usd ?? 33.5;
+  // The rate comes with the lots: without it there is no row to convert either.
+  const thb_per_usd = data?.thb_per_usd ?? Number.NaN;
   const { book: navParts, pct: navPct } = usePortfolioNav(accountId, currency);
   // Cash per account, for the account header lines. Same query the NAV hook
   // reads (one request), and a fund's own summary — never the personal one.
@@ -734,23 +419,58 @@ export function OpenPositionsTab({
     portfolioQueries.summary(currency, fundScopeOf(accountId))
   );
   const cashByAccount = useMemo(() => {
-    const map = new Map<string, { cash: number; reconciledAt: string | null }>();
+    const map = new Map<
+      string,
+      { cash: number; reconciledAt: string | null; subs?: Record<string, number> }
+    >();
     for (const a of (summaryRaw as Summary | undefined)?.accounts ?? []) {
       if (a.cash_base == null) continue;
-      map.set(a.account.id, { cash: a.cash_base, reconciledAt: a.cash_reconciled_at ?? null });
+      map.set(a.account.id, {
+        cash: a.cash_base,
+        reconciledAt: a.cash_reconciled_at ?? null,
+        subs: a.sub_cash?.balances,
+      });
     }
     return map;
   }, [summaryRaw]);
+  // The open options, per account and for the scope — the summary's own figures (book
+  // engine), like the OPT of PORT's top bar. The stock rows never hold them.
+  const optionsByAccount = useMemo(() => {
+    const map = new Map<string, { count: number; mv: number; unreal: number }>();
+    for (const a of (summaryRaw as Summary | undefined)?.accounts ?? []) {
+      if (!a.options_open_count) continue;
+      map.set(a.account.id, {
+        count: a.options_open_count,
+        mv: a.options_mv_base,
+        unreal: a.options_unrealized_base,
+      });
+    }
+    return map;
+  }, [summaryRaw]);
+  const hasOptions = (data?.options ?? []).length > 0;
+  /** Unrealized P&L of the scope's options; null = there are some, not known yet. */
+  const optionsUnreal = !hasOptions
+    ? 0
+    : isBookScope(accountId)
+      ? ((summaryRaw as Summary | undefined)?.total_options_unrealized_base ?? null)
+      : (optionsByAccount.get(accountId)?.unreal ?? null);
   // The one refresh button of PORT's desktop header: positions and book totals.
   const refreshBook = () => {
     load();
     void reloadSummary();
   };
   const csym = currency === "THB" ? "฿" : "$";
+  // The option rows show the server's own converted figures, so their sign is that of the
+  // answer on screen: for a moment after `y` it is still the other currency's.
+  const optCcy: "THB" | "USD" = (data?.book?.base_currency ?? currency) === "USD" ? "USD" : "THB";
+  const optSym = optCcy === "THB" ? "฿" : "$";
 
   // Portfolio taken over for management: returns start at the transfer-date
   // fair value; the previous owner's loss before that is memo, shown apart.
-  const { data: takeover } = useQuery(portfolioQueries.takeover(currency, accountId));
+  const { data: takeover } = useQuery({
+    ...portfolioQueries.takeover(currency, accountId),
+    enabled: bookIn,
+  });
   const takeoverMemo = useMemo(() => {
     if (!takeover?.lots.length) return null;
     const byId = new Map(positions.map((p) => [p.id, p]));
@@ -863,6 +583,12 @@ export function OpenPositionsTab({
 
   const merged = useMemo(() => mergePositions(positions), [positions]);
   const subPorts = useMemo(() => subPortsIn(positions), [positions]);
+  // An option sits under its stock when the same account holds it, else in the
+  // rows above the stocks' headings (ui/option-pairing.ts).
+  const optionPlaces = useMemo(() => pairOptions(merged, data?.options ?? []), [merged, data]);
+  const [optionsShut, setOptionsShut] = useState(false);
+  const hasAlone = optionPlaces.alone.length > 0;
+  const showAlone = hasAlone && !optionsShut;
 
   const filtered = useMemo(() => {
     if (!filter.trim()) return merged;
@@ -930,12 +656,16 @@ export function OpenPositionsTab({
     [groups, anyLive, rowLive]
   );
 
-  const totalUnreal = positions.reduce((a, p) => {
+  const stocksUnreal = positions.reduce((a, p) => {
     if (p.unrealized_pnl_base != null) return a + p.unrealized_pnl_base;
     if (currency === "THB") return a + (p.unrealized_pnl_thb ?? 0);
     if (posCcy(p) === "USD" || posCcy(p) === "USDT") return a + (p.unrealized_pnl ?? 0);
     return a + (p.unrealized_pnl ?? 0) / thb_per_usd;
   }, 0);
+  const totalUnreal = optionsUnreal == null ? null : stocksUnreal + optionsUnreal;
+  const signedBase = (v: number) => `${v >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(v))}`;
+  /** The options of an account header; none while the rows are filtered. */
+  const optionsOf = (accId: string) => (filter.trim() ? undefined : optionsByAccount.get(accId));
   /** Today's P&L for one position in the display currency, or null when its
    *  market has printed no regular-session move yet. */
   const dayPnlOf = (p: Trade): number | null => dayPnlBase(p, currency, thb_per_usd);
@@ -1009,8 +739,9 @@ export function OpenPositionsTab({
     sigma: 21,
     var: 18,
     pnl: 16,
-    closed: 9,
   } as const;
+  /** CLOSED ends the line. On a narrow window it is the moon alone. */
+  const CLOSED_SLOT = "shrink-0 min-w-[9ch] max-xl:min-w-[2ch]";
   const riskEmpty = (
     <>
       {slot(SLOT.sigma)}
@@ -1042,7 +773,10 @@ export function OpenPositionsTab({
             {amt(blk.sigma_pct)}
           </span>
         </span>
-        {!(withVar && blk.var_pct != null) && slot(SLOT.var)}
+        {/* Narrow: no empty slot, or it would push what follows in on the second line. */}
+        {!(withVar && blk.var_pct != null) && (
+          <span className="shrink-0 max-xl:hidden" style={{ minWidth: `${SLOT.var}ch` }} />
+        )}
         {withVar && blk.var_pct != null && (
           <span
             className="shrink-0"
@@ -1203,6 +937,8 @@ export function OpenPositionsTab({
           }),
       },
     ];
+    if (kept.has(p.yf_symbol ?? ""))
+      actions.push({ id: "reserve", label: "RESERVE", tone: "sec", run: () => openCash("") });
     if (onOpenThesis)
       actions.push({
         id: "thesis",
@@ -1241,6 +977,7 @@ export function OpenPositionsTab({
       key: p.rowKey,
       symbol: p.symbol,
       lots: p.lots.length,
+      reserved: kept.get(p.yf_symbol ?? "")?.percent ?? null,
       qty: fmtQty(p.total_volume),
       last: curNative != null ? `${csym}${fmtPx(curNative)}` : null,
       pnl,
@@ -1254,6 +991,7 @@ export function OpenPositionsTab({
     ? []
     : orderedGroups.map(([gk, rows]) => {
         const st = statsOf(rows);
+        const opt = optionsOf(rows[0]?.account_id ?? "");
         const sections = subPortSections(rows);
         const toggle = (k: string) => () => setCollapsed((c) => ({ ...c, [k]: !c[k] }));
         return {
@@ -1262,7 +1000,7 @@ export function OpenPositionsTab({
           color: GROUP_COLORS[gk] ?? colors.accent,
           count: rows.length,
           mv: st.mv,
-          pnl: st.pnl,
+          pnl: st.pnl + (opt?.unreal ?? 0),
           day: mobileDay(rows),
           collapsed: !!collapsed[gk],
           onToggle: toggle(gk),
@@ -1301,7 +1039,7 @@ export function OpenPositionsTab({
                 column as wide as the controls' column keeps them centred. */}
       {!bookRowSlot && <div className="max-md:hidden" />}
       <div
-        className={`flex min-w-0 flex-wrap items-center gap-x-4 whitespace-nowrap md:justify-center ${bookRowSlot ? "flex-1" : ""}`}
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 whitespace-nowrap ${bookRowSlot ? "flex-1 xl:justify-center" : "md:justify-center"}`}
       >
         {saved && (
           <span
@@ -1310,6 +1048,15 @@ export function OpenPositionsTab({
           >
             PRICES {priceTime(saved.asOf)}
             {loading ? " · updating" : ""}
+          </span>
+        )}
+        {calError && !calEvents && (
+          <span
+            role="alert"
+            className="text-bb-down-soft"
+            title={`The calendar could not be read (${errorText(calError)}): the XD, earnings and split marks beside the symbols are missing.`}
+          >
+            XD DATES NOT READ
           </span>
         )}
         {navParts && navParts.nav > 0 && (
@@ -1329,7 +1076,7 @@ export function OpenPositionsTab({
         )}
         {hasDayData && (
           <span>
-            Today{" "}
+            Today{hasOptions && <span className="text-[8px]"> stocks</span>}{" "}
             <span className="font-bold" style={{ color: pnlColor(totalDayPnl) }}>
               {totalDayPnl >= 0 ? "+" : "-"}
               {csym}
@@ -1367,21 +1114,33 @@ export function OpenPositionsTab({
             const hit = breached(day, t.var_pct);
             const amt = (pct: number | null) =>
               pct == null ? "—" : `${csym}${fmtAmt((pct / 100) * day.prior)}`;
+            // Still being computed: wait, rather than show the smaller figure first.
+            const own = badDay?.cvar_thb;
+            if (own == null && riskLineQ.isPending && !hit) return null;
+            const ownShown = own == null ? null : thbOnScreen(own, currency, data?.thb_per_usd);
+            const ownAmt = ownShown == null ? null : `${csym}${fmtAmt(ownShown)}`;
             return (
               <span
                 style={{ color: colors.textSecondary }}
-                title={`Whole book, one day, on ${t.obs} days to ${sigma.as_of ?? "?"} (EWMA λ ${sigma.lambda}).\nσ — an ordinary day: ±${t.sigma_pct?.toFixed(2)}% = ±${amt(t.sigma_pct)} (price only).\nVaR95 — on 19 days out of 20 the loss stays under ${t.var_pct?.toFixed(2)}% = ${amt(t.var_pct)}.\nCVaR95 — the average loss on the 20th day: ${t.cvar_pct?.toFixed(2)}%.\nAll three stand on the value and weights at the last close — fixed for the day.\nVaR and CVaR include currency moves; options are not in these figures.${t.coverage_pct < 99.5 ? `\nCovers ${t.coverage_pct.toFixed(0)}% of the value.` : ""}`}
+                title={`${ownAmt ? `CVaR95 ${ownAmt} = ${((badDay?.cvar ?? 0) * 100).toFixed(2)}% of NAV: the average loss of the worst 5% of days, for the stocks and options held at the close of ${badDay?.date}. Every option is priced again in each of the 250 days, so a bought one never loses more than it is worth. The same figure as RISK.\n\n` : ""}Stocks only, the lines today's P&L is compared with — one day, on ${t.obs} days to ${sigma.as_of ?? "?"} (EWMA λ ${sigma.lambda}).\nσ — an ordinary day: ±${t.sigma_pct?.toFixed(2)}% = ±${amt(t.sigma_pct)} (price only).\nVaR95 — on 19 days out of 20 the loss stays under ${t.var_pct?.toFixed(2)}% = ${amt(t.var_pct)}.\nCVaR95 of the stocks alone — the average loss on the 20th day: ${t.cvar_pct?.toFixed(2)}% = ${amt(t.cvar_pct)}.\nThey stand on the value and weights at the last close — fixed for the day.\nVaR and CVaR include currency moves; options are not in these figures.${t.coverage_pct < 99.5 ? `\nCovers ${t.coverage_pct.toFixed(0)}% of the value.` : ""}`}
               >
-                CVaR95{" "}
+                CVaR95{!ownAmt && <span className="text-[8px]"> stocks</span>}{" "}
                 <span className="font-bold" style={{ color: colors.text }}>
-                  {amt(t.cvar_pct)}
+                  {ownAmt ?? amt(t.cvar_pct)}
                 </span>
+                {ownAmt && <span className="ml-1 text-[8px]">{badDay?.date.slice(5)}</span>}
                 {hit && <span className="font-bold ml-1 text-red-500">VaR95 PASSED</span>}
               </span>
             );
           })()}
-        {totalUnreal !== 0 && (
-          <span>
+        {totalUnreal != null && totalUnreal !== 0 && (
+          <span
+            title={
+              hasOptions
+                ? `Stocks ${signedBase(stocksUnreal)} · options ${signedBase(optionsUnreal ?? 0)}`
+                : undefined
+            }
+          >
             Unreal{" "}
             <span className="font-bold" style={{ color: pnlColor(totalUnreal) }}>
               {csym}
@@ -1515,27 +1274,28 @@ export function OpenPositionsTab({
         </div>
       )}
 
-      {/* Derivatives first, outside the scroll box: the riskiest lines of the
-          book stay in sight however far the stock table is scrolled. */}
+      {/* The exposure line first, outside the scroll box: what the whole book
+          carries stays in sight however far the stock table is scrolled. */}
       {isMobile ? (
         <MobileOptionsLine
           lots={data?.options ?? []}
-          deltaNotional={data?.book?.option_totals.delta_notional}
-          pct={navPct}
+          leverage={data?.book?.leverage}
           onOpen={onOpenOptions}
         />
       ) : (
-        <DerivativesSection
+        <OptionsBlock
           lots={data?.options ?? []}
-          totals={data?.book?.option_totals}
-          colors={colors}
+          hasRows={hasAlone}
+          collapsed={optionsShut}
+          onToggle={() => setOptionsShut((c) => !c)}
+          book={data?.book}
           pct={navPct}
           onOpenOptions={onOpenOptions}
         />
       )}
 
       {/* Scrollable positions zone */}
-      {positions.length === 0 && !loading ? (
+      {positions.length === 0 && !loading && (isMobile || !hasAlone) ? (
         <div className="py-8 text-center text-[10px]" style={{ color: colors.textSecondary }}>
           No open positions{isBookScope(accountId) ? "" : " for this account"}
         </div>
@@ -1559,6 +1319,18 @@ export function OpenPositionsTab({
               {/* One header for every account — repeating it under each group
                 header cost a row per account and said nothing new. */}
               <thead>
+                {showAlone && (
+                  <AloneOptionRows
+                    lots={optionPlaces.alone}
+                    cols={displayCols}
+                    sessions={premarketData?.underlyings}
+                    pct={navPct}
+                    badDay={lotBadDay}
+                    sym={optSym}
+                    thbToBase={(v) => thbOnScreen(v, optCcy, data?.thb_per_usd)}
+                    onOpenOptions={onOpenOptions}
+                  />
+                )}
                 <tr
                   style={{
                     background: "#0a0a0a",
@@ -1571,7 +1343,7 @@ export function OpenPositionsTab({
                   {displayCols.map((h, i) => (
                     <th
                       key={h}
-                      className={`whitespace-nowrap text-[7px] font-bold tracking-wider border-b ${NUMERIC_COLS.has(h) ? "text-right" : "text-left"} ${pinFirst && i === 0 ? `sticky left-0 ${SYMBOL_PAD}` : "px-2"}`}
+                      className={`whitespace-nowrap text-[7px] font-bold tracking-wider border-b ${NUMERIC_COLS.has(h) ? "text-right" : "text-left"} ${pinFirst && i === 0 ? `sticky left-0 ${SYMBOL_PAD}` : "px-2 max-xl:px-1"}`}
                       style={{
                         color: colors.textSecondary,
                         borderColor: colors.border,
@@ -1587,8 +1359,10 @@ export function OpenPositionsTab({
               {orderedGroups.map(([gk, groupPositions]: [string, MergedPosition[]], gi: number) => {
                 const groupColor = GROUP_COLORS[gk] ?? colors.accent;
                 const isCollapsed = !!collapsed[gk];
-                const { pnl: groupPnl, cost: groupCost, mv: groupMv } = statsOf(groupPositions);
+                const { pnl: stockPnl, cost: groupCost, mv: groupMv } = statsOf(groupPositions);
                 const acctId = groupPositions[0]?.account_id ?? "";
+                const groupOpt = optionsOf(acctId);
+                const groupPnl = stockPnl + (groupOpt?.unreal ?? 0);
                 const groupDebt = takeoverDebt.get(acctId);
                 const groupCash = cashByAccount.get(acctId);
                 const sections = subPortSections(groupPositions);
@@ -1633,11 +1407,11 @@ export function OpenPositionsTab({
                           borderLeftColor: groupColor,
                         }}
                       >
-                        {/* flex-wrap: wider than the screen (125% zoom, a phone) the
-                          figures go onto a second line instead of running past
-                          the right edge — that is where P&L and CLOSED were lost. */}
+                        {/* Name │ figures │ P&L. Only the figures wrap (125% zoom, a
+                          portrait screen): their second line starts under the first
+                          one's, and the P&L stays at the top right of every account. */}
                         <div
-                          className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-0.5 text-[9px] whitespace-nowrap tabular-nums"
+                          className="flex items-baseline gap-x-3 py-0.5 text-[9px] whitespace-nowrap tabular-nums max-xl:gap-x-2"
                           style={{
                             position: "sticky",
                             left: 12,
@@ -1664,89 +1438,105 @@ export function OpenPositionsTab({
                               {gk.toUpperCase()}
                             </span>
                           </span>
-                          {dayCell(groupPositions, groupSigma, true)}
-                          <span
-                            className="shrink-0 text-right"
-                            style={{ color: colors.textSecondary, minWidth: `${SLOT.count}ch` }}
-                          >
-                            {groupPositions.length}
-                          </span>
-                          {/* MV next to the weight because the weight is computed
+                          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5 max-xl:gap-x-2">
+                            {dayCell(groupPositions, groupSigma, true)}
+                            <span
+                              className="shrink-0 text-right"
+                              style={{ color: colors.textSecondary, minWidth: `${SLOT.count}ch` }}
+                            >
+                              {groupPositions.length}
+                            </span>
+                            {/* MV next to the weight because the weight is computed
                             from IT, not from cost. Two accounts that paid ฿1.0M and
                             ฿1.85M can carry the same weight today. */}
-                          <span
-                            className="shrink-0"
-                            style={{ color: colors.textSecondary, minWidth: `${SLOT.mv}ch` }}
-                            title="Market value today ÷ NAV of the selected scope — weight is what you hold TODAY, not what you paid for it"
-                          >
-                            MV{" "}
-                            <span style={{ color: colors.text }}>
-                              {csym}
-                              {fmtAmt(groupMv)}
-                            </span>
-                            {navPct(groupMv) != null && (
-                              <span className="ml-1 font-bold" style={{ color: colors.text }}>
-                                {fmtWeight(navPct(groupMv))}
-                              </span>
-                            )}
-                          </span>
-                          <span
-                            className="shrink-0"
-                            style={{ color: colors.textSecondary, minWidth: `${SLOT.cost}ch` }}
-                            title="What this account paid for the positions it still holds"
-                          >
-                            COST {csym}
-                            {fmtAmt(groupCost)}
-                          </span>
-                          {!groupCash && slot(SLOT.cash)}
-                          {groupCash && (
                             <span
                               className="shrink-0"
-                              style={{ color: colors.textSecondary, minWidth: `${SLOT.cash}ch` }}
-                              title={`Idle cash of this account ÷ NAV of the selected scope. Derived from the trade log (deposits + realized + dividends − cost of what is still open), so fees, tax and margin interest that were never recorded are missing from it. ${groupCash.reconciledAt ? `Reconciled against the broker on ${groupCash.reconciledAt}.` : "Never reconciled against the broker — an estimate (≈). PORTFOLIO → CASH → RECONCILE."}`}
+                              style={{ color: colors.textSecondary, minWidth: `${SLOT.mv}ch` }}
+                              title="Market value of the stocks today ÷ NAV of the selected scope (options: OPT on this line) — weight is what you hold TODAY, not what you paid for it"
                             >
-                              CASH{" "}
-                              <span style={{ color: groupCash.cash < 0 ? "#ef4444" : colors.text }}>
-                                {!groupCash.reconciledAt && "≈"}
-                                {groupCash.cash < 0 && "-"}
+                              MV{" "}
+                              <span style={{ color: colors.text }}>
                                 {csym}
-                                {fmtAmt(Math.abs(groupCash.cash))}
+                                {fmtAmt(groupMv)}
                               </span>
-                              {navPct(groupCash.cash) != null && (
-                                <span className="ml-1" style={{ color: colors.text }}>
-                                  {fmtWeight(navPct(groupCash.cash))}
+                              {navPct(groupMv) != null && (
+                                <span className="ml-1 font-bold" style={{ color: colors.text }}>
+                                  {fmtWeight(navPct(groupMv))}
                                 </span>
                               )}
                             </span>
-                          )}
-                          {filter.trim() ? riskEmpty : riskLine(groupPositions, groupSigma, true)}
-                          {groupDebt && (
                             <span
-                              style={{ color: colors.textSecondary }}
-                              title={`Taken over ${groupDebt.date} at a loss (${groupDebt.subs.join(", ")}). The loss before takeover (${csym}${fmtAmt(groupDebt.inherited)}) is this book's debt until its own P&L since then pays it back: realized on every trade closed there + unrealized on what it holds now. Recovered so far ${groupDebt.recovered >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(groupDebt.recovered))}. Disappears at zero; comes back if the book falls under water again.`}
+                              className="shrink-0"
+                              style={{ color: colors.textSecondary, minWidth: `${SLOT.cost}ch` }}
+                              title="What this account paid for the positions it still holds"
                             >
-                              TAKEOVER DEBT{" "}
-                              <span
-                                className="font-bold"
-                                style={{ color: pnlColor(groupDebt.debt) }}
-                              >
-                                -{csym}
-                                {fmtAmt(Math.abs(groupDebt.debt))}
-                              </span>
-                              <span className="ml-1">
-                                {fmtWeight(
-                                  (Math.max(0, groupDebt.recovered) /
-                                    Math.abs(groupDebt.inherited)) *
-                                    100
-                                )}{" "}
-                                repaid
-                              </span>
+                              COST {csym}
+                              {fmtAmt(groupCost)}
                             </span>
-                          )}
+                            {!groupCash && slot(SLOT.cash)}
+                            {groupCash && (
+                              <span
+                                className="shrink-0"
+                                style={{ color: colors.textSecondary, minWidth: `${SLOT.cash}ch` }}
+                                title={`Idle cash of this account ÷ NAV of the selected scope. Derived from the trade log (deposits + realized + dividends − cost of what is still open), so fees, tax and margin interest that were never recorded are missing from it. ${groupCash.reconciledAt ? `Reconciled against the broker on ${groupCash.reconciledAt}.` : "Never reconciled against the broker — an estimate (≈). PORTFOLIO → CASH → RECONCILE."}`}
+                              >
+                                CASH{" "}
+                                <span
+                                  style={{ color: groupCash.cash < 0 ? "#ef4444" : colors.text }}
+                                >
+                                  {!groupCash.reconciledAt && "≈"}
+                                  {groupCash.cash < 0 && "-"}
+                                  {csym}
+                                  {fmtAmt(Math.abs(groupCash.cash))}
+                                </span>
+                                {navPct(groupCash.cash) != null && (
+                                  <span className="ml-1" style={{ color: colors.text }}>
+                                    {fmtWeight(navPct(groupCash.cash))}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {filter.trim() ? riskEmpty : riskLine(groupPositions, groupSigma, true)}
+                            {groupOpt && (
+                              <span
+                                className="shrink-0 text-bb-text-sec"
+                                title={`${groupOpt.count} open option lot(s) of this account: market value ÷ NAV. In UNREAL, not in MV, COST, TODAY, σ or VaR95 — those are the stocks.`}
+                              >
+                                OPT{" "}
+                                <span className="text-bb-text">
+                                  {csym}
+                                  {fmtAmt(groupOpt.mv)} {fmtWeight(navPct(groupOpt.mv))}
+                                </span>
+                              </span>
+                            )}
+                            {groupDebt && (
+                              <span
+                                style={{ color: colors.textSecondary }}
+                                title={`Taken over ${groupDebt.date} at a loss (${groupDebt.subs.join(", ")}). The loss before takeover (${csym}${fmtAmt(groupDebt.inherited)}) is this book's debt until its own P&L since then pays it back: realized on every trade closed there + unrealized on what it holds now. Recovered so far ${groupDebt.recovered >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(groupDebt.recovered))}. Disappears at zero; comes back if the book falls under water again.`}
+                              >
+                                TAKEOVER DEBT{" "}
+                                <span
+                                  className="font-bold"
+                                  style={{ color: pnlColor(groupDebt.debt) }}
+                                >
+                                  -{csym}
+                                  {fmtAmt(Math.abs(groupDebt.debt))}
+                                </span>
+                                <span className="ml-1">
+                                  {fmtWeight(
+                                    (Math.max(0, groupDebt.recovered) /
+                                      Math.abs(groupDebt.inherited)) *
+                                      100
+                                  )}{" "}
+                                  repaid
+                                </span>
+                              </span>
+                            )}
+                          </div>
                           <span
-                            className="ml-auto shrink-0 text-right font-bold"
+                            className="shrink-0 text-right font-bold"
                             style={{ color: pnlColor(groupPnl), minWidth: `${SLOT.pnl}ch` }}
-                            title="Unrealized P&L of this account"
+                            title={`Unrealized P&L of this account${groupOpt ? `: stocks ${signedBase(stockPnl)} · options ${signedBase(groupOpt.unreal)}` : ""}`}
                           >
                             <span
                               className="mr-1 text-[8px] font-normal tracking-wider"
@@ -1758,15 +1548,15 @@ export function OpenPositionsTab({
                               ? `${groupPnl >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(groupPnl))}`
                               : "—"}
                           </span>
-                          {!groupShut && slot(SLOT.closed)}
+                          {!groupShut && <span className={CLOSED_SLOT} />}
                           {groupShut && (
                             <span
-                              className="shrink-0 inline-flex items-center gap-1 font-bold tracking-wider"
-                              style={{ color: "#9ca3af", minWidth: `${SLOT.closed}ch` }}
+                              className={`${CLOSED_SLOT} inline-flex items-center gap-1 font-bold tracking-wider`}
+                              style={{ color: "#9ca3af" }}
                               title="No market this account trades on is open now — its rows are dimmed and it sits under the accounts still trading. A row that closed 2σ or more from an ordinary day stays lit."
                             >
                               <SessionGlyph state="CLOSED" />
-                              CLOSED
+                              <span className="max-xl:hidden">CLOSED</span>
                             </span>
                           )}
                         </div>
@@ -1781,6 +1571,7 @@ export function OpenPositionsTab({
                         const secCollapsed = sections.length > 1 && !!collapsed[secKey];
                         const sec = sections.length > 1 ? statsOf(section.rows) : null;
                         const secColor = subPortColor(section.sub, subPorts, "#555");
+                        const secCash = groupCash?.subs?.[section.sub];
                         const secDebt = subTakeoverDebt.get(
                           `${section.rows[0]?.account_id ?? ""}::${section.sub}`
                         );
@@ -1827,7 +1618,7 @@ export function OpenPositionsTab({
                                     inside the name slot, so every figure below
                                     lines up with the account's. */}
                                   <div
-                                    className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] whitespace-nowrap tabular-nums"
+                                    className="flex items-baseline gap-x-3 text-[9px] whitespace-nowrap tabular-nums max-xl:gap-x-2"
                                     style={{
                                       position: "sticky",
                                       left: 12,
@@ -1848,83 +1639,105 @@ export function OpenPositionsTab({
                                         {section.sub || "NO SUB-PORT"}
                                       </span>
                                     </span>
-                                    {dayCell(
-                                      section.rows,
-                                      sigma?.sub_ports[
-                                        `${section.rows[0]?.account_id ?? ""}::${section.sub}`
-                                      ],
-                                      false
-                                    )}
-                                    <span
-                                      className="shrink-0 text-right"
-                                      style={{
-                                        color: colors.textSecondary,
-                                        minWidth: `${SLOT.count}ch`,
-                                      }}
-                                    >
-                                      {section.rows.length}
-                                    </span>
-                                    <span
-                                      className="shrink-0"
-                                      style={{
-                                        color: colors.textSecondary,
-                                        minWidth: `${SLOT.mv}ch`,
-                                      }}
-                                    >
-                                      MV{" "}
-                                      <span style={{ color: colors.text }}>
-                                        {csym}
-                                        {fmtAmt(sec.mv)}
+                                    <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5 max-xl:gap-x-2">
+                                      {dayCell(
+                                        section.rows,
+                                        sigma?.sub_ports[
+                                          `${section.rows[0]?.account_id ?? ""}::${section.sub}`
+                                        ],
+                                        false
+                                      )}
+                                      <span
+                                        className="shrink-0 text-right"
+                                        style={{
+                                          color: colors.textSecondary,
+                                          minWidth: `${SLOT.count}ch`,
+                                        }}
+                                      >
+                                        {section.rows.length}
                                       </span>
-                                      {navPct(sec.mv) != null && (
-                                        <span className="ml-1" style={{ color: colors.text }}>
-                                          {fmtWeight(navPct(sec.mv))}
+                                      <span
+                                        className="shrink-0"
+                                        style={{
+                                          color: colors.textSecondary,
+                                          minWidth: `${SLOT.mv}ch`,
+                                        }}
+                                      >
+                                        MV{" "}
+                                        <span style={{ color: colors.text }}>
+                                          {csym}
+                                          {fmtAmt(sec.mv)}
+                                        </span>
+                                        {navPct(sec.mv) != null && (
+                                          <span className="ml-1" style={{ color: colors.text }}>
+                                            {fmtWeight(navPct(sec.mv))}
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span
+                                        className="shrink-0"
+                                        style={{
+                                          color: colors.textSecondary,
+                                          minWidth: `${SLOT.cost}ch`,
+                                        }}
+                                      >
+                                        COST {csym}
+                                        {fmtAmt(sec.cost)}
+                                      </span>
+                                      {/* Known once each sub-account's balance was typed
+                                        in CASH → Adjust cash. */}
+                                      {secCash === undefined ? (
+                                        slot(SLOT.cash)
+                                      ) : (
+                                        <span
+                                          className="shrink-0 text-bb-text-sec"
+                                          style={{ minWidth: `${SLOT.cash}ch` }}
+                                          title="Cash of this sub-account: the balance last typed in CASH → Adjust cash, moved by its trades, tagged deposits and dividends since."
+                                        >
+                                          CASH{" "}
+                                          <span
+                                            className={
+                                              secCash < 0 ? "text-bb-down-soft" : "text-bb-text"
+                                            }
+                                          >
+                                            {secCash < 0 && "-"}
+                                            {csym}
+                                            {fmtAmt(Math.abs(secCash))}
+                                          </span>
                                         </span>
                                       )}
-                                    </span>
-                                    <span
-                                      className="shrink-0"
-                                      style={{
-                                        color: colors.textSecondary,
-                                        minWidth: `${SLOT.cost}ch`,
-                                      }}
-                                    >
-                                      COST {csym}
-                                      {fmtAmt(sec.cost)}
-                                    </span>
-                                    {/* cash belongs to the account → empty slot */}
-                                    {slot(SLOT.cash)}
-                                    {filter.trim()
-                                      ? riskEmpty
-                                      : riskLine(
-                                          section.rows,
-                                          sigma?.sub_ports[
-                                            `${section.rows[0]?.account_id ?? ""}::${section.sub}`
-                                          ],
-                                          false
-                                        )}
-                                    {secDebt && (
-                                      <span
-                                        style={{ color: colors.textSecondary }}
-                                        title={`Sub-port ${section.sub} taken over ${secDebt.date} at a loss of ${csym}${fmtAmt(Math.abs(secDebt.inherited))}. Recovered so far ${secDebt.recovered >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(secDebt.recovered))} (realized since + unrealized now).`}
-                                      >
-                                        TAKEOVER DEBT{" "}
-                                        <span style={{ color: pnlColor(secDebt.debt) }}>
-                                          -{csym}
-                                          {fmtAmt(Math.abs(secDebt.debt))}
+                                      {filter.trim()
+                                        ? riskEmpty
+                                        : riskLine(
+                                            section.rows,
+                                            sigma?.sub_ports[
+                                              `${section.rows[0]?.account_id ?? ""}::${section.sub}`
+                                            ],
+                                            false
+                                          )}
+                                      {secDebt && (
+                                        <span
+                                          style={{ color: colors.textSecondary }}
+                                          title={`Sub-port ${section.sub} taken over ${secDebt.date} at a loss of ${csym}${fmtAmt(Math.abs(secDebt.inherited))}. Recovered so far ${secDebt.recovered >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(secDebt.recovered))} (realized since + unrealized now).`}
+                                        >
+                                          TAKEOVER DEBT{" "}
+                                          <span style={{ color: pnlColor(secDebt.debt) }}>
+                                            -{csym}
+                                            {fmtAmt(Math.abs(secDebt.debt))}
+                                          </span>
+                                          <span className="ml-1">
+                                            {fmtWeight(
+                                              (Math.max(0, secDebt.recovered) /
+                                                Math.abs(secDebt.inherited)) *
+                                                100
+                                            )}{" "}
+                                            repaid
+                                          </span>
                                         </span>
-                                        <span className="ml-1">
-                                          {fmtWeight(
-                                            (Math.max(0, secDebt.recovered) /
-                                              Math.abs(secDebt.inherited)) *
-                                              100
-                                          )}{" "}
-                                          repaid
-                                        </span>
-                                      </span>
-                                    )}
+                                      )}
+                                    </div>
                                     <span
-                                      className="ml-auto shrink-0 text-right font-bold"
+                                      className="shrink-0 text-right font-bold"
                                       style={{
                                         color: pnlColor(sec.pnl),
                                         minWidth: `${SLOT.pnl}ch`,
@@ -1935,7 +1748,7 @@ export function OpenPositionsTab({
                                         ? `${sec.pnl >= 0 ? "+" : "-"}${csym}${fmtAmt(Math.abs(sec.pnl))}`
                                         : "—"}
                                     </span>
-                                    {slot(SLOT.closed)}
+                                    <span className={CLOSED_SLOT} />
                                   </div>
                                 </td>
                               </tr>
@@ -1957,8 +1770,10 @@ export function OpenPositionsTab({
                                   p.price_stoploss != null ? toBase(p.price_stoploss, acc) : null;
                                 const hasMultiLots = p.lots.length > 1;
                                 const lotKey = p.rowKey;
+                                const pairedOptions = optionPlaces.paired.get(p.rowKey);
                                 const lotsExpanded = !!expandedLots[lotKey];
                                 const thesis = theses[p.symbol.toUpperCase()];
+                                const keptPart = kept.get(p.yf_symbol ?? "");
                                 const pxText = (n: number) => `${sym}${fmtPx(toBase(n, acc))}`;
                                 const transferHint = transferCostHint(p.lots, pxText, fmtQty);
                                 const rowSigma = p.yf_symbol
@@ -2043,6 +1858,19 @@ export function OpenPositionsTab({
                                             {subPortLabel(p)}
                                           </span>
                                         )}
+                                      {keptPart && (
+                                        <button
+                                          type="button"
+                                          className="text-[8px] font-bold text-bb-blue"
+                                          title={`฿${fmtAmt(keptPart.amount)} of your ${p.symbol} (${fmtQty(keptPart.units)} units, over every account) is in the reserve for loan payments. ${fmtQty(keptPart.unitsLeft)} units are not. Click: PORT → CASH → Reserve`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openCash("");
+                                          }}
+                                        >
+                                          RSV {keptPart.percent}%
+                                        </button>
+                                      )}
                                       {(marksBySymbol.get(p.symbol.toUpperCase()) ?? []).map(
                                         (m: CorporateMark) => (
                                           <span
@@ -2114,13 +1942,11 @@ export function OpenPositionsTab({
                                     const px = ext.price;
                                     const pct = ext.pct;
                                     const label = ext.label;
-                                    const labelColor = SESSION_COLOR[label];
                                     const pxNative = toBase(px, acc);
                                     return (
                                       <span className="inline-flex items-center gap-1">
                                         <span
-                                          className="text-[7px] font-bold"
-                                          style={{ color: labelColor }}
+                                          className={`text-[7px] font-bold ${SESSION_CLASS[label]}`}
                                           title={`marketState: ${s.market_state ?? "?"}`}
                                         >
                                           {label}
@@ -2212,15 +2038,13 @@ export function OpenPositionsTab({
                                         : null;
                                       if (ext) {
                                         const extPnl = toBase(ext.change * p.volume, acc);
-                                        const extColor = SESSION_COLOR[ext.label];
                                         return (
                                           <span
                                             className="inline-flex items-center gap-1"
                                             title={`${ext.label}-market move — the regular session has not opened yet (last close ${p.day_session_date ?? "unknown"})`}
                                           >
                                             <span
-                                              className="text-[7px] font-bold"
-                                              style={{ color: extColor }}
+                                              className={`text-[7px] font-bold ${SESSION_CLASS[ext.label]}`}
                                             >
                                               {ext.label}
                                             </span>
@@ -2368,7 +2192,7 @@ export function OpenPositionsTab({
                                         ) : (
                                           <td
                                             key={col}
-                                            className={`px-2 py-0.5 whitespace-nowrap ${NUMERIC_COLS.has(col) ? "text-right" : ""}`}
+                                            className={`px-2 max-xl:px-1 py-0.5 whitespace-nowrap ${NUMERIC_COLS.has(col) ? "text-right" : ""}`}
                                           >
                                             {cellMap[col]}
                                           </td>
@@ -2531,6 +2355,23 @@ export function OpenPositionsTab({
                                           </tr>
                                         );
                                       })}
+                                    {pairedOptions && (
+                                      <PairedOptionRows
+                                        lots={pairedOptions}
+                                        cols={displayCols}
+                                        sym={optSym}
+                                        toBase={(v, ccy) =>
+                                          toBaseCcy(v, ccy as NativeCurrency, optCcy, thb_per_usd)
+                                        }
+                                        pct={navPct}
+                                        exposure={data?.book?.exposure.find(
+                                          (e) => e.key === exposureKey(p)
+                                        )}
+                                        badDay={lotBadDay}
+                                        thbToBase={(v) => thbOnScreen(v, optCcy, data?.thb_per_usd)}
+                                        onOpenOptions={onOpenOptions}
+                                      />
+                                    )}
                                   </React.Fragment>
                                 );
                               })}
@@ -2550,6 +2391,8 @@ export function OpenPositionsTab({
           target={sellCtx.target}
           avgEntry={sellCtx.avgEntry}
           allLots={sellCtx.allLots}
+          kept={kept.get(sellCtx.target.yf_symbol ?? "")}
+          reserveUnread={reserveUnread}
           colors={colors}
           onClose={() => setSellCtx(null)}
           onSold={load}

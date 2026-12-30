@@ -21,8 +21,11 @@ custom bundle (`verify="path"`, REQUESTS_CA_BUNDLE) keeps requests' own path.
 
 from __future__ import annotations
 
+import logging
 import ssl
 import threading
+
+logger = logging.getLogger("http_tls")
 
 _ctx: ssl.SSLContext | None = None
 _ctx_lock = threading.Lock()
@@ -49,7 +52,7 @@ def install() -> bool:
     orig_build = getattr(HTTPAdapter, "build_connection_pool_key_attributes", None)
     orig_verify = getattr(HTTPAdapter, "cert_verify", None)
     if orig_build is None or orig_verify is None:
-        print("[http_tls] not installed: HTTPAdapter hooks not found")
+        logger.warning("not installed: HTTPAdapter hooks not found")
         return False
     if getattr(orig_build, "_shared_tls", False):
         return True

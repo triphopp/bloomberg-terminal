@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PORT → RISK → สรุป: every TRADE GUARD / MARGIN alert not yet acknowledged,
+ * PORT → RISK: every TRADE GUARD / MARGIN alert not yet acknowledged,
  * one row per condition (rule × symbol). Since 2026-11-30 a condition pops on
  * every view only for its first few events (lib/guard-inbox.ts); this list is
  * where all of them — loud or quiet — are read and acknowledged, and the RISK
@@ -13,33 +13,47 @@
 
 import { useMemo } from "react";
 
-import { describeGuard, headlineOf, nextStepOf, riskTargetOf } from "../../../alerts/guard-alert";
+import { describeGuard, headlineOf, nextStepOf } from "../../../alerts/guard-alert";
 import { type AlertEvent, useAlertEvents } from "../../../hooks/useAlertRules";
+import { errorText } from "../../../lib/api";
 import { GUARD_POPUP_LIMIT, guardBadge, guardConditions } from "../../../lib/guard-inbox";
 import type { Colors } from "../helpers";
 
 const LEVEL_COLOR = { RED: "#FF4444", YELLOW: "#FFB300", INFO: "#FF6600" } as const;
 
 export function useGuardInbox() {
-  const { events, ackEvents, isLoading } = useAlertEvents({ acked: false, limit: 300 });
+  const { events, ackEvents, isLoading, error } = useAlertEvents({ acked: false, limit: 300 });
   const guard = useMemo(
     () => events.filter((e) => e.ruleId.startsWith("guard:") || e.ruleId.startsWith("margin:")),
     [events]
   );
   const rows = useMemo(() => guardConditions(guard), [guard]);
   const badge = useMemo(() => guardBadge(guard), [guard]);
-  return { rows, badge, ackEvents, isLoading };
+  return { rows, badge, ackEvents, isLoading, error };
 }
 
-/** Count after the RISK tab label, coloured by the worst open condition. */
-export function GuardInboxBadge({ count, level }: ReturnType<typeof guardBadge>) {
+/** Count after the RISK tab label, coloured by the worst open condition; `?` = not read. */
+export function GuardInboxBadge({
+  count,
+  level,
+  error,
+}: ReturnType<typeof guardBadge> & { error?: Error | null }) {
+  if (!count && error)
+    return (
+      <span
+        className="ml-1 text-[9px] font-bold text-bb-warn"
+        title={`Alerts could not be read — ${errorText(error)}`}
+      >
+        ?
+      </span>
+    );
   if (!count || !level) return null;
   const bg = level === "RED" ? "#7f1d1d" : "#78350f";
   const fg = level === "RED" ? "#fecaca" : "#fde68a";
   return (
     <span
       className="text-[8px] px-1 ml-1 font-bold align-middle"
-      title={`${count} การแจ้งเตือน RISK ที่ยังไม่รับทราบ`}
+      title={`${count} RISK alerts not acknowledged`}
       style={{ background: bg, color: fg }}
     >
       {count}
@@ -58,25 +72,25 @@ const when = (iso: string) => {
   });
 };
 
-export function GuardInboxPanel({
-  colors,
-  onOpen,
-}: {
-  colors: Colors;
-  /** Switch to the RISK page where the event is acted on. */
-  onOpen: (target: "summary" | "rebalance") => void;
-}) {
-  const { rows, ackEvents } = useGuardInbox();
-  if (!rows.length) return null;
+export function GuardInboxPanel({ colors }: { colors: Colors }) {
+  const { rows, ackEvents, error } = useGuardInbox();
+  const unread = error && (
+    <div role="alert" className="pb-1 font-mono text-[10px] text-bb-down-soft">
+      Alerts could not be read — {errorText(error)}
+      {rows.length > 0 && ". What is below is the last answer."}
+    </div>
+  );
+  if (!rows.length) return unread;
   const allIds = rows.flatMap((r) => r.ids);
   const quiet = rows.filter((r) => r.quiet).length;
 
   return (
     <div className="font-mono">
+      {unread}
       <div className="flex items-baseline gap-3 pb-1 text-[9px]">
         <span className="text-bb-text-sec">
-          แจ้งเตือนที่ยังไม่กดรับทราบ {rows.length}
-          {quiet > 0 && ` · ${quiet} เรื่องเลิกเด้งแล้ว (ครบ ${GUARD_POPUP_LIMIT} ครั้ง)`}
+          UNACKNOWLEDGED ALERTS {rows.length}
+          {quiet > 0 && ` · ${quiet} no longer pop up (shown ${GUARD_POPUP_LIMIT} times)`}
         </span>
         <button
           type="button"
@@ -84,13 +98,12 @@ export function GuardInboxPanel({
           disabled={ackEvents.isPending}
           onClick={() => ackEvents.mutate(allIds)}
         >
-          รับทราบทั้งหมด
+          ACK ALL
         </button>
       </div>
       <div className="max-h-56 overflow-y-auto">
         {rows.map((r) => {
           const e = r.latest as AlertEvent;
-          const target = riskTargetOf(e);
           const step = nextStepOf(e);
           return (
             <div
@@ -106,7 +119,7 @@ export function GuardInboxPanel({
                 <span style={{ color: colors.textSecondary }}>
                   {" · "}
                   {when(e.firedAt)}
-                  {r.quiet && " · เงียบ"}
+                  {r.quiet && " · quiet"}
                 </span>
                 {step && (
                   <div className="truncate" style={{ color: colors.textSecondary }} title={step}>
@@ -115,15 +128,6 @@ export function GuardInboxPanel({
                 )}
               </span>
               <span className="flex gap-2 whitespace-nowrap">
-                {target === "rebalance" && (
-                  <button
-                    type="button"
-                    className="text-bb-accent hover:opacity-80"
-                    onClick={() => onOpen("rebalance")}
-                  >
-                    ปรับสัดส่วน →
-                  </button>
-                )}
                 <button
                   type="button"
                   className="font-bold hover:opacity-80"
@@ -131,7 +135,7 @@ export function GuardInboxPanel({
                   disabled={ackEvents.isPending}
                   onClick={() => ackEvents.mutate(r.ids)}
                 >
-                  รับทราบ
+                  ACK
                 </button>
               </span>
             </div>

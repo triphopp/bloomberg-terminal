@@ -6,6 +6,7 @@ Endpoints:
   GET /api/allocation/layers  — raw scores per layer (for debugging)
   GET /api/allocation/history — historical signals from SQLite
 """
+import logging
 import json
 import threading
 import time
@@ -22,6 +23,8 @@ from analytics.confluence import compute_confluence
 from config import FRED_CSV_URL, FRED_JSON_URL, FRED_API_KEY
 from db import get_db
 from sources import market_data
+
+logger = logging.getLogger("allocation")
 
 router = APIRouter(prefix="/api/allocation", tags=["allocation"])
 
@@ -62,7 +65,8 @@ def _fetch_prices(symbol: str, period: str = "2y") -> list[float]:
             return []
         closes = df["Close"].dropna().tolist()
         return [float(x) for x in closes]
-    except Exception:
+    except Exception as exc:
+        logger.warning("prices %s: %s", symbol, exc)
         return []
 
 
@@ -71,7 +75,8 @@ def _fetch_shares_outstanding(symbol: str) -> float | None:
     try:
         info = market_data.get_info(symbol)
         return info.get("sharesOutstanding")
-    except Exception:
+    except Exception as exc:
+        logger.warning("shares outstanding %s: %s", symbol, exc)
         return None
 
 
@@ -95,8 +100,8 @@ def get_signal():
     # Store signal in SQLite (async fire-and-forget, don't block response)
     try:
         _store_signal(result)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("signal not stored: %s", exc)
 
     result["timestamp"] = datetime.utcnow().isoformat() + "Z"
     return result

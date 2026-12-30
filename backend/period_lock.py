@@ -37,10 +37,14 @@ as it is rather than re-pricing it.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 from typing import Iterable, Optional
 
 import ledger
+from absent import warn_unless_absent
+
+logger = logging.getLogger("period_lock")
 
 CODE = "PERIOD_LOCKED"
 
@@ -65,7 +69,8 @@ def closed_through(conn, account_id: Optional[str]) -> Optional[str]:
     try:
         row = conn.execute("SELECT closed_through FROM v_period_lock WHERE account_id = ?",
                            (account_id,)).fetchone()
-    except sqlite3.OperationalError:          # a DB without the ledger layer
+    except sqlite3.OperationalError as exc:  # a DB without the ledger layer
+        warn_unless_absent(logger, exc, "period lock %s, read as open", account_id)
         return None
     return (row[0] if row else None) or None
 
@@ -327,7 +332,8 @@ def raise_correction_flag(conn) -> bool:
         return False
     try:
         conn.execute("UPDATE _period_correction SET active = 1")
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "correction flag not raised")
         return False
     return True
 
@@ -335,8 +341,8 @@ def raise_correction_flag(conn) -> bool:
 def lower_correction_flag(conn) -> None:
     try:
         conn.execute("UPDATE _period_correction SET active = 0")
-    except sqlite3.OperationalError:
-        pass
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "correction flag not lowered")
 
 
 def is_lock_error(exc: BaseException) -> bool:

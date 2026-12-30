@@ -106,12 +106,14 @@ export function useAlertRules() {
     staleTime: 60_000,
   });
 
+  // error-ok: AlertPickerDialog shows it (mutate's own onError)
   const createRule = useMutation({
     mutationFn: (body: CreateAlertRuleInput): Promise<AlertRuleWithWarnings> =>
       apiSend<AlertRuleWithWarnings>("/api/alerts/rules", "POST", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: RULES_KEY }),
   });
 
+  // error-ok: AlertsOnSymbolSubmenu shows it
   const patchRule = useMutation({
     mutationFn: ({
       id,
@@ -121,6 +123,7 @@ export function useAlertRules() {
     onSuccess: () => qc.invalidateQueries({ queryKey: RULES_KEY }),
   });
 
+  // error-ok: AlertsOnSymbolSubmenu shows it
   const deleteRule = useMutation({
     mutationFn: (id: string) => apiSend(`/api/alerts/rules/${encodeURIComponent(id)}`, "DELETE"),
     onSuccess: () => qc.invalidateQueries({ queryKey: RULES_KEY }),
@@ -175,9 +178,11 @@ export function useAlertEvents(opts: { limit?: number; acked?: boolean; ruleId?:
   });
 
   const ackEvents = useMutation({
+    meta: { failed: "The alert was not acknowledged" },
     mutationFn: (ids: number[]) => apiSend("/api/alerts/events/ack", "POST", { ids }),
     onSuccess: () => qc.invalidateQueries({ queryKey: EVENTS_KEY }),
   });
 
-  return { events: query.data ?? [], isLoading: query.isLoading, ackEvents };
+  // `error`: an empty list with it is "not known", not "no alerts".
+  return { events: query.data ?? [], isLoading: query.isLoading, error: query.error, ackEvents };
 }

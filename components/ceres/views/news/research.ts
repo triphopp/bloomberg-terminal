@@ -28,6 +28,74 @@ export function surveyDay(iso: string | null): string {
   });
 }
 
+/** The two lines of BofA's Cash Rule as its survey prints them ("buy … when cash at or above
+ *  5.0%; sell when cash at or below 4.0%"). They are BofA's: change them only when BofA does. */
+export const CASH_LINES = { low: 4, high: 5 };
+
+/** What each side of those lines means for the money that could still go into stocks. */
+export const CASH_BANDS = [
+  {
+    word: "Low",
+    range: `${CASH_LINES.low}% or less`,
+    means: "Nearly all invested. Little left to buy with if prices fall.",
+  },
+  {
+    word: "Normal",
+    range: `${CASH_LINES.low} to ${CASH_LINES.high}%`,
+    means: "Says nothing either way.",
+  },
+  {
+    word: "High",
+    range: `${CASH_LINES.high}% or more`,
+    means: "Worried and holding back. Much money that could return to stocks.",
+  },
+];
+
+/** The band a cash level is in, as an index of `CASH_BANDS`. */
+export function cashBand(value: number): number {
+  return value <= CASH_LINES.low ? 0 : value >= CASH_LINES.high ? 2 : 1;
+}
+
+/** What the move since the survey before says. The last figure is a comparison, never a line. */
+export function cashMove(value: number, prev: number | null): string | null {
+  if (prev === null) return null;
+  if (value === prev) return "Same as last survey.";
+  return value < prev
+    ? "Less cash than last survey: they put more to work."
+    : "More cash than last survey: they pulled some back.";
+}
+
+/** What a BofA figure says, in one word. Cash: the band of BofA's Cash Rule.
+ *  Bull & Bear: BofA acts only under 2 and over 8. */
+export function pressWord(id: "cash" | "bull_bear", value: number): string {
+  if (id === "cash") return CASH_BANDS[cashBand(value)].word;
+  return value < 2 ? "Fear side" : value > 8 ? "Greed side" : "Neutral";
+}
+
+interface PressRow {
+  id: "cash" | "bull_bear";
+  state: "confirmed" | "single" | "disagree" | "none";
+  value: number | null;
+  values: number[];
+  day: string | null;
+  age_days: number | null;
+  old: boolean;
+}
+
+/** How far the figure can be trusted, and how fresh it is: always with its day. */
+export function pressStatus(r: PressRow): string {
+  if (r.state === "none" || !r.day) return "No recent report";
+  const day = surveyDay(r.day).replace(/ \d{4}$/, "");
+  const fresh = r.old
+    ? `${r.age_days} days old · ${day}`
+    : `${r.id === "cash" ? "Latest survey" : "Latest note"} · ${day}`;
+  if (r.value !== null) return fresh;
+  const printed = r.values.map(fmtSurvey).join(" or ");
+  return r.state === "disagree"
+    ? `Reports disagree · ${printed} · ${day}`
+    : `Not confirmed · one outlet says ${printed} · ${day}`;
+}
+
 /** Consecutive rows that share a group, in order. */
 export function byGroup<R extends { group: string }>(rows: R[]): { group: string; rows: R[] }[] {
   const out: { group: string; rows: R[] }[] = [];

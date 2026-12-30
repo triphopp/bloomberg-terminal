@@ -2,6 +2,7 @@
 Portfolio research, transactions, backtest — extracted from main.py.
 """
 import json
+import logging
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -28,6 +29,8 @@ from config import (
     CLAUDE_MAX_TOKENS,
 )
 from db import get_db, compute_holdings
+
+logger = logging.getLogger("portfolio")
 
 router = APIRouter()
 
@@ -198,7 +201,7 @@ def _find_relevant_sources(symbol: str, max_total_chars: int = 10_000) -> list[d
                 "char_count":    len(body),
             })
         except Exception as exc:
-            print(f"[sources] {path.name}: {exc}")
+            logger.warning(f"sources: {path.name}: {exc}")
 
     # Newest first
     candidates.sort(key=lambda x: x["original_date"], reverse=True)
@@ -263,7 +266,7 @@ def _save_research_note(
         filename = f"{safe_symbol}-KO-Research-{safe_date}.md"
         note_path = (research_dir / filename).resolve()
         if research_dir.resolve() not in note_path.parents:
-            print(f"[research] Rejected unsafe note path: {note_path}")
+            logger.warning(f"research: Rejected unsafe note path: {note_path}")
             return
 
         # Build sources citation block
@@ -291,9 +294,9 @@ tags: [research, condition-killers, {symbol.lower()}]
 
 """
         note_path.write_text(header + content, encoding="utf-8")
-        print(f"[research] Saved note: {note_path}")
+        logger.info(f"research: Saved note: {note_path}")
     except Exception as exc:
-        print(f"[research] Failed to save note: {exc}")
+        logger.warning(f"research: Failed to save note: {exc}")
 
 
 # ── Pydantic models ──────────────────────────────────────────────────────────
@@ -634,7 +637,8 @@ def db_backtest(benchmark: str = Query(default="SPY")):
                 return sym, {}
             return sym, {str(d.date()): float(row["Close"])
                          for d, row in hist.iterrows()}
-        except Exception:
+        except Exception as exc:
+            logger.warning("history %s: %s", sym, exc)
             return sym, {}
 
     with ThreadPoolExecutor(max_workers=8) as exe:

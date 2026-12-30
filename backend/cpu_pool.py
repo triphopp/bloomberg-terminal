@@ -26,12 +26,15 @@ worker) left up to two of them behind, ~180 MB each (2026-12-04).
 from __future__ import annotations
 
 import atexit
+import logging
 import multiprocessing
 import os
 import threading
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any, Callable, TypeVar
+
+logger = logging.getLogger("cpu_pool")
 
 T = TypeVar("T")
 
@@ -84,7 +87,7 @@ def run(fn: Callable[..., T], *args: Any, timeout: float = 120) -> T:
     try:
         return _get_pool().submit(fn, *args).result(timeout=timeout)
     except BrokenProcessPool:
-        print(f"[cpu_pool] pool broken running {getattr(fn, '__name__', fn)} — rebuilt; ran inline")
+        logger.warning(f"pool broken running {getattr(fn, '__name__', fn)} — rebuilt; ran inline")
         _reset()
         return fn(*args)
 

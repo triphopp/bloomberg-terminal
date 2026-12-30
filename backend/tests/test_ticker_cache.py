@@ -261,3 +261,48 @@ def test_shutdown_joins_the_threads_it_started():
     tk._shutdown()
     assert not any(t.is_alive() for t in tk._threads if t.name == "ticker-test-join")
     tk._stopping.clear()  # other tests still need to start threads
+
+
+def _row(label, value, change=1.0, pct=0.5):
+    return {"label": label, "value": value, "change": change, "pct": pct, "type": "index", "_rank": 0}
+
+
+def _fetchers(monkeypatch, indices=(), fx=(), regime=None):
+    monkeypatch.setattr(tk, "_fetch_indices", lambda: list(indices))
+    monkeypatch.setattr(tk, "_fetch_commodities_and_vix", lambda: [])
+    monkeypatch.setattr(tk, "_fetch_fx", lambda: list(fx))
+    monkeypatch.setattr(tk, "_fetch_regime", lambda: regime)
+    monkeypatch.setattr(tk, "_fetch_fear_greed", lambda: None)
+    monkeypatch.setattr(tk, "_fetch_alerts", lambda: [])
+
+
+def test_one_nan_does_not_refuse_the_whole_strip(monkeypatch, caplog):
+    """2026-12-28: a blank Close made one change NaN and /api/ticker answered 500."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    nan, inf = float("nan"), float("inf")
+    _fetchers(
+        monkeypatch,
+        indices=[_row("SPX", 6000.0), _row("NDX", nan)],
+        fx=[_row("USD/JPY", 150.0, change=nan, pct=inf)],
+        regime={"label": "REGIME", "value": None, "type": "regime", "regime_score": nan},
+    )
+    app = FastAPI()
+    app.include_router(tk.router)
+    answer = TestClient(app).get("/api/ticker")
+
+    assert answer.status_code == 200
+    rows = {r["label"]: r for r in answer.json()["items"]}
+    assert list(rows) == ["SPX", "USD/JPY", "REGIME"]  # no value = no row
+    assert rows["SPX"]["change"] == 1.0
+    assert rows["USD/JPY"]["value"] == 150.0
+    assert rows["USD/JPY"]["change"] is None and rows["USD/JPY"]["pct"] is None
+    assert rows["REGIME"]["regime_score"] is None
+    assert "NDX" in caplog.text and "USD/JPY" in caplog.text
+
+
+def test_a_build_of_nothing_but_nan_is_degraded(monkeypatch):
+    _fetchers(monkeypatch, indices=[_row("SPX", float("nan"))])
+    payload, degraded = tk._build_ticker()
+    assert degraded and payload["items"] == []

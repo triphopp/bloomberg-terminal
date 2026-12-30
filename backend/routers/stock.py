@@ -3,6 +3,7 @@ Stock-related endpoints — search, quote, history, financials, analyst, etc.
 Extracted from main.py as part of the FastAPI router refactoring.
 """
 import asyncio
+import logging
 import math
 import re
 from datetime import date, datetime
@@ -30,6 +31,7 @@ import valuation_history
 _DETAIL_TTL = 3600  # 1 hour — financials, events, SEC filings
 
 router = APIRouter()
+logger = logging.getLogger("stock")
 
 # ── Module-level cache ────────────────────────────────────────────────────────
 _stock_cache = TTLCache(ttl=STOCK_CACHE_TTL, maxsize=500)
@@ -54,8 +56,8 @@ def _get_df(ticker: Any, *attrs: str) -> Any:
             df = getattr(ticker, attr, None)
             if df is not None and not df.empty:
                 return df
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("statement %s: %s", attr, exc)
     return None
 
 
@@ -307,7 +309,8 @@ def _probe_bk(cand: str) -> dict | None:
         return cached or None
     try:
         probe = _normalise_search(market_data.search(cand, max_results=3))
-    except Exception:
+    except Exception as exc:
+        logger.warning("probe %s: %s", cand, exc)
         return None
     exact = next((r for r in probe if r["symbol"].upper() == cand), None)
     _probe_cache.set(cand, exact or False)
@@ -343,7 +346,7 @@ def _search_upstream(q: str) -> list[dict]:
             _search_last_good.set(q, result)
             return result
     except Exception as exc:
-        print(f"[search/yf] {q}: {exc}")
+        logger.warning("search/yf %s: %s", q, exc)
 
     # yf.Search swallows some bad replies as "no quotes" — one direct REST call
     # decides whether this is a real empty answer or an outage.
@@ -364,7 +367,7 @@ def _search_upstream(q: str) -> list[dict]:
             _search_last_good.set(q, result)
         return result
     except Exception as exc:
-        print(f"[search/http] {q}: {exc}")
+        logger.warning("search/http %s: %s", q, exc)
 
     if answered:
         return _add_suffix_probes(q, [])
@@ -602,8 +605,8 @@ def get_stock_quality(symbol: str):
             if len(available) >= 4:
                 m_raw = -4.84 + sum(coeffs[k] * v for k, v in available.items())
                 m_score = round(m_raw, 3)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Beneish M-score: %s", exc)
 
         # M-Score to quality score: lower (more negative) = higher quality
         def _beneish_score(m: float | None) -> float:
@@ -739,8 +742,8 @@ def get_stock(symbol: str, period: str = "6mo"):
             info = ticker.info
             name = info.get("longName") or info.get("shortName") or symbol.upper()
             pe_ratio = info.get("trailingPE") or info.get("forwardPE")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("company info %s: %s", symbol, exc)
 
         # Historical OHLCV
         hist = ticker.history(period=period)
@@ -775,7 +778,7 @@ def get_stock(symbol: str, period: str = "6mo"):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[stock] {symbol}: {exc}")
+        logger.warning(f"{symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -793,7 +796,8 @@ def stock_sector(symbol: str):
     try:
         ticker = market_data.get_ticker(symbol)
         info = ticker.info or {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("sector %s: %s", symbol, exc)
         info = {}
     mapped = classify(
         symbol,
@@ -952,7 +956,8 @@ def _fill_short_history(symbol: str, hist: pd.DataFrame, yf_period: str,
     try:
         hourly = get_history(symbol, history_fallback.hourly_period(yf_period), "1h", ttl=300)
         rebuilt = history_fallback.rebuild(hourly, yf_interval)
-    except Exception:
+    except Exception as exc:
+        logger.warning("short history not filled %s: %s", symbol, exc)
         return hist, None
     if len(rebuilt) <= len(hist):
         return hist, None
@@ -1011,8 +1016,8 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
                 if quote.get("quoteDate") == hist.index[-1].date().isoformat():
                     raw = get_history(symbol, yf_period, yf_interval, ttl=ttl, auto_adjust=False)
                     hist = _recover_latest_daily_bar(hist, raw, quote)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("latest daily bar not recovered %s: %s", symbol, exc)
 
         # Yahoo sometimes sends a daily / weekly series cut to a bar or two
         # while the hourly one is whole (^SET.BK, 2026-12-10) — rebuild it.
@@ -1077,7 +1082,7 @@ def stock_history(symbol: str, period: str = "1y", interval: str = ""):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[history] {symbol}: {exc}")
+        logger.warning(f"history: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1125,7 +1130,7 @@ def stock_financials(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[financials] {symbol}: {exc}")
+        logger.warning(f"financials: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1151,7 +1156,7 @@ def stock_balance_sheet(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[balance-sheet] {symbol}: {exc}")
+        logger.warning(f"balance-sheet: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1177,7 +1182,8 @@ def _upcoming_dividend(ticker, paid: list[dict]) -> dict | None:
     """
     try:
         cal = ticker.calendar or {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("upcoming dividend: %s", exc)
         return None
     if not isinstance(cal, dict):  # older yfinance returned a DataFrame here
         return None
@@ -1261,7 +1267,7 @@ def stock_dividends(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[dividends] {symbol}: {exc}")
+        logger.warning(f"dividends: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1323,7 +1329,7 @@ def stock_analyst(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[analyst] {symbol}: {exc}")
+        logger.warning(f"analyst: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1371,7 +1377,7 @@ def stock_estimates(symbol: str):
             eh_list = []
             for period, row in eh.iterrows():
                 eh_list.append({
-                    "period":       str(period),
+                    "period":       str(period)[:10],  # a day; pandas adds 00:00:00
                     "epsEstimate":  _safe_float(row.get("epsEstimate")),
                     "epsActual":    _safe_float(row.get("epsActual")),
                     "epsDifference": _safe_float(row.get("epsDifference")),
@@ -1389,7 +1395,7 @@ def stock_estimates(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[estimates] {symbol}: {exc}")
+        logger.warning(f"estimates: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1473,7 +1479,7 @@ def stock_ownership(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[ownership] {symbol}: {exc}")
+        logger.warning(f"ownership: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1483,7 +1489,8 @@ def _calendar_next_earnings(ticker, today: date) -> dict | None:
     """Next report from ``Ticker.calendar``. Two dates = an unconfirmed window."""
     try:
         cal = ticker.calendar or {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("next earnings: %s", exc)
         return None
     days = sorted(
         d for d in (cal.get("Earnings Date") or [])
@@ -1548,7 +1555,7 @@ def stock_earnings_calendar(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[earnings-calendar] {symbol}: {exc}")
+        logger.warning(f"earnings-calendar: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1636,7 +1643,7 @@ def stock_pe_history(symbol: str):
                                         _get_df(ticker, "quarterly_balance_sheet"))
             fcf = valuation_history.fcf_steps(annual, quarterly, report_dates)
         except Exception as exc:  # noqa: BLE001 — optional layer
-            print(f"[pe-history] {symbol}: fcf skipped: {exc}")
+            logger.warning(f"pe-history: {symbol}: fcf skipped: {exc}")
 
         # One weekly 10Y series serves every symbol — cached on its own key.
         rates = _stock_cache.get("tnx:1wk:max", ttl=_DETAIL_TTL) or []
@@ -1650,7 +1657,7 @@ def stock_pe_history(symbol: str):
                             rates.append((_to_date(ts), y))
                     _stock_cache.set("tnx:1wk:max", rates)
             except Exception as exc:  # noqa: BLE001 — optional layer
-                print(f"[pe-history] {symbol}: 10Y skipped: {exc}")
+                logger.warning(f"pe-history: {symbol}: 10Y skipped: {exc}")
 
         history, bands = valuation_history.weekly_history(closes, steps, fcf, rates)
         stats = bands["pe"]
@@ -1669,7 +1676,7 @@ def stock_pe_history(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[pe-history] {symbol}: {exc}")
+        logger.warning(f"pe-history: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1703,7 +1710,7 @@ def stock_sec_filings(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[sec-filings] {symbol}: {exc}")
+        logger.warning(f"sec-filings: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1776,7 +1783,7 @@ def stock_ratios(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[ratios] {symbol}: {exc}")
+        logger.warning(f"ratios: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -1819,5 +1826,5 @@ def stock_management(symbol: str):
         # transient upstream limit as our own failure.
         raise
     except Exception as exc:
-        print(f"[management] {symbol}: {exc}")
+        logger.warning(f"management: {symbol}: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))

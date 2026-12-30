@@ -149,3 +149,55 @@ def test_lite_quote_has_every_lite_key_and_never_calls_fundamentals(monkeypatch)
     assert tuple(q) == ms.LITE_QUOTE_KEYS
     assert q["regularMarketPrice"] == 12.0 and q["marketState"] == "REGULAR"
     assert q["postMarketPrice"] is None  # present as null, so a client merge clears a stale value
+
+
+def _fast_info(monkeypatch, **fields):
+    from types import SimpleNamespace
+    from market_requests import MarketRequests
+    monkeypatch.setattr(ms, "market_requests", MarketRequests(workers=2))
+    monkeypatch.setattr(ms.market_data, "get_ticker",
+                        lambda sym: SimpleNamespace(fast_info=SimpleNamespace(**fields)))
+
+
+def test_a_blank_close_in_fast_info_is_no_price_not_nan(monkeypatch):
+    """yfinance hands out the last / second-last Close unchecked."""
+    _fast_info(monkeypatch, last_price=150.0, previous_close=float("nan"),
+               regular_market_previous_close=149.0)
+    fi = ms.fast_info_future("JPY=X").result(timeout=5)
+    assert (fi.last_price, fi.previous_close, fi.regular_market_previous_close) == (150.0, None, 149.0)
+
+
+def test_a_nan_last_price_is_an_unavailable_quote(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    _fast_info(monkeypatch, last_price=float("nan"), previous_close=149.0)
+    with pytest.raises(HTTPException) as failed:
+        ms.fast_info_future("JPY=X").result(timeout=5)
+    assert failed.value.status_code == 404
+
+
+def test_fx_takes_the_other_previous_close_when_one_is_blank(monkeypatch):
+    import routers.fx as fx
+    _fast_info(monkeypatch, last_price=150.0, previous_close=float("nan"),
+               regular_market_previous_close=149.0)
+    monkeypatch.setattr(fx, "get_symbol_list", lambda name: [{"id": "USDJPY", "symbol": "USDJPY=X"}])
+    fx._fx_cache.clear()
+    try:
+        row, = fx.fx_overview()["pairs"]
+    finally:
+        fx._fx_cache.clear()
+    assert (row["price"], row["prevClose"], row["change"]) == (150.0, 149.0, 1.0)
+
+
+def test_year_start_is_the_first_close_there_is(monkeypatch):
+    from types import SimpleNamespace
+    import pandas as pd
+    import routers.market as market
+    frame = pd.DataFrame({"Close": [float("nan"), 100.0, 120.0]})
+    monkeypatch.setattr(market.market_data, "get_ticker",
+                        lambda sym: SimpleNamespace(history=lambda **kw: frame))
+    market._ytd_cache.clear()
+    try:
+        assert market.compute_ytd("TXXX", 110.0) == 10.0
+    finally:
+        market._ytd_cache.clear()

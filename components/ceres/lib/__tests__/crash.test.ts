@@ -19,6 +19,12 @@ test("a chunk that no longer exists is a stale build: RELOAD, not RETRY", () => 
       .staleBuild,
     true
   );
+  assert.equal(
+    describeCrash(new Error("Failed to load chunk /_next/static/chunks/x.js from module 35595"))
+      .staleBuild,
+    true,
+    "Turbopack's wording"
+  );
   assert.match(describeCrash(named).hint, /RELOAD/);
 });
 

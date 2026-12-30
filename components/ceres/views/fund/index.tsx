@@ -21,6 +21,7 @@ import { OpenPositionsTab } from "../portfolio/tabs/OpenPositionsTab";
 import { RiskTab } from "../portfolio/tabs/RiskTab";
 import { TradeLogTab } from "../portfolio/tabs/TradeLogTab";
 import type { Summary } from "../portfolio/types";
+import { RateNote } from "../portfolio/ui/SummaryBar";
 import { DepositsPage } from "./DepositsPage";
 import { type Ccy, type FundDetail, type MembersView, displayRate, fundApi, num } from "./api";
 
@@ -211,6 +212,7 @@ export function FundView() {
         shown={shown}
         rate={rate}
       />
+      <RateNote summary={summary} />
       {shown !== base && (
         <div
           className="shrink-0 px-2 py-0.5 text-[10px] border-b"

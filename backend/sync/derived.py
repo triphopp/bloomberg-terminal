@@ -15,6 +15,7 @@ import sqlite3
 import uuid
 
 from .restore import _guarded
+from absent import warn_unless_absent
 
 logger = logging.getLogger("sync")
 
@@ -29,7 +30,8 @@ def rebuild_paper_positions(conn: sqlite3.Connection) -> int:
             JOIN paper_orders po ON pf.order_id = po.id
             ORDER BY pf.filled_at, pf.id
         """).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        warn_unless_absent(logger, exc, "paper positions not rebuilt")
         return 0  # paper tables not created on this device
 
     # (account_id, symbol) → {quantity, avg_cost, realized_pnl}

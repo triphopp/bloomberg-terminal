@@ -5,6 +5,7 @@ inputs and deterministic valuation outputs from ``analytics.dcf``.
 """
 from __future__ import annotations
 
+import logging
 import re
 from statistics import median, pstdev
 from typing import Any
@@ -13,9 +14,12 @@ import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+import latest_statements
 from analytics import dcf
 from cache import TTLCache
 from sources import market_data
+
+logger = logging.getLogger("dcf")
 
 router = APIRouter(prefix="/api/dcf")
 _inputs_cache = TTLCache(ttl=3600, maxsize=256)
@@ -42,33 +46,6 @@ def _clean_symbol(symbol: str) -> str:
     if not _SYMBOL.fullmatch(value):
         raise HTTPException(status_code=400, detail="Invalid symbol")
     return value
-
-
-def _frame(ticker: Any, *attrs: str) -> Any:
-    for attr in attrs:
-        try:
-            value = getattr(ticker, attr, None)
-            if value is not None and not value.empty:
-                return value.sort_index(axis=1, ascending=False)
-        except Exception:
-            continue
-    return None
-
-
-def _statement_value(frame: Any, names: tuple[str, ...], col: int = 0) -> tuple[float | None, str | None, str | None]:
-    if frame is None or col >= len(frame.columns):
-        return None, None, None
-    for name in names:
-        try:
-            if name not in frame.index:
-                continue
-            value = _safe(frame.loc[name, frame.columns[col]])
-            if value is not None:
-                date = pd.Timestamp(frame.columns[col]).date().isoformat()
-                return value, name, date
-        except Exception:
-            continue
-    return None, None, None
 
 
 def _history(frame: Any, names: tuple[str, ...], limit: int = 6) -> list[tuple[str, float]]:
@@ -115,8 +92,8 @@ def _latest_risk_free() -> tuple[float, str, str | None]:
             clean = close.dropna()
             if not clean.empty:
                 return float(clean.iloc[-1]) / 100, "market:^TNX", None
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("risk-free from ^TNX: %s", exc)
     return 0.04, "fallback", "10Y Treasury was unavailable; risk-free rate uses an explicit 4.0% fallback."
 
 
@@ -132,66 +109,89 @@ def _normalize_inputs(symbol: str) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Company data unavailable for {symbol}") from exc
 
-    income = _frame(ticker, "income_stmt", "financials")
-    cashflow = _frame(ticker, "cashflow", "cash_flow")
-    balance = _frame(ticker, "balance_sheet")
+    # The latest twelve months and the latest quarter, not the last fiscal year (latest_statements.py).
+    # The history figures below (growth, median margin, sales-to-capital) stay on whole years.
+    flows = latest_statements.Flows(ticker)
+    income, cashflow = flows.annual["income"], flows.annual["cashflow"]
+    balance = latest_statements.frame(ticker, "balance_sheet")
+    latest_balance = latest_statements.newest_balance(ticker)
     if income is None and cashflow is None and balance is None:
         raise HTTPException(status_code=422, detail=f"No financial statements available for {symbol}")
 
     lineage: list[dict[str, Any]] = []
     warnings: list[str] = []
 
-    def statement(key: str, frame: Any, names: tuple[str, ...], *, absolute: bool = False) -> float | None:
-        value, tag, period = _statement_value(frame, names)
+    def statement(key: str, source: str, names: tuple[str, ...], *, absolute: bool = False) -> float | None:
+        if source == "balance":
+            value, tag, period = latest_statements.value_of(latest_balance, names)
+            basis = "BALANCE"
+        else:
+            value, tag, period, basis = flows.value(source, names)
         if value is not None and absolute:
             value = abs(value)
-        lineage.append({"key": key, "value": value, "source": "yfinance statement",
+        lineage.append({"key": key, "value": value, "source": "yfinance statement", "basis": basis,
                         "tag": tag, "period": period, "status": "STATEMENT" if value is not None else "MISSING"})
         return value
 
-    revenue = statement("revenue", income, ("Total Revenue", "Operating Revenue"))
-    ebit = statement("ebit", income, ("Operating Income", "EBIT"))
-    pretax = statement("pretax_income", income, ("Pretax Income", "Income Before Tax"))
-    tax_provision = statement("tax_provision", income, ("Tax Provision", "Income Tax Expense"), absolute=True)
-    net_income = statement("net_income", income, ("Net Income", "Net Income Common Stockholders"))
-    interest = statement("interest_expense", income, ("Interest Expense", "Interest Expense Non Operating"), absolute=True)
+    revenue = statement("revenue", "income", ("Total Revenue", "Operating Revenue"))
+    ebit = statement("ebit", "income", ("Operating Income", "EBIT"))
+    pretax = statement("pretax_income", "income", ("Pretax Income", "Income Before Tax"))
+    tax_provision = statement("tax_provision", "income", ("Tax Provision", "Income Tax Expense"), absolute=True)
+    net_income = statement("net_income", "income", ("Net Income", "Net Income Common Stockholders"))
+    interest = statement("interest_expense", "income", ("Interest Expense", "Interest Expense Non Operating"), absolute=True)
     depreciation = statement(
-        "depreciation", cashflow,
+        "depreciation", "cashflow",
         ("Depreciation And Amortization", "Depreciation Amortization Depletion"), absolute=True,
     )
     capex = statement(
-        "capex", cashflow,
+        "capex", "cashflow",
         ("Capital Expenditure", "Capital Expenditures", "Purchase Of PPE", "Investments In Property Plant And Equipment"),
         absolute=True,
     )
     working_capital_cash = statement(
-        "change_in_working_capital_cash", cashflow,
+        "change_in_working_capital_cash", "cashflow",
         ("Change In Working Capital", "Change In Other Working Capital"),
     )
     change_nwc = -working_capital_cash if working_capital_cash is not None else 0.0
     if working_capital_cash is None:
         warnings.append("Change in non-cash working capital is unavailable and defaults to zero.")
 
-    free_cash_flow = statement("reported_free_cash_flow", cashflow, ("Free Cash Flow",))
-    issuance = statement("debt_issuance", cashflow, ("Issuance Of Debt", "Long Term Debt Issuance"), absolute=True)
-    repayment = statement("debt_repayment", cashflow, ("Repayment Of Debt", "Long Term Debt Payments"), absolute=True)
+    free_cash_flow = statement("reported_free_cash_flow", "cashflow", ("Free Cash Flow",))
+    issuance = statement("debt_issuance", "cashflow", ("Issuance Of Debt", "Long Term Debt Issuance"), absolute=True)
+    repayment = statement("debt_repayment", "cashflow", ("Repayment Of Debt", "Long Term Debt Payments"), absolute=True)
+    borrowed_ends = {row["key"]: row["period"] for row in lineage if row["key"] in ("debt_issuance", "debt_repayment")}
+    if issuance is not None and repayment is not None and len(set(borrowed_ends.values())) > 1:
+        # Yahoo's trailing column often lacks one of the two: borrowing of one year less the
+        # repayment of another is not a net figure.
+        warnings.append("New borrowing and repayments are known for different years only; the older one is left out.")
+        if borrowed_ends["debt_issuance"] < borrowed_ends["debt_repayment"]:
+            issuance = None
+        else:
+            repayment = None
     net_borrowing = (issuance or 0.0) - (repayment or 0.0) if issuance is not None or repayment is not None else None
-    dividends = statement("dividends", cashflow, ("Cash Dividends Paid", "Common Stock Dividend Paid"), absolute=True)
-    gains_sale = statement("gain_on_property_sale", cashflow, ("Gain Loss On Sale Of PPE", "Gain On Sale Of PPE"))
+    dividends = statement("dividends", "cashflow", ("Cash Dividends Paid", "Common Stock Dividend Paid"), absolute=True)
+    gains_sale = statement("gain_on_property_sale", "cashflow", ("Gain Loss On Sale Of PPE", "Gain On Sale Of PPE"))
 
     cash = statement(
-        "cash", balance,
+        "cash", "balance",
         ("Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents", "Cash Financial"),
         absolute=True,
     )
-    debt = statement("debt", balance, ("Total Debt",), absolute=True)
+    debt = statement("debt", "balance", ("Total Debt",), absolute=True)
+    quoted = latest_statements.quoted_totals(info, latest_statements.period_of(latest_balance))
+    if quoted:
+        cash, debt = quoted["cash"], quoted["debt"]
+        for row in lineage:
+            if row["key"] in ("cash", "debt"):
+                row.update(value=quoted[row["key"]], source="Yahoo most recent quarter", tag=None,
+                           period=quoted["end"], status="STATEMENT")
     book_equity = statement(
-        "book_equity", balance,
+        "book_equity", "balance",
         ("Stockholders Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"),
     )
-    invested_capital = statement("invested_capital", balance, ("Invested Capital",), absolute=True)
-    minority = statement("minority_interest", balance, ("Minority Interest", "Minority Interest In Balance Sheet"), absolute=True)
-    preferred = statement("preferred_stock", balance, ("Preferred Stock Equity", "Preferred Stock"), absolute=True)
+    invested_capital = statement("invested_capital", "balance", ("Invested Capital",), absolute=True)
+    minority = statement("minority_interest", "balance", ("Minority Interest", "Minority Interest In Balance Sheet"), absolute=True)
+    preferred = statement("preferred_stock", "balance", ("Preferred Stock Equity", "Preferred Stock"), absolute=True)
 
     revenue_history = _history(income, ("Total Revenue", "Operating Revenue"))
     ebit_history = _history(income, ("Operating Income", "EBIT"))

@@ -87,7 +87,7 @@ export function ExposureSubTab({ data, colors }: { data: StressResponse; colors:
         >
           MATURITY LADDER UNUSABLE —{" "}
           {e.ladder_completeness == null
-            ? "no maturity tags filed"
+            ? "no maturity tags filed, and no list of bonds with amounts"
             : `the filed buckets account for ${fmtPct(e.ladder_completeness, 0)} of total debt`}
           {e.ladder_stale && e.ladder_as_of ? ` · newest fact dated ${e.ladder_as_of}` : ""}.
           Refinancing terms are excluded; the bounded interest estimate still holds because it reads
@@ -96,7 +96,12 @@ export function ExposureSubTab({ data, colors }: { data: StressResponse; colors:
       )}
 
       <Section title="DEBT STRUCTURE" colors={colors}>
-        <Row label="Total debt" value={fmtB(e.debt.total)} note={e.debt.source} colors={colors} />
+        <Row
+          label="Total debt"
+          value={fmtB(e.debt.total)}
+          note={[e.debt.as_of, e.debt.source].filter(Boolean).join(" · ")}
+          colors={colors}
+        />
         <Row label="  Current" value={fmtB(e.debt.current)} colors={colors} />
         <Row label="  Long-term" value={fmtB(e.debt.long_term)} colors={colors} />
         <Row label="  Capital leases" value={fmtB(e.debt.capital_leases)} colors={colors} />
@@ -115,7 +120,9 @@ export function ExposureSubTab({ data, colors }: { data: StressResponse; colors:
               note={
                 row?.tag
                   ? `${row.end ?? ""} · ${row.tag.replace(/^LongTermDebtMaturitiesRepaymentsOfPrincipal/, "…")}`
-                  : "not filed"
+                  : e.ladder_source === "bonds"
+                    ? "no bond due"
+                    : "not filed"
               }
               colors={colors}
             />
@@ -127,7 +134,7 @@ export function ExposureSubTab({ data, colors }: { data: StressResponse; colors:
           value={fmtPct(e.ladder_completeness, 0)}
           note={
             e.ladder_usable
-              ? "how much of the debt the filing accounts for · PASS (gate 70%)"
+              ? `how much of the debt the ${e.ladder_source === "bonds" ? "bonds account" : "filing accounts"} for · PASS (gate 70%)`
               : "how much of the debt the filing accounts for · FAIL — see banner"
           }
           colors={colors}

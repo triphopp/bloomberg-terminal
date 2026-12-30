@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
 import type { SigmaPayload } from "./day-context";
 import type { Loans } from "./loan-view";
+import type { Reserve } from "./reserve-view";
 import type { OptionLot } from "./tabs/OptionsTab";
 import type { Trade } from "./types";
 
@@ -107,6 +108,19 @@ export const portfolioQueries = {
     staleTime: 5 * 60_000,
   }),
 
+  /** The jar the loan instalments are paid from. `months` null = until they are paid. */
+  reserve: (months: number | null) => ({
+    queryKey: ["portfolio", "reserve", months] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => {
+      const qs = months ? `?months=${months}` : "";
+      return apiGet<Reserve>(`/api/v2/portfolio/reserve${qs}`, signal);
+    },
+    staleTime: 60_000,
+    // Dividends asked for just now come a moment later.
+    refetchInterval: (q: { state: { data?: Reserve } }) =>
+      q.state.data?.reading.length ? 5_000 : (false as const),
+  }),
+
   subscriptions: () => ({
     queryKey: ["portfolio", "subscriptions"] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
@@ -158,7 +172,7 @@ export const portfolioQueries = {
   premarket: (accountId: string) => ({
     queryKey: ["portfolio", "premarket", accountId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      apiGet<{ quotes?: Record<string, unknown> }>(
+      apiGet<components["schemas"]["PremarketOut"]>(
         `/api/v2/portfolio/premarket${acctParam(accountId)}`,
         signal
       ),
@@ -185,6 +199,19 @@ export const portfolioQueries = {
         signal
       ),
     staleTime: 10 * 60_000,
+  }),
+
+  /** The risk line of a scope; RISK and the CVaR95 of POSITIONS read its latest day. */
+  riskLine: (accountId: string) => ({
+    queryKey: ["risk-line", accountId] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) =>
+      apiGet<components["schemas"]["RiskLineOut"]>(
+        `/api/v2/portfolio/risk/line?account_id=${encodeURIComponent(accountId || "all")}`,
+        signal
+      ),
+    // Short: the backend answers from its cache unless a price or an option delta moved.
+    staleTime: 60_000,
+    gcTime: 60 * 60_000,
   }),
 
   costOverrides: (accountId: string) => ({

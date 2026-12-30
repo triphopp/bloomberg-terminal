@@ -56,13 +56,15 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
-from typing import Iterable, Mapping, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from cache import TTLCache
 import account_scope
 import book_core
+import call_origin
 import option_contract
+import request_lane
 import risk_free
 from db import get_db
 from analytics.option_payoff import LegPricing
@@ -83,6 +85,22 @@ _spot_cache = TTLCache(ttl=60, maxsize=200)
 # expiry) — failures too, so a symbol Yahoo has no chain for is not asked again
 # on every PORT load.
 _american_cache = TTLCache(ttl=300, maxsize=200)
+
+#: A page gets what was read at most this long ago while it is read again behind
+#: (`quote_as_of` says when that was). Jobs and writes wait for the new reading.
+HELD_CHAIN_S = 3600
+HELD_SPOT_S = 900
+
+
+def _held(cache: TTLCache, key: str, load: Callable[[], Any], keep_s: float,
+          good: Callable[[Any], bool]) -> Any:
+    """The reading under `key`. Only a good one is served past its time, and a failed
+    pull never replaces it; with nothing good held the caller waits, one pull for all."""
+    if request_lane.reading():
+        old = cache.peek(key, ttl=keep_s)
+        if old is not None and good(old):
+            return cache.get_or_refresh(key, load, max_stale=keep_s, valid=good)
+    return cache.get_or_set(key, load)
 
 
 # ── row accessors ────────────────────────────────────────────────────────────
@@ -126,26 +144,29 @@ def underlying_spot(symbol: str) -> Optional[float]:
     sym = str(symbol or "").strip().upper()
     if not sym:
         return None
-    cached = _spot_cache.get(sym)
-    if cached is not None:
-        return cached
+    price = _held(_spot_cache, sym, lambda: _load_spot(sym), HELD_SPOT_S, lambda p: bool(p))
+    if price is None:
+        _spot_cache.delete(sym)       # a failure is asked again by the next reader
+    return price
+
+
+def _load_spot(sym: str) -> Optional[float]:
     try:
         info = market_data.get_fast_info(option_contract.yahoo_symbol(sym))
         price = getattr(info, "last_price", None) or getattr(info, "regular_market_price", None)
-    except Exception:
-        logger.debug("spot lookup failed for %s", sym, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 — the lot is held at cost
+        logger.warning("option book: no spot for %s: %s", sym, exc)
         price = None
     if not price or price <= 0:
         return None
-    price = float(price)
-    _spot_cache.set(sym, price)
-    return price
+    return float(price)
 
 
 def _chain_rows(underlying: str, expiry: str) -> dict:
     """`{(option_type, strike): {last, bid, ask, iv}}` for one expiry."""
     # One pull however many ask: /open-positions, /summary and the guard all start together.
-    table = _chain_cache.get_or_set(f"{underlying}|{expiry}", lambda: _load_chain_rows(underlying, expiry))
+    table = _held(_chain_cache, f"{underlying}|{expiry}",
+                  lambda: _load_chain_rows(underlying, expiry), HELD_CHAIN_S, bool)
     return table if table is not None else _load_chain_rows(underlying, expiry)
 
 
@@ -166,8 +187,8 @@ def _load_chain_rows(underlying: str, expiry: str) -> dict:
                         "ask": rec.get("ask"),
                         "iv": rec.get("impliedVolatility"),
                     }
-    except Exception:
-        logger.debug("option chain fetch failed for %s %s", underlying, expiry, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 — the lots of this expiry are held at cost
+        logger.warning("option book: no chain for %s %s: %s", underlying, expiry, exc)
     return table
 
 
@@ -175,7 +196,9 @@ def american_inputs(underlying: str, expiry: str) -> tuple[Optional[LegPricing],
     """The tree inputs and American IVs of one expiry — the ones the payoff's T+0
     line uses (`routers.options._payoff_market`). (None, {}, note) for an index
     option or when they cannot be had: the lot is then Black-Scholes."""
-    out = _american_cache.get_or_set(f"{underlying}|{expiry}", lambda: _load_american_inputs(underlying, expiry))
+    out = _held(_american_cache, f"{underlying}|{expiry}",
+                lambda: _load_american_inputs(underlying, expiry), HELD_CHAIN_S,
+                lambda o: o[2] is None)
     return out if out is not None else _load_american_inputs(underlying, expiry)
 
 
@@ -187,6 +210,12 @@ def _load_american_inputs(underlying: str, expiry: str) -> tuple[Optional[LegPri
     except Exception as exc:  # noqa: BLE001 — greeks fall back to Black-Scholes
         logger.debug("american inputs failed for %s %s", underlying, expiry, exc_info=True)
         return None, {}, f"{underlying} {expiry}: market inputs unavailable ({type(exc).__name__})"
+
+
+def _read_at(underlying: str, expiry: str) -> Optional[str]:
+    """When the chain a lot is marked from was read (UTC), None without one."""
+    ts = _chain_cache.stored_at(f"{underlying}|{expiry}")
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds") if ts else None
 
 
 # ── valuation ────────────────────────────────────────────────────────────────
@@ -220,10 +249,11 @@ def value_option_rows(
     # Every input is a network wait when its cache is cold (chain, spot, and for
     # the tree the chain again + dividends + short rate): ask for all at once.
     with ThreadPoolExecutor(max_workers=8) as pool:
-        chain_f = {pe: pool.submit(_chain_rows, *pe) for pe in pairs}
-        spot_f = {u: pool.submit(underlying_spot, u) for u in unders}
-        american_f = {pe: pool.submit(american_inputs, *pe) for pe in live if pe not in european}
-        rate_f = pool.submit(risk_free.continuous) if live else None
+        ask = call_origin.carry
+        chain_f = {pe: pool.submit(ask(_chain_rows), *pe) for pe in pairs}
+        spot_f = {u: pool.submit(ask(underlying_spot), u) for u in unders}
+        american_f = {pe: pool.submit(ask(american_inputs), *pe) for pe in live if pe not in european}
+        rate_f = pool.submit(ask(risk_free.continuous)) if live else None
     chains = {pe: f.result() for pe, f in chain_f.items()}
     spots: dict[str, Optional[float]] = {u: f.result() for u, f in spot_f.items()}
     american: dict[tuple[str, str], tuple] = {pe: f.result() for pe, f in american_f.items()}
@@ -270,6 +300,7 @@ def value_option_rows(
             "currency": lot["currency"],
             "multiplier": lot["multiplier"],
             "spot": spots.get(lot["underlying"]),
+            "quote_as_of": _read_at(lot["underlying"], lot["expiry"]),
             **priced,
         })
     return positions
@@ -302,6 +333,16 @@ def open_option_positions(
             params,
         ).fetchall()
     return value_option_rows(rows, base_currency, with_greeks=with_greeks)
+
+
+def open_underlyings(account_id: Optional[str] = None) -> list[str]:
+    """Tickers behind the open lots of a scope. Reads the database only."""
+    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
+    with get_db() as conn:
+        rows = conn.execute(
+            f"SELECT DISTINCT underlying FROM v_option_open_lots WHERE {_scope_sql}", _scope_params,
+        ).fetchall()
+    return sorted({str(r["underlying"] or "").strip().upper() for r in rows} - {""})
 
 
 def closed_option_positions(account_id: Optional[str] = None) -> list[dict]:

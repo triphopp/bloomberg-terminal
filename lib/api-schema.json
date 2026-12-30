@@ -1,6 +1,32 @@
 {
   "components": {
     "schemas": {
+      "AccountHeldOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "stocks": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "total": {
+            "$ref": "#/components/schemas/HeldOut"
+          }
+        },
+        "required": [
+          "stocks",
+          "options",
+          "total",
+          "account_id"
+        ],
+        "title": "AccountHeldOut",
+        "type": "object"
+      },
       "AccountStatOut": {
         "additionalProperties": false,
         "description": "One account. `*_base` is in the report currency, `*_native` in the account's own.",
@@ -121,6 +147,17 @@
             "title": "Pnl Native",
             "type": "number"
           },
+          "sub_cash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubCash"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until the balance of each sub-account was stated once"
+          },
           "total_dividends": {
             "title": "Total Dividends",
             "type": "number"
@@ -216,9 +253,85 @@
           "cash_adjustment_base",
           "cash_fx_base",
           "cash_reconciled_at",
-          "cash_opening_day"
+          "cash_opening_day",
+          "sub_cash"
         ],
         "title": "AccountStatOut",
+        "type": "object"
+      },
+      "AppError": {
+        "additionalProperties": false,
+        "description": "One problem of ours in logs/errors.jsonl, however often it happened.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first": {
+            "description": "first time in the window, this machine's clock",
+            "title": "First",
+            "type": "string"
+          },
+          "group": {
+            "description": "logger, our deepest frame and the exception, or the page's panel",
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last": {
+            "title": "Last",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "CRITICAL",
+              "ERROR",
+              "WARNING"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "level",
+          "count",
+          "first",
+          "last",
+          "message"
+        ],
+        "title": "AppError",
+        "type": "object"
+      },
+      "AppErrorsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/health/errors — newest problem first.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/AppError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "hours",
+          "errors"
+        ],
+        "title": "AppErrorsOut",
         "type": "object"
       },
       "BookExposureOut": {
@@ -322,6 +435,14 @@
       "BookTotalsOut": {
         "additionalProperties": false,
         "properties": {
+          "accounts": {
+            "description": "the same per account that holds something",
+            "items": {
+              "$ref": "#/components/schemas/AccountHeldOut"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
           "base_currency": {
             "title": "Base Currency",
             "type": "string"
@@ -344,6 +465,10 @@
           "gross": {
             "title": "Gross",
             "type": "number"
+          },
+          "held": {
+            "$ref": "#/components/schemas/HeldBookOut",
+            "description": "cost, value and P&L of what is held"
           },
           "leverage": {
             "anyOf": [
@@ -407,9 +532,255 @@
           "risk_nav",
           "exposure",
           "leverage",
-          "option_totals"
+          "option_totals",
+          "held",
+          "accounts"
         ],
         "title": "BookTotalsOut",
+        "type": "object"
+      },
+      "BreadthCount": {
+        "additionalProperties": false,
+        "properties": {
+          "down": {
+            "description": "below both the 50-day and the 200-day average",
+            "title": "Down",
+            "type": "integer"
+          },
+          "mixed": {
+            "description": "between the two",
+            "title": "Mixed",
+            "type": "integer"
+          },
+          "up": {
+            "description": "above both",
+            "title": "Up",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "down",
+          "mixed",
+          "up"
+        ],
+        "title": "BreadthCount",
+        "type": "object"
+      },
+      "BreadthDay": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "local": {
+            "description": "markets falling, each in its own currency",
+            "title": "Local",
+            "type": "integer"
+          },
+          "usd": {
+            "description": "markets falling, counted in US dollars",
+            "title": "Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "local",
+          "usd"
+        ],
+        "title": "BreadthDay",
+        "type": "object"
+      },
+      "BreadthMarket": {
+        "additionalProperties": false,
+        "properties": {
+          "local": {
+            "enum": [
+              "down",
+              "mixed",
+              "up"
+            ],
+            "title": "Local",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "the US-listed country fund that stands for the market",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "usd": {
+            "enum": [
+              "down",
+              "mixed",
+              "up"
+            ],
+            "title": "Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "local",
+          "usd"
+        ],
+        "title": "BreadthMarket",
+        "type": "object"
+      },
+      "BriefGuidance": {
+        "additionalProperties": false,
+        "properties": {
+          "also": {
+            "description": "the same guidance on the other basis, when it differs",
+            "title": "Also",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "",
+              "GAAP",
+              "non-GAAP"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "now": {
+            "description": "the same figure of the quarter just reported; empty = none",
+            "title": "Now",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "quarter",
+              "year",
+              "later"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "basis",
+          "name",
+          "period",
+          "scope",
+          "value",
+          "now",
+          "also",
+          "source"
+        ],
+        "title": "BriefGuidance",
+        "type": "object"
+      },
+      "BriefLine": {
+        "additionalProperties": false,
+        "description": "One sentence of an earnings brief and the lines of the release it rests on.",
+        "properties": {
+          "source": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "array"
+          },
+          "th": {
+            "title": "Th",
+            "type": "string"
+          }
+        },
+        "required": [
+          "th",
+          "source"
+        ],
+        "title": "BriefLine",
+        "type": "object"
+      },
+      "BriefResult": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "",
+              "GAAP",
+              "non-GAAP"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "guided": {
+            "description": "what the release a quarter earlier guided to for this quarter; empty = nothing to compare",
+            "title": "Guided",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prev": {
+            "description": "the quarter before; empty = not in the release",
+            "title": "Prev",
+            "type": "string"
+          },
+          "source": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "year_ago": {
+            "title": "Year Ago",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "basis",
+          "name",
+          "value",
+          "prev",
+          "year_ago",
+          "guided",
+          "source"
+        ],
+        "title": "BriefResult",
         "type": "object"
       },
       "BrokerBalance": {
@@ -773,6 +1144,230 @@
         "title": "BrokerYearEnd",
         "type": "object"
       },
+      "CalMetric": {
+        "additionalProperties": false,
+        "description": "A tracked number that waits on a date of the question calendar.",
+        "properties": {
+          "expected": {
+            "title": "Expected",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kill": {
+            "title": "Kill",
+            "type": "boolean"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "thesis_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thesis Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = not recorded yet",
+            "title": "Value"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IN_LINE · ABOVE · BELOW · OFF",
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "title",
+          "role",
+          "thesis_id",
+          "period",
+          "expected",
+          "value",
+          "verdict",
+          "kill"
+        ],
+        "title": "CalMetric",
+        "type": "object"
+      },
+      "CalNote": {
+        "additionalProperties": false,
+        "description": "A date's own note: why it is there, and what to read on the day.",
+        "properties": {
+          "lead": {
+            "title": "Lead",
+            "type": "string"
+          },
+          "reads": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lead",
+          "reads"
+        ],
+        "title": "CalNote",
+        "type": "object"
+      },
+      "CashAdjustmentOut": {
+        "additionalProperties": false,
+        "description": "One row of /cash/adjustments: what an EDIT of the cash balance stored.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount": {
+            "description": "the broker's balance minus the cash on screen, in `currency`",
+            "title": "Amount",
+            "type": "number"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "derived_before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived Before"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "sub_balances": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{sub-port id: what it held}, in `currency`; null when the edit was one total",
+            "title": "Sub Balances"
+          },
+          "target_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what the broker showed",
+            "title": "Target Balance"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "date",
+          "amount",
+          "currency",
+          "target_balance",
+          "derived_before",
+          "category",
+          "note",
+          "sub_balances",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CashAdjustmentOut",
+        "type": "object"
+      },
       "ChainOrigin": {
         "additionalProperties": false,
         "description": "The part every options answer shares: from which moment its quotes are.",
@@ -844,6 +1439,78 @@
           "thin"
         ],
         "title": "ChainQuotes",
+        "type": "object"
+      },
+      "CompanyGuided": {
+        "additionalProperties": false,
+        "description": "Before the day: what the company itself guided to for the quarter it will report.",
+        "properties": {
+          "filed": {
+            "title": "Filed",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/BriefGuidance"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "filed",
+          "url",
+          "rows"
+        ],
+        "title": "CompanyGuided",
+        "type": "object"
+      },
+      "CompareOut": {
+        "additionalProperties": false,
+        "description": "GET /api/peers?symbols= — named companies, any market.",
+        "properties": {
+          "companies": {
+            "items": {
+              "$ref": "#/components/schemas/PeerCompany"
+            },
+            "title": "Companies",
+            "type": "array"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/PeerMeasure"
+            },
+            "title": "Measures",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "measures",
+          "companies",
+          "missing",
+          "read_at"
+        ],
+        "title": "CompareOut",
         "type": "object"
       },
       "DarkDay": {
@@ -1356,6 +2023,453 @@
           "years"
         ],
         "title": "DividendTotalsOut",
+        "type": "object"
+      },
+      "EarningsBrief": {
+        "additionalProperties": false,
+        "description": "What a company said when it reported, in Thai (backend/earnings_briefs.py).",
+        "properties": {
+          "filed": {
+            "title": "Filed",
+            "type": "string"
+          },
+          "guidance": {
+            "items": {
+              "$ref": "#/components/schemas/BriefGuidance"
+            },
+            "title": "Guidance",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "next_period": {
+            "title": "Next Period",
+            "type": "string"
+          },
+          "outlook": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Outlook",
+            "type": "array"
+          },
+          "overview": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Overview",
+            "type": "array"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BriefResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "watch": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Watch",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "filed",
+          "url",
+          "model",
+          "period",
+          "next_period",
+          "overview",
+          "results",
+          "guidance",
+          "outlook",
+          "watch"
+        ],
+        "title": "EarningsBrief",
+        "type": "object"
+      },
+      "EpsQuarter": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = reported, but no filing on record belongs to it",
+            "title": "End"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "filed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filed"
+          },
+          "gaap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "diluted, as last filed",
+            "title": "Gaap"
+          },
+          "gaap_first": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "as first filed: what was known on `filed`",
+            "title": "Gaap First"
+          },
+          "reported": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "day of the report",
+            "title": "Reported"
+          },
+          "same": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`street` is the GAAP figure; null = one of them is missing",
+            "title": "Same"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the figure estimates are measured against; what it is = `basis`",
+            "title": "Street"
+          },
+          "worked": {
+            "description": "not filed as a quarter: the year less nine months, mostly within 3 cents, further off when the share count moved a lot",
+            "title": "Worked",
+            "type": "boolean"
+          },
+          "year_gaap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "twelve months to this quarter: the sum of four quarters",
+            "title": "Year Gaap"
+          },
+          "year_street": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year Street"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "gaap",
+          "gaap_first",
+          "filed",
+          "worked",
+          "reported",
+          "street",
+          "expected",
+          "same",
+          "year_gaap",
+          "year_street"
+        ],
+        "title": "EpsQuarter",
+        "type": "object"
+      },
+      "EpsSeriesOut": {
+        "additionalProperties": false,
+        "description": "GET /api/company/eps/{symbol} — EPS by quarter, in today's shares, oldest first.",
+        "properties": {
+          "agreed": {
+            "description": "… in which they are the same",
+            "title": "Agreed",
+            "type": "integer"
+          },
+          "basis": {
+            "description": "what `street` is, read from the last 8 quarters",
+            "enum": [
+              "GAAP",
+              "non-GAAP",
+              "unknown"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "compared": {
+            "description": "quarters of those that have both figures",
+            "title": "Compared",
+            "type": "integer"
+          },
+          "gaap": {
+            "description": "where GAAP comes from; none = no EPS on file at the SEC",
+            "enum": [
+              "SEC",
+              "none",
+              "failed"
+            ],
+            "title": "Gaap",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "quarters": {
+            "items": {
+              "$ref": "#/components/schemas/EpsQuarter"
+            },
+            "title": "Quarters",
+            "type": "array"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/EpsSplit"
+            },
+            "title": "Splits",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "year_gaap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpsTwelveMonths"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "year_street": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpsTwelveMonths"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/EpsYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "basis",
+          "compared",
+          "agreed",
+          "gaap",
+          "note",
+          "year_gaap",
+          "year_street",
+          "quarters",
+          "years",
+          "splits"
+        ],
+        "title": "EpsSeriesOut",
+        "type": "object"
+      },
+      "EpsSplit": {
+        "additionalProperties": false,
+        "properties": {
+          "counted": {
+            "description": "false = a spin-off Yahoo lists as a split: the share count did not move",
+            "title": "Counted",
+            "type": "boolean"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "ratio": {
+            "title": "Ratio",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "ratio",
+          "counted"
+        ],
+        "title": "EpsSplit",
+        "type": "object"
+      },
+      "EpsTwelveMonths": {
+        "additionalProperties": false,
+        "properties": {
+          "to": {
+            "description": "GAAP: end of the last quarter in it; street: day of the last report in it",
+            "title": "To",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "to"
+        ],
+        "title": "EpsTwelveMonths",
+        "type": "object"
+      },
+      "EpsYear": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "filed": {
+            "title": "Filed",
+            "type": "string"
+          },
+          "gaap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gaap"
+          },
+          "gaap_first": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gaap First"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "street": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sum of its four quarters",
+            "title": "Street"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "filed",
+          "gaap",
+          "gaap_first",
+          "street"
+        ],
+        "title": "EpsYear",
         "type": "object"
       },
       "FootprintCandle": {
@@ -2765,6 +3879,109 @@
         "title": "HedgeTestOut",
         "type": "object"
       },
+      "HeldBookOut": {
+        "additionalProperties": false,
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "stocks": {
+            "$ref": "#/components/schemas/HeldOut"
+          },
+          "total": {
+            "$ref": "#/components/schemas/HeldOut"
+          }
+        },
+        "required": [
+          "stocks",
+          "options",
+          "total"
+        ],
+        "title": "HeldBookOut",
+        "type": "object"
+      },
+      "HeldOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "description": "what was paid, at the rate of each entry day",
+            "title": "Cost",
+            "type": "number"
+          },
+          "day_lots": {
+            "description": "fewer than lots = day_pnl leaves some out; an option lot never has one",
+            "title": "Day Lots",
+            "type": "integer"
+          },
+          "day_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "today's move of the day_lots lots that have one; null = not known",
+            "title": "Day Pnl"
+          },
+          "day_prior": {
+            "description": "what those lots were worth at the previous close",
+            "title": "Day Prior",
+            "type": "number"
+          },
+          "fx_pnl": {
+            "description": "the currency's move on the entry value",
+            "title": "Fx Pnl",
+            "type": "number"
+          },
+          "lots": {
+            "title": "Lots",
+            "type": "integer"
+          },
+          "pnl": {
+            "description": "value - cost = price_pnl + fx_pnl",
+            "title": "Pnl",
+            "type": "number"
+          },
+          "pnl_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percent of the cost; null when nothing was paid",
+            "title": "Pnl Pct"
+          },
+          "price_pnl": {
+            "description": "the price move, at today's rate",
+            "title": "Price Pnl",
+            "type": "number"
+          },
+          "value": {
+            "description": "as it counts in NAV",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lots",
+          "cost",
+          "value",
+          "pnl",
+          "pnl_pct",
+          "price_pnl",
+          "fx_pnl",
+          "day_pnl",
+          "day_lots",
+          "day_prior"
+        ],
+        "title": "HeldOut",
+        "type": "object"
+      },
       "LoanCase": {
         "additionalProperties": false,
         "properties": {
@@ -2780,6 +3997,11 @@
             ],
             "title": "Case",
             "type": "string"
+          },
+          "change": {
+            "description": "RATE: points on every rate from tomorrow on, never below 0 %; else 0",
+            "title": "Change",
+            "type": "number"
           },
           "interest": {
             "anyOf": [
@@ -2874,6 +4096,7 @@
         "required": [
           "case",
           "rate",
+          "change",
           "payment",
           "payments",
           "payoff_date",
@@ -2955,6 +4178,14 @@
               }
             ],
             "title": "Installment"
+          },
+          "installments": {
+            "description": "every due day so far and the one coming, oldest first; the later ones are in `schedule`",
+            "items": {
+              "$ref": "#/components/schemas/LoanInstallment"
+            },
+            "title": "Installments",
+            "type": "array"
           },
           "interest_cost": {
             "description": "all interest so far, paid or not",
@@ -3069,6 +4300,14 @@
             "title": "Paid This Month",
             "type": "number"
           },
+          "parts": {
+            "description": "PERIODS, oldest first; empty for every other method",
+            "items": {
+              "$ref": "#/components/schemas/LoanPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "payoff_date": {
             "anyOf": [
               {
@@ -3104,7 +4343,9 @@
             "type": "number"
           },
           "status": {
+            "description": "planned = not borrowed: nothing is owed, only the plan is worked out",
             "enum": [
+              "planned",
               "upcoming",
               "open",
               "overdue",
@@ -3171,6 +4412,8 @@
           "to_pay",
           "whole_cost",
           "share",
+          "parts",
+          "installments",
           "schedule"
         ],
         "title": "LoanCostOut",
@@ -3243,6 +4486,11 @@
             ],
             "title": "Fees"
           },
+          "from_reserve": {
+            "description": "PAYMENT: how much of it came out of the reserve",
+            "title": "From Reserve",
+            "type": "number"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3311,10 +4559,39 @@
             ],
             "title": "Principal"
           },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the undone entry this one corrects",
+            "title": "Replaces"
+          },
           "reversed": {
             "description": "undone: counted nowhere, the split is null",
             "title": "Reversed",
             "type": "boolean"
+          },
+          "saved_on": {
+            "description": "the day it was typed",
+            "title": "Saved On",
+            "type": "string"
+          },
+          "statement_interest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CHECK: the interest on it, null = not shown",
+            "title": "Statement Interest"
           }
         },
         "required": [
@@ -3333,9 +4610,96 @@
           "interest",
           "fees",
           "balance",
-          "adjusted"
+          "adjusted",
+          "statement_interest",
+          "replaces",
+          "from_reserve",
+          "saved_on"
         ],
         "title": "LoanEntry",
+        "type": "object"
+      },
+      "LoanExtra": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "month": {
+            "description": "months after the money came",
+            "title": "Month",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "amount"
+        ],
+        "title": "LoanExtra",
+        "type": "object"
+      },
+      "LoanInstallment": {
+        "additionalProperties": false,
+        "description": "One due day. Money goes to the oldest one still short, then to the one coming.",
+        "properties": {
+          "amount": {
+            "description": "of this day alone: what was late before it stays with its own day",
+            "title": "Amount",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "days_late": {
+            "description": "after its day: until it was paid, else until today",
+            "title": "Days Late",
+            "type": "integer"
+          },
+          "left": {
+            "title": "Left",
+            "type": "number"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "number"
+          },
+          "paid_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day it was paid in full",
+            "title": "Paid On"
+          },
+          "status": {
+            "description": "late = in full, after its day; next = its day is not over",
+            "enum": [
+              "paid",
+              "late",
+              "part",
+              "missed",
+              "next"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "amount",
+          "paid",
+          "left",
+          "paid_on",
+          "status",
+          "days_late"
+        ],
+        "title": "LoanInstallment",
         "type": "object"
       },
       "LoanInvested": {
@@ -3396,6 +4760,23 @@
             ],
             "description": "left of the credit limit",
             "title": "Available"
+          },
+          "check_due": {
+            "description": "6 months without the lender's balance",
+            "title": "Check Due",
+            "type": "boolean"
+          },
+          "checked_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the last day the lender's balance was entered",
+            "title": "Checked On"
           },
           "compound_unpaid": {
             "title": "Compound Unpaid",
@@ -3478,6 +4859,14 @@
             "title": "Entries",
             "type": "array"
           },
+          "extras": {
+            "description": "PERIODS: payments on top meant to be made",
+            "items": {
+              "$ref": "#/components/schemas/LoanExtra"
+            },
+            "title": "Extras",
+            "type": "array"
+          },
           "fee_cost": {
             "title": "Fee Cost",
             "type": "number"
@@ -3516,6 +4905,14 @@
             ],
             "title": "Installment"
           },
+          "installments": {
+            "description": "every due day so far and the one coming, oldest first; the later ones are in `schedule`",
+            "items": {
+              "$ref": "#/components/schemas/LoanInstallment"
+            },
+            "title": "Installments",
+            "type": "array"
+          },
           "interest_cost": {
             "description": "all interest so far, paid or not",
             "title": "Interest Cost",
@@ -3552,7 +4949,8 @@
               "EQUAL_PRINCIPAL",
               "INTEREST_ONLY",
               "BULLET",
-              "FLEXIBLE"
+              "FLEXIBLE",
+              "PERIODS"
             ],
             "title": "Method",
             "type": "string"
@@ -3663,6 +5061,14 @@
             "title": "Paid This Month",
             "type": "number"
           },
+          "parts": {
+            "description": "PERIODS, oldest first; empty for every other method",
+            "items": {
+              "$ref": "#/components/schemas/LoanPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "payoff_date": {
             "anyOf": [
               {
@@ -3674,6 +5080,30 @@
             ],
             "description": "FLEXIBLE: an estimate from `pace`",
             "title": "Payoff Date"
+          },
+          "pays_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the account the last payment came out of; null = the user's own pocket",
+            "title": "Pays From"
+          },
+          "periods": {
+            "description": "PERIODS, as agreed",
+            "items": {
+              "$ref": "#/components/schemas/LoanPeriod"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "planned": {
+            "title": "Planned",
+            "type": "boolean"
           },
           "principal": {
             "title": "Principal",
@@ -3714,7 +5144,9 @@
             "type": "number"
           },
           "status": {
+            "description": "planned = not borrowed: nothing is owed, only the plan is worked out",
             "enum": [
+              "planned",
               "upcoming",
               "open",
               "overdue",
@@ -3792,6 +5224,8 @@
           "to_pay",
           "whole_cost",
           "share",
+          "parts",
+          "installments",
           "schedule",
           "name",
           "lender",
@@ -3807,10 +5241,80 @@
           "min_payment",
           "credit_limit",
           "due_date",
+          "planned",
+          "periods",
+          "extras",
           "note",
-          "entries"
+          "entries",
+          "pays_from",
+          "checked_on",
+          "check_due"
         ],
         "title": "LoanOut",
+        "type": "object"
+      },
+      "LoanPart": {
+        "additionalProperties": false,
+        "description": "One period of a PERIODS loan, as it went or is planned to go.",
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "principal owed when it is over; null = paid off before",
+            "title": "Balance"
+          },
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "how": {
+            "enum": [
+              "ANNUITY",
+              "EQUAL_PRINCIPAL",
+              "INTEREST_ONLY",
+              "NOTHING",
+              "FIXED"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the first one asked for in it; null = paid off before",
+            "title": "Payment"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "to": {
+            "description": "its last payment day; the next period starts then",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "rate",
+          "how",
+          "payment",
+          "balance"
+        ],
+        "title": "LoanPart",
         "type": "object"
       },
       "LoanPaymentPreview": {
@@ -3818,6 +5322,10 @@
         "properties": {
           "arrears": {
             "title": "Arrears",
+            "type": "number"
+          },
+          "arrears_before": {
+            "title": "Arrears Before",
             "type": "number"
           },
           "fees": {
@@ -3863,6 +5371,10 @@
             "title": "Owed",
             "type": "number"
           },
+          "owed_before": {
+            "title": "Owed Before",
+            "type": "number"
+          },
           "payoff_before": {
             "anyOf": [
               {
@@ -3897,13 +5409,60 @@
           "overpaid",
           "owed",
           "interest_due",
+          "owed_before",
           "arrears",
+          "arrears_before",
           "payoff_date",
           "payoff_before",
           "interest_left",
           "interest_left_before"
         ],
         "title": "LoanPaymentPreview",
+        "type": "object"
+      },
+      "LoanPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FIXED: paid each time; interest above it joins the debt",
+            "title": "Amount"
+          },
+          "how": {
+            "enum": [
+              "ANNUITY",
+              "EQUAL_PRINCIPAL",
+              "INTEREST_ONLY",
+              "NOTHING",
+              "FIXED"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "months": {
+            "title": "Months",
+            "type": "integer"
+          },
+          "rate": {
+            "description": "percent a year",
+            "title": "Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "months",
+          "rate",
+          "how",
+          "amount"
+        ],
+        "title": "LoanPeriod",
         "type": "object"
       },
       "LoanPlanned": {
@@ -4038,6 +5597,18 @@
             "title": "Items",
             "type": "array"
           },
+          "reserve": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "in the reserve, for the next payment; null = not known without the Rust build",
+            "title": "Reserve"
+          },
           "totals": {
             "$ref": "#/components/schemas/LoanTotalsOut"
           }
@@ -4045,9 +5616,296 @@
         "required": [
           "as_of",
           "items",
-          "totals"
+          "totals",
+          "reserve"
         ],
         "title": "LoansOut",
+        "type": "object"
+      },
+      "NavIndexOut": {
+        "additionalProperties": false,
+        "description": "GET /api/v2/portfolio/nav-index — the book against an index, flows removed.",
+        "properties": {
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "basis": {
+            "description": "the layer the curve is drawn from",
+            "enum": [
+              "observed",
+              "restated"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "bench_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Pct"
+          },
+          "benchmark": {
+            "description": "empty = no index line asked for",
+            "title": "Benchmark",
+            "type": "string"
+          },
+          "benchmark_available": {
+            "description": "false = no closes that cover the span: no line, no return, no excess",
+            "title": "Benchmark Available",
+            "type": "boolean"
+          },
+          "benchmark_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Currency"
+          },
+          "benchmark_resampled_from": {
+            "anyOf": [
+              {
+                "const": "1h",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the index's daily closes were rebuilt from these bars (Yahoo sent too few)",
+            "title": "Benchmark Resampled From"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "estimated_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Until"
+          },
+          "excess_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Pct"
+          },
+          "gap_days": {
+            "description": "restated: days further than 0.5% from what was observed",
+            "title": "Gap Days",
+            "type": "integer"
+          },
+          "n_days": {
+            "title": "N Days",
+            "type": "integer"
+          },
+          "net_adjustment_flow": {
+            "title": "Net Adjustment Flow",
+            "type": "number"
+          },
+          "net_capital_flow": {
+            "title": "Net Capital Flow",
+            "type": "number"
+          },
+          "net_flow": {
+            "title": "Net Flow",
+            "type": "number"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "why there is no curve, or no index line",
+            "title": "Note"
+          },
+          "observed_days": {
+            "description": "restated: days that also have an observation",
+            "title": "Observed Days",
+            "type": "integer"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/NavIndexPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "port_twr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Twr Pct"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "suspect_days": {
+            "title": "Suspect Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "benchmark",
+          "benchmark_currency",
+          "benchmark_available",
+          "benchmark_resampled_from",
+          "base_currency",
+          "points",
+          "n_days",
+          "suspect_days",
+          "start",
+          "end",
+          "port_twr_pct",
+          "bench_pct",
+          "excess_pct",
+          "net_flow",
+          "net_capital_flow",
+          "net_adjustment_flow",
+          "estimated_until",
+          "observed_days",
+          "gap_days",
+          "basis"
+        ],
+        "title": "NavIndexOut",
+        "type": "object"
+      },
+      "NavIndexPoint": {
+        "additionalProperties": false,
+        "description": "One day of the time-weighted equity curve.",
+        "properties": {
+          "adjustment_flow": {
+            "description": "cash reconciliation offsets — not money moved",
+            "title": "Adjustment Flow",
+            "type": "number"
+          },
+          "bench_index": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "100 on the first day, in base_currency",
+            "title": "Bench Index"
+          },
+          "capital_flow": {
+            "description": "deposits / withdrawals",
+            "title": "Capital Flow",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "estimated": {
+            "description": "rebuilt later from closing prices, not captured that day",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "flow": {
+            "description": "capital_flow + adjustment_flow",
+            "title": "Flow",
+            "type": "number"
+          },
+          "nav": {
+            "title": "Nav",
+            "type": "number"
+          },
+          "observed": {
+            "description": "restated basis: the day was also observed",
+            "title": "Observed",
+            "type": "boolean"
+          },
+          "port_index": {
+            "description": "100 on the first day",
+            "title": "Port Index",
+            "type": "number"
+          },
+          "restate_gap_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "restated against observed, %",
+            "title": "Restate Gap Pct"
+          },
+          "return_pct": {
+            "title": "Return Pct",
+            "type": "number"
+          },
+          "suspect": {
+            "description": "|return| > 50% in a day: usually a flow nobody recorded",
+            "title": "Suspect",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "date",
+          "nav",
+          "flow",
+          "capital_flow",
+          "adjustment_flow",
+          "return_pct",
+          "port_index",
+          "bench_index",
+          "suspect",
+          "estimated",
+          "observed",
+          "restate_gap_pct"
+        ],
+        "title": "NavIndexPoint",
         "type": "object"
       },
       "NetDeltaOut": {
@@ -4492,6 +6350,533 @@
         "title": "OrderflowProgress",
         "type": "object"
       },
+      "PeerCompany": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how its own description begins; null = not read yet",
+            "title": "About"
+          },
+          "alike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "0-100, how much its description shares with the company's; business scope only",
+            "title": "Alike"
+          },
+          "books": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "currency of its statements: that of `revenue`",
+            "title": "Books"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Yahoo's label",
+            "title": "Industry"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ratings": {
+            "description": "in the order of `factors`, 0-100; empty for a company of no group",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Ratings",
+            "type": "array"
+          },
+          "shared": {
+            "description": "the words they share, the most telling first",
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "values": {
+            "description": "in the order of `measures`; null = none, or one without meaning",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "currency",
+          "books",
+          "industry",
+          "about",
+          "alike",
+          "shared",
+          "ratings",
+          "values"
+        ],
+        "title": "PeerCompany",
+        "type": "object"
+      },
+      "PeerFactor": {
+        "additionalProperties": false,
+        "description": "What is rated (`peers.FACTORS`), overall first.",
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the `group` of the measures it is made of; null = overall",
+            "title": "Group"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "says": {
+            "title": "Says",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "label",
+          "says"
+        ],
+        "title": "PeerFactor",
+        "type": "object"
+      },
+      "PeerGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "by": {
+            "description": "whose classification; words = by what each company says it does",
+            "enum": [
+              "SET",
+              "Yahoo",
+              "words"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "companies": {
+            "title": "Companies",
+            "type": "integer"
+          },
+          "counted": {
+            "description": "lines the source lists, before share classes are merged",
+            "title": "Counted",
+            "type": "integer"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the least market value of a company in it",
+            "title": "Floor"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "resting": {
+            "description": "Yahoo refused more of them for now",
+            "title": "Resting",
+            "type": "boolean"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "unread": {
+            "description": "descriptions still to be read: the group can change until 0",
+            "title": "Unread",
+            "type": "integer"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "by",
+          "where",
+          "floor",
+          "as_of",
+          "companies",
+          "counted",
+          "stale",
+          "unread",
+          "resting"
+        ],
+        "title": "PeerGroup",
+        "type": "object"
+      },
+      "PeerMeasure": {
+        "additionalProperties": false,
+        "description": "What is compared (`peers.MEASURES`): the page writes labels, groups and directions from it.",
+        "properties": {
+          "better": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "low"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "which end is the good one; null = neither",
+            "title": "Better"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "says": {
+            "title": "Says",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "times",
+              "percent",
+              "years",
+              "money",
+              "number"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "label",
+          "unit",
+          "better",
+          "says"
+        ],
+        "title": "PeerMeasure",
+        "type": "object"
+      },
+      "PeerScopes": {
+        "additionalProperties": false,
+        "properties": {
+          "business": {
+            "title": "Business",
+            "type": "string"
+          },
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when it holds the same companies",
+            "title": "Sector"
+          }
+        },
+        "required": [
+          "business",
+          "industry",
+          "sector"
+        ],
+        "title": "PeerScopes",
+        "type": "object"
+      },
+      "PeerStanding": {
+        "additionalProperties": false,
+        "properties": {
+          "below": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "percent of the other companies that are lower",
+            "title": "Below"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a quarter of them are above this",
+            "title": "High"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a quarter of them are below this",
+            "title": "Low"
+          },
+          "middle": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Middle"
+          },
+          "n": {
+            "description": "companies that have the figure",
+            "title": "N",
+            "type": "integer"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1 = the highest",
+            "title": "Place"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "n",
+          "low",
+          "middle",
+          "high",
+          "below",
+          "place"
+        ],
+        "title": "PeerStanding",
+        "type": "object"
+      },
+      "PeersOut": {
+        "additionalProperties": false,
+        "description": "GET /api/peers/{symbol} — a company against those of its business, industry or sector.",
+        "properties": {
+          "companies": {
+            "items": {
+              "$ref": "#/components/schemas/PeerCompany"
+            },
+            "title": "Companies",
+            "type": "array"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/PeerFactor"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PeerGroup"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/PeerMeasure"
+            },
+            "title": "Measures",
+            "type": "array"
+          },
+          "nearest": {
+            "description": "the closest in market value; in the business scope the likest",
+            "items": {
+              "type": "string"
+            },
+            "title": "Nearest",
+            "type": "array"
+          },
+          "ratings": {
+            "description": "0-100: its place in the group per factor; null = too few figures",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Ratings",
+            "type": "array"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "business",
+              "industry",
+              "sector"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scopes": {
+            "$ref": "#/components/schemas/PeerScopes"
+          },
+          "standing": {
+            "items": {
+              "$ref": "#/components/schemas/PeerStanding"
+            },
+            "title": "Standing",
+            "type": "array"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "scope",
+          "group",
+          "scopes",
+          "measures",
+          "factors",
+          "ratings",
+          "standing",
+          "nearest",
+          "companies",
+          "read_at"
+        ],
+        "title": "PeersOut",
+        "type": "object"
+      },
       "PortfolioAccount": {
         "additionalProperties": false,
         "description": "A row of portfolio_accounts.",
@@ -4674,6 +7059,28 @@
             "title": "Thb Per Usd",
             "type": "number"
           },
+          "thb_per_usd_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day of a `last` rate, else null",
+            "title": "Thb Per Usd As Of"
+          },
+          "thb_per_usd_status": {
+            "description": "last = no live rate, the last one known; assumed = none was ever read on this machine",
+            "enum": [
+              "live",
+              "last",
+              "assumed"
+            ],
+            "title": "Thb Per Usd Status",
+            "type": "string"
+          },
           "total_cash_adjustment_base": {
             "title": "Total Cash Adjustment Base",
             "type": "number"
@@ -4750,9 +7157,234 @@
           "ytd_year",
           "global_win_rate",
           "base_currency",
-          "thb_per_usd"
+          "thb_per_usd",
+          "thb_per_usd_status",
+          "thb_per_usd_as_of"
         ],
         "title": "PortfolioSummaryOut",
+        "type": "object"
+      },
+      "PremarketOut": {
+        "additionalProperties": false,
+        "description": "/premarket. Two maps: a Thai holding and a US underlying can share a ticker.",
+        "properties": {
+          "quotes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SessionQuoteOut"
+            },
+            "description": "open stock positions, by bare symbol",
+            "title": "Quotes",
+            "type": "object"
+          },
+          "underlyings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SessionQuoteOut"
+            },
+            "description": "stocks behind the open options, by ticker",
+            "title": "Underlyings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "quotes",
+          "underlyings"
+        ],
+        "title": "PremarketOut",
+        "type": "object"
+      },
+      "PressFigure": {
+        "additionalProperties": false,
+        "description": "A BofA figure as news stories printed it; never BofA's own number.",
+        "properties": {
+          "age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Days"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day it was first printed",
+            "title": "Day"
+          },
+          "id": {
+            "enum": [
+              "cash",
+              "bull_bear"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "old": {
+            "description": "older than its next issue should be",
+            "title": "Old",
+            "type": "boolean"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cash: the survey's month; bull_bear: the Friday of the weekly note",
+            "title": "Period"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the figure before it, as the same stories print it",
+            "title": "Prev"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/PressReport"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "state": {
+            "description": "confirmed = two or more outlets print it; single = one story; disagree = no figure is ahead",
+            "enum": [
+              "confirmed",
+              "single",
+              "disagree",
+              "none"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cash: %, bull_bear: 0–10; null = nothing to stand on, `values` says what was printed",
+            "title": "Value"
+          },
+          "values": {
+            "description": "every figure printed for this issue",
+            "items": {
+              "type": "number"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "value",
+          "prev",
+          "period",
+          "day",
+          "age_days",
+          "old",
+          "values",
+          "reports"
+        ],
+        "title": "PressFigure",
+        "type": "object"
+      },
+      "PressFigures": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/PressFigure"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "error",
+          "pulled",
+          "rows"
+        ],
+        "title": "PressFigures",
+        "type": "object"
+      },
+      "PressReport": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "description": "the day the story was written",
+            "title": "Day",
+            "type": "string"
+          },
+          "outlet": {
+            "title": "Outlet",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "value": {
+            "description": "the figure this story printed",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outlet",
+          "title",
+          "url",
+          "day",
+          "value"
+        ],
+        "title": "PressReport",
         "type": "object"
       },
       "ProviderStatus": {
@@ -4817,6 +7449,202 @@
           "providers"
         ],
         "title": "ProvidersOut",
+        "type": "object"
+      },
+      "ProxyLevel": {
+        "additionalProperties": false,
+        "properties": {
+          "callOi": {
+            "title": "Calloi",
+            "type": "number"
+          },
+          "callWall": {
+            "title": "Callwall",
+            "type": "boolean"
+          },
+          "price": {
+            "description": "on the future",
+            "title": "Price",
+            "type": "number"
+          },
+          "proxyPrice": {
+            "description": "on the fund: the strike, or the zero-gamma price",
+            "title": "Proxyprice",
+            "type": "number"
+          },
+          "putOi": {
+            "title": "Putoi",
+            "type": "number"
+          },
+          "putWall": {
+            "title": "Putwall",
+            "type": "boolean"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1 = most open interest in the band; null = not ranked",
+            "title": "Rank"
+          },
+          "zeroGamma": {
+            "title": "Zerogamma",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "price",
+          "proxyPrice",
+          "callOi",
+          "putOi",
+          "rank",
+          "callWall",
+          "putWall",
+          "zeroGamma"
+        ],
+        "title": "ProxyLevel",
+        "type": "object"
+      },
+      "ProxyLevelsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/options/{symbol}/proxy-levels (GC=F ← GLD), ascending by price.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bandPct": {
+            "title": "Bandpct",
+            "type": "number"
+          },
+          "capturedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC, YYYY-MM-DD HH:MM:SS",
+            "title": "Capturedat"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/ProxyLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "maxDte": {
+            "title": "Maxdte",
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "oiAsOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US session the open interest is of",
+            "title": "Oiasof"
+          },
+          "proxy": {
+            "title": "Proxy",
+            "type": "string"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProxyRatio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "proxy",
+          "available",
+          "reason",
+          "ratio",
+          "oiAsOf",
+          "capturedAt",
+          "live",
+          "maxDte",
+          "bandPct",
+          "levels",
+          "notes"
+        ],
+        "title": "ProxyLevelsOut",
+        "type": "object"
+      },
+      "ProxyRatio": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "description": "UTC start of the latest bar both traded",
+            "title": "Asof",
+            "type": "string"
+          },
+          "bars": {
+            "title": "Bars",
+            "type": "integer"
+          },
+          "ratio": {
+            "description": "future ÷ fund, median of the last bars both traded",
+            "title": "Ratio",
+            "type": "number"
+          },
+          "spread": {
+            "description": "(highest − lowest) ÷ median of those bars",
+            "title": "Spread",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ratio",
+          "bars",
+          "spread",
+          "asOf"
+        ],
+        "title": "ProxyRatio",
         "type": "object"
       },
       "RateRow": {
@@ -5023,7 +7851,7 @@
             "title": "Error"
           },
           "id": {
-            "description": "bofa · pulse · jpm · gs",
+            "description": "bofa · bull_bear · pulse · jpm · gs",
             "title": "Id",
             "type": "string"
           },
@@ -5067,8 +7895,11 @@
       },
       "ResearchOut": {
         "additionalProperties": false,
-        "description": "GET /api/news/research — two Fed surveys with numbers, four sources as headlines.",
+        "description": "GET /api/news/research — two Fed surveys with numbers, five sources as headlines,\nand two BofA figures as the press printed them.",
         "properties": {
+          "figures": {
+            "$ref": "#/components/schemas/PressFigures"
+          },
           "news": {
             "items": {
               "$ref": "#/components/schemas/ResearchNews"
@@ -5095,9 +7926,469 @@
           "spf",
           "sme",
           "news",
+          "figures",
           "pending"
         ],
         "title": "ResearchOut",
+        "type": "object"
+      },
+      "ReserveHolding": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "in the jar as this share, never more than it is worth now",
+            "title": "Amount",
+            "type": "number"
+          },
+          "less": {
+            "description": "put in as this share and not worth that any more (sold, or its price fell): asked of the cash",
+            "title": "Less",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "worth now and not in the jar; null = no price",
+            "title": "Room"
+          },
+          "symbol": {
+            "description": "Yahoo symbol",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "units": {
+            "description": "units that make up `amount`, over every account of the book",
+            "title": "Units",
+            "type": "number"
+          },
+          "units_left": {
+            "description": "units held that are not in the jar",
+            "title": "Units Left",
+            "type": "number"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "amount",
+          "less",
+          "room",
+          "units",
+          "units_left"
+        ],
+        "title": "ReserveHolding",
+        "type": "object"
+      },
+      "ReserveLoan": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "description": "no_plan = no agreed payments; only counted ones are",
+            "enum": [
+              "counted",
+              "planned",
+              "no_plan"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "title": "ReserveLoan",
+        "type": "object"
+      },
+      "ReserveMove": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "in the jar once it was made; null = undone",
+            "title": "Balance"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "held_in": {
+            "description": "Yahoo symbol of the share it was put in as or taken out of; empty = cash",
+            "title": "Held In",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "USED = went into a loan payment, undone with it",
+            "enum": [
+              "SET_ASIDE",
+              "USED",
+              "RELEASED"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "reversed": {
+            "title": "Reversed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "kind",
+          "amount",
+          "held_in",
+          "note",
+          "reversed",
+          "balance"
+        ],
+        "title": "ReserveMove",
+        "type": "object"
+      },
+      "ReserveOut": {
+        "additionalProperties": false,
+        "description": "GET /reserve. Baht.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "covers": {
+            "description": "how many of `payments` come before that one",
+            "title": "Covers",
+            "type": "integer"
+          },
+          "due": {
+            "title": "Due",
+            "type": "number"
+          },
+          "free": {
+            "description": "cash less in_cash; negative = some of it is spent",
+            "title": "Free",
+            "type": "number"
+          },
+          "holdings": {
+            "description": "every share held, the most worth first; the rest of set_aside is in these",
+            "items": {
+              "$ref": "#/components/schemas/ReserveHolding"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "in_cash": {
+            "description": "the part of set_aside that has to be there in cash",
+            "title": "In Cash",
+            "type": "number"
+          },
+          "income_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "first month on record of the dividends, YYYY-MM; null = not measured",
+            "title": "Income Since"
+          },
+          "loans": {
+            "items": {
+              "$ref": "#/components/schemas/ReserveLoan"
+            },
+            "title": "Loans",
+            "type": "array"
+          },
+          "missing": {
+            "description": "needed and not in the jar yet",
+            "title": "Missing",
+            "type": "number"
+          },
+          "months_ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = until the loans are paid",
+            "title": "Months Ahead"
+          },
+          "moves": {
+            "description": "oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ReserveMove"
+            },
+            "title": "Moves",
+            "type": "array"
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "number"
+          },
+          "payments": {
+            "title": "Payments",
+            "type": "integer"
+          },
+          "profits": {
+            "description": "this month so far, then the last one",
+            "items": {
+              "$ref": "#/components/schemas/ReserveProfit"
+            },
+            "title": "Profits",
+            "type": "array"
+          },
+          "reading": {
+            "description": "symbols whose dividends are on their way",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reading",
+            "type": "array"
+          },
+          "runs_out": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the first payment that could not be made if nothing more is put in",
+            "title": "Runs Out"
+          },
+          "save": {
+            "description": "each month from now on, whole baht",
+            "title": "Save",
+            "type": "number"
+          },
+          "set_aside": {
+            "description": "in the jar now",
+            "title": "Set Aside",
+            "type": "number"
+          },
+          "unread": {
+            "description": "symbols whose dividends could not be read: not counted",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unread",
+            "type": "array"
+          },
+          "working": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReserveWorking"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = nothing to pay"
+          },
+          "young": {
+            "description": "shares under a year on record: not counted",
+            "items": {
+              "type": "string"
+            },
+            "title": "Young",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "months_ahead",
+          "needed",
+          "set_aside",
+          "save",
+          "missing",
+          "in_cash",
+          "holdings",
+          "free",
+          "runs_out",
+          "covers",
+          "payments",
+          "due",
+          "working",
+          "cash",
+          "loans",
+          "income_since",
+          "young",
+          "reading",
+          "unread",
+          "moves",
+          "profits"
+        ],
+        "title": "ReserveOut",
+        "type": "object"
+      },
+      "ReservePaid": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "each": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = they are not all the same",
+            "title": "Each"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payments": {
+            "title": "Payments",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "payments",
+          "each",
+          "amount"
+        ],
+        "title": "ReservePaid",
+        "type": "object"
+      },
+      "ReserveProfit": {
+        "additionalProperties": false,
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "month": {
+            "description": "YYYY-MM",
+            "title": "Month",
+            "type": "string"
+          },
+          "realized": {
+            "description": "made by what was sold in it, options with it; negative = a loss",
+            "title": "Realized",
+            "type": "number"
+          }
+        },
+        "required": [
+          "month",
+          "realized",
+          "closed"
+        ],
+        "title": "ReserveProfit",
+        "type": "object"
+      },
+      "ReserveWorking": {
+        "additionalProperties": false,
+        "description": "The day that asks for the most, line by line.",
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "due": {
+            "title": "Due",
+            "type": "number"
+          },
+          "gap": {
+            "title": "Gap",
+            "type": "number"
+          },
+          "income": {
+            "description": "the least the shares held have ever paid in a stretch that long, after tax",
+            "title": "Income",
+            "type": "number"
+          },
+          "loans": {
+            "items": {
+              "$ref": "#/components/schemas/ReservePaid"
+            },
+            "title": "Loans",
+            "type": "array"
+          },
+          "month": {
+            "description": "monthly savings made by then",
+            "title": "Month",
+            "type": "integer"
+          },
+          "save": {
+            "title": "Save",
+            "type": "number"
+          },
+          "set_aside": {
+            "title": "Set Aside",
+            "type": "number"
+          },
+          "short": {
+            "description": "due less income; negative = income covers it",
+            "title": "Short",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "month",
+          "loans",
+          "due",
+          "income",
+          "short",
+          "set_aside",
+          "gap",
+          "save"
+        ],
+        "title": "ReserveWorking",
         "type": "object"
       },
       "RiskLineBehaviour": {
@@ -5163,6 +8454,72 @@
         "title": "RiskLineBehaviour",
         "type": "object"
       },
+      "RiskLineLot": {
+        "additionalProperties": false,
+        "description": "One option lot at the close of `latest.date`. Fractions of NAV unless named _thb.",
+        "properties": {
+          "cvar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1-day CVaR 95% of the lot by itself; never added across lots",
+            "title": "Cvar"
+          },
+          "cvar_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar Thb"
+          },
+          "id": {
+            "description": "the trade that opened the lot, as in /open-positions options[].id",
+            "title": "Id",
+            "type": "string"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "mean loss of the lot on the book's worst days: the parts add up to latest.cvar with the shares' own; below 0 = it pays on those days",
+            "title": "Part"
+          },
+          "part_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Thb"
+          }
+        },
+        "required": [
+          "id",
+          "cvar",
+          "cvar_thb",
+          "part",
+          "part_thb"
+        ],
+        "title": "RiskLineLot",
+        "type": "object"
+      },
       "RiskLineOut": {
         "additionalProperties": false,
         "description": "GET /api/v2/portfolio/risk/line — the book's own past, never a signal.",
@@ -5219,6 +8576,15 @@
             "description": "option lots of the newest day priced with POSITIONS' delta",
             "title": "Live Deltas",
             "type": "integer"
+          },
+          "lots": {
+            "default": [],
+            "description": "the option lots held at the close of latest.date",
+            "items": {
+              "$ref": "#/components/schemas/RiskLineLot"
+            },
+            "title": "Lots",
+            "type": "array"
           },
           "note": {
             "anyOf": [
@@ -5387,6 +8753,30 @@
             "description": "the same σ of SPY in THB",
             "title": "Bench Sigma"
           },
+          "beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "beta-adjusted exposure, × NAV: the book's move when SPY moves 1%; 60 days of returns on SPY's same day + day before",
+            "title": "Beta"
+          },
+          "beta_se": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "standard error of beta",
+            "title": "Beta Se"
+          },
           "cvar": {
             "anyOf": [
               {
@@ -5396,8 +8786,24 @@
                 "type": "null"
               }
             ],
-            "description": "1-day CVaR 95% from the last 250 days, fraction of NAV",
+            "description": "1-day CVaR 95% from the last 250 days, fraction of NAV; every option priced again in every scenario",
             "title": "Cvar"
+          },
+          "cvar_iv": {
+            "anyOf": [
+              {
+                "enum": [
+                  "HELD",
+                  "MOVED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "which case gave cvar: the options' IV held, or moved with the VIX; null with no options",
+            "title": "Cvar Iv"
           },
           "cvar_of_gain": {
             "anyOf": [
@@ -5502,6 +8908,7 @@
                 "type": "null"
               }
             ],
+            "description": "Σ exposure ÷ NAV, signed: below 0 the book is short",
             "title": "Net"
           },
           "options_share": {
@@ -5593,6 +9000,8 @@
           "nav",
           "gross",
           "net",
+          "beta",
+          "beta_se",
           "top1",
           "top5",
           "eff_n",
@@ -5601,6 +9010,7 @@
           "sigma_hold",
           "decision",
           "cvar",
+          "cvar_iv",
           "cvar_thb",
           "gain_thb",
           "cvar_of_gain",
@@ -7502,6 +10912,411 @@
         "title": "SavedSessionsOut",
         "type": "object"
       },
+      "SessionQuoteOut": {
+        "additionalProperties": false,
+        "description": "Extended-hours quote of one symbol. A side whose print is not of the\nexchange's today is null; its date stays.",
+        "properties": {
+          "market_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market State"
+          },
+          "ovn_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ovn Change"
+          },
+          "ovn_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ovn Change Pct"
+          },
+          "ovn_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "20:00-04:00 ET, only when a source has a print",
+            "title": "Ovn Price"
+          },
+          "post_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Change"
+          },
+          "post_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Change Pct"
+          },
+          "post_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Date"
+          },
+          "post_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Price"
+          },
+          "pre_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Change"
+          },
+          "pre_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "% from the last close",
+            "title": "Pre Change Pct"
+          },
+          "pre_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Date"
+          },
+          "pre_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Price"
+          },
+          "regular_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Price"
+          }
+        },
+        "required": [
+          "market_state",
+          "regular_price",
+          "pre_price",
+          "pre_change",
+          "pre_change_pct",
+          "pre_date",
+          "post_price",
+          "post_change",
+          "post_change_pct",
+          "post_date",
+          "ovn_price",
+          "ovn_change",
+          "ovn_change_pct"
+        ],
+        "title": "SessionQuoteOut",
+        "type": "object"
+      },
+      "SettingGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingRow"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "settings"
+        ],
+        "title": "SettingGroup",
+        "type": "object"
+      },
+      "SettingKey": {
+        "additionalProperties": false,
+        "description": "An API key: whether there is one, never what it is.",
+        "properties": {
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "is_set": {
+            "title": "Is Set",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "hint",
+          "url",
+          "is_set",
+          "locked",
+          "pending"
+        ],
+        "title": "SettingKey",
+        "type": "object"
+      },
+      "SettingOption": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "SettingOption",
+        "type": "object"
+      },
+      "SettingRow": {
+        "additionalProperties": false,
+        "description": "One line of backend/.env the SETTINGS window may change (backend/app_settings.py).",
+        "properties": {
+          "decimals": {
+            "title": "Decimals",
+            "type": "integer"
+          },
+          "default": {
+            "title": "Default",
+            "type": "string"
+          },
+          "head": {
+            "description": "the heading it stands under; empty = none",
+            "title": "Head",
+            "type": "string"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "toggle",
+              "choice",
+              "number",
+              "symbols",
+              "date"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locked": {
+            "description": "set in the machine's environment, which outranks the file",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SettingOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "pending": {
+            "description": "saved, and read at the backend's next start",
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "hint",
+          "kind",
+          "value",
+          "default",
+          "options",
+          "low",
+          "high",
+          "decimals",
+          "unit",
+          "head",
+          "locked",
+          "pending"
+        ],
+        "title": "SettingRow",
+        "type": "object"
+      },
+      "SettingsOut": {
+        "additionalProperties": false,
+        "description": "GET and POST /api/settings.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SettingGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/SettingKey"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "restart": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reload",
+                  "launcher"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = only its terminal can restart it",
+            "title": "Restart"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "groups",
+          "keys",
+          "pending",
+          "restart",
+          "started_at"
+        ],
+        "title": "SettingsOut",
+        "type": "object"
+      },
       "SmeGroup": {
         "additionalProperties": false,
         "properties": {
@@ -7881,6 +11696,37 @@
           "rows"
         ],
         "title": "SpfTable",
+        "type": "object"
+      },
+      "SubCash": {
+        "additionalProperties": false,
+        "description": "An account's cash by sub-account, carried on from the day it was stated (sub_cash.py).",
+        "properties": {
+          "balances": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "{sub-port id: its cash now}",
+            "title": "Balances",
+            "type": "object"
+          },
+          "day": {
+            "description": "the day of the EDIT that stated it",
+            "title": "Day",
+            "type": "string"
+          },
+          "unassigned": {
+            "description": "cash of the account no sub-account can be named for",
+            "title": "Unassigned",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "balances",
+          "unassigned"
+        ],
+        "title": "SubCash",
         "type": "object"
       },
       "SubscriptionCostOut": {
@@ -8276,6 +12122,112 @@
           "totals"
         ],
         "title": "SubscriptionsOut",
+        "type": "object"
+      },
+      "WorldBreadth": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "description": "the closed US session the counts are of",
+            "title": "As Of",
+            "type": "string"
+          },
+          "history": {
+            "description": "the last 252 sessions, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/BreadthDay"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "local": {
+            "$ref": "#/components/schemas/BreadthCount"
+          },
+          "markets": {
+            "items": {
+              "$ref": "#/components/schemas/BreadthMarket"
+            },
+            "title": "Markets",
+            "type": "array"
+          },
+          "missing": {
+            "description": "markets without enough prices",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "usd": {
+            "$ref": "#/components/schemas/BreadthCount"
+          }
+        },
+        "required": [
+          "as_of",
+          "total",
+          "local",
+          "usd",
+          "markets",
+          "missing",
+          "history"
+        ],
+        "title": "WorldBreadth",
+        "type": "object"
+      },
+      "WorldBreadthOut": {
+        "additionalProperties": false,
+        "description": "GET /api/world-breadth — our own count, context only: not in the TAIL risk level.",
+        "properties": {
+          "breadth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorldBreadth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until the first pull is in"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "pending": {
+            "description": "prices are being read now — ask again shortly",
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "pulled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulled"
+          }
+        },
+        "required": [
+          "breadth",
+          "error",
+          "pulled",
+          "pending"
+        ],
+        "title": "WorldBreadthOut",
         "type": "object"
       }
     }

@@ -44,29 +44,29 @@ export function riskMeaning(c: PrebuyCheckItem): string | null {
   if (c.state === "CONFLICT") {
     switch (c.id) {
       case "rotation":
-        return "กลุ่มนี้แพ้ตลาดอยู่ — หุ้นต้องขึ้นสวนกลุ่มของตัวเอง";
+        return "The sector is losing to the market — the stock has to rise against its own group";
       case "trend":
         return c.title.includes("200-day")
-          ? "แนวโน้มยาวเป็นขาลง — ที่เด้งขึ้นอาจเป็นแค่การเด้งในขาลง"
-          : "แนวโน้มช่วงสั้นยังลงอยู่ — ราคายังไม่กลับตัว";
+          ? "The long trend is down — a rise may be only a bounce"
+          : "The short trend is still down — the price has not turned";
       case "earnings":
-        return "ราคาอาจกระโดดข้ามจุดตัดขาดทุนตอนประกาศงบ";
+        return "The price can jump past your stop on the results";
       case "macro":
-        return "ทั้งตลาดอาจเหวี่ยงแรงวันประกาศ ไม่ว่าบริษัทจะดีหรือไม่";
+        return "The whole market can swing that day, however good the company is";
       case "weight":
-        return "หุ้นตัวเดียวจะกระทบพอร์ตเกินเพดานที่ตั้งไว้";
+        return "One stock would weigh on the book more than your cap allows";
       case "sector":
-        return "ถ้ากลุ่มนี้ลง หลายตัวในพอร์ตจะลงพร้อมกัน เกินเพดานที่ตั้งไว้";
+        return "If this sector falls, several holdings fall together, past your cap";
     }
   }
   if (c.state === "OPEN") {
     switch (c.id) {
       case "thesis":
-        return "ถ้าราคาลง จะไม่มีเหตุผลที่เขียนไว้ให้เทียบว่าควรถือต่อไหม";
+        return "If the price falls, there is no written reason to check it against";
       case "kill":
-        return "ยังไม่มีตัวเลขที่บอกว่าคิดผิดเมื่อไร";
+        return "No number yet says when you are wrong";
       case "rules":
-        return "ยังไม่ได้กำหนดว่าจะเสียได้แค่ไหน และซื้อเพิ่มเมื่อไร";
+        return "Not yet decided: how much you may lose, and when to add";
     }
   }
   return null;

@@ -30,10 +30,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
+import logging
 import numpy as np
 import pandas as pd
 
 import rolling_stats
+
+logger = logging.getLogger("tail_events")
 
 SEVERITIES = ("WATCH", "ACTIVE", "SEVERE")
 SEV_RANK = {s: i + 1 for i, s in enumerate(SEVERITIES)}
@@ -1250,7 +1253,7 @@ def classify(F: dict[str, Reading], ctx: dict | None = None) -> list[Event]:
         try:
             ev = rule(F, ctx)
         except Exception as exc:  # one malformed input must not blank the panel
-            print(f"[tail_events] {rule.__name__} failed: {exc}")
+            logger.warning(f"{rule.__name__} failed: {exc}")
             ev = None
         if ev is None:
             continue

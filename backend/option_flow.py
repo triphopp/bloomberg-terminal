@@ -42,6 +42,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import us_session
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,8 @@ def _prune(folder: Path, session: date) -> None:
 def load_day(path: Path) -> dict | None:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        warn_unless_absent(logger, exc, "flow day unreadable")
         return None
 
 

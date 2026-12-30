@@ -55,6 +55,7 @@ from pathlib import Path
 import request_latency
 
 import us_session
+from absent import warn_unless_absent
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,8 @@ def _tried(session: str) -> dict[str, dict]:
     if _attempts is None:
         try:
             _attempts = json.loads(ATTEMPTS_PATH.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            warn_unless_absent(logger, exc, "attempts file unreadable")
             _attempts = {}
     if (not isinstance(_attempts, dict) or _attempts.get("session") != session
             or not isinstance(_attempts.get("symbols"), dict)):
@@ -292,7 +294,7 @@ def run_once() -> dict:
     from routers.options import record_snapshot_now
 
     v7_quotes(needing)  # the spots, 50 a request; each symbol below reads its own
-    recorded, failed, no_chain = 0, 0, 0
+    recorded, failed, no_chain, no_quote = 0, 0, 0, 0
     for sym in needing:
         try:
             # The plain function, NOT the endpoint coroutine: FastAPI defaults are
@@ -307,23 +309,28 @@ def run_once() -> dict:
             _note_failure(today, sym, e.status_code, after_close)
             if e.status_code == 404:
                 no_chain += 1
+            elif e.status_code == 422:
+                no_quote += 1
             else:
                 failed += 1
+                if e.status_code != 429:
+                    logger.warning("iv snapshot: %s failed: %s", sym, e.detail)
             if e.status_code == 429:
                 logger.warning("iv snapshot: Yahoo is rate limiting — pass stopped at %s", sym)
                 break
         except Exception as e:  # noqa: BLE001 — one bad symbol must not stop the pass
             _note_failure(today, sym, 500, after_close)
             failed += 1
-            logger.debug("iv snapshot: %s failed: %s", sym, e)
+            logger.warning("iv snapshot: %s failed: %s", sym, e)
 
     logger.info(
-        "iv snapshot: recorded=%d failed=%d no_chain=%d (of %d needing, %d tracked, afterClose=%s)",
-        recorded, failed, no_chain, len(needing), len(symbols), after_close,
+        "iv snapshot: recorded=%d failed=%d no_quote=%d no_chain=%d (of %d needing, %d tracked, afterClose=%s)",
+        recorded, failed, no_quote, no_chain, len(needing), len(symbols), after_close,
     )
     return {
         "recorded": recorded,
         "failed": failed,
+        "noQuote": no_quote,
         "noChain": no_chain,
         "needing": len(needing),
         "symbols": len(symbols),
@@ -337,7 +344,8 @@ def _loop(interval: int) -> None:
         request_latency.wait_for_quiet()  # let a page load finish first
         missing = 0
         try:
-            missing = run_once().get("failed", 0)
+            done = run_once()
+            missing = done.get("failed", 0) + done.get("noQuote", 0)
         except Exception as e:  # noqa: BLE001 — a bad pass must not kill the loop
             logger.warning("iv snapshot pass failed (will retry next interval): %s", e)
         time.sleep(next_wait(interval, missing))

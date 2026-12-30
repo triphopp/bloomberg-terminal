@@ -15,15 +15,20 @@ import {
   addDays,
   byDay,
   cellLabel,
+  dayShort,
   dayTitle,
+  eventParts,
   gridRange,
   inMonth,
-  kindCounts,
+  linesShown,
   matches,
   monthGrid,
   shiftMonth,
   toggleCategory,
+  visibleWeeks,
+  weekWeights,
   weekdayMon0,
+  weeksAhead,
 } from "../month.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: an event with only the fields under test
@@ -112,6 +117,37 @@ test("day arithmetic crosses months, years and leap days", () => {
   assert.equal(dayTitle("2026-10-28"), "พ. 28 ต.ค. 2026");
 });
 
+test("only the weeks that hold a day of the month are drawn", () => {
+  const weeks = visibleWeeks(2026, 11); // December 2026: Tue 1st … Thu 31st
+  assert.equal(weeks.length, 5);
+  assert.equal(weeks[0][0], "2026-11-30");
+  assert.equal(weeks[4][6], "2027-01-03");
+  assert.equal(visibleWeeks(2027, 1).length, 4); // February 2027 is exactly four weeks
+  assert.equal(visibleWeeks(2026, 10).length, 6); // November 2026: Sun 1st … Mon 30th
+});
+
+test("a week is as tall as its fullest day, between three lines and eight", () => {
+  const n: Record<string, number> = { "2026-12-01": 7, "2026-12-09": 4, "2026-12-15": 20 };
+  assert.deepEqual(
+    weekWeights(visibleWeeks(2026, 11), (d) => n[d] ?? 0),
+    [8, 5, 9, 4, 4]
+  );
+});
+
+test("a cell shows every event that fits, else leaves a line for +N", () => {
+  assert.equal(linesShown(5, 5), 5);
+  assert.equal(linesShown(6, 5), 4);
+  assert.equal(linesShown(3, 1), 0);
+  assert.equal(linesShown(0, 4), 0);
+});
+
+test("the lists count weeks from Monday, across a year end", () => {
+  assert.equal(weeksAhead("2027-01-03", "2026-12-29"), 0);
+  assert.equal(weeksAhead("2027-01-04", "2026-12-29"), 1);
+  assert.equal(weeksAhead("2027-01-15", "2026-12-29"), 2);
+  assert.equal(dayShort("2026-10-28"), "พ. 28 ต.ค.");
+});
+
 // ── The filter ──────────────────────────────────────────────────────────────
 
 test("everything shows by default except the weekly macro prints", () => {
@@ -131,14 +167,6 @@ test("categories, kinds and the thesis each narrow it", () => {
     "EXPIRY",
   ]);
   assert.deepEqual(kindsOf({ ...FILTER_DEFAULT, thesisId: "T1" }), ["EARNINGS", "NOTE"]);
-});
-
-test("the kind chips count what the scope allows, hidden or not", () => {
-  const f = { ...FILTER_DEFAULT, categories: ["COMPANY" as const], hiddenKinds: ["DIVIDEND"] };
-  assert.deepEqual(kindCounts(events, f), [
-    { kind: "EARNINGS", n: 1 },
-    { kind: "DIVIDEND", n: 1 },
-  ]);
 });
 
 test("choosing every category is the same as ALL", () => {
@@ -248,4 +276,16 @@ test("a batch of reminders is one toast per thesis", () => {
       target: { sub: "theses", thesisId: "T2", thesisSub: "thesis" },
     },
   ]);
+});
+
+test("a line keeps its figure apart from its name, and says when it is a forecast", () => {
+  const cpi = { date: "2026-12-10", category: "MACRO", kind: "CPI" };
+  const text = (t: string) => [{ text: t }];
+  assert.deepEqual(eventParts(E({ ...cpi, actual: text("3.68%"), forecast: text("3.73%") })), {
+    name: "CPI",
+    figure: "3.68%",
+  });
+  const ahead = E({ ...cpi, actual: null, forecast: text("3.40%") });
+  assert.deepEqual(eventParts(ahead), { name: "CPI", figure: "3.40%", expected: true });
+  assert.equal(cellLabel(ahead), "CPI คาด 3.40%");
 });

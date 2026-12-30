@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cashWrittenAtom } from "../../../atoms/quick-cash";
+import { ErrorBoundary } from "../../../layout/error-boundary";
 import { apiGet, errorText } from "../../../lib/api";
 import { yearEndLine } from "../broker-opening";
 import { dayText } from "../cash-days";
@@ -14,6 +15,7 @@ import { BrokerOpeningModal, useBrokerOpenings } from "../modals/BrokerOpeningMo
 import { CashReconcileModal } from "../modals/CashReconcileModal";
 import { ConfirmDeleteModal } from "../modals/ConfirmDeleteModal";
 import { portfolioQueries } from "../queries";
+import { subCashRows } from "../sub-ports";
 import { LatestOnly } from "../symbol-lookup";
 import type { CashEntry, Dividend, Summary, Trade } from "../types";
 import { AutoDividendStrip } from "../ui/AutoDividendStrip";
@@ -23,6 +25,7 @@ import { type DivSuggestion, DividendForm } from "./cash/DividendForm";
 import { FlowForm } from "./cash/FlowForm";
 import { LoansPanel } from "./cash/LoansPanel";
 import { type MoveFilter, MovementsPanel } from "./cash/MovementsPanel";
+import { ReservePanel } from "./cash/ReservePanel";
 import { SubscriptionsPanel } from "./cash/SubscriptionsPanel";
 import { TransferForm } from "./cash/TransferForm";
 import { Figure, Parts, money, monies } from "./cash/form";
@@ -191,9 +194,14 @@ export function CashTab({
               value={cashNow == null ? "—" : money(cashNow, ccy)}
               bad={cashNow != null && cashNow < 0}
               sub={
-                reconciled
-                  ? "Matches the balance set from the broker"
-                  : "Estimated from the entries booked"
+                <>
+                  {reconciled
+                    ? "Matches the balance set from the broker"
+                    : "Estimated from the entries booked"}
+                  {!wholeBook && own?.sub_cash && (
+                    <Parts rows={subCashRows(own.sub_cash).map(([k, n]) => [k, money(n, ccy)])} />
+                  )}
+                </>
               }
               title="Money put in + realized profit + dividends − cost of what is still held, with any balance set from the broker. That is why it differs from net money put in."
             />
@@ -323,7 +331,13 @@ export function CashTab({
             />
           )}
           {form?.kind === "transfer" && (
-            <TransferForm key={form.n} {...formProps} accountId={accountId} onWritten={reread} />
+            <TransferForm
+              key={form.n}
+              {...formProps}
+              accountId={accountId}
+              colors={colors}
+              onWritten={reread}
+            />
           )}
           {form?.kind === "dividend" && (
             <DividendForm
@@ -341,9 +355,18 @@ export function CashTab({
           />
         </div>
 
-        <SubscriptionsPanel colors={colors} />
+        {/* One box each: a panel that crashes must not take the page (Reserve did, 2026-12-28). */}
+        <ErrorBoundary name="INVESTING COSTS">
+          <SubscriptionsPanel colors={colors} />
+        </ErrorBoundary>
 
-        <LoansPanel accounts={accounts} colors={colors} onCash={reread} />
+        <ErrorBoundary name="LOANS">
+          <LoansPanel accounts={accounts} colors={colors} onCash={reread} />
+        </ErrorBoundary>
+
+        <ErrorBoundary name="RESERVE">
+          <ReservePanel colors={colors} />
+        </ErrorBoundary>
 
         <MovementsPanel
           key={accountId}

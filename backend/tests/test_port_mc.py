@@ -1,9 +1,14 @@
 """Portfolio Monte Carlo — backend/port_mc.py + the /risk/monte-carlo inputs (no network)."""
+from datetime import date, timedelta
+
 import numpy as np
 import pandas as pd
 import pytest
 
+import native_ext
 import port_mc as mc
+
+needs_build = pytest.mark.skipif(mc._native is None, reason="bt_native not built")
 
 
 def _fat(seed: int, T: int = 750, m: int = 3, skew: bool = True) -> np.ndarray:
@@ -169,6 +174,92 @@ def test_an_outlier_day_cannot_snowball():
     assert out["final"]["p1"] >= -90.01                   # NAV cannot fall below cash + nothing
 
 
+# ── options, priced again along every path (Rust only) ───────────────────────
+
+FRIDAY = date(2026, 9, 25)
+
+
+def _option_book(lots, *, sd=0.02, T=4000, seed=20):
+    """One share (own currency) and one currency, normal days."""
+    rng = np.random.default_rng(seed)
+    Z = rng.standard_normal((T, 2))
+    Z = (Z - Z.mean(0)) / Z.std(0)
+    lr = np.array([sd ** 2, 0.004 ** 2])
+    return mc.OptionBook(lots=lots, Z=Z, s2_start=lr, lr_var=lr, rate=0.0, today=FRIDAY)
+
+
+def _lot(units=1.0, **kw):
+    o = dict(owner=0, spot_col=0, fx_col=1, units=units, spot=100.0, strike=100.0, iv=0.3175, mark=0.0,
+             is_call=True, american=True, expiry=FRIDAY + timedelta(days=28)) | kw
+    return mc.OptionLot(**o)
+
+
+def _run(lots, horizon=63, n=20_000, **kw):
+    book = _option_book(lots)
+    Z = np.random.default_rng(1).standard_normal((len(book.Z), 1))
+    return mc.simulate([0.0], 100.0, Z, LR[:1], LR[:1], horizon=horizon, n_paths=n, options=book, **kw)
+
+
+def test_the_clock_counts_weekdays_and_stops_on_the_expiry_day():
+    tau = _option_book([_lot(expiry=FRIDAY + timedelta(days=4))]).clock(5)[0] * 365
+    assert tau.round(9).tolist() == [5, 2, 0, 0, 0, 0]     # Fri · Mon · Tue = expiry
+
+
+@needs_build
+def test_a_bought_option_loses_at_most_what_it_is_worth_and_a_sold_one_more():
+    bought = _run([_lot(mark=3.5)])
+    assert bought["final"]["p1"] == pytest.approx(-3.5, abs=1e-3)      # expired worthless, all of it
+    assert bought["max_dd"]["p95"] > -100 and bought["cvar99_pct"] == pytest.approx(3.5, abs=1e-3)
+    sold = _run([_lot(units=-1.0, mark=3.5)])
+    assert sold["final"]["p99"] == pytest.approx(3.5, abs=1e-3)
+    assert sold["cvar99_pct"] > 15                                     # what was taken in does not cap it
+
+
+@needs_build
+def test_an_option_at_the_volatility_simulated_is_a_fair_bet():
+    # 2% a day = 31.75% a year: at that IV, neither side wins on average.
+    from analytics.american_iv import black76
+    price = float(black76(100.0, 100.0, 29 / 365, 0.3175, True))
+    out = _run([_lot(mark=price)], horizon=20, n=50_000)
+    assert abs(out["final"]["mean"]) < 0.12                            # 20 weekdays for 29 days / 365 × 252
+    dear = _run([_lot(mark=2 * price)], horizon=20, n=50_000)
+    assert dear["final"]["mean"] == pytest.approx(-price, abs=0.15)
+
+
+@needs_build
+def test_a_put_covers_the_share_and_the_tail_still_adds_up():
+    lots = [_lot(is_call=False, mark=3.5, fx_col=-1)]
+    book = _option_book(lots)
+    kw = dict(horizon=20, n_paths=20_000)
+    # The share held is the option's own column: 1 share at 100, NAV 200.
+    alone = mc.simulate([100.0], 200.0, book.Z[:, :1], book.lr_var[:1], book.lr_var[:1], **kw)
+    both = mc.simulate([100.0], 200.0, book.Z[:, :1], book.lr_var[:1], book.lr_var[:1], options=book,
+                       groups={"a": np.array([100.0])}, **kw)
+    assert both["final"]["p1"] == pytest.approx(-3.5 / 2, abs=1e-3) and alone["final"]["p1"] < -8
+    assert [g["key"] for g in both["groups"]] == ["a", "options"] and len(both["assets"]) == 1
+    assert sum(g["tail_contrib_pct"] for g in both["groups"]) == pytest.approx(-both["cvar95_pct"], abs=0.02)
+    assert both["assets"][0]["tail_contrib_pct"] == pytest.approx(-both["cvar95_pct"], abs=0.02)
+
+
+@needs_build
+def test_a_book_without_options_is_untouched_by_the_option_code():
+    Z = _fat(13)
+    args = ([400.0, 300.0, 200.0], 1000.0, Z, LR, LR)
+    plain = mc.simulate(*args, horizon=30, n_paths=5000)
+    tiny = mc.simulate(*args, horizon=30, n_paths=5000,
+                       options=mc.OptionBook([_lot(units=1e-12, mark=3.5)], _fat(14, m=2), LR[:2], LR[:2], 0.0, FRIDAY))
+    for k in ("final", "var95_pct", "cvar99_pct", "max_dd", "bands"):
+        assert tiny[k] == plain[k]
+
+
+def test_options_without_a_build_are_refused(monkeypatch):
+    def gone(*a):
+        raise native_ext.NativeUnavailable("paths", "not installed")
+    monkeypatch.setattr(mc, "require", gone)
+    with pytest.raises(native_ext.NativeUnavailable):
+        _run([_lot(mark=3.5)], horizon=5, n=1000)
+
+
 # ── /risk/monte-carlo inputs ─────────────────────────────────────────────────
 
 def _prices(days: int, cols: dict[str, tuple[float, int]], seed: int = 0) -> pd.DataFrame:
@@ -237,11 +328,37 @@ def test_nav_counts_what_options_are_worth_not_their_delta(risk_book, monkeypatc
     risk, _ = risk_book
     monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (
         500.0, [{"underlying": "OLD", "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
-                 "delta": 0.5, "delta_notional_base": 4000.0, "market_value_base": 200.0}]))
+                 "delta": 0.5, "delta_notional_base": 4000.0, "market_value_base": 200.0,
+                 "cost_basis_base": 150.0, "cost_basis_native": 150.0}]))
     inp = risk._mc_inputs(None, "THB")
     assert inp["nav"] == pytest.approx(1000 + 500 + 1000 + 500 + 200)   # premium 200, not delta 4000
     assert inp["option_delta_value"] == 4000
     assert inp["exposure"][0] == pytest.approx(1000 + 4000)             # delta is in the exposure
+
+
+def _live_call(**kw):
+    return {"underlying": "OLD", "currency": "THB", "option_type": "call", "quantity": 1, "multiplier": 100,
+            "strike": 100.0, "expiry": (date.today() + timedelta(days=20)).isoformat(), "spot": 100.0,
+            "implied_volatility": 0.3, "mark": 2.0, "delta": 0.5, "delta_notional_base": 5000.0,
+            "market_value_base": 200.0, "cost_basis_base": 150.0, "cost_basis_native": 150.0} | kw
+
+
+@needs_build
+def test_a_priced_option_leaves_the_linear_book(risk_book, monkeypatch):
+    risk, _ = risk_book
+    lots = [_live_call(), _live_call(implied_volatility=None, delta_notional_base=700.0, market_value_base=0.0)]
+    monkeypatch.setattr(risk, "_risk_extras", lambda acc, base, summ=None: (500.0, lots))
+    inp = risk._mc_inputs(None, "THB")
+    assert inp["exposure"][0] == pytest.approx(1000 + 5700)            # ขาลง and the weights: still delta
+    assert inp["linear_exposure"][0] == pytest.approx(1000 + 700)      # no IV: goes on as shares
+    assert len(inp["options"]["lots"]) == 1 and inp["options"]["lots"][0].units == 100
+    assert inp["options"]["Z"].shape == (risk.MC_WINDOW_DAYS, 1)       # THB in a THB book: no currency column
+    assert inp["groups"]["options Δ"][0] == pytest.approx(700)
+    out = risk.get_monte_carlo(account_id=None, horizon=63, n_paths=2000, vol="current", drift_annual_pct=0.0,
+                               base_currency="THB", fresh=False)
+    assert out["option_lots"] == 1 and out["option_value"] == 200
+    worst = next(g for g in out["groups"] if g["key"] == "options")
+    assert -200 / out["nav"] * 100 - 1e-3 <= worst["tail_contrib_pct"] < 0
 
 
 def test_endpoint_scopes_to_one_account(risk_book):

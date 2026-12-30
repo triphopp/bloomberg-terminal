@@ -18,6 +18,7 @@ from typing import Callable, Any
 from fastapi import HTTPException
 
 import call_origin
+import request_lane
 from sources.errors import is_rate_limit
 
 
@@ -88,18 +89,29 @@ class MarketRequests:
             if len(self._inflight) >= self.max_pending:
                 self._stats['queue_full'] += 1
                 return self._ready(error=HTTPException(503, "Market data queue busy", headers={"Retry-After": "2"}))
-            if provider not in self._pools:
-                self._pools[provider] = ThreadPoolExecutor(
+            pool = self._pool_name(provider)
+            if pool not in self._pools:
+                self._pools[pool] = ThreadPoolExecutor(
                     # gamma 2 → 4 (2026-10-05): a ticker's markets now take one or two
                     # search calls, no call per event — far fewer requests overall.
                     max_workers={'gamma': 4, 'pm-build': 3, 'quote-build': 4}.get(provider, self.workers),
-                    thread_name_prefix=f'market-{provider}',
+                    thread_name_prefix=f'market-{pool}',
                 )
-            future = self._pools[provider].submit(call_origin.carry(self._run), provider, loader)
+            future = self._pools[pool].submit(call_origin.carry(self._run), provider, loader)
             self._inflight[identity] = future
             future.add_done_callback(lambda f: self._complete(identity, provider, f))
             self._stats['submitted'] += 1
             return future
+
+    @staticmethod
+    def _pool_name(provider: str) -> str:
+        """Yahoo work has a pool per lane (request_lane.py): behind six background reads
+        waiting for their turn in yahoo_gate, a page would not even reach that queue.
+        The gate, not the number of threads, is what limits the calls to Yahoo."""
+        if provider not in ("yfinance", "quote-build"):
+            return provider
+        lane = request_lane.lane()
+        return provider if lane == request_lane.SCREEN else f"{provider}-{request_lane.NAMES[lane]}"
 
     def _run(self, provider, loader):
         with self._lock:
