@@ -17,6 +17,8 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
+import { toast } from "sonner";
+import { apiGet, apiSend, errorText } from "../lib/api";
 import type { StoredRegressionChannel } from "./indicators/regression-channel";
 import type { StoredTrendLine } from "./indicators/trend-line";
 
@@ -40,9 +42,7 @@ const LS_TREND = "chart:trend-lines";
 const LS_REGRESSION = "chart:regression";
 
 async function fetchDrawings(): Promise<ChartDrawingRow[]> {
-  const r = await fetch(BASE, { cache: "no-store" });
-  if (!r.ok) throw new Error(`chart-drawings ${r.status}`);
-  const d = (await r.json()) as { drawings?: ChartDrawingRow[] };
+  const d = await apiGet<{ drawings?: ChartDrawingRow[] }>(BASE, { cache: "no-store" });
   return d.drawings ?? [];
 }
 
@@ -115,12 +115,7 @@ async function importLegacy(): Promise<boolean> {
     return false; // storage blocked
   }
   if (legacy.length > 0) {
-    const r = await fetch(`${BASE}/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drawings: legacy }),
-    });
-    if (!r.ok) throw new Error(`chart-drawings import ${r.status}`);
+    await apiSend(`${BASE}/import`, "POST", { drawings: legacy });
   }
   try {
     localStorage.removeItem(LS_TREND);
@@ -142,6 +137,12 @@ export function useChartDrawings() {
     refetchOnWindowFocus: true,
   });
 
+  // Every chart reads this one query, so the notice has one id and stands once.
+  const unread = query.data ? null : errorText(query.error);
+  useEffect(() => {
+    if (unread) toast.error(`Your saved lines could not be read — ${unread}`, { id: "lines" });
+  }, [unread]);
+
   const loaded = query.isSuccess;
   useEffect(() => {
     if (!loaded || importStarted) return;
@@ -152,13 +153,16 @@ export function useChartDrawings() {
       })
       .catch((err) => {
         importStarted = false; // keys untouched — try again next load
-        console.error("[chart-drawings] localStorage import failed", err);
+        toast.error(`The lines this browser held were not moved — ${errorText(err)}`, {
+          id: "lines",
+        });
       });
   }, [loaded, queryClient]);
 
   const onWriteFailed = useCallback(
     (err: unknown) => {
-      console.error("[chart-drawings] write failed", err);
+      // The refetch below takes the line off the chart: say why it went.
+      toast.error(`The drawing was not saved — ${errorText(err)}`, { id: "lines" });
       queryClient.invalidateQueries({ queryKey: QUERY_KEY });
     },
     [queryClient]
@@ -178,15 +182,7 @@ export function useChartDrawings() {
         return next;
       });
       const { id, ...body } = row;
-      fetch(`${BASE}/${encodeURIComponent(id)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-        .then((r) => {
-          if (!r.ok) throw new Error(`PUT ${r.status}`);
-        })
-        .catch(onWriteFailed);
+      apiSend(`${BASE}/${encodeURIComponent(id)}`, "PUT", body).catch(onWriteFailed);
     },
     [queryClient, onWriteFailed]
   );
@@ -200,13 +196,9 @@ export function useChartDrawings() {
       queryClient.setQueryData<ChartDrawingRow[]>(QUERY_KEY, (prev = []) =>
         prev.filter((d) => !drop.has(d.id))
       );
-      Promise.all(
-        ids.map((id) =>
-          fetch(`${BASE}/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => {
-            if (!r.ok) throw new Error(`DELETE ${r.status}`);
-          })
-        )
-      ).catch(onWriteFailed);
+      Promise.all(ids.map((id) => apiSend(`${BASE}/${encodeURIComponent(id)}`, "DELETE"))).catch(
+        onWriteFailed
+      );
     },
     [queryClient, onWriteFailed]
   );

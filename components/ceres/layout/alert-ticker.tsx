@@ -438,6 +438,19 @@ function AlertList({
   );
 }
 
+/** An empty strip means no alerts; this means nobody knows. */
+function AlertsUnread({ error }: { error: Error }) {
+  return (
+    <span
+      role="alert"
+      className="shrink-0 px-2 text-[9px] font-bold text-bb-warn"
+      title={`Alerts could not be read — ${error.message}. None pops up until they can; asked again every minute.`}
+    >
+      ALERTS NOT READ
+    </span>
+  );
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function AlertTicker() {
@@ -471,7 +484,7 @@ export function AlertTicker() {
 
   // Also the app's single mount point for toast/sound delivery — the ticker
   // is always mounted, so the hook doesn't need a component of its own.
-  const { tickerEvents } = useAlertNotifications();
+  const { tickerEvents, error: alertsError } = useAlertNotifications();
   const ruleGroups = useMemo(() => groupRuleEvents(tickerEvents), [tickerEvents]);
   const openTarget = useOpenAlertTarget();
   const themes = useThemeTape(enabled);
@@ -527,6 +540,7 @@ export function AlertTicker() {
         style={{ backgroundColor: "#000" }}
       >
         <span style={{ color, fontSize: 8.5 }}>{msg}</span>
+        {alertsError && <AlertsUnread error={alertsError} />}
       </div>
     );
   }
@@ -567,6 +581,7 @@ export function AlertTicker() {
       >
         {hasCritical ? "ALERT" : isStale ? "STALE" : "LIVE"}
       </span>
+      {alertsError && <AlertsUnread error={alertsError} />}
 
       {alertCount > 0 &&
         (() => {

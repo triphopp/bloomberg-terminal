@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { apiGet, errorText } from "../../../lib/api";
 import { dayText } from "../cash-days";
 import { sendWrite } from "../cash-write";
 import { type Colors, fmtAmt, fmtPx, fmtQty } from "../helpers";
@@ -27,8 +28,17 @@ interface AutoStatus {
   interval_s: number;
   lookback_days: number;
   last_run: { at: string | null; booked: AutoRow[]; errors: AutoRow[] };
-  preview: { to_book: AutoRow[]; error?: string };
+  preview: { to_book: AutoRow[]; skipped?: Skipped[]; error?: string };
 }
+interface Skipped {
+  asset: string;
+  reason: string;
+}
+
+/** The stocks whose dividends Yahoo did not give: not looked at, which is not "none". */
+const notAsked = (rows: Skipped[] | undefined) => [
+  ...new Set((rows ?? []).filter((s) => s.reason.startsWith("market:")).map((s) => s.asset)),
+];
 
 const sym = (ccy: string) => (ccy === "THB" ? "฿" : "$");
 const fmtTotal = (r: AutoRow) => `${sym(r.currency)}${fmtAmt(r.total_received)}`;
@@ -37,13 +47,14 @@ export function AutoDividendStrip({ colors, onBooked }: { colors: Colors; onBook
   const [st, setSt] = useState<AutoStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const r = await fetch("/api/v2/portfolio/dividends/auto", { signal });
-      if (r.ok) setSt(await r.json());
-    } catch {
-      /* status is optional — the list still works */
+      setSt(await apiGet<AutoStatus>("/api/v2/portfolio/dividends/auto", signal));
+      setUnread(null);
+    } catch (e) {
+      if (!signal?.aborted) setUnread(errorText(e));
     }
   }, []);
 
@@ -59,13 +70,15 @@ export function AutoDividendStrip({ colors, onBooked }: { colors: Colors; onBook
     try {
       const r = await sendWrite("/api/v2/portfolio/dividends/auto/run", "POST", { dry_run: false });
       if (r.status !== "done") throw new Error(r.message);
-      const d = r.body as { booked?: AutoRow[]; errors?: AutoRow[] };
+      const d = r.body as { booked?: AutoRow[]; errors?: AutoRow[]; skipped?: Skipped[] };
       const booked: AutoRow[] = d.booked ?? [];
       const errors: AutoRow[] = d.errors ?? [];
+      const missed = notAsked(d.skipped);
       setMsg(
-        booked.length
+        (booked.length
           ? `BOOKED ${booked.map((b) => `${b.asset} ${fmtTotal(b)}`).join(" · ")}`
-          : `NOTHING TO BOOK${errors.length ? ` · ${errors.length} REFUSED` : ""}`
+          : `NOTHING TO BOOK${errors.length ? ` · ${errors.length} REFUSED` : ""}`) +
+          (missed.length ? ` · YAHOO NOT READ FOR ${missed.join(", ")}` : "")
       );
       if (booked.length) onBooked();
       load();
@@ -76,8 +89,14 @@ export function AutoDividendStrip({ colors, onBooked }: { colors: Colors; onBook
     }
   };
 
-  if (!st) return null;
+  if (!st)
+    return unread ? (
+      <div role="alert" className="border-b px-3 py-1 font-mono text-[8px] text-bb-down-soft">
+        AUTO DIV could not be read — {unread}
+      </div>
+    ) : null;
   const pending = st.preview?.to_book ?? [];
+  const missed = notAsked(st.preview?.skipped);
   const last = st.last_run?.at ? new Date(st.last_run.at) : null;
   const hours = Math.round(st.interval_s / 3600);
 
@@ -111,7 +130,15 @@ export function AutoDividendStrip({ colors, onBooked }: { colors: Colors; onBook
             .join(" · ")}
         </span>
       ) : (
-        <span style={{ color: colors.textSecondary }}>NOTHING WAITING</span>
+        !st.preview?.error && <span style={{ color: colors.textSecondary }}>NOTHING WAITING</span>
+      )}
+      {st.preview?.error && (
+        <span className="text-bb-down-soft">WAITING NOT KNOWN ({st.preview.error})</span>
+      )}
+      {missed.length > 0 && (
+        <span className="text-bb-warn" title="Asked again in 10 minutes and at every pass.">
+          YAHOO NOT READ FOR {missed.join(", ")}
+        </span>
       )}
       {msg && <span style={{ color: msg.startsWith("ERROR") ? "#f87171" : "#4ade80" }}>{msg}</span>}
       <button

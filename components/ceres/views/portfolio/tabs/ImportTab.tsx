@@ -337,18 +337,18 @@ export function ImportTab({
     const isCurrent = lookups.current.start();
     setResolve({ status: "loading" });
     try {
-      const r = await fetch(
+      const d = await apiGet<{ matches?: ResolveMatch[] }>(
         `/api/v2/portfolio/resolve-symbol?q=${encodeURIComponent(sym)}&account_id=${encodeURIComponent(accountId)}`
       );
-      const d = await r.json();
       if (!isCurrent()) return;
       const next = readMatches(Array.isArray(d.matches) ? d.matches : [], sym, fromSlip);
       setResolve(next);
       if (next.status === "resolved") autoFillSector(next.picked.resolved_symbol, accountId);
     } catch {
       if (!isCurrent()) return;
-      // resolver down → don't block the form, behave like before
-      setResolve({ status: "none", override: true });
+      // Resolver down or refused → don't block the form. It is not "not found":
+      // the symbol is saved as typed, and the line under the field says so.
+      setResolve({ status: "none", override: true, unasked: true });
       autoFillSector(sym, accountId);
     }
     setSaveErr((e) => (e === LOOKUP_PENDING ? "" : e));
@@ -1004,7 +1004,7 @@ export function ImportTab({
                           >
                             <AlertTriangle className="h-3 w-3" />
                             {resolve.override
-                              ? `saved as "${form.symbol.toUpperCase()}", as typed`
+                              ? `${resolve.unasked ? "symbol lookup did not answer — " : ""}saved as "${form.symbol.toUpperCase()}", as typed`
                               : "not found on this account's market"}
                           </span>
                           {!resolve.override && (

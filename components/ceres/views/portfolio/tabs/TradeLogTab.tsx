@@ -1,8 +1,9 @@
 "use client";
 import { useAtomValue } from "jotai";
 import { Loader2, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cashWrittenAtom } from "../../../atoms/quick-cash";
+import { apiGet, errorText } from "../../../lib/api";
 import { type Colors, FLAG, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
 import { OptionTradeEditModal } from "../modals/OptionTradeEditModal";
 import { TradeEditModal } from "../modals/TradeEditModal";
@@ -30,6 +31,12 @@ export function TradeLogTab({
 }: { accountId: string; currency: "THB" | "USD"; colors: Colors }) {
   const [data, setData] = useState<{ trades: Trade[]; thb_per_usd: number } | null>(null);
   const [loading, setLoading] = useState(false);
+  // A refused read is not "no trades": the rows on screen stay and this is said.
+  const [loadErr, setLoadErr] = useState("");
+  const [optionErr, setOptionErr] = useState("");
+  // What the rows on screen were read for: another account's are never left standing.
+  const rowsFor = useRef("");
+  const optionsFor = useRef("");
   const [filter, setFilter] = useState<"ALL" | "W" | "L">("ALL");
   const [search, setSearch] = useState("");
   const [editTarget, setEditTarget] = useState<Trade | null>(null);
@@ -59,19 +66,22 @@ export function TradeLogTab({
   const load = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
+      const qs = new URLSearchParams({ limit: "1000" });
+      qs.set("base_currency", currency);
+      if (accountId !== "all") qs.set("account_id", accountId);
       try {
-        const qs = new URLSearchParams({ limit: "1000" });
-        qs.set("base_currency", currency);
-        if (accountId !== "all") qs.set("account_id", accountId);
-        const r = await fetch(`/api/v2/portfolio/trades?${qs}`, { signal });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const d = await r.json();
         setData(
-          d && !Array.isArray(d) ? d : { trades: Array.isArray(d) ? d : [], thb_per_usd: 33.5 }
+          await apiGet<{ trades: Trade[]; thb_per_usd: number }>(
+            `/api/v2/portfolio/trades?${qs}`,
+            signal
+          )
         );
+        rowsFor.current = `${qs}`;
+        setLoadErr("");
       } catch (e) {
         if ((e as Error)?.name === "AbortError") return;
-        setData(null);
+        if (rowsFor.current !== `${qs}`) setData(null);
+        setLoadErr(errorText(e) ?? "no answer");
       } finally {
         setLoading(false);
       }
@@ -89,16 +99,17 @@ export function TradeLogTab({
   const loadOptions = useCallback(
     async (signal?: AbortSignal) => {
       setOptionLoading(true);
+      const qs = new URLSearchParams();
+      if (accountId !== "all") qs.set("account_id", accountId);
       try {
-        const qs = new URLSearchParams();
-        if (accountId !== "all") qs.set("account_id", accountId);
-        const r = await fetch(`/api/options/round-trips?${qs}`, { signal });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const d = await r.json();
+        const d = await apiGet<OptionRoundTrip[]>(`/api/options/round-trips?${qs}`, signal);
         setOptionRows(Array.isArray(d) ? d : []);
+        optionsFor.current = `${qs}`;
+        setOptionErr("");
       } catch (e) {
         if ((e as Error)?.name === "AbortError") return;
-        setOptionRows(null);
+        if (optionsFor.current !== `${qs}`) setOptionRows(null);
+        setOptionErr(errorText(e) ?? "no answer");
       } finally {
         setOptionLoading(false);
       }
@@ -134,14 +145,16 @@ export function TradeLogTab({
   }, []);
 
   const trades = data?.trades ?? [];
-  const thb_per_usd = data?.thb_per_usd ?? 33.5;
+  const thb_per_usd = data?.thb_per_usd;
   const csym = currency === "THB" ? "฿" : "$";
 
-  const toBase = (v: number, tradeCurrency: string) => {
-    if (tradeCurrency === "USD" && currency === "THB") return v * thb_per_usd;
-    if (tradeCurrency === "THB" && currency === "USD") return v / thb_per_usd;
+  // Null = the two currencies differ and no rate came with the trades: shown as "—".
+  const toBase = (v: number, tradeCurrency: string): number | null => {
+    if (tradeCurrency === "USD" && currency === "THB") return thb_per_usd ? v * thb_per_usd : null;
+    if (tradeCurrency === "THB" && currency === "USD") return thb_per_usd ? v / thb_per_usd : null;
     return v;
   };
+  const pxText = (v: number | null) => (v == null ? "—" : `${csym}${fmtPx(v)}`);
 
   const filtered = trades.filter((t) => {
     if (filter !== "ALL" && t.win_loss !== filter) return false;
@@ -252,6 +265,13 @@ export function TradeLogTab({
           )}
         </button>
       </div>
+      {(isOptions ? optionErr : loadErr) && (
+        <div className="px-3 py-1 text-[10px] text-bb-down-soft" role="alert">
+          {isOptions ? "Closed options" : "Trades"} could not be read —{" "}
+          {isOptions ? optionErr : loadErr}
+          {total > 0 && ". What is below is the last answer."}
+        </div>
+      )}
       {isOptions && optionEditErr && (
         <div className="px-3 py-1 text-[9px] text-red-400">{optionEditErr}</div>
       )}
@@ -275,9 +295,9 @@ export function TradeLogTab({
               <OptionRoundTripRows rows={filteredOptions} colors={colors} onEdit={editOptionLeg} />
             </tbody>
           </table>
-          {filteredOptions.length === 0 && !optionLoading && (
+          {filteredOptions.length === 0 && !optionLoading && !optionErr && (
             <div className="py-8 text-center text-[10px]" style={{ color: colors.textSecondary }}>
-              {optionRows === null ? "Could not load closed options" : "No closed options found"}
+              No closed options found
             </div>
           )}
         </div>
@@ -320,8 +340,7 @@ export function TradeLogTab({
                   t.amount_base ??
                   (t.amount != null ? toBase(Math.abs(t.amount), t.currency) : null);
                 const transferHint =
-                  transferCostHint([t], (n) => `${csym}${fmtPx(toBase(n, t.currency))}`, fmtQty) ??
-                  undefined;
+                  transferCostHint([t], (n) => pxText(toBase(n, t.currency)), fmtQty) ?? undefined;
                 return (
                   <tr
                     key={t.id}
@@ -352,13 +371,13 @@ export function TradeLogTab({
                     <td className="px-2 py-0.5">
                       <span className={transferHint ? TRANSFER_PX : undefined} title={transferHint}>
                         {t.price_entry
-                          ? `${csym}${fmtPx(t.price_entry_base ?? toBase(t.price_entry, t.currency))}`
+                          ? pxText(t.price_entry_base ?? toBase(t.price_entry, t.currency))
                           : "—"}
                       </span>
                     </td>
                     <td className="px-2 py-0.5">
                       {t.price_exit
-                        ? `${csym}${fmtPx(t.price_exit_base ?? toBase(t.price_exit, t.currency))}`
+                        ? pxText(t.price_exit_base ?? toBase(t.price_exit, t.currency))
                         : "—"}
                     </td>
                     <td className="px-2 py-0.5">{fmtQty(t.volume)}</td>
@@ -402,7 +421,7 @@ export function TradeLogTab({
               })}
             </tbody>
           </table>
-          {filtered.length === 0 && !loading && (
+          {filtered.length === 0 && !loading && !loadErr && (
             <div className="py-8 text-center text-[10px]" style={{ color: colors.textSecondary }}>
               No trades found
             </div>

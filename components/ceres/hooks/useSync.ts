@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { apiSend } from "../lib/api";
 import { HEARTBEAT_KEY, type Heartbeat, useHeartbeat } from "./useHeartbeat";
 
 /** Server-state keys whose rows come from SYNC_TABLES — refreshed after a pull. */
@@ -78,11 +79,8 @@ export function useSync() {
   }, [lastPull, qc]);
 
   const pull = useMutation({
-    mutationFn: async () => {
-      const r = await fetch("/api/sync/pull", { method: "POST" });
-      if (!r.ok) throw new Error("pull failed");
-      return r.json();
-    },
+    meta: { failed: "The cloud pull did not run" },
+    mutationFn: () => apiSend("/api/sync/pull", "POST"),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: HEARTBEAT_KEY });
       invalidateSynced(qc);
@@ -90,11 +88,8 @@ export function useSync() {
   });
 
   const push = useMutation({
-    mutationFn: async () => {
-      const r = await fetch("/api/sync/push", { method: "POST" });
-      if (!r.ok) throw new Error("push failed");
-      return r.json();
-    },
+    meta: { failed: "The cloud push did not run" },
+    mutationFn: () => apiSend("/api/sync/push", "POST"),
     onSuccess: () => qc.invalidateQueries({ queryKey: HEARTBEAT_KEY }),
   });
 

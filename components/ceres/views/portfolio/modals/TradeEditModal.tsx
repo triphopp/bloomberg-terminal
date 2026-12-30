@@ -2,7 +2,7 @@
 import { apiErrorText } from "@/lib/ledger-correction";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { apiSend, errorText } from "../../../lib/api";
+import { apiGet, apiSend, errorText } from "../../../lib/api";
 import { SECTORS_BY_CURRENCY, STRATEGIES, TH_SECTORS } from "../constants";
 import { type Colors, composeNote, fmt, splitNote } from "../helpers";
 import { LatestOnly } from "../symbol-lookup";
@@ -80,6 +80,7 @@ export function TradeEditModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
+  const [auditErr, setAuditErr] = useState("");
   const [auditOpen, setAuditOpen] = useState(false);
   const [adjustmentReason, setAdjustmentReason] = useState("");
   const [confirmAvg, setConfirmAvg] = useState(false);
@@ -89,10 +90,12 @@ export function TradeEditModal({
   const isOpen = trade.win_loss === "P";
 
   useEffect(() => {
-    fetch(`/api/v2/portfolio/trades/${trade.id}/audit-log`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d?.audit_log && setAuditLog(d.audit_log))
-      .catch(() => {});
+    apiGet<{ audit_log?: AuditEntry[] }>(`/api/v2/portfolio/trades/${trade.id}/audit-log`)
+      .then((d) => {
+        setAuditLog(d.audit_log ?? []);
+        setAuditErr("");
+      })
+      .catch((e) => setAuditErr(errorText(e) ?? "no answer"));
   }, [trade.id]);
   const isUSD =
     (trade.currency || trade.pos_currency || trade.acc_currency || "").toUpperCase() !== "THB";
@@ -580,11 +583,15 @@ export function TradeEditModal({
               <ChevronRight className="w-2.5 h-2.5" />
             )}
             AUDIT LOG
-            <span className="ml-1 font-normal">({auditLog.length})</span>
+            <span className="ml-1 font-normal">({auditErr ? "?" : auditLog.length})</span>
           </button>
           {auditOpen && (
             <div className="overflow-y-auto" style={{ maxHeight: 160, background: "#040404" }}>
-              {auditLog.length === 0 ? (
+              {auditErr ? (
+                <div className="px-2 py-2 text-[9px] text-bb-down-soft" role="alert">
+                  Could not be read — {auditErr}
+                </div>
+              ) : auditLog.length === 0 ? (
                 <div className="px-2 py-2 text-[8px]" style={{ color: colors.textSecondary }}>
                   No changes recorded yet.
                 </div>

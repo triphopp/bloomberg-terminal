@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HEARTBEAT_KEY } from "../hooks/useHeartbeat";
 import type { SyncConflict } from "../hooks/useSync";
+import { apiGet, apiSend, errorText } from "../lib/api";
 import { ceresColors } from "../lib/theme-config";
 
 const SKIP = new Set(["updated_at"]);
@@ -45,23 +46,14 @@ export function SyncConflicts({
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["sync-conflicts"],
-    queryFn: async (): Promise<SyncConflict[]> => {
-      const r = await fetch("/api/sync/conflicts");
-      if (!r.ok) throw new Error("conflicts fetch failed");
-      return (await r.json()).conflicts ?? [];
-    },
+    queryFn: async ({ signal }) =>
+      (await apiGet<{ conflicts?: SyncConflict[] }>("/api/sync/conflicts", signal)).conflicts ?? [],
     refetchInterval: 15_000,
   });
   const resolve = useMutation({
-    mutationFn: async ({ id, choice }: { id: string; choice: "kept" | "other" }) => {
-      const r = await fetch(`/api/sync/conflicts/${id}/resolve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ choice }),
-      });
-      if (!r.ok) throw new Error("resolve failed");
-      return r.json();
-    },
+    meta: { failed: "The conflict is still open" },
+    mutationFn: ({ id, choice }: { id: string; choice: "kept" | "other" }) =>
+      apiSend(`/api/sync/conflicts/${id}/resolve`, "POST", { choice }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sync-conflicts"] });
       // useSync refreshes portfolio data when the next sync round lands
@@ -101,7 +93,12 @@ export function SyncConflicts({
         </div>
         <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-3">
           {q.isLoading && <div className="text-[10px] opacity-60">Loading…</div>}
-          {!q.isLoading && list.length === 0 && (
+          {q.error && (
+            <div role="alert" className="text-[10px] text-bb-down-soft">
+              The conflicts could not be read — {errorText(q.error)}
+            </div>
+          )}
+          {!q.isLoading && !q.error && list.length === 0 && (
             <div className="text-[10px] opacity-60">No open conflicts — every device agrees.</div>
           )}
           {list.map((c) => {

@@ -27,3 +27,15 @@ test("baht needs no rate; dollars without one are not a number", () => {
   assert.equal(thbOnScreen(340, "USD", null), null);
   assert.equal(thbOnScreen(340, "USD", undefined), null);
 });
+
+test("no page of PORT holds a rate of its own", () => {
+  const root = join(import.meta.dirname, "..");
+  const held = readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes("__tests__"))
+    .filter((f) =>
+      /(thb_?per_?usd|rate)\w*\s*(\?\?|:|=)\s*3\d(\.\d+)?\b/i.test(
+        readFileSync(join(root, f), "utf8")
+      )
+    );
+  assert.deepEqual(held, []);
+});

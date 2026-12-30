@@ -14,7 +14,8 @@ export type ResolveState =
   | { status: "idle" | "loading" }
   | { status: "resolved"; picked: ResolveMatch; matches: ResolveMatch[] }
   | { status: "multi"; matches: ResolveMatch[] }
-  | { status: "none"; override: boolean };
+  /** `unasked`: the lookup did not answer, which is not "there is no such symbol". */
+  | { status: "none"; override: boolean; unasked?: boolean };
 
 /** Only the newest request counts: `start()` gives a check that turns false as
  *  soon as another one starts or the form moves on (`cancel()`). */

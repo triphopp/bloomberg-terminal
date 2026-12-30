@@ -1,6 +1,7 @@
 "use client";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiGet, errorText } from "../../../../lib/api";
 import type { Colors } from "../../helpers";
 import { headingsOf, renderMarkdown } from "./markdown";
 import {
@@ -51,25 +52,31 @@ export function ReadView({
   const [zettel, setZettel] = useState<Zettel[]>([]);
   const [graphs, setGraphs] = useState<GraphRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // A part that was not read is said: without it the page reads as "nothing attached".
+  const [unread, setUnread] = useState<string[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const ac = new AbortController();
     setLoading(true);
+    setUnread([]);
+    const failed = (what: string) => (e: unknown) => {
+      if (!ac.signal.aborted) setUnread((u) => [...u, `${what} — ${errorText(e)}`]);
+    };
     Promise.all([
-      fetch(`/api/v2/zettel?thesis_id=${encodeURIComponent(thesis.id)}&limit=200`, {
-        signal: ac.signal,
-      })
-        .then((r) => (r.ok ? r.json() : null))
+      apiGet<{ zettel?: Zettel[] }>(
+        `/api/v2/zettel?thesis_id=${encodeURIComponent(thesis.id)}&limit=200`,
+        ac.signal
+      )
         .then((d) => setZettel(Array.isArray(d?.zettel) ? d.zettel : []))
-        .catch(() => {}),
-      fetch(`/api/v2/graphs?thesis_id=${encodeURIComponent(thesis.id)}&limit=100`, {
-        signal: ac.signal,
-      })
-        .then((r) => (r.ok ? r.json() : null))
+        .catch(failed("KNOWLEDGE BASE")),
+      apiGet<{ graphs?: GraphRow[] }>(
+        `/api/v2/graphs?thesis_id=${encodeURIComponent(thesis.id)}&limit=100`,
+        ac.signal
+      )
         .then((d) => setGraphs(Array.isArray(d?.graphs) ? d.graphs : []))
-        .catch(() => {}),
+        .catch(failed("ANALYSIS PAGES")),
     ]).finally(() => setLoading(false));
     return () => ac.abort();
   }, [thesis.id]);
@@ -259,6 +266,12 @@ export function ReadView({
               <Loader2 className="h-3 w-3 animate-spin" /> กำลังโหลดคลังความรู้และหน้าวิเคราะห์…
             </div>
           )}
+
+          {unread.map((line) => (
+            <div key={line} role="alert" className="mt-6 text-[11px] text-bb-down-soft">
+              ยังไม่ได้อ่าน {line}
+            </div>
+          ))}
 
           {zettel.length > 0 && (
             <>

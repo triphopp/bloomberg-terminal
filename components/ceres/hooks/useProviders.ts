@@ -2,6 +2,7 @@
 
 import type { components } from "@/lib/api-types.gen";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiSend } from "../lib/api";
 import { HEARTBEAT_KEY, type Heartbeat, useHeartbeat } from "./useHeartbeat";
 
 // Generated from backend/api_schemas.py (ProvidersOut) — never hand-written.
@@ -21,15 +22,8 @@ export function useProviders() {
   const query = useHeartbeat(selectProviders);
 
   const setActive = useMutation({
-    mutationFn: async (name: string) => {
-      const r = await fetch("/api/providers/active", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      if (!r.ok) throw new Error("switch failed");
-      return r.json();
-    },
+    meta: { failed: "The quote provider was not switched" },
+    mutationFn: (name: string) => apiSend("/api/providers/active", "POST", { name }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: HEARTBEAT_KEY });
       // Refresh market data so the new provider's numbers show immediately.
@@ -38,15 +32,8 @@ export function useProviders() {
   });
 
   const setAutoFailover = useMutation({
-    mutationFn: async (enabled: boolean) => {
-      const r = await fetch("/api/providers/auto-failover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
-      });
-      if (!r.ok) throw new Error("toggle failed");
-      return r.json();
-    },
+    meta: { failed: "Auto-failover was not changed" },
+    mutationFn: (enabled: boolean) => apiSend("/api/providers/auto-failover", "POST", { enabled }),
     onSuccess: () => qc.invalidateQueries({ queryKey: HEARTBEAT_KEY }),
   });
 

@@ -35,6 +35,7 @@ import { chartIndicatorSpecsAtom } from "../atoms";
 import { useAlertRules } from "../hooks/useAlertRules";
 import type { NotifyChannel } from "../hooks/useAlertRules";
 import { useWatchlistSignals } from "../hooks/useWatchlistSignals";
+import { apiSend } from "../lib/api";
 import type { ceresColors } from "../lib/theme-config";
 import {
   COMPARATOR_OPTIONS,
@@ -427,12 +428,11 @@ function NotifyChannelsEditor({
     setTestState("testing");
     setTestError(null);
     try {
-      const res = await fetch("/api/alerts/notify/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: value.webhookUrl.trim() }),
-      });
-      const data = await res.json();
+      const data = await apiSend<{ ok?: boolean; error?: string }>(
+        "/api/alerts/notify/test",
+        "POST",
+        { url: value.webhookUrl.trim() }
+      );
       if (data.ok) {
         setTestState("ok");
       } else {

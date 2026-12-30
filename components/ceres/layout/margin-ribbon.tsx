@@ -25,6 +25,16 @@ export function MarginRibbon() {
   const { data, isError } = useMarginOverview();
 
   const accounts = (data?.accounts ?? []).filter((a) => a.scope !== "paper");
+  if (!data && isError)
+    return (
+      <span
+        role="alert"
+        className="flex h-full shrink-0 items-center border-r border-bb-border px-2 font-mono text-[9px] font-bold text-bb-warn"
+        title="The margin of your accounts could not be read. Asked again every 2 minutes."
+      >
+        MGN NOT READ
+      </span>
+    );
   if (!accounts.length) return null;
   const worst = accounts.find((a) => a.level) ?? accounts[0];
   const level = worst.level;

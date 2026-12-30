@@ -2,9 +2,9 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { apiErrorText } from "@/lib/ledger-correction";
 import { Clock, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
-import { errorText } from "../../../lib/api";
+import { apiGet, errorText } from "../../../lib/api";
 import { fmtX, optionLeverage } from "../../../lib/option-leverage";
 import type { Colors } from "../helpers";
 import { fmt, fmtAmt, fmtPx, fmtQty, pnlColor } from "../helpers";
@@ -481,20 +481,32 @@ export function OptionsTab({
     currency === "USD" ? "USD" : "THB"
   );
 
+  // A refused read keeps the lots on screen and is said: "no positions" is an answer.
+  // Another account's are never left standing (`lotsFor` = what they were read for).
+  const [loadErr, setLoadErr] = useState("");
+  const lotsFor = useRef("");
   const load = useCallback(async () => {
     setLoading(true);
+    // One request for the whole book. The per-position quote endpoint pulled
+    // a full option chain per row, re-downloading the same chain for every
+    // strike that shares an expiry.
+    const qs = new URLSearchParams({ base_currency: currency });
+    if (accountId !== "all") qs.set("account_id", accountId);
     try {
-      // One request for the whole book. The per-position quote endpoint pulled
-      // a full option chain per row, re-downloading the same chain for every
-      // strike that shares an expiry.
-      const qs = new URLSearchParams({ base_currency: currency });
-      if (accountId !== "all") qs.set("account_id", accountId);
-      const r = await fetch(`/api/v2/portfolio/open-positions?${qs}`);
-      const d = await r.json();
+      const d = await apiGet<{
+        options?: OptionLot[];
+        book?: Partial<BookTotals> | null;
+      }>(`/api/v2/portfolio/open-positions?${qs}`);
       setLots(Array.isArray(d?.options) ? d.options : []);
       setTotals(d?.book?.option_totals ?? null);
-    } catch {
-      /* ignore */
+      lotsFor.current = `${qs}`;
+      setLoadErr("");
+    } catch (e) {
+      if (lotsFor.current !== `${qs}`) {
+        setLots([]);
+        setTotals(null);
+      }
+      setLoadErr(errorText(e) ?? "no answer");
     } finally {
       setLoading(false);
     }
@@ -504,23 +516,24 @@ export function OptionsTab({
     load();
   }, [load]);
 
+  const [writeErr, setWriteErr] = useState("");
   const openEditor = async (lotId: string) => {
     setEditLoading(true);
+    setWriteErr("");
     try {
       const qs = new URLSearchParams();
       if (accountId !== "all") qs.set("account_id", accountId);
-      const r = await fetch(`/api/options/trades?${qs}`);
-      const all: OptionTrade[] = await r.json();
+      const all = await apiGet<OptionTrade[]>(`/api/options/trades?${qs}`);
       const found = Array.isArray(all) ? all.find((t) => t.trade_id === lotId) : null;
-      if (found) setEditingTrade(found);
-    } catch {
-      /* ignore */
+      if (!found) throw new Error("its fill was not found");
+      setEditingTrade(found);
+    } catch (e) {
+      setWriteErr(`Could not open this lot: ${errorText(e)}`);
     } finally {
       setEditLoading(false);
     }
   };
 
-  const [writeErr, setWriteErr] = useState("");
   /** A write from this page: what was refused is said, and the lots are read again. */
   const write = async (url: string, method: "POST" | "DELETE") => {
     setWriteErr("");
@@ -789,7 +802,16 @@ export function OptionsTab({
         </div>
       )}
 
-      {view === "lots" && lots.length === 0 && !loading ? (
+      {view === "lots" && loadErr && (
+        <div className="py-1 text-[10px] text-bb-down-soft" role="alert">
+          Options could not be read — {loadErr}
+          {lots.length > 0 && ". What is below is the last answer."}
+        </div>
+      )}
+
+      {view === "lots" && lots.length === 0 && loadErr ? null : view === "lots" &&
+        lots.length === 0 &&
+        !loading ? (
         <div className="text-center py-8 text-[10px]" style={{ color: colors.textSecondary }}>
           No open option positions
         </div>

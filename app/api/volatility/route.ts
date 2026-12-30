@@ -31,6 +31,6 @@ export async function GET(request: Request) {
     console.error("[volatility] Python backend unavailable:", err);
     // No static fallback: a stale VIX is worse than an empty section, since the
     // whole point of the row is telling the user what fear is priced at NOW.
-    return NextResponse.json({ items: [], error: "backend unavailable" }, { status: 200 });
+    return NextResponse.json({ error: "Backend unavailable" }, { status: 503 });
   }
 }
