@@ -9,6 +9,7 @@ What has to hold for the blue line to be trusted:
 * a spot per row gives the same tree as one spot per call, in Rust and numpy.
 """
 import math
+from datetime import date, timedelta
 
 import numpy as np
 import pytest
@@ -24,7 +25,9 @@ from analytics.option_payoff import (
 )
 from greeks import _bs_price, _days_to_expiry
 
-EXPIRY = "2027-01-15"
+# Always 30 days out: under ~20 days solve_iv drops the deep in-the-money call on purpose
+# (its price is nearly all early-exercise premium), and a fixed day runs out.
+EXPIRY = (date.today() + timedelta(days=30)).isoformat()
 T = _days_to_expiry(EXPIRY)
 SPOTS = np.linspace(55, 150, 96)
 
