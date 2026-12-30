@@ -2316,7 +2316,7 @@ SQLite: `search_hits(symbol TEXT PK, count INTEGER, last_at TEXT)` — local onl
 `/takeover?account_id&base_currency` → `{ base_currency, transfer_dates[], lots[{id, account_id, symbol, date_transfer, date_exit, open, volume, currency, original_price_entry, transfer_price_entry, original_cost_base, transfer_value_base, inherited_pnl_base, realized_since_base}], totals{original_cost, transfer_value, inherited_pnl, realized_since} }`. `inherited_pnl = (transfer − original) × volume` (pre-takeover, fixed). Unrealized since takeover = open-positions `unrealized_pnl_base` matched by `id`. Types `TakeoverPayload`/`TakeoverLot` in `views/portfolio/queries.ts`.
 `scopes[{account_id, sub_port, transfer_date, inherited_pnl, realized_since}]` (2026-09-27) = **takeover debt** per sub-portfolio (sub-port parsed from the note, `sub_port.sub_port_of` ↔ `sub-ports.ts subPortOf` — first segment only, since 2026-09-30): `realized_since` sums EVERY trade closed in that account+sub-port on/after the transfer date, not just the transferred lots. PORT group header shows `TAKEOVER DEBT = inherited + realized_since + open unrealized of the scope` while < 0 (each sub-port section header its own; filtered to one sub-port, the group header shows that one) (live; reappears if the book falls back). Closed rows with an empty note have no sub-port and are not counted. Type `TakeoverScope`.
 
-## Stop simulator (`GET /api/v2/portfolio/risk/stop-sim`)
+## Stop simulator — the part `what-if-sim` shares (its own route went 2026-12-30)
 ```json
 { "start_value": 2163898.29, "cash": 4372.77, "horizon": 20, "n_paths": 1000, "base_currency": "THB",
   "factors": [{ "key": "TDEX.BK", "label": "SET50 (TDEX)", "daily_vol_pct": 0.901, "sd_horizon_pct": 4.11, "estimated": true }],
@@ -2336,7 +2336,7 @@ Index paths start at 100 (length horizon+1); `dd_*` are % below the running peak
 Same as the stop simulator above, with `disciplined` = **DO** (the trades, then stops if `follow_stops`) and `hold` = **DON'T**. Holding identity is `key = "<account_id>|<yf_symbol>"` (one symbol can sit in two accounts) — `stop_prob` and `target_volume` use it.
 ```json
 { "follow_stops": true, "do_cash": 791687.84, "do_turnover": 787321.54,
-  "holdings": [{ "key": "dime|GOOGL", "scale": 0.0, "do_value": 0.0, "symbol": "GOOGL", "…": "as stop-sim" }],
+  "holdings": [{ "key": "dime|GOOGL", "scale": 0.0, "do_value": 0.0, "symbol": "GOOGL", "…": "as above" }],
   "positions": [{ "key": "finansia|DCON.BK", "account_id": "finansia", "symbol": "DCON", "yf_symbol": "DCON.BK",
                   "currency": "THB", "sector": "Real Estate", "volume": 259800, "price": 0.16, "entry_price": 0.23,
                   "stop": 0.21, "stop_source": "MANUAL", "to_stop_pct": -23.81, "market_value": 41568, "weight_pct": 1.92,

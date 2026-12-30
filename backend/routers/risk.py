@@ -9,16 +9,13 @@ import logging
 from datetime import datetime
 from typing import Literal, Optional
 
-import numpy as np
 from fastapi import APIRouter, Query
-from fastapi.responses import JSONResponse, PlainTextResponse
 
 import account_scope
 import api_schemas
 import book_capm
 import book_factors
 import book_monte_carlo
-import book_risk_balance
 import book_risk_budget
 import book_stop_sim
 import book_var
@@ -27,7 +24,6 @@ import rebalance_book
 import rebalance_rules
 import risk_free
 import risk_inputs
-import risk_snapshots
 import var_forecasts
 from pydantic import BaseModel
 
@@ -37,64 +33,10 @@ from portfolio_currency import (
     convert_amount,
     report_currency,
     trade_currency,
-    live_usd_thb,
 )
-from trade_symbol import yf_symbol
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/portfolio/risk")
-
-# ── Position Sizing (Kelly) ──────────────────────────────────────────────────
-
-def _kelly_size(symbol: str, account_id: str, portfolio_value: float,
-                max_risk_pct: float = 0.02, kelly_fraction: float = 0.3,
-                lookback: int = 252) -> dict:
-    """Fractional Kelly position sizing."""
-    yf_sym = yf_symbol(symbol, account_id)
-    if not yf_sym:
-        return {"error": "Cannot resolve symbol"}
-
-    returns_map = price_frames.fetch_returns([yf_sym], lookback)
-    if yf_sym not in returns_map:
-        return {"error": "No return data"}
-
-    r = returns_map[yf_sym]
-    mu = float(r.mean() * 252)  # annualized
-    sigma = float(r.std() * np.sqrt(252))
-
-    if sigma <= 0:
-        return {"error": "Zero volatility"}
-
-    # Full Kelly: f* = mu / sigma^2
-    kelly_full = mu / (sigma ** 2)
-    kelly_adj = kelly_full * kelly_fraction
-
-    # Position value
-    kelly_value = kelly_adj * portfolio_value
-    max_risk_value = max_risk_pct * portfolio_value
-
-    # ATR-based stop (use daily vol as proxy)
-    atr_proxy = float(r.std()) * 2  # 2-sigma daily move
-    stop_distance_pct = atr_proxy * 2  # 2 ATR stop
-
-    # Risk-based sizing: max_loss / stop_distance
-    risk_based_value = max_risk_value / stop_distance_pct if stop_distance_pct > 0 else 0
-
-    # Take minimum of Kelly and risk-based (conservative)
-    final_value = max(0, min(kelly_value, risk_based_value, portfolio_value * 0.15))
-
-    return {
-        "symbol": symbol,
-        "mu_annual": round(mu * 100, 2),
-        "sigma_annual": round(sigma * 100, 2),
-        "kelly_full_pct": round(kelly_full * 100, 2),
-        "kelly_fraction_pct": round(kelly_adj * 100, 2),
-        "suggested_value": round(final_value, 0),
-        "suggested_pct_of_portfolio": round(final_value / portfolio_value * 100, 2) if portfolio_value > 0 else 0,
-        "max_loss_2pct": round(max_risk_value, 0),
-        "stop_distance_pct": round(stop_distance_pct * 100, 2),
-    }
-
 
 # ── API Endpoints ────────────────────────────────────────────────────────────
 
@@ -107,9 +49,7 @@ def get_risk_metrics(
 ):
     """Full risk analysis for portfolio. Supports per-account or all."""
     base_currency = report_currency(base_currency)
-    metrics, returns = book_var.of_scope(account_id, lookback, confidence, base_currency)
-    risk_snapshots.keep(metrics, returns, account_id, confidence, base_currency)
-    return metrics
+    return book_var.of_scope(account_id, lookback, confidence, base_currency)
 
 
 # ── Daily sigma for POSITIONS ────────────────────────────────────────────────
@@ -265,207 +205,7 @@ def get_capm(
     return book_capm.capm(account_id, lookback, benchmark, rf_annual, base_currency)
 
 
-@router.get("/history")
-def get_risk_history(
-    account_id: Optional[str] = Query(None),
-    days: int = Query(30),
-):
-    """30-day EWS signal history for heatmap visualization."""
-    snapshots = risk_snapshots.rows(account_id, days)
-    fat_tail_dates = [s["snapshot_date"] for s in snapshots if s["is_fat_tail_event"]]
-    return {"snapshots": snapshots, "fat_tail_dates": fat_tail_dates, "days": days}
-
-
-@router.get("/history/export")
-def export_risk_history(
-    account_id: Optional[str] = Query(None),
-    days: int = Query(365),
-    fmt: str = Query("csv"),
-):
-    """Export full EWS history as CSV or JSON for offline analysis."""
-    data = risk_snapshots.rows(account_id, days)
-    if fmt == "json":
-        return JSONResponse(content=data)
-    name = f"ews_history_{account_scope.label(account_id)}_{days}d.csv"
-    return PlainTextResponse(
-        risk_snapshots.as_csv(data), media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'} if data else None,
-    )
-
-
-@router.get("/position-size")
-def get_position_size(
-    symbol: str = Query(...),
-    account_id: str = Query("dime"),
-    portfolio_value: float = Query(0),
-    max_risk_pct: float = Query(0.02),
-    kelly_fraction: float = Query(0.3),
-):
-    """Optimal position size using fractional Kelly + risk constraints."""
-    if portfolio_value <= 0:
-        # Auto-compute from open positions
-        with get_db() as conn:
-            rows = conn.execute(
-                """SELECT t.*, a.currency acc_currency FROM trades t
-                   JOIN portfolio_accounts a ON a.id = t.account_id
-                   WHERE t.win_loss = 'P' AND t.account_id = ?""",
-                (account_id,),
-            ).fetchall()
-        portfolio_value = sum(
-            convert_amount(
-                float(r["price_entry"]) * float(r["volume"]),
-                trade_currency(dict(r)),
-                "THB",
-            )
-            for r in rows
-        )
-
-    return _kelly_size(symbol, account_id, portfolio_value, max_risk_pct, kelly_fraction)
-
-
-@router.get("/risk-parity")
-def get_risk_parity_allocation(
-    account_id: Optional[str] = Query(None),
-    lookback: int = Query(252),
-):
-    """Compute Risk Parity (ERC) optimal weights vs current weights."""
-    return book_risk_balance.parity(account_id, lookback)
-
-
-@router.get("/balance")
-def get_risk_balance(
-    account_id: Optional[str] = Query(None),
-    cash: Optional[float] = Query(None, ge=0, description="New money for the add-only plan, base "
-                                  "currency; omitted = whatever the full plan takes"),
-    lookback: int = Query(252),
-    base_currency: str = Query("THB"),
-    level: str = Query("symbol", description="What the targets are set on: symbol | sector | thesis | account"),
-    target: Literal["auto", "equal"] = Query(
-        "auto", description="auto = the user's saved targets at `level` when any is set; "
-                            "equal = every holding / group the same share regardless"),
-):
-    """What to trade so that every part of the book carries its TARGET share of the risk.
-
-    `level` says what a "part" is — a holding, a sector, a thesis, or an account
-    (the book as its sub-portfolios; all-accounts view only). The targets are
-    the user's, saved by PUT /risk/budget with scope = level (the symbol /
-    sector / thesis sets are the ones the BUDGET page shows). A part without a
-    target takes an equal piece of what is left of 100%; a group's share is
-    split equally among its holdings. With no target at all, or `target=equal`,
-    every part gets the same share.
-
-    Two plans from one covariance (backend/risk_balance.py):
-      `rebalance` — sell + buy, money in the book unchanged, lands on the targets;
-      `add`       — buy only. `cash_to_balance` is the new money that lands on
-                    them; a smaller `cash` scales the same buys down.
-    At level=account a symbol held in two accounts is two rows — the trade says
-    in which account. Stock positions only (no options, no cash).
-    """
-    return book_risk_balance.balance(account_id, cash, lookback, base_currency, level, target)
-
-
-@router.get("/stress-test")
-def stress_test(
-    account_id: Optional[str] = Query(None),
-    scenario: str = Query("historical"),
-):
-    """
-    Run stress scenarios on portfolio.
-    Scenarios: historical (2008, 2020, 2022), custom_shock.
-    """
-    # Historical stress multipliers (empirical from those periods)
-    SCENARIOS = {
-        "covid_2020": {"label": "COVID-19 Mar 2020", "equity": -0.34, "crypto": -0.50, "fx_thb": 0.05},
-        "gfc_2008": {"label": "GFC 2008", "equity": -0.55, "crypto": 0, "fx_thb": 0.10},
-        "rate_hike_2022": {"label": "Rate Hike 2022", "equity": -0.25, "crypto": -0.65, "fx_thb": 0.08},
-        "flash_crash": {"label": "Flash Crash (1-day)", "equity": -0.07, "crypto": -0.15, "fx_thb": 0.02},
-        "thai_crisis_97": {"label": "Thai Crisis 1997", "equity": -0.75, "crypto": 0, "fx_thb": 0.50},
-    }
-
-    where = ["win_loss = 'P'"]
-    params = []
-    _scope_sql, _scope_params = account_scope.where(account_id, "account_id")
-    where.append(_scope_sql)
-    params.extend(_scope_params)
-
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT t.symbol, t.resolved_symbol, t.market, t.currency, "
-            "t.account_id, t.price_entry, t.volume, "
-            "a.currency acc_currency "
-            "FROM trades t JOIN portfolio_accounts a ON t.account_id = a.id "
-            f"WHERE {' AND '.join(where)}",
-            params,
-        ).fetchall()
-
-    positions = [dict(r) for r in rows]
-    if not positions:
-        return {"scenarios": []}
-
-    thb_per_usd = live_usd_thb()
-
-    # Common THB denominator is mandatory for mixed-market portfolios.
-    total_value = sum(
-        convert_amount(
-            float(pos["price_entry"] or 0) * float(pos["volume"]),
-            trade_currency(pos),
-            "THB",
-            stored_thb_rate=thb_per_usd,
-        )
-        for pos in positions
-    )
-    if total_value <= 0:
-        return {"scenarios": []}
-
-    results = []
-    for key, sc in SCENARIOS.items():
-        total_loss = 0.0
-        for pos in positions:
-            price = float(pos["price_entry"] or 0)
-            vol = float(pos["volume"])
-            val = price * vol
-            pos_ccy = trade_currency(pos)
-            val_thb = convert_amount(val, pos_ccy, "THB", stored_thb_rate=thb_per_usd)
-
-            is_crypto = str(pos.get("market") or "").upper() == "CRYPTO" or "-" in str(pos.get("resolved_symbol") or "")
-            shock = sc["crypto"] if is_crypto else sc["equity"]
-
-            loss_thb = val_thb * shock
-            if pos_ccy in ("USD", "USDT"):
-                # Positive fx_thb means THB weakens, partly cushioning USD losses.
-                loss_thb += val_thb * sc["fx_thb"]
-
-            total_loss += loss_thb
-
-        results.append({
-            "scenario": key,
-            "label": sc["label"],
-            "portfolio_loss_thb": round(total_loss, 0),
-            "portfolio_loss_pct": round(total_loss / total_value * 100, 2),
-        })
-
-    return {"scenarios": sorted(results, key=lambda x: x["portfolio_loss_thb"])}
-
-
-# ── Stop-discipline simulator ────────────────────────────────────────────────
-
-@router.get("/stop-sim")
-def get_stop_sim(
-    account_id: Optional[str] = Query(None),
-    horizon: int = Query(20, ge=5, le=120),
-    n_paths: int = Query(1000, ge=100, le=5000),
-    fresh: bool = Query(False, description="Skip the 10-min cache"),
-):
-    """Book NAV over `horizon` trading days if every home market moves
-    +1 / 0 / −1 / −2 SD — obeying stops vs holding everything.
-
-    Stops = the guard's (manual S/L, else 2×ATR auto). β and residual vol per
-    holding from the last ~250 daily returns against its home-market factor;
-    factor co-movement from their joint history. Model + caveats:
-    backend/stop_sim.py. The UI uses POST /what-if-sim, which is this with trades.
-    """
-    return book_stop_sim.stops(account_id, horizon, n_paths, fresh)
-
+# ── What if: trades done today, over four markets ───────────────────────────
 
 @router.post("/what-if-sim")
 def post_what_if_sim(body: book_stop_sim.WhatIfSimIn):

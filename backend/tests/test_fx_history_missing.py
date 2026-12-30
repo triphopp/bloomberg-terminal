@@ -15,7 +15,6 @@ import book_summary
 import risk_inputs
 import nav_history
 import price_frames
-import risk_snapshots
 from routers import risk
 
 
@@ -111,15 +110,12 @@ def test_the_index_line_is_left_out_with_its_reason(world, monkeypatch):
     assert "USD/THB" in out["note"]
 
 
-def test_an_empty_risk_result_carries_why_and_is_not_filed(world, monkeypatch):
+def test_an_empty_risk_result_carries_why(world, monkeypatch):
     pos = {"id": "1", "symbol": "US", "resolved_symbol": "US", "currency": "USD", "account_id": "a",
            "volume": 10, "price_entry": 90.0, "current_price": 100.0, "date_entry": "2026-01-05"}
-    filed = []
     monkeypatch.setattr(risk_inputs, "open_positions_priced", lambda acc: [pos])
     monkeypatch.setattr(risk_inputs, "extras", lambda *a: (0.0, []))
     monkeypatch.setattr(book_summary, "summary", lambda **k: {})
-    monkeypatch.setattr(risk_snapshots, "market_regime", lambda: {})
-    monkeypatch.setattr(risk_snapshots, "save", lambda *a, **k: filed.append(a))
     out = risk.get_risk_metrics("a", 0.95, 252, "THB")
-    assert out["assets"] == [] and filed == []
+    assert out["assets"] == []
     assert out["excluded_symbols"][0]["reason"] == "no USD/THB rate"

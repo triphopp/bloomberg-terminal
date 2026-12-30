@@ -4,7 +4,6 @@ import importlib
 import pytest
 from fastapi import HTTPException
 
-import book_risk_balance
 import book_summary
 import book_var
 import guard_book
@@ -179,12 +178,12 @@ def test_compute_risk_nav_basis_cash_short_and_options(risk, monkeypatch):
         return {"symbol": sym, "resolved_symbol": sym, "account_id": "x", "currency": "THB",
                 "current_price": 100.0, "price_entry": 100.0, "volume": vol}
 
-    base, _ = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB")
-    diluted, _ = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
-    hedged, _ = book_var.compute([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
+    base = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB")
+    diluted = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=1000.0)
+    hedged = book_var.compute([pos("AAA", 10), pos("BBB", -10)], 252, 0.95, "THB", cash_base=1000.0)
     # An option worth 100 that moves like 1,000 of BBB
-    with_opt, _ = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
-                                   option_lots=[_opt("BBB", 1000.0, 100.0)])
+    with_opt = book_var.compute([pos("AAA", 10)], 252, 0.95, "THB", cash_base=900.0,
+                                option_lots=[_opt("BBB", 1000.0, 100.0)])
 
     assert diluted["nav_value"] == 2000 and diluted["cash_value"] == 1000
     assert diluted["var_historical_pct"] == pytest.approx(base["var_historical_pct"] / 2, rel=0.02)
@@ -217,8 +216,8 @@ def test_a_leveraged_option_book_survives_a_day_worse_than_minus_100pct(risk, mo
     monkeypatch.setattr(price_frames, "aligned_returns", lambda syms, *a, **k: (df[["AAA"]], []))
     lot = {"symbol": "AAA", "resolved_symbol": "AAA", "account_id": "x", "currency": "THB",
            "current_price": 100.0, "price_entry": 100.0, "volume": 1}
-    m, _ = book_var.compute([lot], 252, 0.95, "THB", cash_base=800.0,
-                            option_lots=[_opt("AAA", 9900.0, 100.0)])
+    m = book_var.compute([lot], 252, 0.95, "THB", cash_base=800.0,
+                         option_lots=[_opt("AAA", 9900.0, 100.0)])
     assert m["nav_value"] == 1000 and m["gross_exposure_pct"] == 1000
     bad = [k for k, v in m.items() if isinstance(v, float) and not math.isfinite(v)]
     assert not bad
@@ -291,35 +290,3 @@ def test_backtest_series_is_the_same_days_the_count_is_made_of(risk):
     assert all(r["v"] < 0 for r in rows)                      # the line is a loss
     assert all((r["r"] < r["v"]) == r["x"] for r in rows if abs(r["r"] - r["v"]) > 0.002)
     assert var_stats.var_backtest_series(dated.iloc[:50], 0.95) == []   # too short to judge
-
-
-def test_risk_parity_sizes_its_trades_at_the_last_price(risk, monkeypatch):
-    from contextlib import contextmanager
-
-    import numpy as np
-    import pandas as pd
-
-    rows = [{"symbol": s, "resolved_symbol": s, "market": "TH", "currency": "THB", "account_id": "a",
-             "price_entry": 50.0, "volume": v, "acc_currency": "THB"} for s, v in (("CALM.BK", 10), ("WILD.BK", 90))]
-
-    class _Conn:
-        def execute(self, *a, **k):
-            return self
-
-        def fetchall(self):
-            return rows
-
-    @contextmanager
-    def fake_db():
-        yield _Conn()
-
-    rng = np.random.default_rng(1)
-    returns = pd.DataFrame({"CALM.BK": rng.normal(0, 0.005, 300), "WILD.BK": rng.normal(0, 0.03, 300)})
-    monkeypatch.setattr(book_risk_balance, "get_db", fake_db)
-    monkeypatch.setattr(position_quotes, "batch_fetch_prices", lambda syms: {s: {"price": 100.0} for s in syms})
-    monkeypatch.setattr(price_frames, "aligned_returns", lambda symbols, lookback: (returns[symbols], None))
-    acts = {a["symbol"]: a for a in book_risk_balance.parity(None, 252)["rebalance_actions"]}
-    assert acts["CALM.BK"]["action"] == "BUY" and acts["WILD.BK"]["action"] == "TRIM"
-    for a in acts.values():
-        assert a["current_price"] == 100.0
-        assert a["shares_change"] == pytest.approx(a["trade_value"] / 100.0, abs=0.01)

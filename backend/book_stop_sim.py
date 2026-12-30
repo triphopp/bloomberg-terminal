@@ -1,5 +1,5 @@
-"""The stop simulator on the real book: what obeying stops, or a trade typed as "what if",
-does to it in a market that moves +1 / 0 / −1 / −2 SD (/risk/stop-sim, /risk/what-if-sim).
+"""The stop simulator on the real book: what a trade typed as "what if", with stops obeyed or
+not, does to it in a market that moves +1 / 0 / −1 / −2 SD (/risk/what-if-sim).
 
 The model is stop_sim.py; here are its inputs — the guard's rows (positions, stops, flags),
 each holding's beta against its home market, how the markets move together — and the answer.
@@ -110,9 +110,8 @@ def _inputs(account_id: Optional[str], fresh: bool = False) -> dict:
     return out
 
 
-def _run(inp: dict, horizon: int, n_paths: int,
-         scale: Optional[list[float]] = None, follow_stops: bool = True,
-         market: str = "sd") -> dict:
+def _run(inp: dict, horizon: int, n_paths: int, scale: list[float], follow_stops: bool,
+         market: str) -> dict:
     cov, factors = inp["cov"], inp["factors"]
     out = stop_sim.simulate(
         inp["holdings"], cov, factors, cash=inp["cash"],
@@ -131,14 +130,6 @@ def _run(inp: dict, horizon: int, n_paths: int,
     out["base_currency"] = "THB"
     out["as_of"] = inp["as_of"]
     return out
-
-
-def stops(account_id: Optional[str], horizon: int, n_paths: int, fresh: bool) -> dict:
-    """Obeying every stop against holding everything."""
-    inp = _inputs(account_id, fresh)
-    if not inp["holdings"]:
-        return {"scenarios": [], "holdings": [], "note": inp.get("note", "no open positions")}
-    return _run(inp, horizon, n_paths)
 
 
 class WhatIfSimIn(BaseModel):

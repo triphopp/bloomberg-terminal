@@ -101,7 +101,7 @@ does not change it; `contentRect` / `clientHeight` do), and never let a size cho
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| `/risk/risk-parity` "optimal" weights, re-measured, gave risk shares of 13–30% on five holdings instead of 20% each (25 / 35 / 18 / 21% on the 4-name DIME book) | `_risk_parity_weights` (cyclical coordinate descent) solved `w_i·(Σw)_i = budget_i` and then re-normalised `w` to sum 1 inside every sweep — the fixed point of that loop is not the ERC point | `risk_balance.erc_weights`: the convex form `min ½y'Σy − Σ b_i ln y_i` in volatility units (L-BFGS-B), exact and unique; `book_risk_balance.py` calls it for `/risk-parity` and `/balance` (the old function is gone since 2026-12-30). Test: `tests/test_risk_balance.py`. **When a solver claims a property, assert the property on its output** — nothing checked the shares |
+| `/risk/risk-parity` "optimal" weights, re-measured, gave risk shares of 13–30% on five holdings instead of 20% each (25 / 35 / 18 / 21% on the 4-name DIME book) | `_risk_parity_weights` (cyclical coordinate descent) solved `w_i·(Σw)_i = budget_i` and then re-normalised `w` to sum 1 inside every sweep — the fixed point of that loop is not the ERC point | `risk_balance.erc_weights`: the convex form `min ½y'Σy − Σ b_i ln y_i` in volatility units (L-BFGS-B), exact and unique (both routes and `risk_balance.py` were removed 2026-12-30: nothing read them; the code is in git before that day). **When a solver claims a property, assert the property on its output** — nothing checked the shares |
 
 ### RISK "วันนี้ −x%" on a day the book is up (fixed 2026-10-07)
 
@@ -478,9 +478,8 @@ HTTP 200 / `status: ok`; live SNDK 2026-10-16 SVI returned `ok` for 56 call and
 | SEC new portal routes | `backend/routers/sec_v2.py` | 52 routes |
 | Portfolio v2 trade CRUD | `backend/routers/portfolio_v2.py` | dividends: `backend/dividend_entries.py` · cash: `backend/cash_entries.py` · NAV, returns, analytics: `backend/nav_history.py`, `nav_capture.py`, `book_returns.py`, `book_analytics.py` (routes `routers/performance.py`) · open lots, summary, allocation: `backend/open_positions.py`, `book_summary.py`, `book_allocation.py` (routes `routers/positions.py`) · quotes of held lots: `backend/position_quotes.py`, `session_quotes.py` |
 | CAPM β / α | `backend/book_capm.py` | returns: `backend/book_returns.py` · rate: `backend/risk_free.py` · route: `backend/routers/risk.py` |
-| Monte Carlo, ขาลง, stop / what-if simulator | `backend/book_monte_carlo.py`, `backend/book_stop_sim.py` | models: `backend/port_mc.py`, `bear_paths.py`, `stop_sim.py` · home market: `backend/home_market.py` |
-| Risk balance, parity, budget, factors | `backend/book_risk_balance.py`, `book_risk_budget.py`, `book_factors.py` | models: `backend/risk_balance.py`, `risk_budget.py`, `factor_exposure.py` · the book by NAV: `backend/risk_inputs.py` `nav_book` |
-| Daily risk snapshot, Early Warning Score, `/risk/history` | `backend/risk_snapshots.py` | tests: `backend/tests/test_risk_snapshots.py` |
+| Monte Carlo, ขาลง, what-if simulator | `backend/book_monte_carlo.py`, `backend/book_stop_sim.py` | models: `backend/port_mc.py`, `bear_paths.py`, `stop_sim.py` · home market: `backend/home_market.py` |
+| Risk budget, factors | `backend/book_risk_budget.py`, `backend/book_factors.py` | models: `backend/risk_budget.py`, `factor_exposure.py` · the book by NAV: `backend/risk_inputs.py` `nav_book` |
 | Risk metrics (VaR/CVaR) | `backend/book_var.py` | statistics: `backend/analytics/var_stats.py`, `dcc_ewma.py` · daily forecast: `backend/var_forecasts.py` · inputs: `backend/risk_inputs.py` · routes: `backend/routers/risk.py` |
 | CI/CD workflow | `.github/workflows/tests.yml` | — |
 
@@ -2747,8 +2746,8 @@ Warm, every NEWS endpoint answered in 20–40 ms; the wait was the cold or expir
 - Cause: the UI computed `start × (do.final_p50 − hold.final_p50) / 100` from medians the backend had rounded to 2 dp of a percent → steps of 0.01 % of NAV (฿100 on a ฿1M book); 400 = 4 steps. A difference of medians is also not the median difference.
 - Fix: `stop_sim.simulate` returns `diff_value {p10,p50,p90}` from the per-path gap (same draws on both sides) + `p_do_better`. Rule: compute a DO−DON'T gap per path on the server, never from two rounded summary numbers.
 
-## ERC parity weighted by COST (`/risk/risk-parity`, fixed 2026-10-02)
-- `get_risk_parity_allocation` (now `book_risk_balance.parity`) built current weights from `price_entry × volume`, so a holding that doubled showed its entry weight and the ERC BUY/TRIM sizes were off the cost book. Now live price (entry only when no quote). Any "current weight" must be market value; cost weight is a TARGET (see `/allocation-detail`, `/risk/rebalance`), never a current state.
+## ERC parity weighted by COST (`/risk/risk-parity`, fixed 2026-10-02, route removed 2026-12-30)
+- `get_risk_parity_allocation` built current weights from `price_entry × volume`, so a holding that doubled showed its entry weight and the ERC BUY/TRIM sizes were off the cost book. Fixed with the live price (entry only when no quote). Any "current weight" must be market value; cost weight is a TARGET (see `/allocation-detail`, `/risk/rebalance`), never a current state.
 
 ## Monte Carlo with free drift — mean outcome not 0 when "no view" was intended (fixed while building, 2026-10-02)
 - Symptom: `/risk/monte-carlo` with drift 0 returned `final.mean` +0.8% (ALL) / +3.6% (DIME) per quarter — 20× its sampling error.

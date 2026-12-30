@@ -95,26 +95,6 @@ def fetch_close_frame(symbols: list[str], days: int = 252) -> "pd.DataFrame":
         return pd.DataFrame()
 
 
-def fetch_returns(symbols: list[str], days: int = 252) -> dict[str, np.ndarray]:
-    """Per-symbol log-return arrays (each on its OWN calendar).
-
-    Kept for single-symbol callers (Kelly sizing) where there is nothing to
-    align against. Anything that combines two or more series must use
-    `aligned_returns` instead — bare arrays cannot be date-matched.
-    """
-    close = fetch_close_frame(symbols, days)
-    if close.empty:
-        return {}
-    out: dict[str, np.ndarray] = {}
-    for sym in symbols:
-        if sym not in close.columns:
-            continue
-        s = close[sym].dropna()
-        if len(s) >= 20:
-            out[sym] = np.log(s / s.shift(1)).dropna().values[-days:]
-    return out
-
-
 class FxHistoryMissing(LookupError):
     """No dated rate between two currencies that differ. Never `None`: that is the
     answer for one currency, and read as such it left the figures unconverted

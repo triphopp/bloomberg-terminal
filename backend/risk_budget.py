@@ -43,8 +43,8 @@ import numpy as np
 
 SCOPES = ("symbol", "sector", "thesis")
 # Targets can also be kept per ACCOUNT (the book seen as its sub-portfolios).
-# Only the balance plan reads them (risk_balance.py / GET /risk/balance); the
-# budget table above is not built per account, so `plan` keeps to SCOPES.
+# The balance plan that read them is gone (2026-12-30); they are kept in the row
+# as saved. The budget table above is not built per account: `plan` keeps to SCOPES.
 TARGET_SCOPES = SCOPES + ("account",)
 NONE_KEY = "_none"
 SCALE_MAX = 20.0

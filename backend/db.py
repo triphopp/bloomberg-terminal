@@ -1246,6 +1246,7 @@ def init_portfolio_v2() -> None:
             )
         """)
 
+        # What was recorded until 2026-12-30; nothing writes or reads it since.
         conn.execute("""
             CREATE TABLE IF NOT EXISTS risk_snapshots (
                 id                   INTEGER PRIMARY KEY AUTOINCREMENT,

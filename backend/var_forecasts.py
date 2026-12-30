@@ -37,7 +37,7 @@ def record(account_id: str = "all", confidence: float = 0.95) -> Optional[dict]:
             return None
     positions = risk_inputs.open_positions_priced(account_id)
     cash, opt = risk_inputs.extras(account_id, "THB")
-    m, _ = book_var.compute(positions, 252, confidence, "THB", cash_base=cash, option_lots=opt)
+    m = book_var.compute(positions, 252, confidence, "THB", cash_base=cash, option_lots=opt)
     assets = m.get("assets") or []
     if not assets:
         return None

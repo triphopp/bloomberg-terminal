@@ -173,3 +173,12 @@ def test_nav_weights_keep_cash_as_cash():
 
     book = {"nav": 200.0, "value": {"A": 60.0, "B": 20.0, "NEW": 20.0}}
     assert risk_inputs.nav_weights(book, ["A", "B"]) == pytest.approx([0.375, 0.125])   # half stays cash
+
+
+def test_account_targets_are_kept_beside_the_three_budget_scopes():
+    b = rb.Budget.from_dict({"account": {"dime": 40, "finansia": 50}, "symbol": {"AAA": 10}})
+    assert b.of("account") == {"dime": 40.0, "finansia": 50.0}
+    assert b.as_dict()["account"] == {"dime": 40.0, "finansia": 50.0}
+    assert "account" not in rb.SCOPES                 # the budget table is not per account
+    with pytest.raises(ValueError):
+        rb.Budget.from_dict({"account": {"a": 70, "b": 40}})

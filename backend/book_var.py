@@ -38,8 +38,7 @@ _ACCOUNT_LINE = ("portfolio_value", "var_parametric_pct", "cvar_pct", "volatilit
                  "risk_score", "n_positions")
 
 
-def of_scope(account_id: Optional[str], lookback: int, confidence: float,
-             base_currency: str) -> tuple[dict, Optional[pd.Series]]:
+def of_scope(account_id: Optional[str], lookback: int, confidence: float, base_currency: str) -> dict:
     """`compute` on one account or a whole book as it stands now; a whole book (the
     personal one or a fund) also gets a line per account in `account_breakdown`."""
     positions = risk_inputs.open_positions_priced(account_id)
@@ -49,8 +48,7 @@ def of_scope(account_id: Optional[str], lookback: int, confidence: float,
         logger.warning("book summary missing from the risk metrics: %s", exc)
         summ = None
     cash, lots = risk_inputs.extras(account_id, base_currency, summ)
-    metrics, returns = compute(positions, lookback, confidence, base_currency,
-                               cash_base=cash, option_lots=lots)
+    metrics = compute(positions, lookback, confidence, base_currency, cash_base=cash, option_lots=lots)
     if not account_scope.account_of(account_id):
         groups: dict[str, list[dict]] = {}
         for pos in positions:
@@ -58,18 +56,18 @@ def of_scope(account_id: Optional[str], lookback: int, confidence: float,
         metrics["account_breakdown"] = {}
         for aid, group in groups.items():
             a_cash, a_lots = risk_inputs.extras(aid, base_currency, summ)
-            one, _ = compute(group, lookback, confidence, base_currency,
-                             cash_base=a_cash, option_lots=a_lots)
+            one = compute(group, lookback, confidence, base_currency,
+                          cash_base=a_cash, option_lots=a_lots)
             metrics["account_breakdown"][aid] = {k: one[k] for k in _ACCOUNT_LINE}
-    return metrics, returns
+    return metrics
 
 
 def compute(
     positions: list[dict], lookback: int, confidence: float, base_currency: str = "THB",
     cash_base: Optional[float] = 0.0,
     option_lots: Optional[list[dict]] = None,
-) -> tuple[dict, Optional[pd.Series]]:
-    """(every risk figure of these lots, the dated daily log returns they come from).
+) -> dict:
+    """Every risk figure of these lots.
 
     Weights are on a NAV basis (`risk_inputs.book_of`): cash dilutes risk instead of being
     ignored, a short lot (negative volume) is a negative weight instead of being
@@ -78,21 +76,21 @@ def compute(
     so the weights of a book holding calls add up to more than 100%.
     """
     if not positions and not option_lots:
-        return empty(), None
+        return empty()
 
     # One row per market symbol: the same symbol in two lots or accounts must
     # not become two columns — their sample correlation of 1.0 shrinks to < 1.0
     # and the matrix shows e.g. MSFT/MSFT = 0.89.
     _, totals, exposure = risk_inputs.book_of(positions, option_lots or [], cash_base, base_currency)
     if not exposure:
-        return empty(), None
+        return empty()
     held = {e["key"]: e for e in exposure}
     nav = totals["risk_nav"]
 
     frame, w, excluded = _returns_of(held, nav, lookback, base_currency)
     if frame.empty:
         return {**empty(), "excluded_symbols": [
-            {**e, "symbol": held[e["symbol"]]["label"]} for e in excluded]}, None
+            {**e, "symbol": held[e["symbol"]]["label"]} for e in excluded]}
     symbols = list(frame.columns)
     R = frame.values
     port = _book_returns(R, w)
@@ -152,7 +150,7 @@ def compute(
             {**e, "weight_pct": round(100 * held[e["symbol"]]["net"] / nav, 2)} for e in excluded
         ],
         "return_days": len(port),
-    }, dated
+    }
 
 
 def empty() -> dict:
