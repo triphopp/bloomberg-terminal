@@ -43,6 +43,9 @@ const allowedDevOrigins = [
 const nextConfig = {
   allowedDevOrigins,
   experimental: {
+    // `next dev` would add a block to AGENTS.md telling agents to follow the upgrade
+    // reminders Next prints. When to upgrade is the user's call.
+    agentUpgrade: false,
     optimizePackageImports: [
       "@radix-ui/react-checkbox",
       "@radix-ui/react-context-menu",
