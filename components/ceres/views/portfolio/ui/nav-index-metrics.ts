@@ -10,6 +10,35 @@ export const INDEX_RANGES = [
 ] as const;
 export type IndexRange = (typeof INDEX_RANGES)[number][0];
 
+/** What GROWTH, VALUE and INDEX ask for: every stored day. `days` counts rows, one
+ *  a day, and the routes stop at 365 by themselves, so a request without it drops
+ *  the book's first days once it is a year old. ~100 years of rows = no cap. */
+export function navHistoryQuery(q: {
+  accountId: string;
+  currency: string;
+  basis: string;
+  benchmark?: string;
+}): string {
+  const qs = new URLSearchParams({
+    base_currency: q.currency,
+    days: "36500",
+    basis: q.basis.toLowerCase(),
+  });
+  if (q.benchmark !== undefined) qs.set("benchmark", q.benchmark);
+  if (q.accountId !== "all") qs.set("account_id", q.accountId);
+  return qs.toString();
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** How a day is written under a chart from `first` to `last`: "03-14" while no day
+ *  can come twice, "Mar 27" once the span is over a year. */
+export function dayTicks(first?: string, last?: string): (iso: string) => string {
+  const long = !!first && !!last && Date.parse(last) - Date.parse(first) >= 365 * 86_400_000;
+  return (iso) =>
+    long ? `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(2, 4)}` : iso.slice(5);
+}
+
 export interface IndexWindowPoint {
   date: string;
   port_index: number;

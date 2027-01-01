@@ -44,7 +44,9 @@ import { type GrowthMode, dividendGrowth, rollingTtm } from "../ui/dividend-grow
 import {
   INDEX_RANGES,
   type IndexRange,
+  dayTicks,
   indexRiskMetrics,
+  navHistoryQuery,
   runningDrawdownPct,
   windowIndex,
 } from "../ui/nav-index-metrics";
@@ -309,6 +311,7 @@ function NavValueChartView({
 
   const last = data[data.length - 1];
   const first = data[0];
+  const dayTick = dayTicks(first?.date, last?.date);
   const navChange = last && first ? last.value - first.value : 0;
 
   return (
@@ -366,7 +369,12 @@ function NavValueChartView({
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: "#666", fontSize: 8 }} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fill: "#666", fontSize: 8 }}
+            tickLine={false}
+            tickFormatter={dayTick}
+          />
           <YAxis
             tick={{ fill: "#666", fontSize: 8 }}
             tickLine={false}
@@ -477,7 +485,7 @@ function NavIndexChartView({
     const port = p.port_index;
     const bench = p.bench_index;
     return {
-      date: p.date.slice(5),
+      date: p.date,
       port,
       bench,
       // The gap between the two lines, split by who is ahead. Each band is
@@ -488,6 +496,7 @@ function NavIndexChartView({
       benchDd: benchDrawdown[i],
     };
   });
+  const dayTick = dayTicks(pts[0]?.date, pts[pts.length - 1]?.date);
   const twr = data?.port_twr_pct ?? null;
   const bench = data?.bench_pct ?? null;
   const excess = data?.excess_pct ?? null;
@@ -669,7 +678,12 @@ function NavIndexChartView({
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={chart} margin={{ top: 8, right: TAG_ROOM, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: "#666", fontSize: 8 }} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fill: "#666", fontSize: 8 }}
+            tickLine={false}
+            tickFormatter={dayTick}
+          />
           <YAxis
             tick={{ fill: "#666", fontSize: 8 }}
             tickLine={false}
@@ -744,7 +758,12 @@ function NavIndexChartView({
       <ResponsiveContainer width="100%" height={132}>
         <ComposedChart data={chart} margin={{ top: 4, right: TAG_ROOM, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: "#666", fontSize: 8 }} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fill: "#666", fontSize: 8 }}
+            tickLine={false}
+            tickFormatter={dayTick}
+          />
           <YAxis
             tick={{ fill: "#666", fontSize: 8 }}
             tickLine={false}
@@ -1130,16 +1149,7 @@ export function AnalyticsTab({
   useEffect(() => {
     if (navMode === "VALUE") return;
     const ac = new AbortController();
-    // GROWTH wants the whole snapshot history (its table is year × month) —
-    // `days` counts snapshot rows, so a cap here would silently restart Growth
-    // at whatever row it cut. ~100 years of daily rows is "no cap".
-    const qs = new URLSearchParams({
-      base_currency: currency,
-      benchmark: navBench,
-      days: navMode === "GROWTH" ? "36500" : "365",
-      basis: navBasis.toLowerCase(),
-    });
-    if (accountId !== "all") qs.set("account_id", accountId);
+    const qs = navHistoryQuery({ accountId, currency, basis: navBasis, benchmark: navBench });
     setNavIndexLoading(true);
     readPart<NonNullable<typeof navIndex>>(
       "Growth and index",
@@ -1154,8 +1164,7 @@ export function AnalyticsTab({
   // switching the basis refetches only this.
   useEffect(() => {
     const ac = new AbortController();
-    const qs = new URLSearchParams({ base_currency: currency, basis: navBasis.toLowerCase() });
-    if (accountId !== "all") qs.set("account_id", accountId);
+    const qs = navHistoryQuery({ accountId, currency, basis: navBasis });
     // biome-ignore lint/suspicious/noExplicitAny: untyped API response
     readPart<any[]>("NAV history", `/api/v2/portfolio/nav-history?${qs}`, ac.signal, (nv) =>
       setNavHistory(Array.isArray(nv) ? nv : [])
@@ -1421,8 +1430,7 @@ export function AnalyticsTab({
   // NAV includes idle cash: a sale moves value from holdings into cash, so a
   // holdings-only line dipped on every sell and recovered on the next buy.
   const navAll = (noRate ? [] : navHistory).map((r) => ({
-    iso: typeof r.snapshot_date === "string" ? r.snapshot_date : "",
-    date: typeof r.snapshot_date === "string" ? r.snapshot_date.slice(5) : r.snapshot_date,
+    date: String(r.snapshot_date ?? ""),
     value: toDisp(r.nav_with_cash ?? r.total_value ?? 0),
     holdings: toDisp(r.total_value ?? 0),
     cash: toDisp(r.cash_balance ?? 0),
@@ -1432,10 +1440,10 @@ export function AnalyticsTab({
   // was last opened a week ago still shows a full month.
   const navData = (() => {
     const days = NAV_RANGES.find(([r]) => r === navRange)?.[1] ?? 0;
-    const lastIso = navAll.at(-1)?.iso;
+    const lastIso = navAll.at(-1)?.date;
     if (!days || !lastIso) return navAll;
     const cutoff = new Date(Date.parse(lastIso) - days * 86_400_000).toISOString().slice(0, 10);
-    return navAll.filter((r) => r.iso >= cutoff);
+    return navAll.filter((r) => r.date >= cutoff);
   })();
 
   // Backend trade_stats already arrives in the active display currency

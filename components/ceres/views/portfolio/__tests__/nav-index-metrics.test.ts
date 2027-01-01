@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { indexRiskMetrics, runningDrawdownPct, windowIndex } from "../ui/nav-index-metrics.ts";
+import {
+  dayTicks,
+  indexRiskMetrics,
+  navHistoryQuery,
+  runningDrawdownPct,
+  windowIndex,
+} from "../ui/nav-index-metrics.ts";
 
 test("underwater series resets at a new high and preserves missing benchmark dates", () => {
   const values = runningDrawdownPct([100, 120, 90, null, 110, 130, 117]);
@@ -126,4 +132,27 @@ test("the benchmark rebases on its first priced day inside the window", () => {
   assert.equal(w.points[1].bench_index, 100);
   assert.equal(w.bench_pct, 5);
   assert.equal(w.port_twr_pct, 4);
+});
+
+test("every account asks for its whole history, never the routes' 365 days", () => {
+  for (const accountId of ["all", "a", "fund:f"]) {
+    const qs = new URLSearchParams(
+      navHistoryQuery({ accountId, currency: "THB", basis: "OBSERVED", benchmark: "^SET.BK" })
+    );
+    assert.ok(Number(qs.get("days")) >= 36500);
+    assert.equal(qs.get("account_id"), accountId === "all" ? null : accountId);
+    assert.equal(qs.get("benchmark"), "^SET.BK");
+    assert.equal(qs.get("basis"), "observed");
+  }
+  assert.ok(
+    !navHistoryQuery({ accountId: "a", currency: "THB", basis: "X" }).includes("benchmark")
+  );
+});
+
+test("the axis names the year once a day could come twice", () => {
+  assert.equal(dayTicks("2026-01-01", "2026-12-31")("2026-03-14"), "03-14");
+  assert.equal(dayTicks("2026-10-01", "2027-01-01")("2027-01-01"), "01-01");
+  assert.equal(dayTicks("2026-01-01", "2027-01-01")("2027-01-01"), "Jan 27");
+  assert.equal(dayTicks("2024-12-31", "2026-12-31")("2025-03-14"), "Mar 25");
+  assert.equal(dayTicks(undefined, undefined)("2026-03-14"), "03-14");
 });
