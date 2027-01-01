@@ -26,6 +26,13 @@ Design, and why:
   2026-09-27 an edit made on one machine was refused on the other as "local
   page also changed" and never arrived. Entries without `seen` (written before
   that) fall back to the old rule until a round records this device.
+* **A manifest left behind is repaired.** The manifest is one file every device
+  writes, so a write can be lost: the page is in the cloud, its entry describes
+  another version, and push refused the page for good although both copies were
+  the same (two pages, reported daily until 2027-01-01). When the local and the
+  cloud page are equal and the entry is older than `SETTLE_S`, the entry is
+  rewritten from them. A younger one is left alone: Drive may have delivered a
+  peer's manifest before the page it describes.
 * **The cloud folder is `research/`** (2026-10-02; it was `graphs/`, named
   after the first pages). `adopt_legacy` runs before every push and pull: an
   old `graphs/` folder is renamed when `research/` does not exist yet, and when
@@ -44,7 +51,7 @@ import json
 import logging
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from absent import warn_unless_absent
 
@@ -54,6 +61,7 @@ SUBDIR = "research"
 LEGACY_SUBDIR = "graphs"
 MANIFEST = "manifest.json"
 PAGE = "index.html"
+SETTLE_S = 24 * 3600        # how long a page may trail its manifest entry on Drive
 
 # Same alphabet the router's _slugify produces. Anything else is refused rather
 # than sanitized: a name we have to repair did not come from our writer.
@@ -62,6 +70,17 @@ _SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _settled(entry: dict) -> bool:
+    """Whether the entry is old enough that its page must have arrived by now."""
+    try:
+        at = datetime.fromisoformat(str(entry.get("updated_at")))
+    except ValueError:
+        return True                                 # no date: nothing to wait for
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - at > timedelta(seconds=SETTLE_S)
 
 
 def _sha(path: Path) -> str:
@@ -160,6 +179,16 @@ def adopt_legacy(root: Path) -> dict:
     return out
 
 
+def _entry(page: Path, sha: str, device: str, seen: dict) -> dict:
+    return {
+        "sha": sha,
+        "bytes": page.stat().st_size,
+        "device": device,
+        "updated_at": _now(),
+        "seen": {**seen, device: sha},
+    }
+
+
 def push_files(root: Path, slugs: list[str], device: str) -> dict:
     """Copy local pages into the cloud folder for the given slugs.
 
@@ -170,7 +199,7 @@ def push_files(root: Path, slugs: list[str], device: str) -> dict:
     adopt_legacy(root)
     manifest = _read_manifest(root)
     entries: dict = manifest.get("pages") if isinstance(manifest.get("pages"), dict) else {}
-    sent, skipped = [], []
+    sent, skipped, repaired = [], [], []
     marked = False
 
     for slug in slugs:
@@ -189,9 +218,14 @@ def push_files(root: Path, slugs: list[str], device: str) -> dict:
                 marked = True
             continue
         remote = root / SUBDIR / slug / PAGE
+        remote_sha = _sha(remote) if remote.exists() else None
+        if entry.get("sha") and remote_sha == local_sha and _settled(entry):
+            entries[slug] = _entry(local, local_sha, device, seen)
+            repaired.append(slug)
+            continue
         # Another device published a different page under this slug and we have
         # not taken it yet: pull decides, not push.
-        if remote.exists() and _sha(remote) != entry.get("sha") and entry.get("sha"):
+        if remote_sha and remote_sha != entry.get("sha") and entry.get("sha"):
             skipped.append({"slug": slug, "why": "remote changed too — pull first"})
             continue
         # The cloud moved past what we last saw AND our copy moved too (pull ran
@@ -202,21 +236,18 @@ def push_files(root: Path, slugs: list[str], device: str) -> dict:
             continue
         remote.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(local, remote)
-        entries[slug] = {
-            "sha": local_sha,
-            "bytes": local.stat().st_size,
-            "device": device,
-            "updated_at": _now(),
-            "seen": {**seen, device: local_sha},
-        }
+        entries[slug] = _entry(local, local_sha, device, seen)
         sent.append(slug)
 
     # `entries` is manifest["pages"] itself, so comparing the two can never
     # see a change — track it.
-    if sent or marked:
+    if sent or marked or repaired:
         manifest["pages"] = entries
         manifest["updated_at"] = _now()
         _write_manifest(root, manifest)
+    if repaired:
+        logger.info("sync: manifest repaired for %d page(s) already in step: %s",
+                    len(repaired), ", ".join(repaired))
     _log_skipped(skipped)
     return {"sent": sent, "skipped": skipped}
 

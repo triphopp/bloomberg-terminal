@@ -139,6 +139,46 @@ def test_manifest_from_before_seen_still_takes_an_edit_once_in_step(devices):
     use("B"); assert oplog.sync_pages(_book("p"), base, "B")["taken"] == ["p"]
 
 
+# ── manifest left behind by a lost write (2027-01-01) ────────────────────────
+
+def _lost_manifest_write(base, slug, updated_at):
+    """The page reached the cloud, the manifest still describes another version."""
+    import json
+    m = base / "research" / "manifest.json"
+    data = json.loads(m.read_text(encoding="utf-8"))
+    data["pages"][slug].update({"sha": "0" * 64, "device": "B", "updated_at": updated_at})
+    data["pages"][slug]["seen"]["B"] = "0" * 64
+    m.write_text(json.dumps(data), encoding="utf-8")
+    return lambda: json.loads(m.read_text(encoding="utf-8"))["pages"][slug]
+
+
+@pytest.mark.parametrize("updated_at", ["2026-10-02T15:32:07+00:00", "2026-10-02T15:32:07", "", None])
+def test_a_stale_manifest_is_repaired_when_both_copies_are_the_same(devices, updated_at):
+    dirs, base, use = devices
+    page = _page(dirs["A"], "p", "v1")
+    use("A"); oplog.sync_pages(_book("p"), base, "A")
+    entry = _lost_manifest_write(base, "p", updated_at)
+
+    assert oplog.sync_pages(_book("p"), base, "A") == {"taken": [], "sent": [], "skipped": []}
+    assert entry()["sha"] == files._sha(page) and entry()["seen"]["A"] == files._sha(page)
+    assert entry()["seen"]["B"] == "0" * 64               # what B saw is B's to say
+
+    _page(dirs["A"], "p", "v2")                           # and the next edit travels again
+    assert oplog.sync_pages(_book("p"), base, "A")["sent"] == ["p"]
+
+
+def test_a_manifest_that_arrived_before_its_page_is_left_alone(devices):
+    """Drive can deliver a peer's manifest first: our two copies agree on the OLD page."""
+    dirs, base, use = devices
+    _page(dirs["A"], "p", "v1")
+    use("A"); oplog.sync_pages(_book("p"), base, "A")
+    entry = _lost_manifest_write(base, "p", files._now())
+
+    out = oplog.sync_pages(_book("p"), base, "A")
+    assert [s["slug"] for s in out["skipped"]] == ["p"]
+    assert entry()["sha"] == "0" * 64 and entry()["device"] == "B"
+
+
 # ── cloud folder graphs/ → research/ (2026-10-02) ────────────────────────────
 
 def test_an_old_cloud_folder_is_renamed_and_keeps_working(devices):
