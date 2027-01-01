@@ -25,11 +25,11 @@ from native_ext import load_logged
 
 logger = logging.getLogger(__name__)
 
-KERNEL_VERSION = 10  # bt_core::CORE_VERSION (2: + perf, 3: + subscriptions, 4: + loans, 5: loans share, what-if,
+KERNEL_VERSION = 11  # bt_core::CORE_VERSION (2: + perf, 3: + subscriptions, 4: + loans, 5: loans share, what-if,
 #                     6: mark takes its day, a dividend paid later is not in it,
 #                     7: loans in periods, planned loans, the cash reserve, 8: each instalment paid or not,
 #                     9: the reserve as a jar for the instalments, without cuts and planned purchases,
-#                     10: what the jar is kept in, cash or a share)
+#                     10: what the jar is kept in, cash or a share, 11: + years)
 _native, ENGINE = load_logged("acct", KERNEL_VERSION)
 
 LOT_TEXT = ("currency", "market", "resolved_symbol", "acc_currency",

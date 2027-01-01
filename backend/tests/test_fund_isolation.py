@@ -149,6 +149,7 @@ def _probes(mods):
         "returns": lambda s: _call(performance.get_portfolio_returns, account_id=s),
         "nav_history": lambda s: _call(performance.get_nav_history, account_id=s),
         "analytics": lambda s: _call(performance.get_analytics, account_id=s),
+        "years": lambda s: _call(performance.get_years, account_id=s, benchmark=""),
         "allocation_history": lambda s: _call(performance.get_allocation_history, account_id=s),
         "ledger_check": lambda s: _call(pv2.get_ledger_check, account_id=s),
         "ledger_statements": lambda s: _call(pv2.get_ledger_statements, account_id=s),

@@ -163,7 +163,8 @@ function NavGrowthChartView({
       // Partial only when data starts after the month's first few days (a
       // series starting on the 1st–3rd has missed at most a holiday).
       firstMonth: Number(rows[0].date.slice(8, 10)) > 3 ? rows[0].date.slice(0, 7) : null,
-      multiYear: rows[0].date.slice(0, 4) !== rows[rows.length - 1].date.slice(0, 4),
+      // From the second row: a year picked alone starts on the last day of the one before.
+      multiYear: rows[1].date.slice(0, 4) !== rows[rows.length - 1].date.slice(0, 4),
     };
   }, [pts]);
 

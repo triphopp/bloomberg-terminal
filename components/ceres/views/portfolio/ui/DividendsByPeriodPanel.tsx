@@ -41,17 +41,20 @@ export function DividendsByPeriodPanel({
   colors,
   sym,
   tooltipContentStyle,
+  startYear = "ALL",
 }: {
   totals: DividendTotals;
   period: DivPeriod;
   colors: Colors;
   sym: string;
   tooltipContentStyle: Record<string, unknown>;
+  /** The year picked at the top of the page. */
+  startYear?: string;
 }) {
   // Year (2026-12-09): ALL, or one calendar year by pay date. The top assets
   // and their colours are picked inside the year shown.
   const years = totals.years.map((y) => y.period).reverse();
-  const [yearWant, setYear] = useState<string>("ALL");
+  const [yearWant, setYear] = useState<string>(startYear);
   const year = yearWant !== "ALL" && years.includes(yearWant) ? yearWant : "ALL";
   const inYear = totals.years.find((y) => y.period === year);
   const { bars, keys } = useMemo(() => {

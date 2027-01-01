@@ -1800,6 +1800,48 @@ class NavIndexOut(_Shape):
     note: str | None = Field(None, description="why there is no curve, or no index line")
 
 
+# ── /api/v2/portfolio/years (book_years.py, bt_core::years) ─────
+
+
+class BookYear(_Shape):
+    """One calendar year of the book. No NAV on record = null, never 0."""
+
+    year: str = Field(description="'2026', or 'ALL' for the whole")
+    start: str | None = Field(description="the day it is measured from: the last one of an earlier year")
+    end: str | None
+    from_first_day: bool = Field(description="measured from the book's first day with a NAV instead")
+    start_nav: float | None
+    end_nav: float | None
+    net_flow: float | None = Field(description="deposits less withdrawals")
+    adjustment: float | None = Field(description="corrections of the cash figure: neither money moved nor profit")
+    profit: float | None = Field(description="end_nav - start_nav - net_flow - adjustment")
+    return_pct: float | None = Field(description="time-weighted, as the GROWTH curve")
+    bench_pct: float | None
+    excess_pct: float | None
+    std_pct: float | None = Field(
+        description="annualised sample deviation of its daily returns (x sqrt 252); null under two returns")
+    bench_std_pct: float | None
+    estimated: bool = Field(description="a day of it was rebuilt from closing prices")
+    realized: float = Field(description="closes of the year less `entry_fees`, as /summary")
+    entry_fees: float = Field(description="buy fees paid in the year")
+    closed: int
+    wins: int
+    losses: int
+    win_rate: float | None
+    dividends: float = Field(description="received in the year, by pay date")
+
+
+class BookYearsOut(_Shape):
+    """GET /api/v2/portfolio/years — newest year first; the current one is always there."""
+
+    base_currency: str
+    years: list[BookYear]
+    total: BookYear
+    basis: Literal["observed", "restated"]
+    benchmark: str
+    benchmark_available: bool
+
+
 # ── /api/health/errors ──────────────────────────────────────────────────────
 
 
@@ -2108,6 +2150,6 @@ SCHEMAS: list[type[BaseModel]] = [
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
     BrokerOpeningsOut, BrokerOpeningResult, ClosingHistoryOut, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, ReserveOut, RotationOut, RotationThemesOut,
-    DividendTotalsOut, CashAdjustmentOut, PremarketOut, ProxyLevelsOut, NavIndexOut,
+    DividendTotalsOut, CashAdjustmentOut, PremarketOut, ProxyLevelsOut, NavIndexOut, BookYearsOut,
     AppErrorsOut,
 ]

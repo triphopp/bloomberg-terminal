@@ -1,3 +1,5 @@
+import { noNavNote, yearSpan } from "../year-view.ts";
+
 /** Ranges of the INDEX chart. Days are counted back from the last point, not
  *  today (a book last opened a week ago still shows a full month); YTD starts
  *  on 1 January of the last point's year; ALL is what the endpoint returned. */
@@ -32,9 +34,16 @@ export function navHistoryQuery(q: {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** How a day is written under a chart from `first` to `last`: "03-14" while no day
- *  can come twice, "Mar 27" once the span is over a year. */
+ *  can come twice, "Mar 27" once the span is over a year. A year drawn from the last
+ *  close of the year before it is one year. */
 export function dayTicks(first?: string, last?: string): (iso: string) => string {
-  const long = !!first && !!last && Date.parse(last) - Date.parse(first) >= 365 * 86_400_000;
+  const oneYear =
+    !!first &&
+    !!last &&
+    first.slice(5) >= "12-25" &&
+    Number(last.slice(0, 4)) === Number(first.slice(0, 4)) + 1;
+  const long =
+    !!first && !!last && !oneYear && Date.parse(last) - Date.parse(first) >= 365 * 86_400_000;
   return (iso) =>
     long ? `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(2, 4)}` : iso.slice(5);
 }
@@ -59,6 +68,8 @@ export interface IndexWindowData<P extends IndexWindowPoint> {
   excess_pct: number | null;
   observed_days?: number;
   gap_days?: number;
+  /** The last day rebuilt from closing prices. */
+  estimated_until?: string | null;
 }
 
 /** First date kept by `range`, or null when nothing is cut. */
@@ -90,7 +101,49 @@ export function windowIndex<P extends IndexWindowPoint, D extends IndexWindowDat
   if (pts.length === 0) return data;
   const cutoff = indexRangeCutoff(pts[pts.length - 1].date, range);
   if (!cutoff || pts[0].date >= cutoff) return data;
-  const kept = pts.filter((p) => p.date >= cutoff);
+  return rebased(
+    data,
+    pts.filter((p) => p.date >= cutoff),
+    gapFlagPct
+  );
+}
+
+/** The curve over one calendar year: 100 = the last day before it (the book's first day,
+ *  when the record starts inside the year). No day of that year on record → no points. */
+export function yearIndex<P extends IndexWindowPoint, D extends IndexWindowData<P>>(
+  data: D,
+  year: string,
+  gapFlagPct = 0.5
+): D {
+  const kept = yearSpan(data.points, year, (p) => p.date);
+  if (kept.length > 0) {
+    const cut = rebased(data, kept, gapFlagPct);
+    // Days rebuilt before the year are not in it.
+    const before = !!cut.estimated_until && cut.estimated_until < kept[0].date;
+    return before ? { ...cut, estimated_until: null } : cut;
+  }
+  return {
+    ...data,
+    points: [],
+    start: null,
+    end: null,
+    n_days: 0,
+    suspect_days: 0,
+    port_twr_pct: null,
+    bench_pct: null,
+    excess_pct: null,
+    ...(data.observed_days === undefined ? {} : { observed_days: 0 }),
+    ...(data.gap_days === undefined ? {} : { gap_days: 0 }),
+    note: noNavNote(year, data.end),
+  };
+}
+
+/** `kept` as a curve of its own: both lines start at 100, figures recomputed over it. */
+function rebased<P extends IndexWindowPoint, D extends IndexWindowData<P>>(
+  data: D,
+  kept: P[],
+  gapFlagPct: number
+): D {
   const p0 = kept[0]?.port_index;
   if (!(p0 > 0)) return data;
   const b0 = kept.find((p) => p.bench_index != null && p.bench_index > 0)?.bench_index ?? null;

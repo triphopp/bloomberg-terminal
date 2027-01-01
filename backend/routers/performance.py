@@ -1,6 +1,6 @@
-"""How the book did — /api/v2/portfolio/returns, /nav-history, /nav-index, /nav/*, /analytics*,
+"""How the book did — /api/v2/portfolio/returns, /nav-history, /nav-index, /nav/*, /years, /analytics*,
 /rotation, /options/attribution (PORT → ANALYTICS). Routes only: the work is
-book_returns.py, nav_history.py, nav_capture.py, nav_pipeline.py and book_analytics.py.
+book_returns.py, book_years.py, nav_history.py, nav_capture.py, nav_pipeline.py and book_analytics.py.
 """
 import threading
 from typing import Optional
@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 import api_schemas
 import book_analytics
 import book_returns
+import book_years
 import nav_capture
 import nav_history
 import nav_pipeline
@@ -93,6 +94,17 @@ def get_nav_index(
     """Time-weighted equity curve of the book, rebased to 100, against an index
     (nav_history.index says how a deposit is kept out of it)."""
     return nav_history.index(account_id, days, benchmark, base_currency, basis)
+
+
+@router.get("/years", responses={200: {"model": api_schemas.BookYearsOut}})
+def get_years(
+    account_id: Optional[str] = Query(None),
+    base_currency: str = Query("THB"),
+    benchmark: str = Query("SPY"),
+    basis: str = Query("observed"),
+):
+    """Each calendar year of the book on one row, and the whole (bt_core::years says how)."""
+    return book_years.years(account_id, base_currency, benchmark, basis)
 
 
 @router.get("/analytics")

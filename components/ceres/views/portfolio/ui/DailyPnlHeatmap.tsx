@@ -48,6 +48,7 @@ export function DailyPnlHeatmap({
   money,
   selected = null,
   onSelect,
+  year: pageYear,
   onYearChange,
 }: {
   data: DayPnl[];
@@ -55,21 +56,27 @@ export function DailyPnlHeatmap({
   money: (v: number, signed?: boolean) => string;
   selected?: string | null;
   onSelect?: (day: string | null) => void;
-  /** A year button was clicked (ANALYTICS → TRADE STATS follows it). */
+  /** The year picked at the top of the page; without one the grid keeps its own. */
+  year?: string;
+  /** A year button was clicked: the page moves to that year. */
   onYearChange?: (year: string) => void;
 }) {
   const years = useMemo(
-    () => [...new Set(data.map((d) => d.date.slice(0, 4)))].sort().reverse(),
-    [data]
+    () =>
+      [...new Set([...data.map((d) => d.date.slice(0, 4)), ...(pageYear ? [pageYear] : [])])]
+        .sort()
+        .reverse(),
+    [data, pageYear]
   );
   const [year, setYear] = useState<string | null>(null);
   // The selected day's year wins, so stepping past New Year turns the page.
   const y =
     selected && years.includes(selected.slice(0, 4))
       ? selected.slice(0, 4)
-      : year && years.includes(year)
-        ? year
-        : (years[0] ?? String(new Date().getFullYear()));
+      : (pageYear ??
+        (year && years.includes(year) ? year : undefined) ??
+        years[0] ??
+        String(new Date().getFullYear()));
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!onSelect || !selected) return;

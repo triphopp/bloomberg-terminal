@@ -279,6 +279,112 @@ export interface components {
              */
             unpriced: number;
         };
+        /**
+         * BookYear
+         * @description One calendar year of the book. No NAV on record = null, never 0.
+         */
+        BookYear: {
+            /**
+             * Adjustment
+             * @description corrections of the cash figure: neither money moved nor profit
+             */
+            adjustment: number | null;
+            /** Bench Pct */
+            bench_pct: number | null;
+            /** Bench Std Pct */
+            bench_std_pct: number | null;
+            /** Closed */
+            closed: number;
+            /**
+             * Dividends
+             * @description received in the year, by pay date
+             */
+            dividends: number;
+            /** End */
+            end: string | null;
+            /** End Nav */
+            end_nav: number | null;
+            /**
+             * Entry Fees
+             * @description buy fees paid in the year
+             */
+            entry_fees: number;
+            /**
+             * Estimated
+             * @description a day of it was rebuilt from closing prices
+             */
+            estimated: boolean;
+            /** Excess Pct */
+            excess_pct: number | null;
+            /**
+             * From First Day
+             * @description measured from the book's first day with a NAV instead
+             */
+            from_first_day: boolean;
+            /** Losses */
+            losses: number;
+            /**
+             * Net Flow
+             * @description deposits less withdrawals
+             */
+            net_flow: number | null;
+            /**
+             * Profit
+             * @description end_nav - start_nav - net_flow - adjustment
+             */
+            profit: number | null;
+            /**
+             * Realized
+             * @description closes of the year less `entry_fees`, as /summary
+             */
+            realized: number;
+            /**
+             * Return Pct
+             * @description time-weighted, as the GROWTH curve
+             */
+            return_pct: number | null;
+            /**
+             * Start
+             * @description the day it is measured from: the last one of an earlier year
+             */
+            start: string | null;
+            /** Start Nav */
+            start_nav: number | null;
+            /**
+             * Std Pct
+             * @description annualised sample deviation of its daily returns (x sqrt 252); null under two returns
+             */
+            std_pct: number | null;
+            /** Win Rate */
+            win_rate: number | null;
+            /** Wins */
+            wins: number;
+            /**
+             * Year
+             * @description '2026', or 'ALL' for the whole
+             */
+            year: string;
+        };
+        /**
+         * BookYearsOut
+         * @description GET /api/v2/portfolio/years — newest year first; the current one is always there.
+         */
+        BookYearsOut: {
+            /** Base Currency */
+            base_currency: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "observed" | "restated";
+            /** Benchmark */
+            benchmark: string;
+            /** Benchmark Available */
+            benchmark_available: boolean;
+            total: components["schemas"]["BookYear"];
+            /** Years */
+            years: components["schemas"]["BookYear"][];
+        };
         /** BreadthCount */
         BreadthCount: {
             /**

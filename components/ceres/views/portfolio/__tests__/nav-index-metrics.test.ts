@@ -153,6 +153,7 @@ test("the axis names the year once a day could come twice", () => {
   assert.equal(dayTicks("2026-01-01", "2026-12-31")("2026-03-14"), "03-14");
   assert.equal(dayTicks("2026-10-01", "2027-01-01")("2027-01-01"), "01-01");
   assert.equal(dayTicks("2026-01-01", "2027-01-01")("2027-01-01"), "Jan 27");
+  assert.equal(dayTicks("2024-12-31", "2025-12-31")("2025-03-14"), "03-14");
   assert.equal(dayTicks("2024-12-31", "2026-12-31")("2025-03-14"), "Mar 25");
   assert.equal(dayTicks(undefined, undefined)("2026-03-14"), "03-14");
 });

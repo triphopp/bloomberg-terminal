@@ -447,7 +447,7 @@ def returns(account_id: Optional[str] = None, base_currency: str = "THB") -> dic
         # One /nav-history read per book: the periods need all of it, capital
         # XIRR only its last row (it read a separate 3-row copy before).
         try:
-            hist = nav_history.history(account_scope.label(aid), 100000)
+            hist = nav_history.history(account_scope.label(aid), nav_history.EVERY_DAY)
         except Exception:
             logger.exception("nav history failed for %s", aid)
             hist = None

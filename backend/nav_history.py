@@ -32,6 +32,9 @@ logger = logging.getLogger("nav_history")
 #: trade entered after that day's capture (or never), not a price difference.
 RESTATE_GAP_FLAG_PCT = 0.5
 
+#: `days` for the whole record: it counts rows, one a day.
+EVERY_DAY = 100_000
+
 
 def _basis(value) -> str:
     """'restated' when asked for by name, else 'observed'."""

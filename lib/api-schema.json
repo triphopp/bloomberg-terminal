@@ -539,6 +539,275 @@
         "title": "BookTotalsOut",
         "type": "object"
       },
+      "BookYear": {
+        "additionalProperties": false,
+        "description": "One calendar year of the book. No NAV on record = null, never 0.",
+        "properties": {
+          "adjustment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "corrections of the cash figure: neither money moved nor profit",
+            "title": "Adjustment"
+          },
+          "bench_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Pct"
+          },
+          "bench_std_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Std Pct"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "dividends": {
+            "description": "received in the year, by pay date",
+            "title": "Dividends",
+            "type": "number"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "end_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Nav"
+          },
+          "entry_fees": {
+            "description": "buy fees paid in the year",
+            "title": "Entry Fees",
+            "type": "number"
+          },
+          "estimated": {
+            "description": "a day of it was rebuilt from closing prices",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "excess_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Pct"
+          },
+          "from_first_day": {
+            "description": "measured from the book's first day with a NAV instead",
+            "title": "From First Day",
+            "type": "boolean"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "net_flow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "deposits less withdrawals",
+            "title": "Net Flow"
+          },
+          "profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "end_nav - start_nav - net_flow - adjustment",
+            "title": "Profit"
+          },
+          "realized": {
+            "description": "closes of the year less `entry_fees`, as /summary",
+            "title": "Realized",
+            "type": "number"
+          },
+          "return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "time-weighted, as the GROWTH curve",
+            "title": "Return Pct"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day it is measured from: the last one of an earlier year",
+            "title": "Start"
+          },
+          "start_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Nav"
+          },
+          "std_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "annualised sample deviation of its daily returns (x sqrt 252); null under two returns",
+            "title": "Std Pct"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          },
+          "year": {
+            "description": "'2026', or 'ALL' for the whole",
+            "title": "Year",
+            "type": "string"
+          }
+        },
+        "required": [
+          "year",
+          "start",
+          "end",
+          "from_first_day",
+          "start_nav",
+          "end_nav",
+          "net_flow",
+          "adjustment",
+          "profit",
+          "return_pct",
+          "bench_pct",
+          "excess_pct",
+          "std_pct",
+          "bench_std_pct",
+          "estimated",
+          "realized",
+          "entry_fees",
+          "closed",
+          "wins",
+          "losses",
+          "win_rate",
+          "dividends"
+        ],
+        "title": "BookYear",
+        "type": "object"
+      },
+      "BookYearsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/v2/portfolio/years — newest year first; the current one is always there.",
+        "properties": {
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "observed",
+              "restated"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "benchmark": {
+            "title": "Benchmark",
+            "type": "string"
+          },
+          "benchmark_available": {
+            "title": "Benchmark Available",
+            "type": "boolean"
+          },
+          "total": {
+            "$ref": "#/components/schemas/BookYear"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/BookYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_currency",
+          "years",
+          "total",
+          "basis",
+          "benchmark",
+          "benchmark_available"
+        ],
+        "title": "BookYearsOut",
+        "type": "object"
+      },
       "BreadthCount": {
         "additionalProperties": false,
         "properties": {
