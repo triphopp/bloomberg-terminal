@@ -275,6 +275,8 @@ def adjustments(account_id: Optional[str]) -> list[dict]:
     sql += " ORDER BY date DESC, created_at DESC"
     with get_db() as conn:
         rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    # A close that was set again or taken back: in the closing history, not an edit.
+    rows = [r for r in rows if broker_opening.WAS not in r["id"]]
     for row in rows:
         split, row["note"] = split_cash_note(row["note"])
         row["sub_balances"] = {sub: balance for sub, (balance, _) in split.items()} if split else None

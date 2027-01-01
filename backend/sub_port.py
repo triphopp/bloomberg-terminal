@@ -87,6 +87,26 @@ def split_cash_note(note: Optional[str]) -> tuple[Optional[dict[str, tuple[float
     return out, (note or "")[m.end():]
 
 
+# What the gap of a close was made of (closing_history.py), at the end of the same note:
+# "set from the broker: statement\nGap:\n+4000.00 dividend not in it\n-250.25 fee"
+_GAP_RE = re.compile(r"(?:^|\n)Gap:((?:\n[+-]\d+\.\d\d [^\n]+)+)\s*$")
+
+
+def gap_note(text: str, items: list[tuple[str, str]]) -> str:
+    """`text` with (label, amount) lines after it; the amount is a decimal string."""
+    lines = "".join(f"\n{float(amount):+.2f} {label}" for label, amount in items)
+    return f"{text}\nGap:{lines}".strip() if items else text
+
+
+def split_gap_note(note: str) -> tuple[str, list[tuple[str, str]]]:
+    """(the text without them, [(label, amount)])."""
+    m = _GAP_RE.search(note)
+    if not m:
+        return note, []
+    rows = [line.split(" ", 1) for line in m.group(1).strip().split("\n")]
+    return note[:m.start()], [(label, amount.lstrip("+")) for amount, label in rows]
+
+
 def split_accounts(conn) -> set[str]:
     """Accounts whose trades carry two or more sub-ports — only those pool
     average cost per sub-port. One tag on an account ("Dime (TH DIME)" on a

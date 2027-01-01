@@ -29,11 +29,17 @@ export function addable(rows: readonly BalanceRow[]): string[] {
   return ["THB", "USD"].filter((c) => !rows.some((r) => r.wallet === c || r.currency === c));
 }
 
+/** The one baht wallet of an account with sub-accounts: its balance is what they add up to. */
+export function splitsBySub(rows: readonly BalanceRow[], subs: readonly string[]): boolean {
+  return subs.length >= 2 && rows.length === 1 && rows[0].currency === "THB";
+}
+
 export function openingBody(
   accountId: string,
   asOf: string,
   rows: readonly BalanceRow[],
-  sourceRef: string
+  sourceRef: string,
+  subBalances?: Record<string, number>
 ) {
   return {
     account_id: accountId,
@@ -44,6 +50,7 @@ export function openingBody(
       currency: r.currency,
       balance: r.balance.trim(),
     })),
+    ...(subBalances && { sub_balances: subBalances }),
   };
 }
 

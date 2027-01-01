@@ -12,12 +12,15 @@ import {
   emptyRows,
   missing,
   openingBody,
+  splitsBySub,
   startDay,
 } from "../broker-opening";
 import { dayText } from "../cash-days";
 import { sendWrite } from "../cash-write";
 import { fmtAmt } from "../helpers";
+import { subBalances, subPortOf } from "../sub-ports";
 import { NumInput } from "../ui/NumInput";
+import { useSubPorts } from "../ui/SubPortSelect";
 import { useCashChanged } from "../ui/ledger-client";
 
 const URL = "/api/v2/ledger/broker-opening";
@@ -127,9 +130,15 @@ function OpeningForm({ account, suggested }: { account: OpeningAccount; suggeste
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const body = openingBody(account.account_id, asOf, rows, source);
+  const subs = [...new Set(useSubPorts(account.account_id).map(subPortOf))].sort();
+  const [typedSubs, setTypedSubs] = useState<Record<string, string>>({});
+  const split = splitsBySub(rows, subs);
+  const bySub = split ? subBalances(subs, typedSubs) : null;
+  const stated = split ? [{ ...rows[0], balance: bySub ? bySub.total.toFixed(2) : "" }] : rows;
+  const body = openingBody(account.account_id, asOf, stated, source, bySub?.balances);
   const key = JSON.stringify(body);
-  const gap = missing(body);
+  const gap =
+    split && !bySub ? "Enter the balance of each sub-account (0 if empty)" : missing(body);
   // A figure changed after the check is not what was checked.
   const result = checked?.key === key ? checked.result : null;
   const last = account.openings[0];
@@ -192,7 +201,25 @@ function OpeningForm({ account, suggested }: { account: OpeningAccount; suggeste
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, i) => {
+          {split &&
+            subs.map((sub) => (
+              <tr key={sub}>
+                <td className="py-1 pr-2">{sub}</td>
+                <td className="w-[150px]">
+                  <NumInput
+                    allowNegative
+                    aria-label={`${sub} balance at the broker`}
+                    value={typedSubs[sub] ?? ""}
+                    onChange={(e) => {
+                      const typed = e.target.value;
+                      setTypedSubs((t) => ({ ...t, [sub]: typed }));
+                    }}
+                    className={`${field} text-right`}
+                  />
+                </td>
+              </tr>
+            ))}
+          {stated.map((row, i) => {
             const seen = result?.wallets.find((w) => w.wallet === row.wallet);
             return (
               <tr key={row.wallet}>
@@ -202,6 +229,8 @@ function OpeningForm({ account, suggested }: { account: OpeningAccount; suggeste
                 <td className="w-[150px]">
                   <NumInput
                     allowNegative
+                    readOnly={split}
+                    placeholder={split ? "total" : undefined}
                     aria-label={`${row.wallet} balance at the broker`}
                     value={row.balance}
                     onChange={(e) => {
@@ -289,6 +318,7 @@ function OpeningForm({ account, suggested }: { account: OpeningAccount; suggeste
             send("", body, () => {
               setChecked(null);
               setRows(emptyRows(account));
+              setTypedSubs({});
               setSaid({ ok: true, text: `Balance set for ${dayText(asOf)}` });
             })
           }

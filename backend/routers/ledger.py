@@ -17,6 +17,7 @@ import account_scope
 import api_schemas
 from book_guard import book_guard
 import broker_opening
+import closing_history
 import ledger
 from db import get_db
 from sub_port import account_tags
@@ -430,6 +431,19 @@ class BrokerOpeningIn(BaseModel):
     balances: list[BrokerBalanceIn]
     source_ref: str = ""
     note: str = ""
+    sub_balances: Optional[dict[str, float]] = None
+
+
+class ClosingItemIn(BaseModel):
+    label: str
+    amount_thb: Num = None
+
+
+class ClosingDetailsIn(BaseModel):
+    account_id: str
+    as_of: str
+    explained: Optional[list[ClosingItemIn]] = None
+    sub_balances: Optional[dict[str, float]] = None
 
 
 class BrokerOpeningUndoIn(BaseModel):
@@ -441,6 +455,19 @@ class BrokerOpeningUndoIn(BaseModel):
 def broker_openings(account_id: Optional[str] = None):
     with get_db() as conn:
         return broker_opening.overview(conn, account_id)
+
+
+@router.get("/broker-opening/history", responses={200: {"model": api_schemas.ClosingHistoryOut}})
+def closing_history_list(account_id: Optional[str] = None):
+    """Every close, unlock and take-back, newest first (closing_history.py)."""
+    with get_db() as conn:
+        return closing_history.history(conn, account_id)
+
+
+@router.put("/broker-opening/details", responses={200: {"model": api_schemas.ClosingGap}})
+def put_closing_details(body: ClosingDetailsIn):
+    """What the gap of a close was made of, what each sub-account held. Moves no cash."""
+    return _write(lambda c: closing_history.set_details(c, **body.model_dump()))
 
 
 @router.post("/broker-opening/preview", responses={200: {"model": api_schemas.BrokerOpeningResult}})

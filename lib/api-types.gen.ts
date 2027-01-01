@@ -660,6 +660,148 @@ export interface components {
              */
             thin: boolean;
         };
+        /** ClosingBalance */
+        ClosingBalance: {
+            /**
+             * Balance
+             * @description decimal string, as the broker showed it
+             */
+            balance: string;
+            /**
+             * Before
+             * @description what the close of the same day before this one said
+             */
+            before: string | null;
+            /** Currency */
+            currency: string;
+            /** Label */
+            label: string | null;
+            /** Wallet */
+            wallet: string;
+        };
+        /** ClosingChanged */
+        ClosingChanged: {
+            /** Count */
+            count: number;
+            /**
+             * Entries
+             * @description the first 20
+             */
+            entries: components["schemas"]["ClosingEntryRow"][];
+        };
+        /** ClosingEntry */
+        ClosingEntry: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * At
+             * @description when it was done, UTC
+             */
+            at: string;
+            /** Balances */
+            balances: components["schemas"]["ClosingBalance"][];
+            /** @description entries of the closed days added, changed or deleted since the close before this one */
+            changed: components["schemas"]["ClosingChanged"] | null;
+            /**
+             * Day
+             * @description the day closed through, or the one that was opened again
+             */
+            day: string;
+            /** @description null: not set from the broker, or replaced before the gap was kept */
+            gap: components["schemas"]["ClosingGap"] | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "CLOSE" | "UNLOCK" | "TAKE_BACK";
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
+            /** Source Ref */
+            source_ref: string;
+            /**
+             * State
+             * @description of a CLOSE, now
+             */
+            state: ("locked" | "unlocked" | "replaced" | "taken_back") | null;
+        };
+        /** ClosingEntryRow */
+        ClosingEntryRow: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "INSERT" | "UPDATE" | "DELETE";
+            /** At */
+            at: string;
+            /** Day */
+            day: string;
+            /**
+             * Fields
+             * @description of an UPDATE: what it changed
+             */
+            fields: components["schemas"]["ClosingField"][];
+            /** Label */
+            label: string;
+            /**
+             * Table
+             * @enum {string}
+             */
+            table: "trades" | "cash_ledger" | "dividends" | "option_trades" | "cash_adjustments";
+        };
+        /** ClosingField */
+        ClosingField: {
+            /** Field */
+            field: string;
+            /** New */
+            new: string | null;
+            /** Old */
+            old: string | null;
+        };
+        /** ClosingGap */
+        ClosingGap: {
+            /**
+             * Adjustment Thb
+             * @description broker_total_thb - cash_before_thb; never a gain
+             */
+            adjustment_thb: number;
+            /** Broker Total Thb */
+            broker_total_thb: number;
+            /** Cash Before Thb */
+            cash_before_thb: number;
+            /**
+             * Explained
+             * @description what the user says it was made of
+             */
+            explained: components["schemas"]["ClosingItem"][];
+            /**
+             * Sub Balances
+             * @description {sub-account: what it held}; null = one total
+             */
+            sub_balances: {
+                [key: string]: number;
+            } | null;
+            /** Unexplained Thb */
+            unexplained_thb: number;
+        };
+        /** ClosingHistoryOut */
+        ClosingHistoryOut: {
+            /**
+             * Entries
+             * @description newest first
+             */
+            entries: components["schemas"]["ClosingEntry"][];
+        };
+        /** ClosingItem */
+        ClosingItem: {
+            /** Amount Thb */
+            amount_thb: number;
+            /** Label */
+            label: string;
+        };
         /**
          * CompanyGuided
          * @description Before the day: what the company itself guided to for the quarter it will report.

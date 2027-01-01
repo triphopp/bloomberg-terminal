@@ -6,6 +6,7 @@ import {
   emptyRows,
   missing,
   openingBody,
+  splitsBySub,
   startDay,
   yearEndLine,
 } from "../broker-opening.ts";
@@ -49,4 +50,16 @@ test("a year-end that is due sets the day, one that is only near does not", () =
 
 test("a wallet can be added for a currency the account has none in", () => {
   assert.deepEqual(addable(emptyRows(account())), ["THB"]);
+});
+
+test("sub-accounts are typed one by one only where one baht wallet is their total", () => {
+  const thb = { wallet: "THB", currency: "THB", label: null, balance: "" };
+  assert.ok(splitsBySub([thb], ["1", "2"]));
+  assert.ok(!splitsBySub([thb], ["1"]));
+  assert.ok(!splitsBySub(emptyRows(account()), ["1", "2"]));
+  assert.ok(!splitsBySub([thb, { ...thb, wallet: "SAVE" }], ["1", "2"]));
+  assert.deepEqual(openingBody("a", "2026-12-31", [thb], "app", { "1": 5 }).sub_balances, {
+    "1": 5,
+  });
+  assert.ok(!("sub_balances" in openingBody("a", "2026-12-31", [thb], "app")));
 });

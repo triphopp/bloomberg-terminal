@@ -3619,6 +3619,9 @@ report derives cash from dollars already). Only accounts with a cash ledger (SHA
 - `ledger check` L11 = the journal changed under an opening, or its period is open.
 - The journal is append-only, so the same day set on two machines before they sync leaves two live entries per wallet. `openings()` takes the
   later one; summed, the account's cash doubled (found and fixed 2026-12-23 by the two-machine tests). Setting the day again reverses both.
+- A close set again or taken back keeps its `cash_adjustments` row: amount 0, id `<row id>:was:…` (`broker_opening._retire`, 2027-01-01). A reader that
+  lists or explains adjustments skips `:was:` (`cash_entries.adjustments`, `sub_cash.last_split`); a sum needs nothing. `backend/closing_history.py` reads them.
+- What changed between two closes comes from `audit_events`: an edit of a row from before the journal's cutover never reaches `ledger_events`.
 `pytest tests/test_broker_opening.py`. `test_unlock_fix_and_set_again` fails 2–5% of the time (2000 instead of 2500): it depends on two rows being typed in the same second — `memory/reports/broker-opening-same-second-test-risk-report.md` (2026-12-30), not a regression of yours.
 
 ## Closing a form crashed PORT: `i is not a function` (2026-12-23)

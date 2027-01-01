@@ -1155,6 +1155,67 @@ class BrokerOpeningResult(_Shape):
     latest_after: list[BrokerOpeningEntry]
 
 
+class ClosingBalance(_Shape):
+    wallet: str
+    currency: str
+    label: str | None
+    balance: str = Field(description="decimal string, as the broker showed it")
+    before: str | None = Field(description="what the close of the same day before this one said")
+
+
+class ClosingItem(_Shape):
+    label: str
+    amount_thb: float
+
+
+class ClosingGap(_Shape):
+    broker_total_thb: float
+    cash_before_thb: float
+    adjustment_thb: float = Field(description="broker_total_thb - cash_before_thb; never a gain")
+    explained: list[ClosingItem] = Field(description="what the user says it was made of")
+    unexplained_thb: float
+    sub_balances: dict[str, float] | None = Field(description="{sub-account: what it held}; null = one total")
+
+
+class ClosingField(_Shape):
+    field: str
+    old: str | None
+    new: str | None
+
+
+class ClosingEntryRow(_Shape):
+    at: str
+    action: Literal["INSERT", "UPDATE", "DELETE"]
+    table: Literal["trades", "cash_ledger", "dividends", "option_trades", "cash_adjustments"]
+    day: str
+    label: str
+    fields: list[ClosingField] = Field(description="of an UPDATE: what it changed")
+
+
+class ClosingChanged(_Shape):
+    count: int
+    entries: list[ClosingEntryRow] = Field(description="the first 20")
+
+
+class ClosingEntry(_Shape):
+    id: str
+    account_id: str
+    name: str
+    kind: Literal["CLOSE", "UNLOCK", "TAKE_BACK"]
+    day: str = Field(description="the day closed through, or the one that was opened again")
+    at: str = Field(description="when it was done, UTC")
+    state: Literal["locked", "unlocked", "replaced", "taken_back"] | None = Field(description="of a CLOSE, now")
+    reason: str
+    source_ref: str
+    balances: list[ClosingBalance]
+    gap: ClosingGap | None = Field(description="null: not set from the broker, or replaced before the gap was kept")
+    changed: ClosingChanged | None = Field(description="entries of the closed days added, changed or deleted since the close before this one")
+
+
+class ClosingHistoryOut(_Shape):
+    entries: list[ClosingEntry] = Field(description="newest first")
+
+
 # ── /api/v2/portfolio/subscriptions (backend/subscriptions.py) ───────────────
 
 
@@ -2045,7 +2106,7 @@ SCHEMAS: list[type[BaseModel]] = [
     ProvidersOut, RsListOut, RsSymbolOut, RsStatusOut, RatesCurveOut,
     ResearchOut, WorldBreadthOut, GexPhaseOut, ChainOrigin, OptionTermsOut, SavedSessionsOut, FootprintOut, DarkFlowOut,
     HedgeTestOut, RiskLineOut, PortfolioSummaryOut, OpenPositionsOut, OpenPositionsLastOut,
-    BrokerOpeningsOut, BrokerOpeningResult, SubscriptionsOut, SubscriptionCostOut,
+    BrokerOpeningsOut, BrokerOpeningResult, ClosingHistoryOut, SubscriptionsOut, SubscriptionCostOut,
     LoansOut, LoanCostOut, LoanPaymentPreview, LoanWhatIfOut, ReserveOut, RotationOut, RotationThemesOut,
     DividendTotalsOut, CashAdjustmentOut, PremarketOut, ProxyLevelsOut, NavIndexOut,
     AppErrorsOut,

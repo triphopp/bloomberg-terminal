@@ -109,6 +109,9 @@ def _rows(conn, account_id, currency, symbol, tag):
                  (account_id, symbol, 29.5, "broker"))
     conn.execute("INSERT INTO ledger_wallet_rules (id, account_id, symbol_pattern, wallet) VALUES (?,?,?,?)",
                  (f"rule-{tag}", account_id, symbol, "MAIN"))
+    conn.execute("INSERT INTO ledger_period_close (id, account_id, wallet, currency, action, closed_through, balance, "
+                 "source_ref) VALUES (?,?,?,?,'CLOSE','2025-12-31','0','app')",
+                 (f"close-{tag}", account_id, currency, currency))
 
 
 def _add_fund(db):
@@ -157,6 +160,7 @@ def _probes(mods):
         "ledger_events": lambda s: _with_conn(mods, lambda c: mods["ledger"].events(c, s)),
         "ledger_balances": lambda s: _with_conn(mods, lambda c: mods["ledger"].balances(c, s)),
         "ledger_closes": lambda s: _with_conn(mods, lambda c: mods["ledger"].closes(c, s)),
+        "closing_history": lambda s: mods["ledger_router"].closing_history_list(account_id=s),
         "ledger_rules": lambda s: _with_conn(mods, lambda c: mods["ledger"].wallet_rules(c, s)),
         # PORT → ANALYTICS → DAY: a day with closes, and a day with openings only.
         "journal_day_closed": lambda s: mods["journal"].day(
@@ -234,6 +238,8 @@ def test_the_fund_scope_holds_the_fund_and_only_the_fund(book):
     divs = _call(book["dividends"].list_dividends, account_id=scope)
     divs = divs["dividends"] if isinstance(divs, dict) else divs
     assert sorted(r["id"] for r in divs) == ["div-f1", "div-f2"]
+    closes = book["ledger_router"].closing_history_list(account_id=scope)["entries"]
+    assert sorted(e["id"] for e in closes) == ["close-f1", "close-f2"]
     for name, value in _read(book, scope).items():
         leaked = _symbols(value) & {"finansia", "dime", "PTT", "MU"}
         assert not leaked, f"{name} for the fund names {sorted(leaked)}"

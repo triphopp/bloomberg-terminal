@@ -20,7 +20,9 @@ Nothing new is stored; an opening is rows of tables that already sync:
                         what the journal lacked to get there
   ledger_period_close   each wallet closed through O (period_lock.py)
   cash_adjustments      one per account, the same category: the THB gap between
-                        the cash on screen and the broker's total on O
+                        the cash on screen and the broker's total on O. One
+                        that was set again or taken back stays as a row of
+                        amount 0 (`_retire`), for closing_history.py
 
 Entries dated O or before are inside the broker's figure, so they cannot be
 booked as a correction afterwards (it would count twice): `unlock` opens the
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
@@ -46,6 +49,10 @@ from absent import warn_unless_absent
 logger = logging.getLogger("broker_opening")
 
 CURRENCIES = ("THB", "USD", "USDT")
+#: What the rows of a close and of a second close of the same day say; closing_history.py reads them.
+CLOSE_NOTE, SET_AGAIN = "broker opening", "broker balance set again"
+#: Between the id of an opening's gap and the number of the earlier one it was.
+WAS = ":was:"
 #: Entries that only the journal has and that are money put in or taken out,
 #: not a result. Fees, interest and conversions are results.
 FLOW_TYPES = ("DEPOSIT", "WITHDRAW", "TRANSFER_IN", "TRANSFER_OUT", "ADJUST", "OPENING")
@@ -230,6 +237,41 @@ def _row_id(account_id: str, day: str) -> str:
     return f"broker-opening:{account_id}:{day}"
 
 
+def _retire(conn, account_id: str, day: str) -> None:
+    """Take the gap of `day` out of the cash, and keep what it was: the same row with
+    amount 0 under an id of its own. Its figures are `target_balance` - `derived_before`."""
+    row_id = _row_id(account_id, day)
+    n = conn.execute("SELECT COUNT(*) FROM cash_adjustments WHERE account_id = ? AND date = ? AND id LIKE ?",
+                     (account_id, day, f"%{WAS}%")).fetchone()[0]
+    conn.execute(
+        "INSERT INTO cash_adjustments (id, account_id, date, amount, currency, target_balance, derived_before, "
+        "category, note, created_at) SELECT ?, account_id, date, 0, currency, target_balance, derived_before, "
+        "category, note, created_at FROM cash_adjustments WHERE id = ?",
+        (f"{row_id}{WAS}{n + 1:03d}-{uuid.uuid4().hex[:6]}", row_id))
+    conn.execute("DELETE FROM cash_adjustments WHERE id = ?", (row_id,))
+
+
+def sub_note(conn, account_id: str, day: str, total_thb: float, balances: dict[str, float], text: str) -> str:
+    """`text` with what each sub-account held at the end of `day` in front of it, as
+    Adjust cash writes it (sub_cash.py): from then on each moves with its own entries."""
+    import sub_cash
+    from portfolio_currency import convert_amount
+    from sub_port import account_sub_ports, cash_note
+    subs = account_sub_ports(conn, account_id)
+    if len(subs) < 2 or sorted(balances) != subs:
+        raise LedgerError("OPENING_BAD_SUBS", "give a balance for each sub-account: "
+                          + (", ".join(subs) or "this account has none"))
+    held = {sub: D(v) for sub, v in balances.items()}
+    if any(v is None or not v.is_finite() for v in held.values()):
+        raise LedgerError("OPENING_BAD_SUBS", "the sub-account balances must be numbers")
+    if abs(sum(held.values()) - D(total_thb)) >= D("0.005"):
+        raise LedgerError("OPENING_BAD_SUBS", f"the sub-accounts add up to {sum(held.values()):,.2f}, "
+                          f"the broker's total is {total_thb:,.2f} THB")
+    own = sub_cash.derived(conn, account_id, convert_amount(1.0, "USD", "THB", date=day, conn=conn), through=day)
+    return cash_note({sub: float(v) for sub, v in held.items()},
+                     {sub: float(v) - own[sub] for sub, v in held.items()}, text)
+
+
 def _line_before(conn, account_id: str, wallet: str, day: str) -> Optional[str]:
     """The day the wallet was closed through before the period that ends on `day`."""
     row = conn.execute("SELECT MAX(closed_through) FROM ledger_period_close WHERE account_id = ? AND wallet = ? "
@@ -290,7 +332,7 @@ def _clean(conn, account_id: str, balances: list[dict]) -> list[dict]:
 
 
 def set_opening(conn, *, account_id: str, as_of: str, balances: list[dict], source_ref: str,
-                note: str = "") -> dict:
+                note: str = "", sub_balances: Optional[dict[str, float]] = None) -> dict:
     """Start the account's cash from the broker's `balances` at the end of `as_of`.
 
     The same day again replaces the figures. Refused before an existing opening
@@ -309,9 +351,9 @@ def set_opening(conn, *, account_id: str, as_of: str, balances: list[dict], sour
                           f"{opened[-1]['day']}; an earlier day cannot be set")
     again = bool(opened) and opened[-1]["day"] == as_of
     if again:
-        _open_period(conn, account_id, opened[-1], "broker balance set again")
-        _reverse_events(conn, account_id, as_of, "broker balance set again")
-        conn.execute("DELETE FROM cash_adjustments WHERE id = ?", (_row_id(account_id, as_of),))
+        _open_period(conn, account_id, opened[-1], SET_AGAIN)
+        _reverse_events(conn, account_id, as_of, SET_AGAIN)
+        _retire(conn, account_id, as_of)
     before = cash_on(conn, account_id, as_of)
 
     known = {w["wallet"] for w in ledger.wallets(conn, account_id)}
@@ -337,17 +379,20 @@ def set_opening(conn, *, account_id: str, as_of: str, balances: list[dict], sour
                               "gross": b["amount"], "net_cash": b["amount"] - have, "evidence_ref": source_ref.strip(),
                               "note": ledger._note(base, note or "balance set from the broker")})
         ledger.close_period(conn, account_id=account_id, wallet=b["wallet"], as_of=as_of,
-                            statement_balance=b["amount"], source_ref=source_ref.strip(), note="broker opening")
+                            statement_balance=b["amount"], source_ref=source_ref.strip(), note=CLOSE_NOTE)
         rows.append({"wallet": b["wallet"], "currency": b["currency"], "broker": txt(b["amount"]),
                      "journal": txt(have), "difference": txt(b["amount"] - have)})
 
     total = sum(convert_amount(float(b["amount"]), b["currency"], "THB", date=as_of, conn=conn) for b in stated)
     gap = round(total - before, 2)
+    text = note or f"set from the broker: {source_ref.strip()}"
+    if sub_balances is not None:
+        text = sub_note(conn, account_id, as_of, round(total, 2), sub_balances, text)
     conn.execute(
         "INSERT INTO cash_adjustments (id, account_id, date, amount, currency, target_balance, derived_before, "
         "category, note) VALUES (?,?,?,?,'THB',?,?,?,?)",
         (_row_id(account_id, as_of), account_id, as_of, gap, round(total, 2), round(before, 2), OPENING_CATEGORY,
-         note or f"set from the broker: {source_ref.strip()}"))
+         text))
 
     after = [dict(r) for r in conn.execute(
         f"SELECT book_date, trade_date, type, symbol, wallet, currency, net_cash FROM ledger_events e "
@@ -386,7 +431,7 @@ def remove(conn, *, account_id: str, reason: str) -> dict:
     day = last["day"]
     _open_period(conn, account_id, last, reason)
     _reverse_events(conn, account_id, day, reason)
-    conn.execute("DELETE FROM cash_adjustments WHERE id = ?", (_row_id(account_id, day),))
+    _retire(conn, account_id, day)
     acc = ledger.account(conn, account_id)
     if acc.get("ledger_cutover") == day and not openings(conn, [account_id]):
         # The journal was started by this opening: the account goes back to none.

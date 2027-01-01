@@ -330,6 +330,8 @@ numpy (`port_mc._block_picks`), the kernel walks them (loop ~7×, endpoints 2–
 - **Cash can be set from the broker (2026-12-23)** — PORT → CASH → Set from broker, `backend/broker_opening.py`: from that day an account's cash = the
   broker's balances + the journal's entries since (`bt_core::wallet`), the gap is an adjustment and **never a return**, history stays one set of data, and
   nothing dated on or before the day can be booked without UNLOCK. Read cash through `/summary` / `/nav-history` only; never pre-fill a broker balance.
+  **Closing history (2027-01-01)** under it (`backend/closing_history.py`) reads every close, unlock and take-back from the journal, no table of its own; a close set
+  again keeps its old row at amount 0 (id `…:was:…`), never deleted. The lines explaining a gap are words and move no cash; what they leave is always shown as Not explained.
 - **Money that moved is recorded from any view (2026-12-24)** — key `m`, the ⇄ icon in the header, or a line in the search box
   (`แลก 2000 usd save 67800` · `ฝาก 50000 finansia` · `ถอน 20000 dime เมื่อวาน`, English verbs too): `core/quick-cash.tsx`, logic in
   `lib/quick-cash.ts` (pure, tested). One form: from where, to where, how much, which day; deposit / withdrawal / transfer / wallet conversion
