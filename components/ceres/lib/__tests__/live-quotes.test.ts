@@ -117,3 +117,33 @@ test("overnight: an older trade, last night's and one after 04:00 ET are refused
   assert.equal(patchOvernight(fresh, { ...t, ts: pre - 1_000 }, pre), fresh);
   assert.notEqual(patchOvernight(fresh, { ...t, ts: pre - 2_000 }, pre - 1_000), fresh);
 });
+
+// ── The open ────────────────────────────────────────────────────────────────
+
+const OPEN = Date.parse("2026-12-30T14:30:05Z"); // Wed 09:30:05 ET
+const pre = {
+  regularMarketPrice: 461.84,
+  regularMarketPreviousClose: 461.84,
+  marketState: "PRE",
+  preMarketPrice: 460.61,
+};
+
+test("open: the first regular trade ends PRE, also at an unchanged price", () => {
+  assert.equal(patchQuote(pre, { price: 460.78, ts: OPEN - 1_000 }, OPEN)?.marketState, "REGULAR");
+  assert.equal(patchQuote(pre, { price: 461.84, ts: OPEN - 1_000 }, OPEN)?.marketState, "REGULAR");
+});
+
+test("open: yesterday's last tick, replayed before the open, leaves PRE alone", () => {
+  const close = Date.parse("2026-12-29T21:00:00Z");
+  const early = Date.parse("2026-12-30T09:05:00Z"); // 04:05 ET
+  assert.equal(patchQuote(pre, { price: 461.9, ts: close }, early)?.marketState, "PRE");
+  assert.equal(patchQuote(pre, { price: 461.9 }, OPEN)?.marketState, "PRE");
+});
+
+test("open: a tick never reopens a quote REST calls POST or CLOSED", () => {
+  for (const marketState of ["POST", "POSTPOST", "CLOSED"])
+    assert.equal(
+      patchQuote({ ...pre, marketState }, { price: 1, ts: OPEN }, OPEN)?.marketState,
+      marketState
+    );
+});

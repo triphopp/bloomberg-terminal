@@ -27,9 +27,10 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-#: First day of the restated history. Earlier lots still count (they are held
-#: or realized by then); only the days before are not rebuilt.
-RESTATE_START = os.getenv("NAV_RESTATE_START", "2026-01-01")
+#: First day of the restated history: before the first deposit on record (2026-01-01
+#: until 2027-01-01). Earlier lots would still count (held or realized by then); only
+#: the days before are not rebuilt. `daily()` fetches the closes an earlier day needs.
+RESTATE_START = os.getenv("NAV_RESTATE_START", "2024-01-01")
 
 _lock = threading.Lock()
 

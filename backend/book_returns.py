@@ -245,9 +245,17 @@ def _period_returns(rows: list[dict], base_currency: str, today: Optional[str] =
             "period_pct": round(period * 100, 2) if period is not None else None,
             "flag": _xirr_flag(cf, rate) if days >= _PERIOD_MIN_DAYS else "short_period",
             # Any day in the period rebuilt from closes rather than captured.
-            "estimated": any(r.get("source") == "backfill" for r in span),
+            "estimated": any(r.get("source") in ("backfill", "restated") for r in span),
         })
     return out
+
+
+def _all_periods(observed: list[dict], restated: list[dict], base_currency: str,
+                 today: Optional[str] = None) -> list[dict]:
+    """The years that were captured on the day, led by those before the first capture, rebuilt from closes."""
+    seen = _period_returns(observed, base_currency, today)
+    first = seen[0]["period"] if seen else "9999"
+    return [p for p in _period_returns(restated, base_currency, today) if p["period"] < first] + seen
 
 
 def returns(account_id: Optional[str] = None, base_currency: str = "THB") -> dict:
@@ -447,7 +455,7 @@ def returns(account_id: Optional[str] = None, base_currency: str = "THB") -> dic
         # One /nav-history read per book: the periods need all of it, capital
         # XIRR only its last row (it read a separate 3-row copy before).
         try:
-            hist = nav_history.history(account_scope.label(aid), 100000)
+            hist = nav_history.history(account_scope.label(aid), nav_history.EVERY_DAY)
         except Exception:
             logger.exception("nav history failed for %s", aid)
             hist = None
@@ -459,7 +467,8 @@ def returns(account_id: Optional[str] = None, base_currency: str = "THB") -> dic
         try:
             if hist is None:
                 raise RuntimeError("no nav history")
-            m["periods"] = _period_returns(hist, base_currency)
+            rebuilt = nav_history.history(account_scope.label(aid), nav_history.EVERY_DAY, "restated")
+            m["periods"] = _all_periods(hist, rebuilt, base_currency)
         except Exception:
             logger.exception("period returns failed for %s", aid)
             m["periods"] = []

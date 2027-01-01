@@ -226,7 +226,8 @@ def test_unlock_fix_and_set_again(env):
     r = _set(env)
     assert r["replaces"] and r["adjustment_thb"] == 293000 - (307000 - 16500)
     with db.get_db() as c:
-        assert c.execute("SELECT COUNT(*) FROM cash_adjustments").fetchone()[0] == 1
+        # One gap in the cash; the first close's is kept beside it with amount 0.
+        assert [r[0] for r in c.execute("SELECT amount FROM cash_adjustments ORDER BY amount DESC")] == [2500, 0]
         assert B.overview(c)["accounts"][1]["locked"]
         assert "L11_OPENING_NOT_AGREED" not in {f["code"] for f in L.check(c, "us")["findings"]}
     assert _account(pv2)["cash_base"] == 9000 * LIVE + 5000

@@ -23,6 +23,7 @@ use crate::reserve::{floors, jar, reserve, FloorsInput, JarInput, ReserveInput};
 use crate::subscription::{subscriptions, SubscriptionsInput};
 use crate::summary::{summarize, SummaryInput};
 use crate::wallet::{cash_days, CashDaysInput};
+use crate::years::{years, YearsInput};
 
 /// The FX part of every payload. `fx_rows` = the whole `fx_rates` table;
 /// `fx_key` = a fingerprint of it (row count, newest date, newest update,
@@ -170,6 +171,20 @@ pub fn analytics_json(payload: &str) -> Result<String, String> {
     let fx = fx_table(inp.fx)?;
     let out = trade_analytics(&inp.closed, &inp.open, inp.base_currency.as_deref(), &fx);
     serde_json::to_string(&out).map_err(err)
+}
+
+#[derive(Deserialize)]
+struct YearsIn {
+    #[serde(flatten)]
+    fx: FxIn,
+    years: YearsInput,
+}
+
+/// GET /years arithmetic (`years::years`).
+pub fn years_json(payload: &str) -> Result<String, String> {
+    let inp: YearsIn = serde_json::from_str(payload).map_err(err)?;
+    let fx = fx_table(inp.fx)?;
+    serde_json::to_string(&years(&inp.years, &fx)).map_err(err)
 }
 
 #[derive(Deserialize)]

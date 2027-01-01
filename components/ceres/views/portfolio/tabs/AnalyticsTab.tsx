@@ -40,14 +40,19 @@ import {
   type RotationGroup,
 } from "../ui/PortfolioRotationChart";
 import { BandSwatch, Card, CardTabs, Kpi, LedgerRow, LineSwatch, Seg } from "../ui/Section";
+import { YearTable } from "../ui/YearTable";
 import { type GrowthMode, dividendGrowth, rollingTtm } from "../ui/dividend-growth";
 import {
   INDEX_RANGES,
   type IndexRange,
+  dayTicks,
   indexRiskMetrics,
+  navHistoryQuery,
   runningDrawdownPct,
   windowIndex,
+  yearIndex,
 } from "../ui/nav-index-metrics";
+import { ALL_YEARS, yearChoices, yearSpan } from "../year-view";
 
 interface CapmRow {
   beta: number | null;
@@ -309,6 +314,7 @@ function NavValueChartView({
 
   const last = data[data.length - 1];
   const first = data[0];
+  const dayTick = dayTicks(first?.date, last?.date);
   const navChange = last && first ? last.value - first.value : 0;
 
   return (
@@ -366,7 +372,12 @@ function NavValueChartView({
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: "#666", fontSize: 8 }} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fill: "#666", fontSize: 8 }}
+            tickLine={false}
+            tickFormatter={dayTick}
+          />
           <YAxis
             tick={{ fill: "#666", fontSize: 8 }}
             tickLine={false}
@@ -477,7 +488,7 @@ function NavIndexChartView({
     const port = p.port_index;
     const bench = p.bench_index;
     return {
-      date: p.date.slice(5),
+      date: p.date,
       port,
       bench,
       // The gap between the two lines, split by who is ahead. Each band is
@@ -488,6 +499,7 @@ function NavIndexChartView({
       benchDd: benchDrawdown[i],
     };
   });
+  const dayTick = dayTicks(pts[0]?.date, pts[pts.length - 1]?.date);
   const twr = data?.port_twr_pct ?? null;
   const bench = data?.bench_pct ?? null;
   const excess = data?.excess_pct ?? null;
@@ -669,7 +681,12 @@ function NavIndexChartView({
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={chart} margin={{ top: 8, right: TAG_ROOM, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: "#666", fontSize: 8 }} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fill: "#666", fontSize: 8 }}
+            tickLine={false}
+            tickFormatter={dayTick}
+          />
           <YAxis
             tick={{ fill: "#666", fontSize: 8 }}
             tickLine={false}
@@ -744,7 +761,12 @@ function NavIndexChartView({
       <ResponsiveContainer width="100%" height={132}>
         <ComposedChart data={chart} margin={{ top: 4, right: TAG_ROOM, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: "#666", fontSize: 8 }} tickLine={false} />
+          <XAxis
+            dataKey="date"
+            tick={{ fill: "#666", fontSize: 8 }}
+            tickLine={false}
+            tickFormatter={dayTick}
+          />
           <YAxis
             tick={{ fill: "#666", fontSize: 8 }}
             tickLine={false}
@@ -1002,16 +1024,20 @@ export function AnalyticsTab({
   // VALUE = the money in the book; INDEX = the time-weighted curve, which is
   // the only one of the two that can be laid next to an index.
   // REALIZED (2026-12-09) = the REALIZED P&L card, now a tab of this one.
-  const [navMode, setNavMode] = useState<"GROWTH" | "VALUE" | "INDEX" | "REALIZED">(() => {
-    if (typeof window === "undefined") return "GROWTH";
-    try {
-      const s = localStorage.getItem(NAV_MODE_KEY);
-      if (s === "GROWTH" || s === "INDEX" || s === "VALUE" || s === "REALIZED") return s;
-    } catch {
-      /* ignore */
+  // YEARS (2027-01-01) = the years side by side.
+  const [navMode, setNavMode] = useState<"GROWTH" | "VALUE" | "INDEX" | "REALIZED" | "YEARS">(
+    () => {
+      if (typeof window === "undefined") return "GROWTH";
+      try {
+        const s = localStorage.getItem(NAV_MODE_KEY);
+        if (s === "GROWTH" || s === "INDEX" || s === "VALUE" || s === "REALIZED" || s === "YEARS")
+          return s;
+      } catch {
+        /* ignore */
+      }
+      return "GROWTH";
     }
-    return "GROWTH";
-  });
+  );
   const [acctTabWant, setAcctTab] = useStoredTab<
     "ACCOUNTS" | "SUBPORT" | "SECTOR" | "SYMBOLS" | "CAPM"
   >("bloomberg_analytics_accounts_tab", "ACCOUNTS");
@@ -1035,8 +1061,18 @@ export function AnalyticsTab({
   });
   // HEATMAP → the day opened below the grid (PORT → ANALYTICS → DAY).
   const [journalDay, setJournalDay] = useState<string | null>(null);
-  // TRADE STATS year ("ALL" = every close); follows a year clicked on the heatmap.
-  const [statsYear, setStatsYear] = useState<string>("ALL");
+  // The year the page is on ("ALL" = the whole record, and where it always opens): the
+  // figures at the top, the charts, REALIZED P&L and TRADE STATS all follow this one.
+  const [yearWant, setYear] = useState<string>(ALL_YEARS);
+  const pickYear = (y: string) => {
+    setYear(y);
+    if (y !== ALL_YEARS) setJournalDay((d) => (d?.startsWith(y) ? d : null));
+  };
+  // A day stepped to across New Year takes the page with it.
+  const pickDay = (day: string | null) => {
+    setJournalDay(day);
+    if (day) setYear((y) => (y === ALL_YEARS ? y : day.slice(0, 4)));
+  };
   const [monthlyView, setMonthlyView] = useState<"CHART" | "TABLE" | "HEATMAP">(() => {
     if (typeof window === "undefined") return "CHART";
     try {
@@ -1130,16 +1166,7 @@ export function AnalyticsTab({
   useEffect(() => {
     if (navMode === "VALUE") return;
     const ac = new AbortController();
-    // GROWTH wants the whole snapshot history (its table is year × month) —
-    // `days` counts snapshot rows, so a cap here would silently restart Growth
-    // at whatever row it cut. ~100 years of daily rows is "no cap".
-    const qs = new URLSearchParams({
-      base_currency: currency,
-      benchmark: navBench,
-      days: navMode === "GROWTH" ? "36500" : "365",
-      basis: navBasis.toLowerCase(),
-    });
-    if (accountId !== "all") qs.set("account_id", accountId);
+    const qs = navHistoryQuery({ accountId, currency, basis: navBasis, benchmark: navBench });
     setNavIndexLoading(true);
     readPart<NonNullable<typeof navIndex>>(
       "Growth and index",
@@ -1154,8 +1181,7 @@ export function AnalyticsTab({
   // switching the basis refetches only this.
   useEffect(() => {
     const ac = new AbortController();
-    const qs = new URLSearchParams({ base_currency: currency, basis: navBasis.toLowerCase() });
-    if (accountId !== "all") qs.set("account_id", accountId);
+    const qs = navHistoryQuery({ accountId, currency, basis: navBasis });
     // biome-ignore lint/suspicious/noExplicitAny: untyped API response
     readPart<any[]>("NAV history", `/api/v2/portfolio/nav-history?${qs}`, ac.signal, (nv) =>
       setNavHistory(Array.isArray(nv) ? nv : [])
@@ -1292,12 +1318,20 @@ export function AnalyticsTab({
   const economicPnlTitle =
     "Economic realized P&L = (entry cost + native P&L) × exit FX − entry cost × entry FX. Uses stored trade FX when available, otherwise dated market FX estimate. Includes principal FX attribution; broker-style realized P&L excludes it.";
 
-  const monthData = (analytics?.by_month ?? []).map((m) => ({
-    month: m.month,
-    pnl: m.pnl,
-    economic_pnl: m.economic_pnl ?? m.pnl,
-    win_rate: m.win_rate,
-  }));
+  const yearsQ = useQuery(portfolioQueries.years(currency, accountId, navBasis));
+  const statsByYear = analytics?.trade_stats_by_year;
+  const years = yearChoices(yearsQ.data?.years, Object.keys(statsByYear ?? {}));
+  // Another account may have nothing in the year picked: its whole record then.
+  const year = yearsQ.data && !years.includes(yearWant) ? ALL_YEARS : yearWant;
+  const wholeBook = year === ALL_YEARS;
+  const monthData = (analytics?.by_month ?? [])
+    .filter((m) => wholeBook || String(m.month).startsWith(year))
+    .map((m) => ({
+      month: m.month,
+      pnl: m.pnl,
+      economic_pnl: m.economic_pnl ?? m.pnl,
+      win_rate: m.win_rate,
+    }));
 
   const cumulativeData = useMemo(() => {
     let cum = 0;
@@ -1407,22 +1441,26 @@ export function AnalyticsTab({
   // curve endpoint in GROWTH / INDEX, from the rows themselves in VALUE.
   // INDEX over the chosen range, rebased to 100 at its start. GROWTH keeps the
   // whole history (its table is year × month).
-  const navIndexShown = useMemo(
-    () => (navIndex && navMode === "INDEX" ? windowIndex(navIndex, indexRange) : navIndex),
-    [navIndex, navMode, indexRange]
-  );
+  // A picked year cuts both, and the ranges are not asked then.
+  const navIndexShown = useMemo(() => {
+    if (!navIndex) return navIndex;
+    if (year !== ALL_YEARS) return yearIndex(navIndex, year);
+    return navMode === "INDEX" ? windowIndex(navIndex, indexRange) : navIndex;
+  }, [navIndex, navMode, indexRange, year]);
+  const navRows = wholeBook
+    ? navHistory
+    : yearSpan(navHistory, year, (r) => String(r.snapshot_date ?? ""));
   const navGapDays =
     navMode === "VALUE"
-      ? navHistory.filter((r) => Math.abs(r.restate_gap_pct ?? 0) > 0.5).length
+      ? navRows.filter((r) => Math.abs(r.restate_gap_pct ?? 0) > 0.5).length
       : navIndexShown?.basis === "restated"
         ? (navIndexShown.gap_days ?? 0)
         : 0;
 
   // NAV includes idle cash: a sale moves value from holdings into cash, so a
   // holdings-only line dipped on every sell and recovered on the next buy.
-  const navAll = (noRate ? [] : navHistory).map((r) => ({
-    iso: typeof r.snapshot_date === "string" ? r.snapshot_date : "",
-    date: typeof r.snapshot_date === "string" ? r.snapshot_date.slice(5) : r.snapshot_date,
+  const navAll = (noRate ? [] : navRows).map((r) => ({
+    date: String(r.snapshot_date ?? ""),
     value: toDisp(r.nav_with_cash ?? r.total_value ?? 0),
     holdings: toDisp(r.total_value ?? 0),
     cash: toDisp(r.cash_balance ?? 0),
@@ -1431,11 +1469,11 @@ export function AnalyticsTab({
   // Range cut is measured back from the last snapshot, not today — a book that
   // was last opened a week ago still shows a full month.
   const navData = (() => {
-    const days = NAV_RANGES.find(([r]) => r === navRange)?.[1] ?? 0;
-    const lastIso = navAll.at(-1)?.iso;
+    const days = wholeBook ? (NAV_RANGES.find(([r]) => r === navRange)?.[1] ?? 0) : 0;
+    const lastIso = navAll.at(-1)?.date;
     if (!days || !lastIso) return navAll;
     const cutoff = new Date(Date.parse(lastIso) - days * 86_400_000).toISOString().slice(0, 10);
-    return navAll.filter((r) => r.iso >= cutoff);
+    return navAll.filter((r) => r.date >= cutoff);
   })();
 
   // Backend trade_stats already arrives in the active display currency
@@ -1455,13 +1493,12 @@ export function AnalyticsTab({
   }, [ts, openPos]);
   // One year's closes, else the whole book. HIT RATE counts today's open
   // positions, so it has no meaning for a past year and shows for ALL only.
-  const statsYears = Object.keys(analytics?.trade_stats_by_year ?? {})
-    .sort()
-    .reverse();
-  const yearStats = statsYear === "ALL" ? undefined : analytics?.trade_stats_by_year?.[statsYear];
-  const tsShown = yearStats ?? ts;
-  const statsYearShown = yearStats ? statsYear : "ALL";
-  const hitShown = statsYearShown === "ALL" ? hitRate : null;
+  const tsShown = wholeBook ? ts : (statsByYear?.[year] ?? null);
+  const hitShown = wholeBook ? hitRate : null;
+  const yearRow = yearsQ.data?.years.find((y) => y.year === year);
+  // The year being lived in: its NAV is today's, not the last one on record.
+  const yearIsNow = year === String(new Date().getFullYear());
+  const shownRow = wholeBook ? yearsQ.data?.total : yearRow;
 
   const money = (v: number | null, signed = false) =>
     v == null
@@ -1542,7 +1579,10 @@ export function AnalyticsTab({
           ["INDEX", "INDEX"],
         ] as const)
       : []),
-    ...(monthData.length > 0 ? ([["REALIZED P&L", "REALIZED"]] as const) : []),
+    ...((analytics?.by_month ?? []).length > 0 ? ([["REALIZED P&L", "REALIZED"]] as const) : []),
+    ...(navHistory.length > 0 || (analytics?.by_month ?? []).length > 0
+      ? ([["YEAR BY YEAR", "YEARS"]] as const)
+      : []),
   ];
   const perfMode = pickTab(navMode, perfOpts);
   const perfTabs = (
@@ -1551,6 +1591,17 @@ export function AnalyticsTab({
       options={perfOpts}
       value={perfMode ?? navMode}
       onChange={setNavMode}
+    />
+  );
+  const basisSeg = (
+    <Seg
+      colors={colors}
+      options={[
+        ["RESTATED", "RESTATED"],
+        ["OBSERVED", "OBSERVED"],
+      ]}
+      value={navBasis}
+      onChange={setNavBasis}
     />
   );
   const acctOpts = [
@@ -1671,105 +1722,167 @@ export function AnalyticsTab({
           </div>
         )}
 
-        {/* ── KPI strip — the eight numbers a book is judged on ─────────────── */}
-        {hasCapital && (
-          <div
-            className="grid gap-x-6 gap-y-3 grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 pb-3 border-b"
-            style={{ borderColor: "#262626" }}
-          >
-            <Kpi
-              colors={colors}
-              label="NAV"
-              value={money(capital.nav)}
-              sub={`MV ${money(capital.marketValue)} + cash ${money(capital.cash)}`}
-              title="Market value of open positions (equities + options) plus estimated idle cash"
-            />
-            <Kpi
-              colors={colors}
-              label="TOTAL RETURN"
-              value={sgnPct(totalReturnPct, 2)}
-              color={pnlColor(totalReturnAmt)}
-              sub={`${money(totalReturnAmt, true)} / ${capBaseLabel}`}
-              title="(realized + unrealized + dividends) ÷ invested capital (cost basis when no deposits are recorded)"
-            />
-            <Kpi
-              colors={colors}
-              label="UNREALIZED"
-              value={money(capital.unrealized, true)}
-              color={pnlColor(capital.unrealized)}
-              sub={`on ${money(capital.openCost)} open cost`}
-            />
-            <Kpi
-              colors={colors}
-              label="REALIZED"
-              value={money(capital.realized, true)}
-              color={pnlColor(capital.realized)}
-              sub={`ECON ${money(capital.economicRealized, true)}`}
-              title={`Broker-style realized P&L (closed trades, exit-date FX). ECON: ${economicPnlTitle}`}
-            />
-            <Kpi
-              colors={colors}
-              label="DIVIDENDS"
-              value={money(capital.dividends)}
-              color="#4ade80"
-              sub={
-                divTotals?.total.pending
-                  ? `received · รอรับ ${money(divTotals.total.pending)}`
-                  : "received"
-              }
-              title="นับเมื่อถึงวันจ่าย ก่อนนั้นเป็นรอรับ ยังไม่อยู่ในเงินสด NAV และผลตอบแทน"
-            />
-            {(() => {
-              const yp = ytdPeriod(rets?.total);
-              const pv = periodView(yp);
-              const tx = xirrView(rets?.total?.xirr_pct, rets?.total?.xirr_flag);
-              return (
-                <Kpi
-                  colors={colors}
-                  label={`XIRR ${yp?.period ?? ""}${yp?.ytd ? " YTD" : ""}`.trim()}
-                  value={pv.text}
-                  color={pv.color}
-                  sub={`period ${sgnPct(yp?.period_pct)} · all-time ${tx.text}`}
-                  title={[
-                    pv.title,
-                    "",
-                    `All-time XIRR (trades) ${tx.text}${tx.title ? ` — ${tx.title}` : ""}`,
-                  ].join("\n")}
-                />
-              );
-            })()}
-            <Kpi
-              colors={colors}
-              label="WIN RATE"
-              value={ts?.win_rate == null ? "—" : `${ts.win_rate.toFixed(2)}%`}
-              color={ts?.win_rate == null ? "#555" : ts.win_rate >= 50 ? "#4ade80" : "#f87171"}
-              sub={
-                ts
-                  ? `${ts.wins}W / ${ts.losses}L · payoff ${ts.payoff == null ? "—" : `${ts.payoff.toFixed(2)}×`}`
-                  : bookReady
-                    ? "no closed trades"
-                    : "—"
-              }
-              title="Winning closed trades ÷ closed trades; payoff = avg win ÷ |avg loss|"
-            />
-            <Kpi
-              colors={colors}
-              label="VOLATILITY"
-              value={vol ? `${vol.volatility_annual_pct.toFixed(2)}%` : "—"}
-              color={vol ? regimeColor(vol.vol_regime) : "#555"}
-              sub={
-                vol
-                  ? `σ ann · ${vol.volatility_daily_pct.toFixed(2)}%/d${vol.vol_regime !== "UNKNOWN" ? ` · ${vol.vol_regime}` : ""}`
-                  : "σ unavailable"
-              }
-              title="Standard deviation of the open book's daily log returns, 252d lookback, on NAV · options count by delta"
-            />
-          </div>
-        )}
+        <div className="min-w-0">
+          {/* One year for the whole page; what only exists today says so. */}
+          {years.length > 2 && (
+            <div className="flex items-baseline gap-3 flex-wrap pb-2">
+              <Seg
+                colors={colors}
+                options={years.map((y) => [y, y] as const)}
+                value={year}
+                onChange={pickYear}
+              />
+              {!wholeBook && (
+                <span className="text-[9px] font-mono text-bb-text-sec">
+                  {year} alone · what says TODAY, and the sections below the charts, are the whole
+                  book as it is now
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* ── KPI strip — the eight numbers a book is judged on ─────────────── */}
+          {hasCapital && (
+            <div
+              className="grid gap-x-6 gap-y-3 grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 pb-3 border-b"
+              style={{ borderColor: "#262626" }}
+            >
+              {wholeBook ? (
+                <>
+                  <Kpi
+                    colors={colors}
+                    label="NAV"
+                    value={money(capital.nav)}
+                    sub={`MV ${money(capital.marketValue)} + cash ${money(capital.cash)}`}
+                    title="Market value of open positions (equities + options) plus estimated idle cash"
+                  />
+                  <Kpi
+                    colors={colors}
+                    label="TOTAL RETURN"
+                    value={sgnPct(totalReturnPct, 2)}
+                    color={pnlColor(totalReturnAmt)}
+                    sub={`${money(totalReturnAmt, true)} / ${capBaseLabel}`}
+                    title="(realized + unrealized + dividends) ÷ invested capital (cost basis when no deposits are recorded)"
+                  />
+                </>
+              ) : (
+                <>
+                  <Kpi
+                    colors={colors}
+                    label={yearIsNow ? "NAV" : `NAV END ${year}`}
+                    value={money(yearIsNow ? capital.nav : (yearRow?.end_nav ?? null))}
+                    sub={
+                      yearRow?.start_nav == null
+                        ? "no NAV on record to start from"
+                        : `from ${money(yearRow.start_nav)}`
+                    }
+                    title={yearRow?.start ? `${yearRow.start} → ${yearRow.end}` : undefined}
+                  />
+                  <Kpi
+                    colors={colors}
+                    label={`RETURN ${year}`}
+                    value={sgnPct(yearRow?.return_pct)}
+                    color={pnlColor(yearRow?.return_pct)}
+                    sub={
+                      yearRow?.profit == null
+                        ? "no NAV, so no return"
+                        : `${money(yearRow.profit, true)} · vs SPY ${sgnPct(yearRow.excess_pct)}`
+                    }
+                    title="Time-weighted over the year, as the GROWTH curve: deposits and withdrawals do not move it. The amount is what the NAV rose by besides them."
+                  />
+                </>
+              )}
+              <Kpi
+                colors={colors}
+                label={wholeBook ? "UNREALIZED" : "UNREALIZED TODAY"}
+                value={money(capital.unrealized, true)}
+                color={pnlColor(capital.unrealized)}
+                sub={`on ${money(capital.openCost)} open cost`}
+              />
+              <Kpi
+                colors={colors}
+                label={wholeBook ? "REALIZED" : `REALIZED ${year}`}
+                value={money(wholeBook ? capital.realized : (yearRow?.realized ?? null), true)}
+                color={pnlColor(wholeBook ? capital.realized : yearRow?.realized)}
+                sub={
+                  wholeBook
+                    ? `ECON ${money(capital.economicRealized, true)}`
+                    : `after buy fees ${money(yearRow?.entry_fees ?? null)}`
+                }
+                title={`Broker-style realized P&L (closed trades, exit-date FX). ECON: ${economicPnlTitle}`}
+              />
+              <Kpi
+                colors={colors}
+                label={wholeBook ? "DIVIDENDS" : `DIVIDENDS ${year}`}
+                value={money(wholeBook ? capital.dividends : (yearRow?.dividends ?? null))}
+                color="#4ade80"
+                sub={
+                  (wholeBook || yearIsNow) && divTotals?.total.pending
+                    ? `received · รอรับ ${money(divTotals.total.pending)}`
+                    : "received"
+                }
+                title="นับเมื่อถึงวันจ่าย ก่อนนั้นเป็นรอรับ ยังไม่อยู่ในเงินสด NAV และผลตอบแทน"
+              />
+              {(() => {
+                const yp = wholeBook
+                  ? ytdPeriod(rets?.total)
+                  : rets?.total?.periods?.find((p) => p.period === year);
+                const pv = periodView(yp);
+                const tx = xirrView(rets?.total?.xirr_pct, rets?.total?.xirr_flag);
+                return (
+                  <Kpi
+                    colors={colors}
+                    label={`XIRR ${yp?.period ?? (wholeBook ? "" : year)}${yp?.ytd ? " YTD" : ""}`.trim()}
+                    value={pv.text}
+                    color={pv.color}
+                    sub={`period ${sgnPct(yp?.period_pct)} · all-time ${tx.text}`}
+                    title={[
+                      pv.title,
+                      "",
+                      `All-time XIRR (trades) ${tx.text}${tx.title ? ` — ${tx.title}` : ""}`,
+                    ].join("\n")}
+                  />
+                );
+              })()}
+              <Kpi
+                colors={colors}
+                label={wholeBook ? "WIN RATE" : `WIN RATE ${year}`}
+                value={tsShown?.win_rate == null ? "—" : `${tsShown.win_rate.toFixed(2)}%`}
+                color={
+                  tsShown?.win_rate == null
+                    ? "#555"
+                    : tsShown.win_rate >= 50
+                      ? "#4ade80"
+                      : "#f87171"
+                }
+                sub={
+                  tsShown
+                    ? `${tsShown.wins}W / ${tsShown.losses}L · payoff ${tsShown.payoff == null ? "—" : `${tsShown.payoff.toFixed(2)}×`}`
+                    : bookReady
+                      ? "no closed trades"
+                      : "—"
+                }
+                title="Winning closed trades ÷ closed trades; payoff = avg win ÷ |avg loss|"
+              />
+              <Kpi
+                colors={colors}
+                label={wholeBook ? "VOLATILITY" : "VOLATILITY TODAY"}
+                value={vol ? `${vol.volatility_annual_pct.toFixed(2)}%` : "—"}
+                color={vol ? regimeColor(vol.vol_regime) : "#555"}
+                sub={
+                  vol
+                    ? `σ ann · ${vol.volatility_daily_pct.toFixed(2)}%/d${vol.vol_regime !== "UNKNOWN" ? ` · ${vol.vol_regime}` : ""}`
+                    : "σ unavailable"
+                }
+                title="Standard deviation of the open book's daily log returns, 252d lookback, on NAV · options count by delta"
+              />
+            </div>
+          )}
+        </div>
 
         {/* ── NAV + CAPITAL ledger ──────────────────────────────────────────── */}
         <div className={ANALYTICS_SIDE_COLS}>
-          {navHistory.length > 0 && perfMode !== "REALIZED" && (
+          {navHistory.length > 0 && perfMode !== "REALIZED" && perfMode !== "YEARS" && (
             <Card
               colors={colors}
               tabs={perfTabs}
@@ -1791,7 +1904,7 @@ export function AnalyticsTab({
               }
               right={
                 <>
-                  {navMode === "VALUE" && (
+                  {navMode === "VALUE" && wholeBook && (
                     <>
                       <Seg
                         colors={colors}
@@ -1804,13 +1917,17 @@ export function AnalyticsTab({
                   )}
                   {navMode === "INDEX" && (
                     <>
-                      <Seg
-                        colors={colors}
-                        options={INDEX_RANGES.map(([r]) => [r, r] as const)}
-                        value={indexRange}
-                        onChange={setIndexRange}
-                      />
-                      <span style={{ color: "#333" }}>│</span>
+                      {wholeBook && (
+                        <>
+                          <Seg
+                            colors={colors}
+                            options={INDEX_RANGES.map(([r]) => [r, r] as const)}
+                            value={indexRange}
+                            onChange={setIndexRange}
+                          />
+                          <span style={{ color: "#333" }}>│</span>
+                        </>
+                      )}
                       <select
                         value={curveBench}
                         onChange={(e) => setCurveBench(e.target.value)}
@@ -1845,15 +1962,7 @@ export function AnalyticsTab({
                       ⚠ {navGapDays}d ≠ observed
                     </span>
                   )}
-                  <Seg
-                    colors={colors}
-                    options={[
-                      ["RESTATED", "RESTATED"],
-                      ["OBSERVED", "OBSERVED"],
-                    ]}
-                    value={navBasis}
-                    onChange={setNavBasis}
-                  />
+                  {basisSeg}
                 </>
               }
               note={
@@ -1890,7 +1999,7 @@ export function AnalyticsTab({
             >
               {navMode === "GROWTH" ? (
                 <NavGrowthChart
-                  data={navIndex}
+                  data={navIndexShown}
                   loading={navIndexLoading}
                   colors={colors}
                   height={230}
@@ -1922,6 +2031,18 @@ export function AnalyticsTab({
               )}
             </Card>
           )}
+          {perfMode === "YEARS" && (
+            <YearTable
+              tabs={perfTabs}
+              right={basisSeg}
+              data={yearsQ.data}
+              error={!yearsQ.data && yearsQ.error ? errorText(yearsQ.error) : null}
+              year={year}
+              onPick={pickYear}
+              currency={currency}
+              colors={colors}
+            />
+          )}
           {perfMode === "REALIZED" && (
             <Card
               colors={colors}
@@ -1929,8 +2050,10 @@ export function AnalyticsTab({
               title="REALIZED P&L"
               sub={
                 <>
-                  total <span style={{ color: pnlColor(totalPnl) }}>{money(totalPnl, true)}</span> ·
-                  ECON{" "}
+                  {wholeBook ? "total" : year}{" "}
+                  <span style={{ color: pnlColor(totalPnl) }}>{money(totalPnl, true)}</span>
+                  {shownRow?.entry_fees ? ` before ${money(shownRow.entry_fees)} of buy fees` : ""}{" "}
+                  · ECON{" "}
                   <span style={{ color: pnlColor(totalEconomicPnl) }}>
                     {money(totalEconomicPnl, true)}
                   </span>
@@ -1950,15 +2073,20 @@ export function AnalyticsTab({
               }
               note={`Bars = realized P&L closed in the month (left axis); blue line = running total (right axis). ${economicPnlTitle}`}
             >
-              {monthlyView === "HEATMAP" ? (
+              {monthData.length === 0 && monthlyView !== "HEATMAP" ? (
+                <p className="text-[10px] font-mono text-bb-text-sec">
+                  No trades closed in {year}.
+                </p>
+              ) : monthlyView === "HEATMAP" ? (
                 <>
                   <DailyPnlHeatmap
                     data={analytics?.by_day ?? []}
                     colors={colors}
                     money={money}
                     selected={journalDay}
-                    onSelect={setJournalDay}
-                    onYearChange={setStatsYear}
+                    onSelect={pickDay}
+                    year={wholeBook ? undefined : year}
+                    onYearChange={pickYear}
                   />
                   {journalDay && (
                     <JournalDayPanel
@@ -1967,7 +2095,7 @@ export function AnalyticsTab({
                       currency={currency}
                       colors={colors}
                       money={money}
-                      onSelect={setJournalDay}
+                      onSelect={pickDay}
                     />
                   )}
                 </>
@@ -2142,16 +2270,8 @@ export function AnalyticsTab({
             <Card
               colors={colors}
               title="TRADE STATS"
-              sub={`${statsYearShown === "ALL" ? "all years" : statsYearShown} · ${tsShown.closed} closed${statsYearShown === "ALL" && openPos.length > 0 ? ` · ${openPos.length} open` : ""}`}
-              right={
-                <Seg
-                  colors={colors}
-                  options={[["ALL", "ALL"] as const, ...statsYears.map((y) => [y, y] as const)]}
-                  value={statsYearShown}
-                  onChange={setStatsYear}
-                />
-              }
-              note="Year = trades closed in that calendar year (the date the heatmap files them under); a year clicked on the heatmap is picked here too. WIN RATE excludes open positions; HIT RATE adds open positions currently in profit and moves with live prices, so it shows for ALL only. AVG WIN/LOSS are in the display currency; the small % is the mean return on cost in each trade's own currency. Expectancy = win rate × avg win + loss rate × avg loss — the average P&L a new trade is worth at this win rate and payoff."
+              sub={`${wholeBook ? "all years" : year} · ${tsShown.closed} closed${wholeBook && openPos.length > 0 ? ` · ${openPos.length} open` : ""}`}
+              note="Year = trades closed in that calendar year (the date the heatmap files them under), picked at the top of the page. WIN RATE excludes open positions; HIT RATE adds open positions currently in profit and moves with live prices, so it shows for ALL only. AVG WIN/LOSS are in the display currency; the small % is the mean return on cost in each trade's own currency. Expectancy = win rate × avg win + loss rate × avg loss — the average P&L a new trade is worth at this win rate and payoff."
             >
               <div className="grid grid-cols-3 gap-x-4 gap-y-3">
                 {[
@@ -2174,7 +2294,7 @@ export function AnalyticsTab({
                     color: hitShown == null ? "#555" : hitShown.pct >= 50 ? "#4ade80" : "#f87171",
                     hint:
                       hitShown == null
-                        ? statsYearShown === "ALL"
+                        ? wholeBook
                           ? "—"
                           : "ALL only · uses open positions"
                         : `${hitShown.hits} / ${hitShown.total} incl. open`,
@@ -2266,7 +2386,7 @@ export function AnalyticsTab({
               colors={colors}
               className={perfMode ? "" : "xl:col-span-2"}
               title="CAPITAL"
-              sub={`${currency} · report currency`}
+              sub={wholeBook ? `${currency} · report currency` : `${currency} · today, all years`}
               note="Approximate idle cash = invested capital + realized P&L (equities AND options) + dividends − open cost basis (equities AND options) + your cash edits + FX gain on foreign cash. Blind to commissions, taxes and margin interest that were never recorded, so treat as an estimate, not a broker balance. Realized P&L already includes closed options."
             >
               <LedgerRow
@@ -3177,6 +3297,8 @@ export function AnalyticsTab({
                 }
               >
                 <DividendsByPeriodPanel
+                  key={year}
+                  startYear={year}
                   totals={divTotals}
                   period={divPeriod}
                   colors={colors}

@@ -7,6 +7,13 @@
 
 ## Error Dictionary — Symptoms → Root Cause → Fix
 
+### Header still says PRE after the open; a live row's volume stands still (fixed 2026-12-30)
+- **Symptom:** the price ticks, but what only REST carries (`marketState`, volume, YTD) is frozen, for as long as the symbol trades.
+- **Cause:** every tick was a plain `setQueryData`. React Query then stamps the data as just fetched (`prefetchQuery` skips it) and restarts `refetchInterval` from zero, so a symbol ticking every second was never polled again. Measured: 8 polls without ticks, 1 with.
+- **Fix:** ticks go through `writeLive` and the query polls with `restPollInterval` (`components/ceres/lib/live-cache.ts`); `patchQuote` also turns PRE into REGULAR on the first fresh regular trade.
+- **Rule:** a query that takes stream ticks uses both, never a bare `setQueryData`; `lib/__tests__/live-cache.test.ts` fails on one.
+- **Testing timers:** node's `mock.timers` keeps an interval running after its own callback clears it, so test polls with real timers.
+
 ### "No caller in the code" is not "dead" (2026-12-30)
 
 A search for unused routes listed 13 routers. Nine of them are read by agents over plain REST on port 9317, or are kept on purpose:
@@ -2607,6 +2614,7 @@ simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-pr
 the bar's date (a weekend) it was carried forward → index "+0.0 %" and the whole portfolio return shown as EXCESS. Now
 `nav_history._benchmark_closes` rebuilds it from hourly bars (`history_fallback.fill`) and `history_fallback.covers` refuses any
 series that does not reach both ends of the span: no benchmark, never 0 %. `pytest tests/test_nav_index_benchmark.py`.
+**The window moves (2027-01-01):** hourly bars reach back ~730 sessions, one less every day, so a curve that starts in 2024 would have lost its SET line within weeks. `_with_kept` stores each rebuilt close once in `price_bars_daily` (source `yfinance-1h`, this machine only; never the newest, its session may be open) and puts the older ones back. A machine that first draws the line later has only what Yahoo still keeps.
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
 Some closed lots have `price_entry` = the average cost of the whole earlier position but `date_entry` = a later buy
@@ -3612,6 +3620,9 @@ report derives cash from dollars already). Only accounts with a cash ledger (SHA
 - `ledger check` L11 = the journal changed under an opening, or its period is open.
 - The journal is append-only, so the same day set on two machines before they sync leaves two live entries per wallet. `openings()` takes the
   later one; summed, the account's cash doubled (found and fixed 2026-12-23 by the two-machine tests). Setting the day again reverses both.
+- A close set again or taken back keeps its `cash_adjustments` row: amount 0, id `<row id>:was:…` (`broker_opening._retire`, 2027-01-01). A reader that
+  lists or explains adjustments skips `:was:` (`cash_entries.adjustments`, `sub_cash.last_split`); a sum needs nothing. `backend/closing_history.py` reads them.
+- What changed between two closes comes from `audit_events`: an edit of a row from before the journal's cutover never reaches `ledger_events`.
 `pytest tests/test_broker_opening.py`. `test_unlock_fix_and_set_again` fails 2–5% of the time (2000 instead of 2500): it depends on two rows being typed in the same second — `memory/reports/broker-opening-same-second-test-risk-report.md` (2026-12-30), not a regression of yours.
 
 ## Closing a form crashed PORT: `i is not a function` (2026-12-23)

@@ -27,6 +27,8 @@ const acctParam = (accountId: string) =>
   accountId !== "all" ? `?account_id=${encodeURIComponent(accountId)}` : "";
 
 export type Subscriptions = components["schemas"]["SubscriptionsOut"];
+export type BookYears = components["schemas"]["BookYearsOut"];
+export type BookYear = components["schemas"]["BookYear"];
 
 export type DividendTotals = components["schemas"]["DividendTotalsOut"];
 
@@ -135,6 +137,21 @@ export const portfolioQueries = {
       const qs = new URLSearchParams({ base_currency: currency });
       if (accountId !== "all") qs.set("account_id", accountId);
       return apiGet<DividendTotals>(`/api/v2/portfolio/dividends/totals?${qs}`, signal);
+    },
+    staleTime: 60_000,
+  }),
+
+  /** Each calendar year on one row (backend/book_years.py), on the charts' own basis. */
+  years: (currency: string, accountId: string, basis: string) => ({
+    queryKey: ["portfolio", "years", currency, accountId, basis] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => {
+      const qs = new URLSearchParams({
+        base_currency: currency,
+        benchmark: "SPY",
+        basis: basis.toLowerCase(),
+      });
+      if (accountId !== "all") qs.set("account_id", accountId);
+      return apiGet<BookYears>(`/api/v2/portfolio/years?${qs}`, signal);
     },
     staleTime: 60_000,
   }),

@@ -21,6 +21,7 @@ import type { CashEntry, Dividend, Summary, Trade } from "../types";
 import { AutoDividendStrip } from "../ui/AutoDividendStrip";
 import type { TransferHint } from "../ui/SlipReader";
 import { LedgerWalletStrip, useCashChanged } from "../ui/ledger-client";
+import { ClosingHistoryPanel } from "./cash/ClosingHistoryPanel";
 import { type DivSuggestion, DividendForm } from "./cash/DividendForm";
 import { FlowForm } from "./cash/FlowForm";
 import { LoansPanel } from "./cash/LoansPanel";
@@ -366,6 +367,15 @@ export function CashTab({
 
         <ErrorBoundary name="RESERVE">
           <ReservePanel colors={colors} />
+        </ErrorBoundary>
+
+        <ErrorBoundary name="CLOSING HISTORY">
+          <ClosingHistoryPanel
+            key={accountId}
+            accountId={accountId}
+            onSetFromBroker={() => setBrokerOpen(true)}
+            colors={colors}
+          />
         </ErrorBoundary>
 
         <MovementsPanel

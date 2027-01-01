@@ -102,6 +102,14 @@ fn cash_reserve(py: Python<'_>, payload: &str) -> PyResult<String> {
         .map_err(PyValueError::new_err)
 }
 
+/// Each calendar year of a book on one row → JSON (bt_core::years).
+#[pyfunction]
+fn book_years(py: Python<'_>, payload: &str) -> PyResult<String> {
+    let payload = payload.to_owned();
+    py.allow_threads(move || bt_core::api::years_json(&payload))
+        .map_err(PyValueError::new_err)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("KERNEL_VERSION", KERNEL_VERSION)?;
     m.add_function(wrap_pyfunction!(replay_nav, m)?)?;
@@ -115,5 +123,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dividend_floors, m)?)?;
     m.add_function(wrap_pyfunction!(reserve_jar, m)?)?;
     m.add_function(wrap_pyfunction!(cash_reserve, m)?)?;
+    m.add_function(wrap_pyfunction!(book_years, m)?)?;
     Ok(())
 }

@@ -449,3 +449,17 @@ def test_an_ordinary_note_is_not_read_as_a_split():
     from sub_port import split_cash_note
     for note in ("", None, "[x] y", "fee [1=2.00~0.00]", "[1000001=5] y", "[1000001=5.00] y"):
         assert split_cash_note(note) == (None, note or "")
+
+
+def test_years_before_the_first_capture_come_from_the_rebuilt_days():
+    def rows(source, navs):
+        return [{"snapshot_date": d, "nav_with_cash": v, "invested_capital": 1000.0, "source": source}
+                for d, v in navs]
+
+    rebuilt = rows("restated", [("2025-01-02", 1000.0), ("2025-12-31", 1100.0), ("2026-12-31", 5000.0)])
+    captured = rows("live", [("2026-01-02", 1100.0), ("2026-12-31", 1210.0)])
+    got = {p["period"]: p for p in book_returns._all_periods(captured, rebuilt, "THB", today="2027-01-01")}
+    assert list(got) == ["2025", "2026"]
+    assert (got["2025"]["period_pct"], got["2025"]["estimated"]) == (10.0, True)
+    assert (got["2026"]["period_pct"], got["2026"]["estimated"]) == (10.0, False)      # the capture, not the rebuild
+    assert [p["period"] for p in book_returns._all_periods([], rebuilt, "THB", today="2027-01-01")] == ["2025", "2026"]

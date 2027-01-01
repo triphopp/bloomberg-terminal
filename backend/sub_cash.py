@@ -2,8 +2,8 @@
 
 An account's trades say which sub-account they belong to (sub_port.py), its
 history of deposits and transfers mostly does not, so a sub-account's cash
-cannot be worked out from nothing. The user states it once (CASH → Adjust cash)
-and it is kept the way the account's own offset is:
+cannot be worked out from nothing. The user states it once (CASH → Adjust cash,
+or Set from broker) and it is kept the way the account's own offset is:
 
     offset = stated balance − what the entries of that sub-account come to
     cash   = what they come to now + offset
@@ -64,16 +64,26 @@ def dividend_shares(row: dict, lots: list[dict]) -> dict[str, float]:
     return {one[0]: 1.0} if len(one) == 1 else {"": 1.0}
 
 
-def derived(conn, account_id: str, thb_per_usd: float) -> dict[str, float]:
-    """{sub-port: what its own entries come to, in THB}, for every sub-port."""
+def _as_of(lots: list[dict], day: str) -> list[dict]:
+    """The lots as they were at the end of `day`: later buys gone, later sales undone."""
+    return [lot if lot["win_loss"] == "P" or (lot["date_exit"] or "")[:10] <= day else {**lot, "win_loss": "P"}
+            for lot in lots if (lot["date_entry"] or "")[:10] <= day]
+
+
+def derived(conn, account_id: str, thb_per_usd: float, through: Optional[str] = None) -> dict[str, float]:
+    """{sub-port: what its own entries come to, in THB}, for every sub-port; with
+    `through`, the entries up to the end of that day only."""
     subs = account_sub_ports(conn, account_id)
     if len(subs) < 2:
         return {}
     currency = conn.execute("SELECT currency FROM portfolio_accounts WHERE id = ?", (account_id,)).fetchone()[0]
     lots = [{**dict(r), "acc_currency": currency} for r in
             conn.execute("SELECT * FROM trades WHERE account_id = ?", (account_id,))]
+    if through:
+        lots = _as_of(lots, through)
     invested = dict.fromkeys(subs, 0.0)
-    for r in conn.execute("SELECT note, investment FROM cash_ledger WHERE account_id = ?", (account_id,)):
+    for r in conn.execute("SELECT note, investment FROM cash_ledger WHERE account_id = ? AND (? IS NULL OR date <= ?)",
+                          (account_id, through, through)):
         if (sub := sub_port_of(r["note"])) in invested:
             invested[sub] += float(r["investment"] or 0)
     by_asset: dict[str, list[dict]] = {}
@@ -91,13 +101,14 @@ def derived(conn, account_id: str, thb_per_usd: float) -> dict[str, float]:
          for sub in subs],
         closed=[t for t in tagged if t["win_loss"] != "P"], opened=[t for t in tagged if t["win_loss"] == "P"],
         dividends=dividends, adjustments=[], options_open=[], options_closed=[],
-        base_currency="THB", year_start="9999-01-01", thb_per_usd=thb_per_usd)
+        base_currency="THB", year_start="9999-01-01", thb_per_usd=thb_per_usd, today=through)
     return {sub: row["cash_derived_base"] for sub, row in zip(subs, out["accounts"])}
 
 
 def last_split(conn, account_id: str) -> Optional[dict]:
-    """The latest EDIT that stated the sub-accounts: {day, offsets {sub-port: THB}}."""
-    for r in conn.execute("SELECT date, note FROM cash_adjustments WHERE account_id = ? "
+    """The latest EDIT or close that stated the sub-accounts: {day, offsets {sub-port: THB}}.
+    A close that was set again or taken back (broker_opening.WAS) no longer says."""
+    for r in conn.execute("SELECT date, note FROM cash_adjustments WHERE account_id = ? AND id NOT LIKE '%:was:%' "
                           "ORDER BY created_at DESC, date DESC", (account_id,)):
         split, _ = split_cash_note(r["note"])
         if split:

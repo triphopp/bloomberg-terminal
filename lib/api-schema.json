@@ -539,6 +539,275 @@
         "title": "BookTotalsOut",
         "type": "object"
       },
+      "BookYear": {
+        "additionalProperties": false,
+        "description": "One calendar year of the book. No NAV on record = null, never 0.",
+        "properties": {
+          "adjustment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "corrections of the cash figure: neither money moved nor profit",
+            "title": "Adjustment"
+          },
+          "bench_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Pct"
+          },
+          "bench_std_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Std Pct"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "dividends": {
+            "description": "received in the year, by pay date",
+            "title": "Dividends",
+            "type": "number"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "end_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Nav"
+          },
+          "entry_fees": {
+            "description": "buy fees paid in the year",
+            "title": "Entry Fees",
+            "type": "number"
+          },
+          "estimated": {
+            "description": "a day of it was rebuilt from closing prices",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "excess_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Pct"
+          },
+          "from_first_day": {
+            "description": "measured from the book's first day with a NAV instead",
+            "title": "From First Day",
+            "type": "boolean"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "net_flow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "deposits less withdrawals",
+            "title": "Net Flow"
+          },
+          "profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "end_nav - start_nav - net_flow - adjustment",
+            "title": "Profit"
+          },
+          "realized": {
+            "description": "closes of the year less `entry_fees`, as /summary",
+            "title": "Realized",
+            "type": "number"
+          },
+          "return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "time-weighted, as the GROWTH curve",
+            "title": "Return Pct"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day it is measured from: the last one of an earlier year",
+            "title": "Start"
+          },
+          "start_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Nav"
+          },
+          "std_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "annualised sample deviation of its daily returns (x sqrt 252); null under two returns",
+            "title": "Std Pct"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          },
+          "year": {
+            "description": "'2026', or 'ALL' for the whole",
+            "title": "Year",
+            "type": "string"
+          }
+        },
+        "required": [
+          "year",
+          "start",
+          "end",
+          "from_first_day",
+          "start_nav",
+          "end_nav",
+          "net_flow",
+          "adjustment",
+          "profit",
+          "return_pct",
+          "bench_pct",
+          "excess_pct",
+          "std_pct",
+          "bench_std_pct",
+          "estimated",
+          "realized",
+          "entry_fees",
+          "closed",
+          "wins",
+          "losses",
+          "win_rate",
+          "dividends"
+        ],
+        "title": "BookYear",
+        "type": "object"
+      },
+      "BookYearsOut": {
+        "additionalProperties": false,
+        "description": "GET /api/v2/portfolio/years — newest year first; the current one is always there.",
+        "properties": {
+          "base_currency": {
+            "title": "Base Currency",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "observed",
+              "restated"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "benchmark": {
+            "title": "Benchmark",
+            "type": "string"
+          },
+          "benchmark_available": {
+            "title": "Benchmark Available",
+            "type": "boolean"
+          },
+          "total": {
+            "$ref": "#/components/schemas/BookYear"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/BookYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_currency",
+          "years",
+          "total",
+          "basis",
+          "benchmark",
+          "benchmark_available"
+        ],
+        "title": "BookYearsOut",
+        "type": "object"
+      },
       "BreadthCount": {
         "additionalProperties": false,
         "properties": {
@@ -1439,6 +1708,371 @@
           "thin"
         ],
         "title": "ChainQuotes",
+        "type": "object"
+      },
+      "ClosingBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "balance": {
+            "description": "decimal string, as the broker showed it",
+            "title": "Balance",
+            "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what the close of the same day before this one said",
+            "title": "Before"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "wallet": {
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "currency",
+          "label",
+          "balance",
+          "before"
+        ],
+        "title": "ClosingBalance",
+        "type": "object"
+      },
+      "ClosingChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "entries": {
+            "description": "the first 20",
+            "items": {
+              "$ref": "#/components/schemas/ClosingEntryRow"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "entries"
+        ],
+        "title": "ClosingChanged",
+        "type": "object"
+      },
+      "ClosingEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "at": {
+            "description": "when it was done, UTC",
+            "title": "At",
+            "type": "string"
+          },
+          "balances": {
+            "items": {
+              "$ref": "#/components/schemas/ClosingBalance"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosingChanged"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "entries of the closed days added, changed or deleted since the close before this one"
+          },
+          "day": {
+            "description": "the day closed through, or the one that was opened again",
+            "title": "Day",
+            "type": "string"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosingGap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: not set from the broker, or replaced before the gap was kept"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "CLOSE",
+              "UNLOCK",
+              "TAKE_BACK"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "locked",
+                  "unlocked",
+                  "replaced",
+                  "taken_back"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of a CLOSE, now",
+            "title": "State"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "name",
+          "kind",
+          "day",
+          "at",
+          "state",
+          "reason",
+          "source_ref",
+          "balances",
+          "gap",
+          "changed"
+        ],
+        "title": "ClosingEntry",
+        "type": "object"
+      },
+      "ClosingEntryRow": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "INSERT",
+              "UPDATE",
+              "DELETE"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "fields": {
+            "description": "of an UPDATE: what it changed",
+            "items": {
+              "$ref": "#/components/schemas/ClosingField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "table": {
+            "enum": [
+              "trades",
+              "cash_ledger",
+              "dividends",
+              "option_trades",
+              "cash_adjustments"
+            ],
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "action",
+          "table",
+          "day",
+          "label",
+          "fields"
+        ],
+        "title": "ClosingEntryRow",
+        "type": "object"
+      },
+      "ClosingField": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old"
+          }
+        },
+        "required": [
+          "field",
+          "old",
+          "new"
+        ],
+        "title": "ClosingField",
+        "type": "object"
+      },
+      "ClosingGap": {
+        "additionalProperties": false,
+        "properties": {
+          "adjustment_thb": {
+            "description": "broker_total_thb - cash_before_thb; never a gain",
+            "title": "Adjustment Thb",
+            "type": "number"
+          },
+          "broker_total_thb": {
+            "title": "Broker Total Thb",
+            "type": "number"
+          },
+          "cash_before_thb": {
+            "title": "Cash Before Thb",
+            "type": "number"
+          },
+          "explained": {
+            "description": "what the user says it was made of",
+            "items": {
+              "$ref": "#/components/schemas/ClosingItem"
+            },
+            "title": "Explained",
+            "type": "array"
+          },
+          "sub_balances": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{sub-account: what it held}; null = one total",
+            "title": "Sub Balances"
+          },
+          "unexplained_thb": {
+            "title": "Unexplained Thb",
+            "type": "number"
+          }
+        },
+        "required": [
+          "broker_total_thb",
+          "cash_before_thb",
+          "adjustment_thb",
+          "explained",
+          "unexplained_thb",
+          "sub_balances"
+        ],
+        "title": "ClosingGap",
+        "type": "object"
+      },
+      "ClosingHistoryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "description": "newest first",
+            "items": {
+              "$ref": "#/components/schemas/ClosingEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "ClosingHistoryOut",
+        "type": "object"
+      },
+      "ClosingItem": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_thb": {
+            "title": "Amount Thb",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "amount_thb"
+        ],
+        "title": "ClosingItem",
         "type": "object"
       },
       "CompanyGuided": {

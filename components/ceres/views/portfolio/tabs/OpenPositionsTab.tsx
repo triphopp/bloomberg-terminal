@@ -12,6 +12,7 @@ import { useLiveQuery } from "../../../hooks/useLiveQuery";
 import { type QuoteTick, useQuoteStream } from "../../../hooks/useQuoteStream";
 import { useSectorQuadrants } from "../../../hooks/useSectorQuadrants";
 import { apiGet, errorText } from "../../../lib/api";
+import { writeLive } from "../../../lib/live-cache";
 import {
   QUADRANTS,
   QUAD_COLOR,
@@ -294,9 +295,10 @@ export function OpenPositionsTab({
   );
   const onTicks = useCallback(
     (ticks: Record<string, QuoteTick>) => {
-      qc.setQueryData<OpenPositionsPayload>(
+      writeLive<OpenPositionsPayload>(
+        qc,
         portfolioQueries.openPositions(currency, accountId).queryKey,
-        (prev) => (prev ? applyTicks(prev, ticks, currency) : prev)
+        (prev) => applyTicks(prev, ticks, currency)
       );
     },
     [qc, currency, accountId]

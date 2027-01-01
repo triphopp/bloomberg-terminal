@@ -9,6 +9,7 @@ import { isRealTimeEnabledAtom } from "../atoms";
 import { applyTickToBars } from "../chartkit/live-bars";
 import { apiGet } from "../lib/api";
 import type { IvMinimumResponse } from "../lib/iv-minimum";
+import { restPollInterval, writeLive } from "../lib/live-cache";
 import { patchOvernight, patchQuote } from "../lib/live-quotes";
 import { type OptionTerms, SAVED_AUTO, type SavedSessions } from "../lib/saved-chain";
 import { isOpenMarketState } from "../lib/stream-cadence";
@@ -67,7 +68,7 @@ export function useStockQuote(symbol: string | null) {
   const query = useQuery({
     ...options,
     enabled: !!symbol,
-    refetchInterval: pollMs,
+    refetchInterval: restPollInterval(pollMs),
     refetchOnWindowFocus: true,
   });
 
@@ -79,7 +80,7 @@ export function useStockQuote(symbol: string | null) {
     (ticks: Record<string, QuoteTick>) => {
       const t = ticks[streamSymbol];
       if (!t) return;
-      qc.setQueryData<StockQuote>(options.queryKey, (prev) => patchQuote(prev, t));
+      writeLive<StockQuote>(qc, options.queryKey, (prev) => patchQuote(prev, t));
     },
     [qc, streamSymbol, options.queryKey]
   );
@@ -93,7 +94,7 @@ export function useStockQuote(symbol: string | null) {
       const t = ticks[streamSymbol];
       if (!t) return;
       lastNight.current = { symbol: streamSymbol, tick: t };
-      qc.setQueryData<StockQuote>(options.queryKey, (prev) => patchOvernight(prev, t));
+      writeLive<StockQuote>(qc, options.queryKey, (prev) => patchOvernight(prev, t));
     },
     [qc, streamSymbol, options.queryKey]
   );
@@ -101,8 +102,7 @@ export function useStockQuote(symbol: string | null) {
   useEffect(() => {
     const kept = lastNight.current;
     if (!query.data || kept?.symbol !== streamSymbol) return;
-    const next = patchOvernight(query.data, kept.tick);
-    if (next !== query.data) qc.setQueryData<StockQuote>(options.queryKey, next);
+    writeLive<StockQuote>(qc, options.queryKey, (prev) => patchOvernight(prev, kept.tick));
   }, [query.data, qc, streamSymbol, options.queryKey]);
 
   return query;
@@ -170,7 +170,7 @@ export function useStockHistory(
       ),
     enabled: !!symbol && enabled,
     staleTime: interval && !["1d", "1wk", ""].includes(interval) ? 120_000 : 300_000,
-    refetchInterval: pollMs,
+    refetchInterval: restPollInterval(pollMs),
     // Widening the window is a new query key, and without this the hook would
     // report "no data" for a beat — long enough for the chart's caller to swap
     // in a loading spinner, unmounting a perfectly good chart and remounting it
@@ -188,7 +188,7 @@ export function useStockHistory(
   // Live last candle: every chart reads its bars through here, so the stream
   // is wired once for all of them (MKT, chart windows, stock view). Ticks move
   // the cached bars; the REST refetch replaces them with Yahoo's own bar.
-  // `setQueryData` with no data yet (placeholder / first load) is a no-op.
+  // `writeLive` with no data yet (placeholder / first load) is a no-op.
   const streamSymbol =
     symbol && enabled && !query.isPlaceholderData
       ? (query.data?.yf_symbol ?? symbol.toUpperCase())
@@ -197,8 +197,8 @@ export function useStockHistory(
     (ticks: Record<string, QuoteTick>) => {
       const t = ticks[streamSymbol];
       if (!t) return;
-      qc.setQueryData<StockHistory>(["stock", "history", symbol, period, interval], (prev) =>
-        prev ? applyTickToBars(prev, t) : prev
+      writeLive<StockHistory>(qc, ["stock", "history", symbol, period, interval], (prev) =>
+        applyTickToBars(prev, t)
       );
     },
     [qc, streamSymbol, symbol, period, interval]
@@ -225,8 +225,9 @@ export function useStockHistory(
   const bars = query.isPlaceholderData ? undefined : query.data;
   useEffect(() => {
     if (!bars || !Number.isFinite(quotePrice) || !(quoteTs > 0)) return;
-    const next = applyTickToBars(bars, { price: quotePrice, ts: quoteTs });
-    if (next !== bars) qc.setQueryData(["stock", "history", symbol, period, interval], next);
+    writeLive<StockHistory>(qc, ["stock", "history", symbol, period, interval], (prev) =>
+      applyTickToBars(prev, { price: quotePrice, ts: quoteTs })
+    );
   }, [bars, quotePrice, quoteTs, qc, symbol, period, interval]);
 
   return query;
@@ -248,7 +249,7 @@ export function useStockHistories(symbols: readonly string[], period: string, in
       staleTime: interval && !["1d", "1wk", ""].includes(interval) ? 120_000 : 300_000,
       // The age of the backend's own history cache: the stream moves the last
       // candle, this only brings Yahoo's bar (and covers a stream that is down).
-      refetchInterval: 300_000,
+      refetchInterval: restPollInterval(300_000),
     })),
   });
 
@@ -257,8 +258,8 @@ export function useStockHistories(symbols: readonly string[], period: string, in
     symbols.forEach((symbol, i) => {
       const t = ticks[streamed[i]];
       if (!t) return;
-      qc.setQueryData<StockHistory>(["stock", "history", symbol, period, interval], (prev) =>
-        prev ? applyTickToBars(prev, t) : prev
+      writeLive<StockHistory>(qc, ["stock", "history", symbol, period, interval], (prev) =>
+        applyTickToBars(prev, t)
       );
     });
   });

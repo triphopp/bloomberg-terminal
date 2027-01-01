@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useCallback, useMemo } from "react";
 import { isRealTimeEnabledAtom } from "../atoms";
+import { restPollInterval, writeLive } from "../lib/live-cache";
 import { patchFxPairs } from "../lib/live-quotes";
 import { type QuoteTick, useQuoteStream, useStreamPollInterval } from "./useQuoteStream";
 
@@ -37,13 +38,13 @@ export function useFxTicks() {
     },
     staleTime: 55_000, // backend caches 60s
     // Was never polled — the FX rows sat on whatever loaded first.
-    refetchInterval: pollMs,
+    refetchInterval: restPollInterval(pollMs),
   });
 
   const symbols = useMemo(() => (query.data?.pairs ?? []).map((p) => p.symbol), [query.data]);
   const onTicks = useCallback(
     (ticks: Record<string, QuoteTick>) => {
-      qc.setQueryData<{ pairs: FxPair[] }>(["fx", "overview"], (prev) => patchFxPairs(prev, ticks));
+      writeLive<{ pairs: FxPair[] }>(qc, ["fx", "overview"], (prev) => patchFxPairs(prev, ticks));
     },
     [qc]
   );

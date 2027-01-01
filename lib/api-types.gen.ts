@@ -279,6 +279,112 @@ export interface components {
              */
             unpriced: number;
         };
+        /**
+         * BookYear
+         * @description One calendar year of the book. No NAV on record = null, never 0.
+         */
+        BookYear: {
+            /**
+             * Adjustment
+             * @description corrections of the cash figure: neither money moved nor profit
+             */
+            adjustment: number | null;
+            /** Bench Pct */
+            bench_pct: number | null;
+            /** Bench Std Pct */
+            bench_std_pct: number | null;
+            /** Closed */
+            closed: number;
+            /**
+             * Dividends
+             * @description received in the year, by pay date
+             */
+            dividends: number;
+            /** End */
+            end: string | null;
+            /** End Nav */
+            end_nav: number | null;
+            /**
+             * Entry Fees
+             * @description buy fees paid in the year
+             */
+            entry_fees: number;
+            /**
+             * Estimated
+             * @description a day of it was rebuilt from closing prices
+             */
+            estimated: boolean;
+            /** Excess Pct */
+            excess_pct: number | null;
+            /**
+             * From First Day
+             * @description measured from the book's first day with a NAV instead
+             */
+            from_first_day: boolean;
+            /** Losses */
+            losses: number;
+            /**
+             * Net Flow
+             * @description deposits less withdrawals
+             */
+            net_flow: number | null;
+            /**
+             * Profit
+             * @description end_nav - start_nav - net_flow - adjustment
+             */
+            profit: number | null;
+            /**
+             * Realized
+             * @description closes of the year less `entry_fees`, as /summary
+             */
+            realized: number;
+            /**
+             * Return Pct
+             * @description time-weighted, as the GROWTH curve
+             */
+            return_pct: number | null;
+            /**
+             * Start
+             * @description the day it is measured from: the last one of an earlier year
+             */
+            start: string | null;
+            /** Start Nav */
+            start_nav: number | null;
+            /**
+             * Std Pct
+             * @description annualised sample deviation of its daily returns (x sqrt 252); null under two returns
+             */
+            std_pct: number | null;
+            /** Win Rate */
+            win_rate: number | null;
+            /** Wins */
+            wins: number;
+            /**
+             * Year
+             * @description '2026', or 'ALL' for the whole
+             */
+            year: string;
+        };
+        /**
+         * BookYearsOut
+         * @description GET /api/v2/portfolio/years — newest year first; the current one is always there.
+         */
+        BookYearsOut: {
+            /** Base Currency */
+            base_currency: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "observed" | "restated";
+            /** Benchmark */
+            benchmark: string;
+            /** Benchmark Available */
+            benchmark_available: boolean;
+            total: components["schemas"]["BookYear"];
+            /** Years */
+            years: components["schemas"]["BookYear"][];
+        };
         /** BreadthCount */
         BreadthCount: {
             /**
@@ -659,6 +765,148 @@ export interface components {
              * @description under half of them: the minutes after the open, or a shut market
              */
             thin: boolean;
+        };
+        /** ClosingBalance */
+        ClosingBalance: {
+            /**
+             * Balance
+             * @description decimal string, as the broker showed it
+             */
+            balance: string;
+            /**
+             * Before
+             * @description what the close of the same day before this one said
+             */
+            before: string | null;
+            /** Currency */
+            currency: string;
+            /** Label */
+            label: string | null;
+            /** Wallet */
+            wallet: string;
+        };
+        /** ClosingChanged */
+        ClosingChanged: {
+            /** Count */
+            count: number;
+            /**
+             * Entries
+             * @description the first 20
+             */
+            entries: components["schemas"]["ClosingEntryRow"][];
+        };
+        /** ClosingEntry */
+        ClosingEntry: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * At
+             * @description when it was done, UTC
+             */
+            at: string;
+            /** Balances */
+            balances: components["schemas"]["ClosingBalance"][];
+            /** @description entries of the closed days added, changed or deleted since the close before this one */
+            changed: components["schemas"]["ClosingChanged"] | null;
+            /**
+             * Day
+             * @description the day closed through, or the one that was opened again
+             */
+            day: string;
+            /** @description null: not set from the broker, or replaced before the gap was kept */
+            gap: components["schemas"]["ClosingGap"] | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "CLOSE" | "UNLOCK" | "TAKE_BACK";
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
+            /** Source Ref */
+            source_ref: string;
+            /**
+             * State
+             * @description of a CLOSE, now
+             */
+            state: ("locked" | "unlocked" | "replaced" | "taken_back") | null;
+        };
+        /** ClosingEntryRow */
+        ClosingEntryRow: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "INSERT" | "UPDATE" | "DELETE";
+            /** At */
+            at: string;
+            /** Day */
+            day: string;
+            /**
+             * Fields
+             * @description of an UPDATE: what it changed
+             */
+            fields: components["schemas"]["ClosingField"][];
+            /** Label */
+            label: string;
+            /**
+             * Table
+             * @enum {string}
+             */
+            table: "trades" | "cash_ledger" | "dividends" | "option_trades" | "cash_adjustments";
+        };
+        /** ClosingField */
+        ClosingField: {
+            /** Field */
+            field: string;
+            /** New */
+            new: string | null;
+            /** Old */
+            old: string | null;
+        };
+        /** ClosingGap */
+        ClosingGap: {
+            /**
+             * Adjustment Thb
+             * @description broker_total_thb - cash_before_thb; never a gain
+             */
+            adjustment_thb: number;
+            /** Broker Total Thb */
+            broker_total_thb: number;
+            /** Cash Before Thb */
+            cash_before_thb: number;
+            /**
+             * Explained
+             * @description what the user says it was made of
+             */
+            explained: components["schemas"]["ClosingItem"][];
+            /**
+             * Sub Balances
+             * @description {sub-account: what it held}; null = one total
+             */
+            sub_balances: {
+                [key: string]: number;
+            } | null;
+            /** Unexplained Thb */
+            unexplained_thb: number;
+        };
+        /** ClosingHistoryOut */
+        ClosingHistoryOut: {
+            /**
+             * Entries
+             * @description newest first
+             */
+            entries: components["schemas"]["ClosingEntry"][];
+        };
+        /** ClosingItem */
+        ClosingItem: {
+            /** Amount Thb */
+            amount_thb: number;
+            /** Label */
+            label: string;
         };
         /**
          * CompanyGuided

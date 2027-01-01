@@ -34,6 +34,8 @@
 //!              (backend/loans.py)
 //!   reserve  — the cash to keep back for the loans when income is at its lowest
 //!              (backend/cash_reserve.py)
+//!   years    — each calendar year of a book: worth, money in, return, realized, dividends
+//!              (backend/book_years.py)
 //!   api      — JSON in / JSON out for the Python binding (bt_native.acct)
 //!   dates    — ISO date ↔ day number, weekday (no chrono dependency)
 
@@ -52,9 +54,10 @@ pub mod reserve;
 pub mod subscription;
 pub mod summary;
 pub mod wallet;
+pub mod years;
 
 /// Bumped whenever a ported function changes what it returns.
-pub const CORE_VERSION: u32 = 10;
+pub const CORE_VERSION: u32 = 11;
 
 pub use currency::{Ccy, FxTable, When};
 pub use lot::Lot;

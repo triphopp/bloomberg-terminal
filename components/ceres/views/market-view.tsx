@@ -122,6 +122,7 @@ import { useStockDividends } from "../hooks/useStockEvents";
 import { useSymbolSearchBox } from "../hooks/useSymbolSearchBox";
 import { apiGet, errorText } from "../lib/api";
 import { dividendRate } from "../lib/dividend-rate";
+import { restPollInterval, writeLive } from "../lib/live-cache";
 import { patchRowGroups } from "../lib/live-quotes";
 import { calcHurst } from "../lib/market-utils";
 import { PANEL_LABELS, type PanelId, loadLayout, saveLayout, togglePanel } from "../lib/mkt-layout";
@@ -1267,7 +1268,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     queryKey: ["volatility"],
     queryFn: () => apiGet("/api/volatility"),
     staleTime: 55_000,
-    refetchInterval: volPollMs,
+    refetchInterval: restPollInterval(volPollMs),
   });
   const volSymbols = useMemo(
     () => (volData?.items ?? []).map((v) => v.symbol).filter((s): s is string => !!s),
@@ -1275,7 +1276,7 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
   );
   const onVolTicks = useCallback(
     (ticks: Record<string, QuoteTick>) => {
-      queryClient.setQueryData<Record<string, unknown>>(["volatility"], (prev) =>
+      writeLive<Record<string, unknown>>(queryClient, ["volatility"], (prev) =>
         patchRowGroups(prev, ["items"], ticks)
       );
     },
@@ -1359,12 +1360,12 @@ export function MarketView({ isDarkMode: _ }: MarketViewProps) {
     queryFn: () => apiGet(`/api/tick-custom?symbols=${encodeURIComponent(customKey)}`),
     enabled: sectionsRestored && customSyms.length > 0,
     staleTime: 55_000,
-    refetchInterval: 60_000,
+    refetchInterval: restPollInterval(60_000),
     placeholderData: (prev) => prev,
   });
   const onCustomTicks = useCallback(
     (ticks: Record<string, QuoteTick>) => {
-      queryClient.setQueryData<Record<string, unknown>>(["tick-custom", customKey], (prev) =>
+      writeLive<Record<string, unknown>>(queryClient, ["tick-custom", customKey], (prev) =>
         patchRowGroups(prev, ["items"], ticks)
       );
     },
