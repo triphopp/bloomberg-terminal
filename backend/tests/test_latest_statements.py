@@ -2,7 +2,7 @@
 
 Fixed answers worked by hand on small tables shaped as Yahoo sends them.
 """
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pandas as pd
@@ -114,8 +114,9 @@ def test_exposure_reads_the_newest_quarter_and_the_bonds(monkeypatch, ticker):
     monkeypatch.setattr(exposure, "_cik_for", lambda _s: "0000000001")
     monkeypatch.setattr(exposure, "_latest_instant", lambda _c, _t: None)  # no maturity tag filed
     monkeypatch.setattr(curve, "get_curve", lambda: {"refi_rate": 0.05})
-    soon = f"{date.today().year + 1}-01-15"
-    later = f"{date.today().year + 3}-06-15"
+    # Counted in days: "15 January next year" is over 12 months away for the first half of a January.
+    soon = (date.today() + timedelta(days=200)).isoformat()
+    later = (date.today() + timedelta(days=1100)).isoformat()
     monkeypatch.setattr(company_debt, "build", lambda _s: {
         "available": True, "report": {"balanceDate": "2026-01-25", "filed": "2026-02-25"},
         "rows": [{"amount": 10, "maturityDate": soon}, {"amount": 22, "maturityDate": later},
