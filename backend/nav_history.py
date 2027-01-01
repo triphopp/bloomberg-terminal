@@ -21,6 +21,7 @@ import history_fallback
 import market_snapshots
 import nav_pipeline
 import perf_core
+import price_bars
 import price_frames
 from db import get_db
 from portfolio_currency import convert_amount, report_currency, to_float_or_zero
@@ -217,6 +218,9 @@ def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any],
     not cover the span goes through the repair the stock chart uses
     (`history_fallback`). What still does not cover it is no benchmark at all: a bar
     or two carried forward would draw a flat index and call the rest "excess".
+
+    Hourly bars reach back ~730 sessions and no further, a day less every day: what was
+    rebuilt once is kept (`_with_kept`), or the line of a longer book would go missing.
     """
     span_days = max((datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days + 5, 30)
     frame = price_frames.fetch_close_frame([symbol], span_days)
@@ -236,7 +240,23 @@ def _benchmark_closes(symbol: str, start: str, end: str) -> tuple[Optional[Any],
         return None, None
     closes = filled["Close"].dropna()
     closes.index = pd.DatetimeIndex(closes.index).tz_localize(None).normalize()
+    closes = _with_kept(symbol, closes)
     return (closes, source) if history_fallback.covers(closes, start, end) else (None, None)
+
+
+def _with_kept(symbol: str, closes: pd.Series) -> pd.Series:
+    """`closes` rebuilt from hourly bars, with the older ones stored on an earlier day.
+    The newest is not stored: its session may still be trading."""
+    try:
+        with get_db() as conn:
+            price_bars.keep_closes(conn, symbol, [(d.date().isoformat(), v) for d, v in closes.iloc[:-1].items()],
+                                   price_bars.SOURCE_HOURLY)
+            kept = price_bars.closes_for(conn, [symbol], "")[symbol]
+    except Exception as exc:  # the bars in hand still draw the line
+        logger.warning("benchmark %s: kept closes not read, using Yahoo's bars alone: %s", symbol, exc)
+        return closes
+    older = pd.Series({pd.Timestamp(d): v for d, v in kept if pd.Timestamp(d) < closes.index[0]}, dtype=float)
+    return pd.concat([older, closes]) if len(older) else closes
 
 
 def index(

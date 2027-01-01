@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 CHUNK = 25
 SOURCE = "yfinance"
 SOURCE_QUOTE = "quote"
+SOURCE_HOURLY = "yfinance-1h"           # a daily close rebuilt from hourly bars
 RETRY_BLANK = timedelta(minutes=30)  # a closed session Yahoo has no price for yet
 SETTLE = timedelta(minutes=30)       # after the bell: closing auction + a 15-min-delayed feed
 
@@ -421,6 +422,17 @@ def refresh_fx(conn, *, today: Optional[date] = None, who: str = "price_bars") -
     from portfolio_currency import _upsert_fx_rows
     _upsert_fx_rows(conn, rows)
     return {"skipped": None, "last": last, "stored": len(rows) // 2}
+
+
+def keep_closes(conn, symbol: str, closes: Iterable[tuple[str, float]], source: str) -> int:
+    """Store the (date, close) pairs not stored yet; how many were new. A stored close
+    is never replaced, and nothing is written (the restated NAV stays fresh) when all are."""
+    have = {r[0] for r in conn.execute("SELECT date FROM price_bars_daily WHERE symbol = ?", (symbol,))}
+    now = datetime.now().isoformat(timespec="seconds")
+    new = [(symbol, d, float(v), source, now) for d, v in closes if d not in have]
+    conn.executemany(
+        "INSERT OR IGNORE INTO price_bars_daily (symbol, date, close, source, fetched_at) VALUES (?, ?, ?, ?, ?)", new)
+    return len(new)
 
 
 def closes_for(conn, symbols: Iterable[str], start: str) -> dict[str, list[tuple[str, Optional[float]]]]:

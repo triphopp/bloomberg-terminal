@@ -2614,6 +2614,7 @@ simulator uses TDEX → THD. `config.py` already maps ^SET.BK → THD for ETF-pr
 the bar's date (a weekend) it was carried forward → index "+0.0 %" and the whole portfolio return shown as EXCESS. Now
 `nav_history._benchmark_closes` rebuilds it from hourly bars (`history_fallback.fill`) and `history_fallback.covers` refuses any
 series that does not reach both ends of the span: no benchmark, never 0 %. `pytest tests/test_nav_index_benchmark.py`.
+**The window moves (2027-01-01):** hourly bars reach back ~730 sessions, one less every day, so a curve that starts in 2024 would have lost its SET line within weeks. `_with_kept` stores each rebuilt close once in `price_bars_daily` (source `yfinance-1h`, this machine only; never the newest, its session may be open) and puts the older ones back. A machine that first draws the line later has only what Yahoo still keeps.
 
 ## Closed lots can carry AVCO from an earlier holding (2026-09-29)
 Some closed lots have `price_entry` = the average cost of the whole earlier position but `date_entry` = a later buy

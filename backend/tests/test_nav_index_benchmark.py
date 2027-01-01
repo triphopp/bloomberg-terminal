@@ -3,6 +3,9 @@
 ^SET.BK comes with ONE daily bar for every range. The line was missing, and where the
 curve ran past that bar's date (a weekend) the bar was carried forward: the index read
 +0.0 % for the year and the whole portfolio return was called excess."""
+import sqlite3
+from contextlib import contextmanager
+
 import pandas as pd
 import pytest
 
@@ -10,6 +13,7 @@ import api_schemas
 import history_fallback as hf
 import market_snapshots
 import nav_history
+import price_bars
 import price_frames
 from routers import performance
 
@@ -52,6 +56,15 @@ def yahoo(monkeypatch):
             raise RuntimeError("Yahoo is down")
         return out
 
+    conn = sqlite3.connect(":memory:")                          # never this machine's own closes
+    conn.execute("CREATE TABLE price_bars_daily (symbol TEXT, date TEXT, close REAL, source TEXT, fetched_at TEXT, "
+                 "PRIMARY KEY (symbol, date))")
+
+    @contextmanager
+    def own_db():
+        yield conn
+
+    monkeypatch.setattr(nav_history, "get_db", own_db)
     monkeypatch.setattr(nav_history, "history", lambda *a, **k: _nav_rows())
     monkeypatch.setattr(price_frames, "fetch_close_frame", lambda syms, days: state["frame"])
     monkeypatch.setattr(market_snapshots, "get_history", history)
@@ -84,6 +97,24 @@ def test_a_bar_or_two_is_no_benchmark_never_zero_percent(yahoo, hourly):
     assert out["bench_pct"] is None and out["excess_pct"] is None and out["benchmark_resampled_from"] is None
     assert all(p["bench_index"] is None for p in out["points"])
     assert out["port_twr_pct"] is not None                      # the portfolio line stays
+
+
+def test_closes_older_than_yahoo_still_keeps_come_from_our_own(yahoo):
+    """Hourly bars reach back ~730 sessions, a day less every day (2027-01-01)."""
+    whole = _index()
+    yahoo["hourly"] = _hourly(SESSIONS[60:], first=1060.0)
+    later = _index()
+    assert later["benchmark_available"] and later["bench_pct"] == whole["bench_pct"]
+    assert later["points"] == whole["points"]
+
+
+def test_an_unfinished_session_is_not_kept_and_a_kept_close_not_replaced(yahoo):
+    _index()
+    with nav_history.get_db() as conn:
+        kept = dict(price_bars.closes_for(conn, [SYM], "")[SYM])
+        again = price_bars.keep_closes(conn, SYM, [(d, 1.0) for d in kept], price_bars.SOURCE_HOURLY)
+        assert again == 0 and dict(price_bars.closes_for(conn, [SYM], "")[SYM]) == kept
+    assert "2026-12-25" not in kept and kept["2026-12-24"] == 1000.0 + len(SESSIONS) - 2
 
 
 def test_hourly_bars_answer_when_the_daily_request_fails(yahoo):
